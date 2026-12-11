@@ -1312,7 +1312,9 @@ UmbraDB's package carries two modules that are not core modules, for the token m
 [MIP-0018](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/eb94bc182221cd937a84ed66a5f903b060f165ab/mips/mip-0018-on-chain-token-metadata.md):
 
 - `token-metadata` reads the `contract-logs` item (§9) and keeps each token's current metadata fields in its tables,
-  which it provides as one `table` item (§13), `token-metadata-state` (`src/features/token-metadata/`).
+  which it provides as one `table` item (§13), `token-metadata-state` (`src/features/token-metadata/`). It also
+  publishes the process item `token-metadata-lookup`: a function giving ledger tokens' usable name, symbol and
+  decimals, for modules that want the data and not the tables.
 - `token-metadata-api` requires `token-metadata-state` and serves its tables on one route, `GET /token-metadata-api/v1/tokens`
   ([docs/token-metadata-api.md](token-metadata-api.md)), the route `getTokens`, registered with the core (§7), with zod schemas of its input and output (`src/features/token-metadata-api/`). It holds no state:
   no tables, no migrations, only `on-start-api`.
@@ -1510,7 +1512,8 @@ frontend modules call at request time. A client opens a session with a credentia
 account each source opened for it until it is closed, with no expiry (in memory only for now, so a restart closes it).
 A frontend keeps its own data with a session (`attach`, `attachment`) under a kind it registers at `on-start-api`,
 named after its module, with a codec (`encode` to bytes, `decode`) for when sessions are stored: what the codec leaves
-out is a cache. It goes when the session closes.
+out is a cache. It goes when the session closes. Where `token-metadata` runs (`mayUse`), the hub fills a ledger
+token's metadata its source left null from `token-metadata-lookup`.
 A source also returns a cache per account, which the hub drops when it is unused for `cacheIdleSeconds` or more than
 `maxCachedAccounts` are kept; the source rebuilds it from the account, unseen by the client. Its settings (all
 operational): `maxSessions`, `maxCredentials`, `cacheIdleSeconds` and `maxCachedAccounts`.

@@ -7,7 +7,8 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import type { ReadHandle } from "../../db/api.js";
-import { type AnyHoldingsSource, type Holding, HoldingsRefusal } from "./source.js";
+import type { LedgerToken, TokenMetadataLookup } from "../token-metadata/lookup.js";
+import { type AnyHoldingsSource, type AssetMetadata, type Holding, HoldingsRefusal } from "./source.js";
 
 const SOURCE_NAME = /^[a-z0-9][a-z0-9-]*$/;
 
@@ -56,11 +57,21 @@ interface Entry {
   cache: unknown | undefined;
 }
 
+const LEDGER_TOKEN = /^(shielded|unshielded):0x([0-9a-f]{64})$/;
+
+/** The ledger token an asset names (`shielded:0x<color>`, `unshielded:0x<color>`), or undefined. */
+function ledgerTokenOf(asset: string): LedgerToken | undefined {
+  const [, form, color] = LEDGER_TOKEN.exec(asset) ?? [];
+  if (form === undefined || color === undefined) return undefined;
+  return { color: new Uint8Array(Buffer.from(color, "hex")), kind: form === "shielded" ? 1 : 2 };
+}
+
 const keyOf = (token: string): string => createHash("sha256").update(token, "utf8").digest("hex");
 
 export class HoldingsHub {
   readonly #sources = new Map<string, AnyHoldingsSource>();
   readonly #attachmentKinds = new Map<string, HoldingsAttachment<unknown>>();
+  #lookup: TokenMetadataLookup | undefined;
   readonly #sessions = new Map<string, Session>();
   /** The entries whose cache is kept, least recently used first, with when each was last used. */
   readonly #cached = new Map<Entry, number>();
@@ -84,6 +95,12 @@ export class HoldingsHub {
     if (this.#closed) throw new Error(`the holdings attachment ${kind.name} registers after the first request`);
     if (this.#attachmentKinds.has(kind.name)) throw new Error(`the holdings attachment ${kind.name} is registered twice`);
     this.#attachmentKinds.set(kind.name, kind as HoldingsAttachment<unknown>);
+  }
+
+  /** Fills a ledger token's missing metadata from `lookup`; set before the first request, as a source. */
+  useMetadata(lookup: TokenMetadataLookup): void {
+    if (this.#closed) throw new Error("the holdings metadata lookup is set after the first request");
+    this.#lookup = lookup;
   }
 
   /** The registered sources' names. */
@@ -129,7 +146,27 @@ export class HoldingsHub {
       for (const holding of answer.holdings) out.push({ ...holding, source: entry.source.name });
     }
     this.#evict();
-    return out;
+    return this.#withMetadata(out, read);
+  }
+
+  /** `holdings` with the metadata their sources lacked, where the lookup has a usable name, symbol and decimals. */
+  async #withMetadata(holdings: SourcedHolding[], read: ReadHandle): Promise<SourcedHolding[]> {
+    if (this.#lookup === undefined) return holdings;
+    const tokens = new Map<string, LedgerToken>();
+    for (const { asset, metadata } of holdings) {
+      const token = metadata === null ? ledgerTokenOf(asset) : undefined;
+      if (token !== undefined) tokens.set(asset, token);
+    }
+    if (tokens.size === 0) return holdings;
+    const found = await this.#lookup(read, [...tokens.values()]);
+    const byAsset = new Map<string, AssetMetadata>();
+    for (const [i, asset] of [...tokens.keys()].entries()) {
+      const fields = found[i];
+      // MetaMask and ERC-20 take decimals as a uint8.
+      if (fields == null || fields.name === null || fields.symbol === null || fields.decimals === null || fields.decimals > 255n) continue;
+      byAsset.set(asset, { name: fields.name, symbol: fields.symbol, decimals: Number(fields.decimals) });
+    }
+    return holdings.map((h) => (h.metadata === null && byAsset.has(h.asset) ? { ...h, metadata: byAsset.get(h.asset) as AssetMetadata } : h));
   }
 
   /** Closes the session; false when it was not open. */

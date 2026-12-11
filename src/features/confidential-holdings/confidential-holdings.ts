@@ -7,12 +7,15 @@
  * - **Sources** (`holdings-oz-cft`) require its `process` item and register a {@link HoldingsSource} from their
  *   `on-start-api` ({@link holdingsHubOf}).
  * - **Frontends** (`holdings-rest-api`) require the same item and call the hub's sessions at request time.
+ * - **Metadata**: where `token-metadata` runs, a ledger token whose source gave none gets its MIP-0018 name, symbol and
+ *   decimals, when all three are usable (`mayUse`).
  * - It has no table, route or setting a client sees: sessions live in memory for now (`./hub.ts`).
  */
 
 import { z } from "zod";
 import { UMBRADB_VERSION } from "../../config/build.js";
 import { defineModule, type ProcessContext } from "../../modules/declaration.js";
+import { TOKEN_METADATA_LOOKUP_ITEM, type TokenMetadataLookup } from "../token-metadata/lookup.js";
 import { HoldingsHub } from "./hub.js";
 
 export const CONFIDENTIAL_HOLDINGS_ID = "confidential-holdings";
@@ -45,6 +48,8 @@ export const CONFIDENTIAL_HOLDINGS = defineModule({
   version: UMBRADB_VERSION,
   // Sessions are read at committed blocks; a module must require an item.
   requires: ["blocks"],
+  // Fills ledger tokens' metadata where token-metadata runs.
+  mayUse: [TOKEN_METADATA_LOOKUP_ITEM],
   provides: [{ name: CONFIDENTIAL_HOLDINGS_ITEM, lifetimes: ["process"] }],
   startsMidChain: true,
   configSchema: settingsSchema,
@@ -53,6 +58,10 @@ export const CONFIDENTIAL_HOLDINGS = defineModule({
     async "on-start-db"(p) {
       const settings = settingsSchema.parse(p.revisions.at(-1)?.settings);
       p.publish(CONFIDENTIAL_HOLDINGS_ITEM, new HoldingsHub(settings));
+    },
+    async "on-start-api"(p) {
+      const lookup = p.items.get(TOKEN_METADATA_LOOKUP_ITEM) as TokenMetadataLookup | undefined;
+      if (lookup !== undefined) holdingsHubOf(p).useMetadata(lookup);
     },
   },
 });
