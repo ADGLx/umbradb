@@ -7,7 +7,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import type { ReadHandle } from "../../db/api.js";
-import type { LedgerToken, TokenMetadataLookup } from "../token-metadata/lookup.js";
+import type { LedgerToken, TokenMetadataLookup } from "../token-metadata-lookup/lookup.js";
 import { type AnyHoldingsSource, type AssetMetadata, type Holding, HoldingsRefusal } from "./source.js";
 
 const SOURCE_NAME = /^[a-z0-9][a-z0-9-]*$/;

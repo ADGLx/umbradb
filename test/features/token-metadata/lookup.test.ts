@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { commonRecords } from "../../../src/features/token-metadata/codec/index.js";
 import { tokenColor } from "../../../src/features/token-metadata/color.js";
-import { lookupTokenMetadata } from "../../../src/features/token-metadata/lookup.js";
+import { lookupTokenMetadata } from "../../../src/features/token-metadata-lookup/lookup.js";
 import { TOKEN_METADATA } from "../../../src/features/token-metadata/token-metadata.js";
 import type { ModuleDeclaration } from "../../../src/modules/declaration.js";
 import { PROCESS_BACKENDS, type ProcessBackend } from "../../runner/process-backends.js";

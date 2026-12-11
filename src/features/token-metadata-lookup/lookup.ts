@@ -1,12 +1,13 @@
 /**
- * The `token-metadata-lookup` process item: the current usable `name`, `symbol` and `decimals` of ledger tokens, for
- * modules that want the data without reading these tables themselves.
+ * The `token-metadata-lookup` process item `token-metadata` publishes: the current usable `name`, `symbol` and
+ * `decimals` of ledger tokens, for modules that want the data without reading its tables. Serving code: it cuts names
+ * and symbols with `Intl`, so it lives outside the module's write path (`test/features/token-metadata/intl.test.ts`).
  */
 
 import type { ReadHandle } from "../../db/api.js";
-import { decodeUtf8 } from "./codec/values.js";
-import { COMMON_KEY_HEX, lengthLimited } from "./rules.js";
-import { TOKEN_METADATA_SCHEMA } from "./schema.js";
+import { decodeUtf8 } from "../token-metadata/codec/values.js";
+import { COMMON_KEY_HEX, lengthLimited } from "../token-metadata/rules.js";
+import { TOKEN_METADATA_SCHEMA } from "../token-metadata/schema.js";
 
 /** The process item `token-metadata` publishes: a {@link TokenMetadataLookup}. */
 export const TOKEN_METADATA_LOOKUP_ITEM = "token-metadata-lookup";

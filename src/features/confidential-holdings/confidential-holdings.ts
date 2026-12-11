@@ -15,7 +15,7 @@
 import { z } from "zod";
 import { UMBRADB_VERSION } from "../../config/build.js";
 import { defineModule, type ProcessContext } from "../../modules/declaration.js";
-import { TOKEN_METADATA_LOOKUP_ITEM, type TokenMetadataLookup } from "../token-metadata/lookup.js";
+import { TOKEN_METADATA_LOOKUP_ITEM, type TokenMetadataLookup } from "../token-metadata-lookup/lookup.js";
 import { HoldingsHub } from "./hub.js";
 
 export const CONFIDENTIAL_HOLDINGS_ID = "confidential-holdings";

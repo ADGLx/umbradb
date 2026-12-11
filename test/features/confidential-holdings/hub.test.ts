@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ReadHandle } from "../../../src/db/api.js";
 import { HoldingsHub } from "../../../src/features/confidential-holdings/hub.js";
 import { defineHoldingsSource, type Holding, HoldingsRefusal } from "../../../src/features/confidential-holdings/source.js";
-import type { LedgerToken } from "../../../src/features/token-metadata/lookup.js";
+import type { LedgerToken } from "../../../src/features/token-metadata-lookup/lookup.js";
 import { fakeSource } from "./fake-source.js";
 
 const READ = {} as ReadHandle;

@@ -19,8 +19,9 @@
  *   what lies below. For the same reason it refuses revisions with a gap between them (a stop below the next start
  *   minus one): `token-metadata-revision-gap`, a {@link TokenMetadataRevisionGap}.
  * - **Provides** its tables as one `table` item (`./schema.ts`): `token-metadata-state` (mutable), which
- *   `token-metadata-api` requires and any other module may; and `token-metadata-lookup` (`./lookup.ts`), a process
- *   item reading tokens' usable common fields, for modules that want the data and not the tables.
+ *   `token-metadata-api` requires and any other module may; and `token-metadata-lookup`
+ *   (`../token-metadata-lookup/`), a process item reading tokens' usable common fields, for modules that want the
+ *   data and not the tables.
  * - **Per block** it writes in `on-db-write` (`./apply.ts`): its accepted events' effect on `tokens` and `fields`,
  *   in chain order, reading its own rows inside the block transaction. A rejected event changes nothing and leaves
  *   nothing, and neither does a log site `core-contract-logs-fast` could not read. A v8 block has no contract logs,
@@ -37,7 +38,7 @@ import { cursorHeight } from "../../backbone/core-block-commit/sql.js";
 import type { SchemaWriteHandle } from "../../db/api.js";
 import { defineModule } from "../../modules/declaration.js";
 import { type LogReader, writeTokenMetadata } from "./apply.js";
-import { lookupTokenMetadata, TOKEN_METADATA_LOOKUP_ITEM } from "./lookup.js";
+import { lookupTokenMetadata, TOKEN_METADATA_LOOKUP_ITEM } from "../token-metadata-lookup/lookup.js";
 import { classifyEvent, EVENT_NAME_TEXT, splitMiscData } from "./codec/index.js";
 import { miscAtom, UnknownLogSerialization } from "./log-reader.js";
 import { MIGRATIONS, TOKEN_METADATA_SCHEMA, TOKEN_METADATA_STATE_ITEM } from "./schema.js";
