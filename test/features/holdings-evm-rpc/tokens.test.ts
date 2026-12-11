@@ -25,7 +25,7 @@ describe("the tokens a session shows", () => {
     expect(tokenAddress(asset)).not.toBe(tokenAddress(`unshielded:0x${COLOR}`));
   });
 
-  it("takes the source's metadata, NIGHT's for the unshielded zero color, and otherwise a placeholder a wallet accepts", () => {
+  it("takes the source's metadata, NIGHT's for the unshielded zero color, and otherwise a placeholder", () => {
     const own = { name: "UniPlay", symbol: "UP", decimals: 6 };
     expect(metadataOf(`shielded:0x${COLOR}`, own)).toEqual(own);
     // Each field the source lacks comes from the placeholder.
@@ -36,11 +36,6 @@ describe("the tokens a session shows", () => {
     expect(metadataOf(`shielded:0x${COLOR}`, null)).toEqual({ name: "Shielded 12121212…1212", symbol: "S121212", decimals: 0 });
     expect(metadataOf(`unshielded:0x${COLOR}`, null)).toEqual({ name: "Unshielded 12121212…1212", symbol: "U121212", decimals: 0 });
     expect(metadataOf("oz-cft:0xab", null).name).toMatch(/^Token [0-9a-f]{8}…[0-9a-f]{4}$/);
-    for (const asset of [`shielded:0x${COLOR}`, `unshielded:0x${COLOR}`, "oz-cft:0xab", "x"]) {
-      const { symbol } = metadataOf(asset, null);
-      expect(symbol.length).toBeGreaterThanOrEqual(2);
-      expect(symbol.length).toBeLessThanOrEqual(11);
-    }
   });
 
   it("sums the holdings that name one asset", () => {

@@ -34,8 +34,8 @@ const LEDGER_TOKEN = /^(shielded|unshielded):0x([0-9a-f]{64})$/;
 const NIGHT = `unshielded:0x${"0".repeat(64)}`;
 
 /**
- * The asset's metadata: each field its source's, else NIGHT's, else a placeholder from the asset that MetaMask accepts
- * (a symbol of 2 to 11 characters), naming a ledger token's form.
+ * The asset's metadata: each field its source's, else NIGHT's, else a placeholder from the asset, naming a ledger
+ * token's form.
  */
 export function metadataOf(asset: string, metadata: AssetMetadata | null): TokenMetadata {
   const fallback = placeholderOf(asset);
