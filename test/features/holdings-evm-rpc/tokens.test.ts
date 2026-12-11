@@ -28,6 +28,9 @@ describe("the tokens a session shows", () => {
   it("takes the source's metadata, NIGHT's for the unshielded zero color, and otherwise a placeholder a wallet accepts", () => {
     const own = { name: "UniPlay", symbol: "UP", decimals: 6 };
     expect(metadataOf(`shielded:0x${COLOR}`, own)).toEqual(own);
+    // Each field the source lacks comes from the placeholder.
+    const placeholder = metadataOf(`shielded:0x${COLOR}`, null);
+    expect(metadataOf(`shielded:0x${COLOR}`, { name: "Half", symbol: null, decimals: null })).toEqual({ ...placeholder, name: "Half" });
     expect(metadataOf(`unshielded:0x${"0".repeat(64)}`, null).symbol).toBe("NIGHT");
     expect(metadataOf(`shielded:0x${"0".repeat(64)}`, null).symbol).not.toBe("NIGHT");
     expect(metadataOf(`shielded:0x${COLOR}`, null)).toEqual({ name: "Shielded 12121212…1212", symbol: "S121212", decimals: 0 });

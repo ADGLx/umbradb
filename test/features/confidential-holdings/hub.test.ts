@@ -134,6 +134,7 @@ describe("the hub's metadata lookup", () => {
     { asset: `shielded:${color(2)}`, contract: "0x00", kind: "shielded", amount: 3n, confidence: "exact", parts: {}, metadata: own },
     { asset: `shielded:${color(3)}`, contract: "0x00", kind: "shielded", amount: 4n, confidence: "exact", parts: {}, metadata: null },
     { asset: `shielded:${color(4)}`, contract: "0x00", kind: "shielded", amount: 5n, confidence: "exact", parts: {}, metadata: null },
+    { asset: `shielded:${color(5)}`, contract: "0x00", kind: "shielded", amount: 7n, confidence: "exact", parts: {}, metadata: { name: "Mine", symbol: null, decimals: null } },
     { asset: "other:x", contract: "0x00", kind: "confidential", amount: 6n, confidence: "exact", parts: {}, metadata: null },
   ];
   const ledger = defineHoldingsSource<string, null, null>({
@@ -143,7 +144,7 @@ describe("the hub's metadata lookup", () => {
     holdings: async () => ({ account: null, cache: null, holdings }),
   });
 
-  it("fills a ledger token's missing metadata when all three fields are usable, asking once per asset", async () => {
+  it("fills each ledger token's metadata fields its source left null, asking once per asset", async () => {
     const asked: LedgerToken[][] = [];
     const h = new HoldingsHub(LIMITS);
     h.register(ledger);
@@ -153,6 +154,7 @@ describe("the hub's metadata lookup", () => {
         if (c[0] === 1 && kind === 1) return { name: "Acme", symbol: "ACM", decimals: 6n };
         if (c[0] === 1) return { name: "Acme U", symbol: null, decimals: 6n };
         if (c[0] === 3) return { name: "Wide", symbol: "WD", decimals: 300n };
+        if (c[0] === 5) return { name: "Theirs", symbol: "TH", decimals: 4n };
         return null;
       });
     });
@@ -160,12 +162,13 @@ describe("the hub's metadata lookup", () => {
     const read = await h.holdings(token, READ, 1n);
     expect(read.map((x) => [x.asset, x.metadata])).toEqual([
       [`shielded:${color(1)}`, { name: "Acme", symbol: "ACM", decimals: 6 }],
-      // No symbol: left for the frontend.
-      [`unshielded:${color(1)}`, null],
+      [`unshielded:${color(1)}`, { name: "Acme U", symbol: null, decimals: 6 }],
       [`shielded:${color(2)}`, own],
-      // Decimals past a uint8.
-      [`shielded:${color(3)}`, null],
+      // Decimals past a uint8 are left out.
+      [`shielded:${color(3)}`, { name: "Wide", symbol: "WD", decimals: null }],
       [`shielded:${color(4)}`, null],
+      // The source's own field wins.
+      [`shielded:${color(5)}`, { name: "Mine", symbol: "TH", decimals: 4 }],
       ["other:x", null],
     ]);
     expect(asked).toHaveLength(1);
@@ -174,6 +177,7 @@ describe("the hub's metadata lookup", () => {
       [1, 2],
       [3, 1],
       [4, 1],
+      [5, 1],
     ]);
   });
 

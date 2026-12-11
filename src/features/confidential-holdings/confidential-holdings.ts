@@ -7,8 +7,8 @@
  * - **Sources** (`holdings-oz-cft`) require its `process` item and register a {@link HoldingsSource} from their
  *   `on-start-api` ({@link holdingsHubOf}).
  * - **Frontends** (`holdings-rest-api`) require the same item and call the hub's sessions at request time.
- * - **Metadata**: where `token-metadata` runs, a ledger token whose source gave none gets its MIP-0018 name, symbol and
- *   decimals, when all three are usable (`mayUse`).
+ * - **Metadata**: where `token-metadata` runs (`mayUse`), a ledger token's name, symbol and decimals its source left
+ *   null come from its MIP-0018 metadata.
  * - It has no table, route or setting a client sees: sessions live in memory for now (`./hub.ts`).
  */
 

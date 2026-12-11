@@ -57,6 +57,9 @@ interface Entry {
   cache: unknown | undefined;
 }
 
+const isComplete = (m: AssetMetadata | null): boolean => m !== null && m.name !== null && m.symbol !== null && m.decimals !== null;
+const isEmpty = (m: AssetMetadata): boolean => m.name === null && m.symbol === null && m.decimals === null;
+
 const LEDGER_TOKEN = /^(shielded|unshielded):0x([0-9a-f]{64})$/;
 
 /** The ledger token an asset names (`shielded:0x<color>`, `unshielded:0x<color>`), or undefined. */
@@ -149,12 +152,12 @@ export class HoldingsHub {
     return this.#withMetadata(out, read);
   }
 
-  /** `holdings` with the metadata their sources lacked, where the lookup has a usable name, symbol and decimals. */
+  /** `holdings` with each ledger token's metadata fields their sources left null filled from the lookup. */
   async #withMetadata(holdings: SourcedHolding[], read: ReadHandle): Promise<SourcedHolding[]> {
     if (this.#lookup === undefined) return holdings;
     const tokens = new Map<string, LedgerToken>();
     for (const { asset, metadata } of holdings) {
-      const token = metadata === null ? ledgerTokenOf(asset) : undefined;
+      const token = isComplete(metadata) ? undefined : ledgerTokenOf(asset);
       if (token !== undefined) tokens.set(asset, token);
     }
     if (tokens.size === 0) return holdings;
@@ -162,11 +165,18 @@ export class HoldingsHub {
     const byAsset = new Map<string, AssetMetadata>();
     for (const [i, asset] of [...tokens.keys()].entries()) {
       const fields = found[i];
-      // MetaMask and ERC-20 take decimals as a uint8.
-      if (fields == null || fields.name === null || fields.symbol === null || fields.decimals === null || fields.decimals > 255n) continue;
-      byAsset.set(asset, { name: fields.name, symbol: fields.symbol, decimals: Number(fields.decimals) });
+      if (fields == null) continue;
+      // ERC-20 and MetaMask take decimals as a uint8.
+      const decimals = fields.decimals !== null && fields.decimals <= 255n ? Number(fields.decimals) : null;
+      byAsset.set(asset, { name: fields.name, symbol: fields.symbol, decimals });
     }
-    return holdings.map((h) => (h.metadata === null && byAsset.has(h.asset) ? { ...h, metadata: byAsset.get(h.asset) as AssetMetadata } : h));
+    return holdings.map((h) => {
+      const looked = byAsset.get(h.asset);
+      if (looked === undefined) return h;
+      const own = h.metadata;
+      const metadata = { name: own?.name ?? looked.name, symbol: own?.symbol ?? looked.symbol, decimals: own?.decimals ?? looked.decimals };
+      return isEmpty(metadata) ? h : { ...h, metadata };
+    });
   }
 
   /** Closes the session; false when it was not open. */

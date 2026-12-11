@@ -14,10 +14,11 @@ export type HoldingKind = "confidential" | "shielded" | "unshielded";
  */
 export type HoldingConfidence = "exact" | "lower-bound";
 
+/** An asset's name, symbol and decimals, each null when unknown. */
 export interface AssetMetadata {
-  readonly name: string;
-  readonly symbol: string;
-  readonly decimals: number;
+  readonly name: string | null;
+  readonly symbol: string | null;
+  readonly decimals: number | null;
 }
 
 /** One asset a session's credential holds. */
