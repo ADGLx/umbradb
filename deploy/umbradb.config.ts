@@ -36,9 +36,9 @@ const PORTS = {
 // "UMBR", is left to umbra-evm's mock UmbraDB.) The native currency is DUST, which every account reads as 0; MetaMask
 // takes only 18 decimals for it.
 const EVM_NETWORKS = {
-  preview: { chainId: 0x5EA1ED, chainName: "Midnight" },
+  preview: { chainId: 0x5EA1ED02, chainName: "Midnight Preview" },
   preprod: { chainId: 0x5EA1ED01, chainName: "Midnight Preprod" },
-  mainnet: { chainId: 0x5EA1ED02, chainName: "Midnight Preview" },
+  mainnet: { chainId: 0x5EA1ED, chainName: "Midnight" },
 } satisfies Record<keyof typeof PORTS, unknown>;
 const EVM_NATIVE_CURRENCY = { name: "Dust", symbol: "DUST", decimals: 18 } as const;
 
