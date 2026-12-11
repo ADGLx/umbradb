@@ -32,9 +32,9 @@ const PORTS = {
 };
 
 // holdings-evm-rpc's MetaMask network for each Midnight network. MetaMask keeps one network per chain id, so each has
-// its own: ASCII "UMB" and the network's initial, which no chain in chainid.network's list uses. (The module's default,
-// "UMBR", is left to umbra-evm's mock UmbraDB.) The native currency is DUST, which every account reads as 0; MetaMask
-// takes only 18 decimals for it.
+// its own: 0x5EA1ED (the module's default) for mainnet, with 01 and 02 appended for preprod and preview; none is in
+// chainid.network's list. The native currency is DUST, which every account reads as 0; MetaMask takes only 18
+// decimals for it.
 const EVM_NETWORKS = {
   preview: { chainId: 0x5EA1ED02, chainName: "Midnight Preview" },
   preprod: { chainId: 0x5EA1ED01, chainName: "Midnight Preprod" },
