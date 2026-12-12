@@ -148,7 +148,7 @@ export class Contexts {
     let context = this.#byId.get(id);
     if (context === undefined) {
       const revisions = isBackbonePart({ id }) ? this.#core : [];
-      context = Object.freeze({ items: new Map<string, unknown>(), revisions, publish: () => undefined });
+      context = Object.freeze({ items: new Map<string, unknown>(), revisions, publish: () => undefined, provided: () => false });
       this.#byId.set(id, context);
     }
     return context;

@@ -152,7 +152,7 @@ describe.each(BACKENDS)("the opt-out from a declaration to the component's rules
     const set = validateDeclarations(userModules([module]));
     const plan = planSchemas(schemaModules(set.user));
     const parts = set.user.map((d) => ({
-      ...migrationPart(d, { items: new Map(), revisions: [], publish: () => {} }),
+      ...migrationPart(d, { items: new Map(), revisions: [], publish: () => {}, provided: () => false }),
       migrations: [],
     }));
     await startDatabase(db, { plan, parts, committedVersions: new Map(), handles: { height: null } });

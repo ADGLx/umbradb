@@ -35,7 +35,7 @@ const hash = (byte: number): Uint8Array => new Uint8Array(32).fill(byte);
 const config = (...revisions: readonly (readonly [number, number])[]) => ({
   entries: revisions.map(([start, retainStates]) => ({ id: "core", start, settings: { retainStates } })),
 });
-const context = (core = config([0, 0])): ProcessContext => ({ items: new Map([["config", core]]), revisions: [], publish() {} });
+const context = (core = config([0, 0])): ProcessContext => ({ items: new Map([["config", core]]), revisions: [], publish() {}, provided: () => false });
 
 function block(height: bigint, items: Record<string, unknown> = {}): BlockContext {
   return {
@@ -465,10 +465,10 @@ describe("core-ledger-state's parts", () => {
     // A stored state whose root the worker does not give back fails.
     await expect(states.load(8n, reading([], { height: 10n, state: { state_root: Uint8Array.of(1) } }))).rejects.toThrow(/another root/);
     // A module requiring ledger-state finds it as its process item.
-    const module: ProcessContext = { items: new Map([["ledger-state", states]]), revisions: [], publish() {} };
+    const module: ProcessContext = { items: new Map([["ledger-state", states]]), revisions: [], publish() {}, provided: () => false };
     expect(retainedStatesOf(module)).toBe(states);
     expect(() => retainedStatesOf(context())).toThrow(/does not require ledger-state/);
-    expect(() => revisionsOf({ items: new Map(), revisions: [], publish() {} })).toThrow(/without the config item/);
+    expect(() => revisionsOf({ items: new Map(), revisions: [], publish() {}, provided: () => false })).toThrow(/without the config item/);
   });
 
   it("declares its tables, cannot start mid-chain, and creates no table it does not declare", () => {

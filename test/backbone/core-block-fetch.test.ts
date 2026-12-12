@@ -29,7 +29,7 @@ import { chainBackbone } from "./chain-build.js";
  */
 
 const context = (items: ReadonlyMap<string, unknown> = new Map()): ProcessContext =>
-  Object.freeze({ items, revisions: [], publish: () => undefined });
+  Object.freeze({ items, revisions: [], publish: () => undefined, provided: () => false });
 
 /** A sink recording each put, in order. */
 function recordingSink(): { readonly sink: ItemSink; readonly puts: [string, unknown][] } {

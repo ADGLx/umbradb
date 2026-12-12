@@ -150,7 +150,7 @@ describe("token-metadata's on-start-db", () => {
     };
   };
   const revision = (start: bigint, version = "0.1.0") => ({ start, stop: null as bigint | null, version, settings: {} });
-  const context = (...revisions: ReturnType<typeof revision>[]) => ({ items: new Map(), revisions, publish: () => undefined });
+  const context = (...revisions: ReturnType<typeof revision>[]) => ({ items: new Map(), revisions, publish: () => undefined, provided: () => false });
   const log = (height: bigint, data: Uint8Array, tx_index = 0, log_index = 0) => ({ height, tx_index, log_index, data });
   const accepted = eventData(domain(7), 1, commonRecords({ name: "Acme", symbol: "AG", decimals: 6 }));
   const refusal = (why: RegExp) => ({ code: "token-metadata-start-after-database", entryStart: 11n, databaseStart: 10n, why: expect.stringMatching(why) });

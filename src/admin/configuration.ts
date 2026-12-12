@@ -120,6 +120,7 @@ export function declarationView(declaration: ModuleDeclaration, origin: Declarat
     version: declaration.version,
     origin,
     requires: Object.freeze([...declaration.requires]),
+    mayUse: Object.freeze([...(declaration.mayUse ?? [])]),
     provides: Object.freeze(
       declaration.provides.map((item) =>
         Object.freeze({

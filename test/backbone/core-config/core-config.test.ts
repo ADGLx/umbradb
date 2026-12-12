@@ -243,6 +243,7 @@ describe("configOf: what /config shows, every secret redacted", () => {
       version: "1.0.0",
       origin: "user",
       requires: ["block-header"],
+      mayUse: [],
       provides: [{ name: "m-rows", lifetimes: ["table"], table: { schema: "m", tables: ["rows"], kind: "append-only", deterministic: true } }],
       startsMidChain: true,
       developmentOnly: false,
@@ -256,6 +257,7 @@ describe("configOf: what /config shows, every secret redacted", () => {
       provides: expect.arrayContaining([{ name: "db", lifetimes: ["process"], table: null }]),
       points: Object.keys(CORE_CHAIN.points),
     });
+    expect(declarationView({ ...m, mayUse: ["token-metadata-state"] }, "user")).toMatchObject({ requires: ["block-header"], mayUse: ["token-metadata-state"] });
     const opted = { ...m, provides: [{ name: "m-rows", lifetimes: ["table" as const], table: { schema: "m", tables: ["rows"], kind: "mutable" as const, deterministic: false as const } }], developmentOnly: true, requiresResync: true };
     expect(declarationView(opted, "core")).toMatchObject({
       origin: "core",

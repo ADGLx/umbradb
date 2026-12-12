@@ -191,6 +191,8 @@ export interface DeclarationView {
   readonly version: string;
   readonly origin: "backbone" | "core" | "user";
   readonly requires: readonly string[];
+  /** Items it reads only when provided; empty when none. */
+  readonly mayUse: readonly string[];
   readonly provides: readonly ItemView[];
   readonly startsMidChain: boolean;
   readonly developmentOnly: boolean;

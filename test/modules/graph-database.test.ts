@@ -25,7 +25,7 @@ import { NO_TOPICS } from "../helpers/topic-sink.js";
  * the range's `writeOrder` through block write handles. The refusals themselves are tested in `graph.test.ts`.
  */
 
-const CONTEXT: ProcessContext = { items: new Map(), revisions: [], publish: () => undefined };
+const CONTEXT: ProcessContext = { items: new Map(), revisions: [], publish: () => undefined, provided: () => false };
 
 /** The block context of height `h`: no items or settings are needed here. */
 function blockAt(h: bigint): BlockContext {
