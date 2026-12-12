@@ -710,7 +710,7 @@ describe.each(BACKENDS)("core-chain bound to a process on $name", (backend: Test
 
 describe("core-chain outside a process", () => {
   it("fails its on-start-db and on-db-write with a clear error when no runner bound it", async () => {
-    const context = Object.freeze({ items: new Map(), revisions: [], publish: () => undefined });
+    const context = Object.freeze({ items: new Map(), revisions: [], publish: () => undefined, provided: () => false });
     const handle = { height: null, query: async () => [], execute: async () => 0 };
     const startDb = CORE_CHAIN.points["on-start-db"] as NonNullable<typeof CORE_CHAIN.points["on-start-db"]>;
     const dbWrite = CORE_CHAIN.points["on-db-write"] as NonNullable<typeof CORE_CHAIN.points["on-db-write"]>;
@@ -721,7 +721,7 @@ describe("core-chain outside a process", () => {
   });
 
   it("is bound once per process context", () => {
-    const context = Object.freeze({ items: new Map(), revisions: [], publish: () => undefined });
+    const context = Object.freeze({ items: new Map(), revisions: [], publish: () => undefined, provided: () => false });
     const facts = { nodeClient: null } as unknown as CoreChainFacts;
     const binding = bindCoreChain(context, { ...facts, db: { read: async () => undefined } as unknown as Database });
     expect(binding.nodeClient).toBeNull();

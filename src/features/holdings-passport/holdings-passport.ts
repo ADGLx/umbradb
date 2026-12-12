@@ -8,9 +8,10 @@
  *   current one and earlier ones, so coins sealed before a rotation and not re-sealed are still found. Keys none of
  *   which is the current one are refused.
  * - **Shielded holdings** are the coins the account's inbox describes whose commitment `core_ledger_state.events` has
- *   as an output to the account and whose nullifier it has not as an input, summed by color. A coin sent without an
- *   inbox entry cannot be found, by this or by the account's wallet.
- * - **Unshielded holdings** are the account's own `unshielded_balances`: a lower bound, as it counts only deposits.
+ *   as an output to the account and whose nullifier it has not as an input, summed by color as `shielded:0x<color>`.
+ *   A coin sent without an inbox entry cannot be found, by this or by the account's wallet.
+ * - **Unshielded holdings** are the account's own `unshielded_balances`, as `unshielded:0x<color>`: a lower bound, as
+ *   it counts only deposits. The ledger's shielded and unshielded tokens of one color are different tokens.
  * - **A session** keeps the contract and secrets. Its cache, which the hub may drop, keeps the public keys, the inbox
  *   entries opened so far and the state last decoded: each account is its own contract, so states are cached per
  *   session (bounded by the hub) rather than per contract.
@@ -170,7 +171,7 @@ export function passportSource(settings: z.output<typeof settingsSchema>, states
         }
       }
       const holding = (color: string, amount: bigint, kind: "shielded" | "unshielded"): Holding => ({
-        asset: `native:${color}`,
+        asset: `${kind}:${color}`,
         contract: account.contract,
         kind,
         amount,

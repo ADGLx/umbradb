@@ -14,7 +14,7 @@
  * - **Public modules**: {@link TOKEN_METADATA}, MIP-0018 token metadata in its tables, and the errors its refused
  *   starts carry ({@link TokenMetadataStartAfterDatabase}, {@link TokenMetadataRevisionGap}); {@link TOKEN_METADATA_API},
  *   the route over them; {@link CONFIDENTIAL_HOLDINGS}, the sessions of confidential holdings, with {@link HOLDINGS_OZ_CFT} and {@link HOLDINGS_PASSPORT}, sources, and
- *   {@link HOLDINGS_REST_API}, a frontend; {@link MOD_SHIELDED}, private shielded sync, and {@link MOD_DUST}, private Dust sync (their
+ *   {@link HOLDINGS_REST_API} and {@link HOLDINGS_EVM_RPC}, frontends; {@link MOD_SHIELDED}, private shielded sync, and {@link MOD_DUST}, private Dust sync (their
  *   submodules give their names: {@link MOD_SHIELDED_NULLIFIERS}, `mod-shielded`'s nullifier file and table,
  *   {@link MOD_DUST_SPENDS}, the Dust spend file, and {@link MOD_DUST_FIRST_COINS}, `mod-dust`'s first coins).
  * - **Contract logs**: {@link contractLogsItemOf} and {@link unresolvedLogSitesOf}, a module's reads of the
@@ -73,6 +73,7 @@ export type { CoreVersion } from "./config/build.js";
 export { TOKEN_METADATA, TokenMetadataRevisionGap, TokenMetadataStartAfterDatabase } from "./features/token-metadata/token-metadata.js";
 export { TOKEN_METADATA_API } from "./features/token-metadata-api/token-metadata-api.js";
 export { CONFIDENTIAL_HOLDINGS } from "./features/confidential-holdings/confidential-holdings.js";
+export { HOLDINGS_EVM_RPC } from "./features/holdings-evm-rpc/holdings-evm-rpc.js";
 export { HOLDINGS_OZ_CFT } from "./features/holdings-oz-cft/holdings-oz-cft.js";
 export { HOLDINGS_PASSPORT } from "./features/holdings-passport/holdings-passport.js";
 export { HOLDINGS_REST_API } from "./features/holdings-rest-api/holdings-rest-api.js";

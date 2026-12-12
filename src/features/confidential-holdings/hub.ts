@@ -33,6 +33,22 @@ export interface OpenedSession {
 /** A holding with the source that read it. */
 export type SourcedHolding = Holding & { readonly source: string };
 
+/**
+ * What a frontend keeps with a session, under its module id. The codec is how a stored session will keep it: what
+ * `encode` leaves out (a cache) is not kept, and `decode` rebuilds the value without it.
+ */
+export interface HoldingsAttachment<T> {
+  readonly name: string;
+  encode(value: T): Uint8Array;
+  decode(bytes: Uint8Array): T;
+}
+
+/** A session: its accounts, and what frontends attach to it, by name. */
+interface Session {
+  readonly entries: readonly Entry[];
+  readonly attachments: Map<string, unknown>;
+}
+
 /** An account of a session, with its cache while it is kept. */
 interface Entry {
   readonly source: AnyHoldingsSource;
@@ -44,7 +60,8 @@ const keyOf = (token: string): string => createHash("sha256").update(token, "utf
 
 export class HoldingsHub {
   readonly #sources = new Map<string, AnyHoldingsSource>();
-  readonly #sessions = new Map<string, readonly Entry[]>();
+  readonly #attachmentKinds = new Map<string, HoldingsAttachment<unknown>>();
+  readonly #sessions = new Map<string, Session>();
   /** The entries whose cache is kept, least recently used first, with when each was last used. */
   readonly #cached = new Map<Entry, number>();
   #closed = false;
@@ -60,6 +77,13 @@ export class HoldingsHub {
     if (!SOURCE_NAME.test(source.name)) throw new Error(`a holdings source's name is lowercase letters, digits and hyphens, not ${JSON.stringify(source.name)}`);
     if (this.#sources.has(source.name)) throw new Error(`the holdings source ${source.name} is registered twice`);
     this.#sources.set(source.name, source);
+  }
+
+  /** Adds a kind of attachment; only from a module's `on-start-api`, before the first request, as a source. */
+  registerAttachment<T>(kind: HoldingsAttachment<T>): void {
+    if (this.#closed) throw new Error(`the holdings attachment ${kind.name} registers after the first request`);
+    if (this.#attachmentKinds.has(kind.name)) throw new Error(`the holdings attachment ${kind.name} is registered twice`);
+    this.#attachmentKinds.set(kind.name, kind as HoldingsAttachment<unknown>);
   }
 
   /** The registered sources' names. */
@@ -86,7 +110,7 @@ export class HoldingsHub {
     }
     if (this.#sessions.size >= this.limits.maxSessions) throw new HoldingsRefusal("resource-exhausted", "sessions-full", "no more sessions are open");
     const token = randomBytes(32).toString("base64url");
-    this.#sessions.set(keyOf(token), opened);
+    this.#sessions.set(keyOf(token), { entries: opened, attachments: new Map() });
     for (const entry of opened) this.#touch(entry);
     this.#evict();
     return { token };
@@ -94,10 +118,9 @@ export class HoldingsHub {
 
   /** The session's holdings at `height`, of one source or all. */
   async holdings(token: string, read: ReadHandle, height: bigint, source?: string): Promise<SourcedHolding[]> {
-    const session = this.#sessions.get(keyOf(token));
-    if (session === undefined) throw new HoldingsRefusal("not-found", "unknown-session", "the session is not open: open another");
+    const session = this.#session(token);
     const out: SourcedHolding[] = [];
-    for (const entry of session) {
+    for (const entry of session.entries) {
       if (source !== undefined && entry.source.name !== source) continue;
       const answer = await entry.source.holdings(entry.account, entry.cache, read, height);
       entry.account = answer.account;
@@ -114,8 +137,30 @@ export class HoldingsHub {
     const key = keyOf(token);
     const session = this.#sessions.get(key);
     if (session === undefined) return false;
-    for (const entry of session) this.#cached.delete(entry);
+    for (const entry of session.entries) this.#cached.delete(entry);
     return this.#sessions.delete(key);
+  }
+
+  /** What `kind` keeps with the session, or undefined; refused when the session is not open. */
+  attachment<T>(token: string, kind: HoldingsAttachment<T>): T | undefined {
+    this.#registered(kind);
+    return this.#session(token).attachments.get(kind.name) as T | undefined;
+  }
+
+  /** Keeps `value` with the session until it closes. Attach again after changing a value, so a store sees the change. */
+  attach<T>(token: string, kind: HoldingsAttachment<T>, value: T): void {
+    this.#registered(kind);
+    this.#session(token).attachments.set(kind.name, value);
+  }
+
+  #registered(kind: HoldingsAttachment<unknown>): void {
+    if (this.#attachmentKinds.get(kind.name) !== kind) throw new Error(`the holdings attachment ${kind.name} is not registered`);
+  }
+
+  #session(token: string): Session {
+    const session = this.#sessions.get(keyOf(token));
+    if (session === undefined) throw new HoldingsRefusal("not-found", "unknown-session", "the session is not open: open another");
+    return session;
   }
 
   get size(): number {

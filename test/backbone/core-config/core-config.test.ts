@@ -245,6 +245,7 @@ describe("configOf: what /config shows, every secret redacted", () => {
       side: "public",
       origin: "user",
       requires: ["block-header"],
+      mayUse: [],
       provides: [{ name: "m-rows", lifetimes: ["table"], table: { schema: "m", tables: ["rows"], kind: "append-only", deterministic: true } }],
       startsMidChain: true,
       developmentOnly: false,
@@ -261,6 +262,7 @@ describe("configOf: what /config shows, every secret redacted", () => {
     });
     const lockstep = { ...m, side: "private" as const, needsLockstep: true };
     expect(declarationView(lockstep, "user")).toMatchObject({ side: "private", needsLockstep: true });
+    expect(declarationView({ ...m, mayUse: ["token-metadata-state"] }, "user")).toMatchObject({ requires: ["block-header"], mayUse: ["token-metadata-state"] });
     const opted = { ...m, provides: [{ name: "m-rows", lifetimes: ["table" as const], table: { schema: "m", tables: ["rows"], kind: "mutable" as const, deterministic: false as const } }], developmentOnly: true, requiresResync: true };
     expect(declarationView(opted, "core")).toMatchObject({
       origin: "core",

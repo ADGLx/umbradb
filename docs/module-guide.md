@@ -1015,6 +1015,12 @@ const then = await metadata.read(read, "token-1", block.height - 10n);  // as of
   `p.publish(item, value)`. Modules that require it read `p.items.get(item)` from `on-start-api` on; startup refuses
   with `process-item-missing` an item a running module requires that no one published. UmbraDB's own are `config`,
   `node-client`, `db` and `ledger-table`.
+- **Items a module may use** (`mayUse`). A module that can do without an item lists it there instead of in
+  `requires`. Where a part provides it, it counts as required: the module runs after the provider, and a cycle or a
+  mid-chain start is refused as for a required item. Where none does, startup accepts the module and the item is
+  absent: `p.items.get(item)` is undefined, and the provider's tables may not exist. `p.provided(item)` says which.
+  Prefer a process item where you can: a reader its provider publishes keeps the provider's tables its own. An
+  index you declare on such an item (`tableIndexes`, §15) is built only while a module provides it.
 - **Shared items and provider functions** (rarely needed). Several modules may provide one item if at most one runs at
   each height, as the two contract-log providers do; a shared `table` item's schema is the item's name, and every
   provider declares the same migrations. To let others change your tables, create a `SECURITY DEFINER` function in a
@@ -1064,7 +1070,7 @@ const then = await metadata.read(read, "token-1", block.height - 10n);  // as of
 - **`on-start-db`** runs at every start after your migrations, in its own transaction under your role: make it
   idempotent, and change schemas in migrations, not there.
 - **Indexes on another part's tables** (`tableIndexes`). A migration cannot index a table it does not own, such as
-  `core_ledger_state.events`. Declare the index instead, on an item you require:
+  `core_ledger_state.events`. Declare the index instead, on an item you require or may use:
 
   ```ts
   tableIndexes: [{ item: "ledger-events", table: "events", columns: ["contract_address", "height"],
@@ -1552,12 +1558,15 @@ follower appended leaves and rewrites; its start restores the tree at the file's
 It requires `mod-dust-registry`, `ledger-state` and `dust-generations`; its tree's size is `first-coins.entries`, so its
 name is published only beside `mod-dust-first-coins`.
 
-### Confidential holdings: `confidential-holdings`, `holdings-oz-cft`, `holdings-passport` and `holdings-rest-api`
+### Confidential holdings: `confidential-holdings`, `holdings-oz-cft`, `holdings-passport`, `holdings-rest-api` and `holdings-evm-rpc`
 
 `confidential-holdings` (`src/features/confidential-holdings/`) is a hub: it provides the `process` item
 `holdings-hub`, with which source modules register a `HoldingsSource` from their `on-start-api`, and which
 frontend modules call at request time. A client opens a session with a credential per source; the session keeps the
 account each source opened for it until it is closed, with no expiry (in memory only for now, so a restart closes it).
+A frontend keeps its own data with a session (`attach`, `attachment`) under a kind it registers at `on-start-api`,
+named after its module, with a codec (`encode` to bytes, `decode`) for when sessions are stored: what the codec leaves
+out is a cache. It goes when the session closes.
 A source also returns a cache per account, which the hub drops when it is unused for `cacheIdleSeconds` or more than
 `maxCachedAccounts` are kept; the source rebuilds it from the account, unseen by the client. Its settings (all
 operational): `maxSessions`, `maxCredentials`, `cacheIdleSeconds` and `maxCachedAccounts`.
@@ -1575,7 +1584,9 @@ being `{ contract, key }` with `key` the account's X25519 secret, whose public k
 list up to 8 secrets, the current one and earlier ones, for coins sealed before a key rotation and not re-sealed since.
 It opens the account's inbox entries with `src/standards/passport/` (no ledger package), and holds each described coin
 whose commitment `core_ledger_state.events` has as an output to the account and whose nullifier it has not as an input,
-by color and exact. Its unshielded holdings are the account's `unshielded_balances`, a lower bound. It declares the
+by color and exact, as the asset `shielded:0x<color>`. Its unshielded holdings are the account's `unshielded_balances`,
+a lower bound, as `unshielded:0x<color>`: the ledger's shielded and unshielded tokens of one color are different
+tokens. It declares the
 index `(contract_address, height) WHERE contract_address IS NOT NULL` on `ledger-events` (§15). Setting (operational):
 `maxInboxEntries`, past which an account is refused, as anyone can append an entry. Each account is its own contract, so
 its decoded state and opened entries live in the session's cache, which the hub bounds, not in a cache per contract.
@@ -1585,10 +1596,24 @@ its decoded state and opened entries live in the session's cache, which the hub 
 `POST …/v1/sessions/close`. Tokens travel in bodies, never in paths. Credentials are secrets: in a TEE, expose it only
 through an attested channel.
 
+`holdings-evm-rpc` shows a session's holdings in MetaMask as ERC-20 tokens on one custom network. `POST
+/holdings-evm-rpc/v1/bind` (`{ token, address }`) binds the session to the EVM address whose balances it shows and
+answers the network to add (`rpcUrl` or `rpcPath`, `chainId`, `chainName`, `nativeCurrency`); `POST …/v1/tokens`
+(`{ token }`) lists its tokens for `wallet_watchAsset`. MetaMask's JSON-RPC is `POST …/v1/rpc/:token`: a wallet takes
+only a URL, so this one token is in a path. Each asset is one token at the last 20 bytes of
+`SHA-256("umbradb:holdings-evm-rpc:token:v1" ‖ asset)`, its balance the session's amount of that asset, for the
+bound address only. Block numbers are heights, and `balanceOf` reads at the call's block. A token stays listed once
+seen, so a watched one reads 0 when emptied. Name, symbol and decimals are the source's, else NIGHT's for
+`unshielded:` and the zero color, else a placeholder naming the form and color (decimals 0) until token metadata is
+read. MetaMask reads balances through Multicall3 even on a custom network, so its address
+(`0xcA11bde05977b3631167028862bE2a173976CA11`) answers `aggregate3`, `tryAggregate`, `aggregate` and `getEthBalance`
+(always 0), each inner call answered as a direct `eth_call` would be. ox encodes and decodes the ABI. The network is
+read-only. Settings (operational): `chainId`, `chainName`, `nativeCurrency` and `publicUrl`.
+
 ## Appendix A. Reference
 
 - **A.1 The declaration's fields.** Required: `id`, `version`, `side`, `requires` (at least one item), `provides`,
-  `startsMidChain`, `configSchema`, `migrations`, `points`. Optional: `needsLockstep` (§14), `developmentOnly` (needs
+  `startsMidChain`, `configSchema`, `migrations`, `points`. Optional: `mayUse` (§13), `needsLockstep` (§14), `developmentOnly` (needs
   the core entry's `developmentOptIn`), `requiresResync` (§16), `latestStarts` (§11), `tableIndexes` (§15). Ids and item names are lowercase words joined by
   hyphens, at most 40 bytes; a user module's id may not be `core` or start with `core-` or `on-`.
 - **A.2 Codes a module author meets.**

@@ -1318,7 +1318,7 @@ describe.each(RUNNER_BACKENDS)("the finalized loop on $name", (backend) => {
       ];
       /** m's process context carries its two revisions (the process reads them from the configuration). */
       class WithRevisions extends Contexts {
-        readonly #m = Object.freeze({ items: new Map(), revisions, publish: () => undefined });
+        readonly #m = Object.freeze({ items: new Map(), revisions, publish: () => undefined, provided: () => false });
 
         override of(id: string) {
           return id === "m" ? this.#m : super.of(id);

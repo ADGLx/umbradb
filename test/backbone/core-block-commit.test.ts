@@ -64,7 +64,7 @@ import { STAND_IN_LEDGER, STAND_IN_SPEC_VERSION, standInHeader, standInItems } f
  */
 function contextAt(start: bigint): ProcessContext {
   const core = Object.freeze({ start, stop: null, version: UMBRADB_VERSION, settings: Object.freeze({}) });
-  return Object.freeze({ items: new Map(), revisions: Object.freeze([core]), publish: () => undefined });
+  return Object.freeze({ items: new Map(), revisions: Object.freeze([core]), publish: () => undefined, provided: () => false });
 }
 
 /**

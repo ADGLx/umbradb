@@ -11,7 +11,7 @@ import { type MigrationPart, OWN_PARTS } from "../db/migrate.js";
 import { planSchemas, type SchemaItem, type SchemaModule, type SchemaPlan } from "../db/roles.js";
 import type { TableIndexRequest } from "../db/table-indexes.js";
 import type { ContentDefinedTables } from "../determinism/contents-hash.js";
-import type { ItemDeclaration, ModuleDeclaration, ProcessContext } from "./declaration.js";
+import { type ItemDeclaration, type ModuleDeclaration, type ProcessContext, requirementsOf } from "./declaration.js";
 
 /**
  * An item as the schema plan reads it: its name and, for a `table` item, its schema, tables, `deterministic` flag and
@@ -47,11 +47,12 @@ export function declaredContentDefined(declarations: readonly ModuleDeclaration[
   return [...out.values()];
 }
 
-/** What the schema plan reads of a declaration: id, requirements, items with their tables, migrations. */
+/** What the schema plan reads of a declaration: id, requirements (optional ones too), items with their tables, migrations. */
 export function schemaModule(declaration: ModuleDeclaration): SchemaModule {
   return {
     id: declaration.id,
-    requires: declaration.requires,
+    // Optional items too: their names are checked, and their providers' functions granted when present.
+    requires: requirementsOf(declaration),
     provides: declaration.provides.map(schemaItem),
     migrations: declaration.migrations.map(({ id, sql }) => ({ id, sql })),
   };
@@ -80,19 +81,22 @@ export function schemaPlan(declarations: readonly ModuleDeclaration[]): SchemaPl
 
 /**
  * `declaration`'s table indexes, each with its item's schema from the `table` item a module of `modules` (the
- * requirement graph's) provides. Refuses with `invalid-declaration` an item no module provides as a table, or a table
- * the item does not list. `publicItems` (a private process's) only words the refusal: it cannot index those.
+ * requirement graph's) provides. Leaves out an index on a `mayUse` item no module provides: it is built once one does.
+ * Refuses with `invalid-declaration` any other item no module provides as a table, or a table the item does not list.
+ * `publicItems` (a private process's) are refused: it cannot index those.
  */
 export function tableIndexRequests(
   declaration: ModuleDeclaration,
   modules: readonly ModuleDeclaration[],
   publicItems: ReadonlySet<string> = new Set(),
 ): TableIndexRequest[] {
-  return (declaration.tableIndexes ?? []).map((index, position) => {
+  const mayUse = declaration.mayUse ?? [];
+  return (declaration.tableIndexes ?? []).flatMap((index, position) => {
     const field = `tableIndexes[${position}]`;
     const table = modules
       .flatMap((module) => module.provides)
       .find((item) => item.name === index.item && item.table !== undefined)?.table;
+    if (table === undefined && mayUse.includes(index.item) && !publicItems.has(index.item)) return [];
     if (table === undefined || !table.tables.includes(index.table)) {
       const why =
         table !== undefined
@@ -108,13 +112,15 @@ export function tableIndexRequests(
         expected: "a table of a table item the module requires",
       });
     }
-    return {
-      schema: table.schema,
-      table: index.table,
-      columns: [...index.columns],
-      ...(index.where === undefined ? {} : { where: index.where }),
-      ...(index.params === undefined ? {} : { params: [...index.params] }),
-    };
+    return [
+      {
+        schema: table.schema,
+        table: index.table,
+        columns: [...index.columns],
+        ...(index.where === undefined ? {} : { where: index.where }),
+        ...(index.params === undefined ? {} : { params: [...index.params] }),
+      },
+    ];
   });
 }
 

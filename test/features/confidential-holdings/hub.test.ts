@@ -79,6 +79,28 @@ describe("the holdings hub", () => {
     expect([h.cachedAccounts, h.fake.counts.built]).toEqual([1, 3]);
   });
 
+  it("keeps what a registered frontend attaches with each session, until it closes", async () => {
+    const h = hub();
+    const kind = { name: "frontend", encode: (n: number) => Uint8Array.of(n), decode: (b: Uint8Array) => b[0] as number };
+    h.registerAttachment(kind);
+    const [first, second] = [await h.open([{ source: "fake", credential: "a" }], READ, 1n), await h.open([{ source: "fake", credential: "b" }], READ, 1n)];
+    h.attach(first.token, kind, 1);
+    expect(h.attachment(first.token, kind)).toBe(1);
+    expect(h.attachment(second.token, kind)).toBeUndefined();
+    expect(() => h.attach(first.token, { ...kind }, 2)).toThrow("not registered");
+    h.close(first.token);
+    expect((await refusal(Promise.resolve().then(() => h.attachment(first.token, kind)))).code).toBe("unknown-session");
+  });
+
+  it("takes attachment kinds until the first request, each once", async () => {
+    const h = hub();
+    const kind = { name: "frontend", encode: () => new Uint8Array(), decode: () => null };
+    h.registerAttachment(kind);
+    expect(() => h.registerAttachment({ ...kind })).toThrow("registered twice");
+    h.sources();
+    expect(() => h.registerAttachment({ ...kind, name: "late" })).toThrow("after the first request");
+  });
+
   it("refuses a session past maxSessions until one closes", async () => {
     let now = 0;
     const h = hub(() => now);

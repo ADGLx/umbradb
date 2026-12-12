@@ -26,7 +26,7 @@ const KEY = `0x${Buffer.from(SECRET).toString("hex")}`;
 const ENC_KEY = encKeyOf(SECRET);
 const COLOR_A = new Uint8Array(32).fill(0xaa);
 const COLOR_B = new Uint8Array(32).fill(0xbb);
-const native = (color: Uint8Array) => `native:0x${Buffer.from(color).toString("hex")}`;
+const shielded = (color: Uint8Array) => `shielded:0x${Buffer.from(color).toString("hex")}`;
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
 
 const coin = (color: Uint8Array, value: bigint): ShieldedCoin => ({ nonce: new Uint8Array(randomBytes(32)), color, value });
@@ -121,18 +121,20 @@ describe("the passport source", () => {
     expect(await refusal(source(chain([[5n, stateOf([], { extra: 3 })]]), 2).open(credential, READ, 5n))).toBe("inbox-too-large");
   });
 
-  it("holds the coins output to the account and not spent, by color, and its unshielded balances as a lower bound", async () => {
+  it("holds the coins output to the account and not spent, by color, and its unshielded balances apart, as a lower bound", async () => {
     const [a1, a2, b1, spent, pending] = [coin(COLOR_A, 5n), coin(COLOR_A, 7n), coin(COLOR_B, 100n), coin(COLOR_B, 1000n), coin(COLOR_A, 9000n)];
-    const c = chain([[10n, stateOf([a1, a2, b1, spent, pending], { unshielded: { [`0x${"cc".repeat(32)}`]: 40n, [`0x${"dd".repeat(32)}`]: 0n } })]]);
+    const c = chain([[10n, stateOf([a1, a2, b1, spent, pending], { unshielded: { [`0x${"aa".repeat(32)}`]: 3n, [`0x${"cc".repeat(32)}`]: 40n, [`0x${"dd".repeat(32)}`]: 0n } })]]);
     c.outputs.push(a1, a2, b1, spent);
     c.spent.push(spent);
     const s = source(c);
     const { account, cache } = await s.open({ contract: CONTRACT, secrets: [SECRET] }, READ, 10n);
     const base = { contract: CONTRACT, parts: {}, metadata: null };
     expect((await s.holdings(account, cache, READ, 12n)).holdings).toEqual([
-      { ...base, asset: native(COLOR_A), kind: "shielded", amount: 12n, confidence: "exact" },
-      { ...base, asset: native(COLOR_B), kind: "shielded", amount: 100n, confidence: "exact" },
-      { ...base, asset: `native:0x${"cc".repeat(32)}`, kind: "unshielded", amount: 40n, confidence: "lower-bound" },
+      { ...base, asset: shielded(COLOR_A), kind: "shielded", amount: 12n, confidence: "exact" },
+      { ...base, asset: shielded(COLOR_B), kind: "shielded", amount: 100n, confidence: "exact" },
+      // The same color unshielded is another asset.
+      { ...base, asset: `unshielded:0x${"aa".repeat(32)}`, kind: "unshielded", amount: 3n, confidence: "lower-bound" },
+      { ...base, asset: `unshielded:0x${"cc".repeat(32)}`, kind: "unshielded", amount: 40n, confidence: "lower-bound" },
     ]);
     expect(c.eventCalls).toEqual([[CONTRACT, 12n, 5, 5]]);
   });
@@ -154,7 +156,7 @@ describe("the passport source", () => {
     const s = source(c);
     const { account } = await s.open({ contract: CONTRACT, secrets: [SECRET] }, READ, 3n);
     const read = await s.holdings(account, undefined, READ, 3n);
-    expect(read.holdings).toMatchObject([{ asset: native(COLOR_A), amount: 5n }]);
+    expect(read.holdings).toMatchObject([{ asset: shielded(COLOR_A), amount: 5n }]);
     expect(c.lasts[1]).toBeNull();
     expect(read.account).toEqual(account);
   });

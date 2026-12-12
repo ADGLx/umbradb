@@ -296,6 +296,7 @@ async function chainOn(backend: TestBackend, options: ChainOptions = {}) {
     ]),
     revisions: [],
     publish() {},
+    provided: () => false,
   };
   let restarts = 0;
   /** The reads lent to the worker, and those taken back; the rows read through a lent read while evicting. */

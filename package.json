@@ -61,6 +61,7 @@
   },
   "dependencies": {
     "@electric-sql/pglite": "0.5.10",
+    "ox": "^1.9.1",
     "postgres": "^3.4.9",
     "typescript": "^5.9.0",
     "ws": "8.23.0",

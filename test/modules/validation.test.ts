@@ -125,6 +125,13 @@ const A21: readonly Case[] = [
     says: ["module stats requires no item", "at least one", "requires"],
   },
   {
+    name: "no requirement: a user module with optional items only",
+    set: userModules([declaration("stats", { requires: [], mayUse: ["prices"] })]),
+    code: "no-requirement",
+    details: { module: "stats" },
+    says: ["module stats requires no item"],
+  },
+  {
     name: "no requirement: a core module",
     set: { backbone: [], core: [declaration("core-stats", { requires: [] })], user: [] },
     code: "no-requirement",
@@ -304,6 +311,11 @@ describe("ids and item names match the pattern (bad-id, the schema plan's check)
       declaration("stats", { requires: ["block_header"] }),
       { id: "block_header", of: "item", module: "stats" },
     ],
+    [
+      "an optional item's name",
+      declaration("stats", { mayUse: ["Prices"] }),
+      { id: "Prices", of: "item", module: "stats" },
+    ],
   ];
   for (const [name, d, details] of cases) {
     it(name, () => {
@@ -362,6 +374,22 @@ const SHAPES: readonly ShapeCase[] = [
     says: ["requires is a function"],
   },
   { name: "a required item that is not a string", build: () => loose("stats", (d) => void (d.requires = [1])), field: "requires[0]" },
+  {
+    name: "mayUse not a list",
+    build: () => loose("stats", (d) => void (d.mayUse = "prices")),
+    field: "mayUse",
+  },
+  {
+    name: "an optional item that is not a string",
+    build: () => loose("stats", (d) => void (d.mayUse = [1])),
+    field: "mayUse[0]",
+  },
+  {
+    name: "an item both required and optional",
+    build: () => loose("stats", (d) => void (d.mayUse = ["prices", "block-header"])),
+    field: "mayUse",
+    says: ["block-header", "both requires and mayUse"],
+  },
   { name: "provides not a list", build: () => loose("stats", (d) => void (d.provides = {})), field: "provides" },
   { name: "an item that is not an object", build: () => loose("stats", (d) => void (d.provides = ["rows"])), field: "provides[0]" },
   {
@@ -568,6 +596,7 @@ describe("a declaration of a shape its type forbids is refused (invalid-declarat
 
   it("accepts every optional property absent, or set to undefined, and every one present", () => {
     const optional = {
+      mayUse: ["prices"],
       needsLockstep: true,
       developmentOnly: false,
       requiresResync: true,

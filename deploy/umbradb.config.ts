@@ -16,6 +16,7 @@ import {
   coreEntry,
   defineConfig,
   defineModule,
+  HOLDINGS_EVM_RPC,
   HOLDINGS_OZ_CFT,
   HOLDINGS_PASSPORT,
   HOLDINGS_REST_API,
@@ -30,13 +31,24 @@ const PORTS = {
   mainnet: { admin: "127.0.0.1:8083", api: "127.0.0.1:8093" },
 };
 
+// holdings-evm-rpc's MetaMask network for each Midnight network. MetaMask keeps one network per chain id, so each has
+// its own: ASCII "UMB" and the network's initial, which no chain in chainid.network's list uses. (The module's default,
+// "UMBR", is left to umbra-evm's mock UmbraDB.) The native currency is DUST, which every account reads as 0; MetaMask
+// takes only 18 decimals for it.
+const EVM_NETWORKS = {
+  preview: { chainId: 0x5EA1ED, chainName: "Midnight" },
+  preprod: { chainId: 0x5EA1ED01, chainName: "Midnight Preprod" },
+  mainnet: { chainId: 0x5EA1ED02, chainName: "Midnight Preview" },
+} satisfies Record<keyof typeof PORTS, unknown>;
+const EVM_NATIVE_CURRENCY = { name: "Dust", symbol: "DUST", decimals: 18 } as const;
+
 const network = process.env.UMBRADB_NETWORK as keyof typeof PORTS;
 const ports = PORTS[network];
 if (ports === undefined) throw new Error(`UMBRADB_NETWORK is "${network}", not one of ${Object.keys(PORTS)}`);
 
 const settingsFile = `${import.meta.dirname}/config.json`;
 const settings: Partial<
-  Record<string, { node?: string; listPir?: boolean; holdings?: { start: number; contracts: string[]; passportStart?: number } }>
+  Record<string, { node?: string; listPir?: boolean; holdings?: { start: number; contracts: string[]; passportStart?: number; evmRpcStart?: number; publicUrl?: string } }>
 > = JSON.parse(readFileSync(settingsFile, "utf8"));
 const node = settings[network]?.node ?? "";
 if (node === "") throw new Error(`no node URL for ${network}: set ${network}.node in ${settingsFile}`);
@@ -51,7 +63,8 @@ const core = {
 } as const;
 
 // The holdings modules run where config.json sets <network>.holdings; start must be above the database's cursor.
-// holdings-passport runs once holdings.passportStart is set, with the same rule.
+// holdings-passport runs once holdings.passportStart is set, and holdings-evm-rpc once holdings.evmRpcStart is, with
+// the same rule.
 const holdings = settings[network]?.holdings;
 const holdingsEntries =
   holdings === undefined
@@ -64,6 +77,14 @@ const holdingsEntries =
         }),
         HOLDINGS_REST_API.entry({ start: holdings.start, config: {} }),
         ...(holdings.passportStart === undefined ? [] : [HOLDINGS_PASSPORT.entry({ start: holdings.passportStart, config: {} })]),
+        ...(holdings.evmRpcStart === undefined
+          ? []
+          : [
+              HOLDINGS_EVM_RPC.entry({
+                start: holdings.evmRpcStart,
+                config: { ...EVM_NETWORKS[network], nativeCurrency: EVM_NATIVE_CURRENCY, publicUrl: holdings.publicUrl ?? null },
+              }),
+            ]),
       ];
 
 // Private shielded and Dust sync (PIR). A database restored from a snapshot whose source ran these ten modules has
@@ -106,6 +127,7 @@ export const modules = [
   TOKEN_METADATA_API,
   ...(holdings === undefined ? [] : [CONFIDENTIAL_HOLDINGS, HOLDINGS_OZ_CFT, HOLDINGS_REST_API]),
   ...(holdings?.passportStart === undefined ? [] : [HOLDINGS_PASSPORT]),
+  ...(holdings?.evmRpcStart === undefined ? [] : [HOLDINGS_EVM_RPC]),
   ...pirStandIns,
 ];
 
