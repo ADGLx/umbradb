@@ -19,7 +19,7 @@ const points = CORE_LEDGER_PARAMETERS.points as PointCallbacks;
 /** A process context whose `publish` keeps what it is given. */
 function processContext(): ProcessContext {
   const items = new Map<string, unknown>();
-  return { items, revisions: [], publish: (item, value) => void items.set(item, value) };
+  return { items, revisions: [], publish: (item, value) => void items.set(item, value), provided: () => false };
 }
 
 /** A handle at committed height `height` whose every statement returns `rows`. */

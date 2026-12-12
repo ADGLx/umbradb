@@ -17,11 +17,14 @@
  * module's `on-start-db` ended (from a timer) fails the startup at the seal, or fails the loop when it runs.
  *
  * **Reading.** A context's `items` is a read-only view. From `on-start-api` on (once {@link ProcessContexts.seal} has
- * run, after every `on-start-db`), it holds the published items the module requires or provides, in publication
- * order. Before that it is empty, so no `on-start-db` depends on the order of its providers' setups.
+ * run, after every `on-start-db`), it holds the published items the module requires, may use (`mayUse`) or provides,
+ * in publication order: an item it may use that no part provides is absent. Before that it is empty, so no
+ * `on-start-db` depends on the order of its providers' setups.
  *
- * **`process-item-missing`.** The seal refuses startup when an item is required by a module of this process, some part
- * declares it with the `process` lifetime, and it was not published, unless the process has none of it
+ * **`provided`** reads the graph, so it answers from `on-start-db` on. An `absent` item is not provided.
+ *
+ * **`process-item-missing`.** The seal refuses startup when a module of this process requires or may use an item,
+ * some part declares it with the `process` lifetime, and it was not published, unless the process has none of it
  * ({@link ProcessContextsInput.absent}: no node client while it reads a host's in-memory chain). A module of this
  * process is a part active in a range the process may run, including the cursor's (since the callbacks are delivered
  * there again after a restart), but not one whose revisions all ended below it.
@@ -30,7 +33,7 @@
 import { UmbraError } from "../db/errors.js";
 import type { MigrationPart } from "../db/migrate.js";
 import { migrationPart } from "../modules/adapters.js";
-import type { ModuleDeclaration, ProcessContext, Revision } from "../modules/declaration.js";
+import { type ModuleDeclaration, type ProcessContext, type Revision, requirementsOf } from "../modules/declaration.js";
 import type { ResolvedGraph } from "../modules/graph.js";
 
 /** Told of each refused `publish`: the refusal, and the module whose context it was called on. */
@@ -130,6 +133,8 @@ export class ProcessContexts implements MisuseReports {
   readonly #revisionsOf: (id: string) => readonly Revision[];
   /** The process items this process has none of (see {@link ProcessContextsInput.absent}). */
   readonly #absent: ReadonlySet<string>;
+  /** The items running parts or public modules provide, less `#absent`. */
+  readonly #provided: ReadonlySet<string>;
   readonly #contexts = new Map<string, ProcessContext>();
   /** Each published item's value and the module that published it, in publication order. */
   readonly #published = new Map<string, { readonly module: string; readonly value: unknown }>();
@@ -146,6 +151,13 @@ export class ProcessContexts implements MisuseReports {
     this.#running = new Set(input.graph.ranges.flatMap((range) => range.order.map((part) => part.id)));
     this.#revisionsOf = input.revisionsOf ?? (() => []);
     this.#absent = new Set(input.absent ?? []);
+    const provided = new Set<string>();
+    for (const range of input.graph.ranges) {
+      for (const part of range.order) for (const { name } of part.provides) provided.add(name);
+      for (const item of range.publicItems ?? []) provided.add(item);
+    }
+    for (const item of this.#absent) provided.delete(item);
+    this.#provided = provided;
   }
 
   /** Whether the seal ran: from `on-start-api` on. */
@@ -159,7 +171,7 @@ export class ProcessContexts implements MisuseReports {
     if (context === undefined) {
       const part = this.#parts.get(id);
       if (part === undefined) throw new Error(`ProcessContexts: ${id} is no part of this database's graph`);
-      const visible = new Set([...part.requires, ...part.provides.map(({ name }) => name)]);
+      const visible = new Set([...requirementsOf(part), ...part.provides.map(({ name }) => name)]);
       context = Object.freeze({
         items: new ProcessItems(
           () =>
@@ -171,6 +183,7 @@ export class ProcessContexts implements MisuseReports {
         ),
         revisions: Object.freeze([...this.#revisionsOf(id)]),
         publish: (item: string, value: unknown): void => this.#publish(part, item, value),
+        provided: (item: string): boolean => this.#provided.has(item),
       });
       this.#contexts.set(id, context);
     }
@@ -217,7 +230,7 @@ export class ProcessContexts implements MisuseReports {
     const missing = new Map<string, string[]>();
     for (const part of this.#parts.values()) {
       if (!this.#running.has(part.id)) continue;
-      for (const item of part.requires) {
+      for (const item of requirementsOf(part)) {
         if (providers.has(item) && !this.#published.has(item) && !this.#absent.has(item)) {
           missing.set(item, [...(missing.get(item) ?? []), part.id]);
         }

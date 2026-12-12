@@ -943,6 +943,12 @@ const then = await metadata.read(read, "token-1", block.height - 10n);  // as of
   `p.publish(item, value)`. Modules that require it read `p.items.get(item)` from `on-start-api` on; startup refuses
   with `process-item-missing` an item a running module requires that no one published. UmbraDB's own are `config`,
   `node-client`, `db` and `ledger-table`.
+- **Items a module may use** (`mayUse`). A module that can do without an item lists it there instead of in
+  `requires`. Where a part provides it, it counts as required: the module runs after the provider, and a cycle or a
+  mid-chain start is refused as for a required item. Where none does, startup accepts the module and the item is
+  absent: `p.items.get(item)` is undefined, and the provider's tables may not exist. `p.provided(item)` says which.
+  Prefer a process item where you can: a reader its provider publishes keeps the provider's tables its own. An
+  index you declare on such an item (`tableIndexes`, §15) is built only while a module provides it.
 - **Shared items and provider functions** (rarely needed). Several modules may provide one item if at most one runs at
   each height, as the two contract-log providers do; a shared `table` item's schema is the item's name, and every
   provider declares the same migrations. To let others change your tables, create a `SECURITY DEFINER` function in a
@@ -992,7 +998,7 @@ const then = await metadata.read(read, "token-1", block.height - 10n);  // as of
 - **`on-start-db`** runs at every start after your migrations, in its own transaction under your role: make it
   idempotent, and change schemas in migrations, not there.
 - **Indexes on another part's tables** (`tableIndexes`). A migration cannot index a table it does not own, such as
-  `core_ledger_state.events`. Declare the index instead, on an item you require:
+  `core_ledger_state.events`. Declare the index instead, on an item you require or may use:
 
   ```ts
   tableIndexes: [{ item: "ledger-events", table: "events", columns: ["contract_address", "height"],
@@ -1535,7 +1541,7 @@ read-only. Settings (operational): `chainId`, `chainName`, `nativeCurrency` and 
 ## Appendix A. Reference
 
 - **A.1 The declaration's fields.** Required: `id`, `version`, `side`, `requires` (at least one item), `provides`,
-  `startsMidChain`, `configSchema`, `migrations`, `points`. Optional: `needsLockstep` (§14), `developmentOnly` (needs
+  `startsMidChain`, `configSchema`, `migrations`, `points`. Optional: `mayUse` (§13), `needsLockstep` (§14), `developmentOnly` (needs
   the core entry's `developmentOptIn`), `requiresResync` (§16), `latestStarts` (§11), `tableIndexes` (§15). Ids and item names are lowercase words joined by
   hyphens, at most 40 bytes; a user module's id may not be `core` or start with `core-` or `on-`.
 - **A.2 Codes a module author meets.**

@@ -446,6 +446,20 @@ describe("parallel where the graph allows: the Kahn waves of the modules registe
     expect(() => scheduleAt(bare, "on-fetch")).toThrow(/c requires the item pub-rows, which no single part provides/);
     expect(recorder.events).toEqual([]);
   });
+
+  it("waits for an optional item's provider where one is active, and for nothing where none is", () => {
+    const recorder = new Recorder();
+    const at = (d: ModuleDeclaration) => registering(d, recorder, ["on-compute"]);
+    const user = [at(provider("p", ["x"])), at(consumer("c", ["block-header"], { mayUse: ["x"] })), at(consumer("u", ["block-header"]))];
+    const graph = resolveGraph(graphInput(user, [entry("p", 1, 99), entry("c", 1), entry("u", 1)]));
+    expect(waveIds(scheduleAt(graph.rangeAt(1n) as ResolvedRange, "on-compute"))).toEqual([["p", "u"], ["c"]]);
+    const later = graph.rangeAt(100n) as ResolvedRange;
+    expect(waveIds(scheduleAt(later, "on-compute"))).toEqual([["c", "u"]]);
+    // Negative control: the same item required there has no provider to wait for.
+    const required = { ...later, order: later.order.map((d) => (d.id === "c" ? { ...d, requires: [...d.requires, "x"], mayUse: [] } : d)) };
+    expect(() => scheduleAt(required, "on-compute")).toThrow(/c requires the item x, which no single part provides/);
+    expect(recorder.events).toEqual([]);
+  });
 });
 
 describe("a callback that fails: what the dispatch gives back for the halt", () => {

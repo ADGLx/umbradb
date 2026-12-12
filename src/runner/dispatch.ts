@@ -38,7 +38,7 @@
 
 import { CORE_ENTRY_ID } from "../config/entries.js";
 import { BACKBONE_ORDER, type HeightRange, type ResolvedRange } from "../modules/graph.js";
-import type { ModuleDeclaration, PointCallbacks, PointName, ProcessContext } from "../modules/declaration.js";
+import { type ModuleDeclaration, type PointCallbacks, type PointName, type ProcessContext, requirementsOf } from "../modules/declaration.js";
 
 /** The points whose callbacks run in parallel where the graph allows; every other runs in series. */
 export const PARALLEL_POINTS = Object.freeze(["on-fetch", "on-parse", "on-compute"] as const);
@@ -141,10 +141,13 @@ function moduleWaves(range: ResolvedRange, point: PointName): ModuleDeclaration[
   const after = new Map<string, number>();
   const waves: ModuleDeclaration[][] = [];
   for (const part of range.order) {
-    const firsts = part.requires.map((item) => {
+    const optional = part.mayUse ?? [];
+    const firsts = requirementsOf(part).map((item) => {
       const provider = range.providerOf.get(item);
       // A private process's public item: the public core committed it, so there is nothing here to wait for.
       if (provider === undefined && range.publicItems?.has(item) === true) return 0;
+      // An optional item no part provides here: nothing to wait for.
+      if (provider === undefined && optional.includes(item)) return 0;
       if (provider === undefined) {
         throw new Error(
           `scheduleAt: ${part.id} requires the item ${item}, which no single part provides at heights ` +

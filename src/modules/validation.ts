@@ -8,8 +8,8 @@
  * or misspelled property, a value of the wrong type, a version that is not semver, `deterministic: true`. It also
  * rejects `needsLockstep` on a public module, since only a private process can run in lockstep, and content-defined
  * tables (`contentDefined`) declared by a user module, or naming a table the item does not list, or on an item declared
- * `deterministic: false`. A table index (`tableIndexes`) must name an item the module requires, and every `$n` of its
- * `where` a parameter it gives.
+ * `deterministic: false`. A table index (`tableIndexes`) must name an item the module requires or may use, and every
+ * `$n` of its `where` a parameter it gives. No item may be in both `requires` and `mayUse`.
  *
  * **The rules.** Once every declaration has a valid shape, each rule of {@link DECLARATION_RULES} runs over all of
  * them, in this order, each with its own error code:
@@ -19,7 +19,8 @@
  *   `core-` or `on-`;
  * - `duplicate-id`: an id that another declaration already has (caught here, before the schema plan would report it as
  *   a schema collision);
- * - `no-requirement`: a user or core module that requires no item (backbone parts may require none);
+ * - `no-requirement`: a user or core module that requires no item (backbone parts may require none; optional items
+ *   do not count);
  * - `item-no-lifetime`: an item without a lifetime;
  * - `table-item-no-kind`: a `table` item without a kind;
  * - `field-no-kind`: a settings field without a kind, read from `schema.shape[field].meta().kind`;
@@ -43,6 +44,7 @@ import {
   LIFETIMES,
   type ModuleDeclaration,
   POINTS,
+  requirementsOf,
   TABLE_KINDS,
 } from "./declaration.js";
 
@@ -85,6 +87,7 @@ const DECLARATION_PROPERTIES = [
   "version",
   "side",
   "requires",
+  "mayUse",
   "provides",
   "startsMidChain",
   "latestStarts",
@@ -436,13 +439,15 @@ function checkTableIndexes(shape: Shape, value: Plain): void {
   if (indexes === undefined) return;
   const expected = "a list of table indexes, { item, table, columns, where?, params? }";
   if (!Array.isArray(indexes)) shape.wrong("tableIndexes", indexes, expected);
-  const requires = value.requires as string[];
+  const readable = [...(value.requires as string[]), ...((value.mayUse as string[] | undefined) ?? [])];
   indexes.forEach((index, position) => {
     const at = `tableIndexes[${position}]`;
     if (!isObject(index)) shape.wrong(at, index, "a table index, { item, table, columns, where?, params? }");
     shape.onlyKnown(index, at, TABLE_INDEX_PROPERTIES);
     const item = shape.string(index, "item", `${at}.item`);
-    if (!requires.includes(item)) shape.wrong(`${at}.item`, item, "an item the module requires", `add ${item} to requires`);
+    if (!readable.includes(item)) {
+      shape.wrong(`${at}.item`, item, "an item the module requires or may use", `add ${item} to requires or mayUse`);
+    }
     shape.string(index, "table", `${at}.table`);
     const columns = shape.strings(index.columns, `${at}.columns`, true) as string[];
     if (columns.length === 0 || new Set(columns).size !== columns.length) {
@@ -484,7 +489,17 @@ function checkShape(value: unknown, origin: DeclarationOrigin, index: number): M
     shape.wrong("version", version, 'a semver version such as "1.0.0"');
   }
   shape.oneOf(value.side, "side", ["public", "private"]);
-  shape.strings(value.requires, "requires", true);
+  const requires = shape.strings(value.requires, "requires", true) as string[];
+  const optional = shape.strings(value.mayUse, "mayUse", false) ?? [];
+  const both = optional.find((item) => requires.includes(item));
+  if (both !== undefined) {
+    shape.refuse(
+      "mayUse",
+      "items not also in requires",
+      `${shape.who} lists ${both} in both requires and mayUse: a module requires an item or may use it, not both; ` +
+        "remove it from one",
+    );
+  }
 
   const provides = value.provides;
   if (!Array.isArray(provides)) shape.wrong("provides", provides, "a list of items");
@@ -584,7 +599,7 @@ const badId: DeclarationRule = {
   check: (declarations) =>
     first(declarations, ({ declaration }) => {
       try {
-        checkNames(declaration);
+        checkNames({ ...declaration, requires: requirementsOf(declaration) });
         return undefined;
       } catch (error) {
         return error as UmbraError;

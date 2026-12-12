@@ -27,7 +27,7 @@ import { NO_TOPICS } from "../../helpers/topic-sink.js";
 
 /** One process context per test chain: the digests need no items, revisions or published items. */
 export function processContext(): ProcessContext {
-  return { items: new Map(), revisions: [], publish: () => undefined };
+  return { items: new Map(), revisions: [], publish: () => undefined, provided: () => false };
 }
 
 /** The block context of height `h`: no items or settings are needed here. */

@@ -184,7 +184,7 @@ describe("the process item's governanceAt: only heights the maps cover", () => {
   it("answers null for a change's height after its commit and before its on-after-db-write, and far above; the height once covered", async () => {
     const points = CORE_LEDGER_PARAMETERS.points as PointCallbacks;
     const items = new Map<string, unknown>();
-    const p: ProcessContext = { items, revisions: [], publish: (item, value) => void items.set(item, value) };
+    const p: ProcessContext = { items, revisions: [], publish: (item, value) => void items.set(item, value), provided: () => false };
     const handle = (height: bigint | null) => ({ height, query: async () => [], execute: async () => 0 });
     await points["on-start-db"](p, handle(null) as SchemaWriteHandle);
     const reader = ledgerParameterReaderOf(p);

@@ -259,7 +259,7 @@ describe("ledger tasks on the main thread", () => {
     active: () => true,
     continues: false,
   });
-  const context = (): ProcessContext => ({ items: new Map(), revisions: [], publish() {} });
+  const context = (): ProcessContext => ({ items: new Map(), revisions: [], publish() {}, provided: () => false });
   const sink = () => {
     const put: [string, unknown][] = [];
     return { put, sink: { put: (item: string, value: unknown) => void put.push([item, value]) } as ItemSink };

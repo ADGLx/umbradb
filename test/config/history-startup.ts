@@ -85,7 +85,7 @@ function coreChain(holder: Holder): ModuleDeclaration {
 }
 
 function processContext(): ProcessContext {
-  return { items: new Map(), revisions: [], publish: () => undefined };
+  return { items: new Map(), revisions: [], publish: () => undefined, provided: () => false };
 }
 
 /** One startup: the configuration's entries, the build's user modules, the cursor. */

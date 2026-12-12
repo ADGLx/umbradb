@@ -18,6 +18,10 @@ adheres to [Semantic Versioning](https://semver.org/).
   packages are rebuilt with one more patch each, so their identities and the core version change.
 
 ### Added
+- `mayUse` in a module declaration: items a module reads only when some part provides them. Where a provider
+  is active the item counts as required (order, cycles, mid-chain starts, process items); where none is, startup
+  accepts the module and the item is absent, and an index it declares on the item is built only once some part
+  provides it (module guide §13). `p.provided(item)` says whether one is.
 - `tableIndexes` in a module declaration: indexes on tables of items the module requires, which UmbraDB builds at
   startup as the table's owner, shares between modules declaring the same one, and drops once none does (module guide
   §15).
