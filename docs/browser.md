@@ -130,7 +130,10 @@ The page's Back up button saves a backup of the database as a file; the `restore
 `await umbradb.core.call("admin", "/status")` answers what `/status` answers, and
 `await umbradb.core.call("api", { method: "GET", path: "/your/route" })` what the module API answers.
 `const api = await umbradb.core.openApi()` opens a channel of the module API's subscriptions: `api.send({ type:
-"subscribe", topics: ["<module-id>.<topic>"] })`, then read `api.received`.
+"subscribe", topics: ["<module-id>.<topic>"] })`, then read `api.received`. For a topic that declares a filter, give
+`topics` as an object from the topic's id to the filter, `api.send({ type: "subscribe", topics: { "<module-id>.<topic>":
+{ "<field>": ["<value>", …] } } })`: the frames then carry only that topic's messages that pass it
+([module guide](module-guide.md), §7).
 
 ## How the page is built
 

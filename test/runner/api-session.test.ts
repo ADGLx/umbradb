@@ -337,9 +337,12 @@ const MALFORMED_CLIENT: readonly { readonly sent: unknown; readonly answer: unkn
     sent: { type: "unsubscribe", topics },
     answer: { type: "error", error: { code: "invalid-request", message: "unsubscribe takes topics, a list of strings" } },
   })),
+  // An object names topics by its keys (spec 00080), so the first two are topics no module declared.
   ...POISONED.map((topics) => ({
     sent: { type: "subscribe", topics },
-    answer: { type: "error", error: { code: "invalid-request", message: "subscribe takes topics, a list of strings" } },
+    answer: Array.isArray(topics)
+      ? { type: "error", error: { code: "invalid-request", message: "subscribe takes topics, a list of topic ids or an object from a topic id to a filter" } }
+      : { type: "error", error: { code: "not-found", message: "no topic is named toString" } },
   })),
   ...POISONED.map((type) => ({
     sent: { type },

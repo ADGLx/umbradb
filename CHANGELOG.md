@@ -22,6 +22,10 @@ adheres to [Semantic Versioning](https://semver.org/).
   is active the item counts as required (order, cycles, mid-chain starts, process items); where none is, startup
   accepts the module and the item is absent, and an index it declares on the item is built only once some part
   provides it (module guide §13). `p.provided(item)` says whether one is.
+- Topic filters: a topic declares the top-level fields of its message a subscriber may filter by,
+  `defineTopic(name, schema, { filter, indexBy })`, and a `subscribe` gives `topics` as an object from a topic id to a
+  filter. A subscriber then gets only the messages whose fields share a value with each field its filter names; the
+  module's emit does not change, and the list form of `topics` keeps its meaning (module guide §7, A.5).
 - `tableIndexes` in a module declaration: indexes on tables of items the module requires, which UmbraDB builds at
   startup as the table's owner, shares between modules declaring the same one, and drops once none does (module guide
   §14).

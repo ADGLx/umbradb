@@ -1,13 +1,15 @@
 /**
  * The module API's topics as an AsyncAPI 3.0 document, served at `GET /asyncapi.json` (`./api-docs.ts`): the
- * subscription protocol of `./api-session.ts` and each declared topic's message schema. Built from the declarations
- * alone, so a module documents its topics by declaring them.
+ * subscription protocol of `./api-session.ts`, each declared topic's message schema and the filter a subscription may
+ * give for it, derived from the message's fields (`../modules/topic-filter.ts`). Built from the declarations alone, so
+ * a module documents its topics by declaring them.
  */
 
 import { z } from "zod";
 import { UMBRADB_VERSION } from "../config/build.js";
 import { writtenSide } from "../helpers/bigint-text.js";
 import type { Topic } from "../modules/topic.js";
+import { filterJsonSchema, planTopicFilter } from "../modules/topic-filter.js";
 import { embed, type Json } from "./openapi.js";
 import { topicId } from "./topic-bus.js";
 
@@ -21,10 +23,17 @@ const ref = (path: string) => ({ $ref: path });
 const message = (name: string) => ref(`#/channels/subscriptions/messages/${name}`);
 const DIGITS = { type: "string", pattern: "^(0|[1-9][0-9]*)$" };
 
+/** The rule every topic's filter follows, as the document states it. */
+const FILTER_RULE =
+  "A message passes a filter when, for each field the filter names, the message's field shares at least one value " +
+  "with the filter's values. A field the filter does not name is not checked, and a field the message lacks shares " +
+  "none. A field holds one value or a list of values, and one value may be given without a list.";
+
 /** The AsyncAPI 3.0 document of `topics` (see the module comment). */
 export function asyncApiDocument(topics: readonly DeclaredTopic[], description?: string): Json {
   const schemas: Json = {};
   const ids: string[] = [];
+  const filters: Json = {};
   for (const { module, topic } of topics) {
     const id = topicId(module, topic.name);
     ids.push(id);
@@ -36,8 +45,26 @@ export function asyncApiDocument(topics: readonly DeclaredTopic[], description?:
       required: ["topic", "value"],
       properties: { topic: { const: id }, value: embed(written, `${id}.value`, schemas) },
     };
+    const plan = planTopicFilter(topic);
+    filters[id] = {
+      description:
+        plan === undefined
+          ? `${id} declares no filter: {} only, for every message of the topic.`
+          : `The filter of ${id}: the topic's messages that pass it. {}, where every field may be left out, is every message of the topic.`,
+      ...filterJsonSchema(plan),
+    };
   }
   const topicList = { type: "array", items: ids.length > 0 ? { type: "string", enum: ids } : { type: "string" }, ...(ids.length > 0 ? {} : { maxItems: 0 }) };
+  // Either form in one schema: `items` describes the list, `properties` the object from a topic id to its filter.
+  const subscribeTopics = {
+    ...topicList,
+    type: ["array", "object"],
+    description:
+      "A list of topic ids, or an object from a topic id to the topic's filter. The list is the object with {} for " +
+      `each id. ${FILTER_RULE}`,
+    additionalProperties: false,
+    ...(ids.length > 0 ? { properties: filters } : {}),
+  };
   const typed = (type: string, properties: Json, required: string[]): Json => ({
     type: "object",
     required: ["type", ...required],
@@ -47,12 +74,16 @@ export function asyncApiDocument(topics: readonly DeclaredTopic[], description?:
   const messages: Json = {
     subscribe: {
       title: "subscribe",
-      summary: "Adds topics, all or none. topics: [] follows the heights alone.",
-      payload: typed("subscribe", { topics: topicList }, ["topics"]),
+      summary: "Sets the filter of each topic it names, all or none. topics: [] follows the heights alone.",
+      description:
+        "A subscribe sets the filter of each topic it names, replacing the one the connection held for that topic, and " +
+        "leaves the connection's other topics as they are. The new filter applies from the frame after the " +
+        `acknowledgement's height. A filter the topic does not take is answered an error, invalid-request. ${FILTER_RULE}`,
+      payload: typed("subscribe", { topics: subscribeTopics }, ["topics"]),
     },
     unsubscribe: {
       title: "unsubscribe",
-      summary: "Removes topics. Frames stop once none is left.",
+      summary: "Removes topics, each with its filter. Frames stop once none is left.",
       payload: typed("unsubscribe", { topics: topicList }, ["topics"]),
     },
     subscribed: {
@@ -72,7 +103,7 @@ export function asyncApiDocument(topics: readonly DeclaredTopic[], description?:
     },
     height: {
       title: "height",
-      summary: "One frame per committed height, in order, with the messages of the subscribed topics at that height (often none).",
+      summary: "One frame per committed height, in order, with the messages of the subscribed topics at that height that pass the subscription's filters (often none).",
       payload: typed(
         "height",
         {

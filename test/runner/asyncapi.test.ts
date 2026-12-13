@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { bigintText } from "../../src/helpers/bigint-text.js";
+import { bigintText, uintText } from "../../src/helpers/bigint-text.js";
 import { defineTopic } from "../../src/modules/topic.js";
 import { asyncApiDocument } from "../../src/runner/asyncapi.js";
 
@@ -46,5 +46,49 @@ describe("asyncApiDocument", () => {
     const names = new Set(refs.map((ref) => ref.slice(ref.lastIndexOf("/") + 1, -1)));
     for (const name of names) expect(doc.channels.subscriptions.messages[name]).toEqual({ $ref: `#/components/messages/${name}` });
     expect([...names].sort()).toEqual(["error", "height", "subscribe", "subscribed", "unsubscribe", "unsubscribed"]);
+  });
+});
+
+// Topic filters (spec 00080): both forms of a subscribe's `topics`, the rule, and each topic's filter schema as
+// derived from its message's fields.
+describe("asyncApiDocument with a filtered topic", () => {
+  const hex = z.string().regex(/^0x[0-9a-f]{64}$/);
+  const CHANGES = defineTopic("changes", z.strictObject({ address: hex, tokenTypes: z.array(hex), token: uintText(64), spent: z.array(z.string()) }), {
+    filter: { address: { max: 256 }, tokenTypes: { optional: true }, token: { optional: true, max: 2 } },
+    indexBy: "address",
+  });
+  // biome-ignore lint/suspicious/noExplicitAny: the document is read as plain JSON
+  const doc: any = JSON.parse(JSON.stringify(asyncApiDocument([{ module: "w", topic: CHANGES }, { module: "m", topic: BLOCKS }])));
+  const topics = doc.components.messages.subscribe.payload.properties.topics;
+
+  it("gives both forms of topics: a list of ids, or an object from a topic id to its filter", () => {
+    expect(topics.type).toEqual(["array", "object"]);
+    expect(topics.items).toEqual({ type: "string", enum: ["w.changes", "m.blocks"] });
+    expect(topics.additionalProperties).toBe(false);
+    expect(Object.keys(topics.properties)).toEqual(["w.changes", "m.blocks"]);
+    // The acknowledgements and unsubscribe keep the list.
+    for (const name of ["unsubscribe", "subscribed", "unsubscribed"]) expect(doc.components.messages[name].payload.properties.topics.type).toBe("array");
+  });
+
+  it("describes a topic's filter by its message's fields: one value or a list, typed as the field, with optional and max", () => {
+    const filter = topics.properties["w.changes"];
+    const address = { type: "string", pattern: "^0x[0-9a-f]{64}$" };
+    expect(filter).toMatchObject({ type: "object", additionalProperties: false, required: ["address"] });
+    expect(Object.keys(filter.properties)).toEqual(["address", "tokenTypes", "token"]);
+    expect(filter.properties.address).toEqual({ anyOf: [address, { type: "array", items: address, minItems: 1, maxItems: 256 }] });
+    // A list field is filtered by its items; no max is no maxItems.
+    expect(filter.properties.tokenTypes).toEqual({ anyOf: [address, { type: "array", items: address, minItems: 1 }] });
+    // An integer written as text is given either way.
+    const token = filter.properties.token.anyOf[0];
+    expect(token.anyOf).toEqual([{ type: "string", pattern: "^(0|[1-9][0-9]{0,19})$" }, { type: "integer", minimum: 0 }]);
+    expect(filter.properties.token.anyOf[1]).toMatchObject({ type: "array", minItems: 1, maxItems: 2 });
+  });
+
+  it("gives a topic without a filter {} only, and states the rule", () => {
+    expect(topics.properties["m.blocks"]).toMatchObject({ type: "object", additionalProperties: false });
+    expect(topics.properties["m.blocks"].properties).toBeUndefined();
+    for (const text of [topics.description, doc.components.messages.subscribe.description]) {
+      expect(text).toContain("for each field the filter names, the message's field shares at least one value with the filter's values");
+    }
   });
 });

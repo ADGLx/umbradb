@@ -1040,7 +1040,7 @@ describe("the module API server without a database", () => {
     client.send({ type: "unsubscribe", topics: ["m.other"] });
     client.socket.send(Buffer.from([1, 2]), { binary: true });
     const invalid = (message: string) => ({ type: "error", error: { code: "invalid-request", message } });
-    const malformed = invalid("subscribe takes topics, a list of strings");
+    const malformed = invalid("subscribe takes topics, a list of topic ids or an object from a topic id to a filter");
     const subscribed = (height: string) => ({ type: "subscribed", topics: ["m.s"], height });
     expect(await client.until(10)).toEqual([
       invalid("a message is a JSON object with a type"),
