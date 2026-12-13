@@ -8,7 +8,8 @@ carried, how many of them failed, and a running total. It serves the rows over H
 
 - `stats-module.ts`: the module. It holds the `defineModule` declaration (id, requires, provides, settings) and the
   module's points:
-  - `on-db-write` counts each block's transactions, stores the row and emits it to the topic `blocks`;
+  - `on-db-write` counts each block's transactions, stores the row and emits it to the topic `blocks`, and the count
+    of each outcome to the filtered topic `outcomes`;
   - `on-start-api` registers the routes.
 - `sql.ts`: all of the module's SQL. It holds the migrations that create `stats_module.blocks`, the `StatsRow` type,
   and the functions that read and write rows (`lastTotal`, `insertRow`, `rowAt`, `recentRows`).
@@ -55,6 +56,9 @@ The routes are:
   skipped, so its first height can be below `/latest`'s;
 - the topic `stats-module.blocks` over a WebSocket at the same address: send `{"type":"subscribe","topics":["stats-module.blocks"]}`,
   then get one frame per committed height.
+- the topic `stats-module.outcomes`, which declares a filter by `outcome`: send
+  `{"type":"subscribe","topics":{"stats-module.outcomes":{"outcome":["failure"]}}}` to get, at each height, only the
+  message that counts its failed transactions (`{}` as the filter gives every outcome).
 
 Three environment variables change where it connects and listens. They apply to both scripts:
 

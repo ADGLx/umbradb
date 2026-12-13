@@ -1,7 +1,8 @@
 /**
  * `stats-module`, the module guide's example (`docs/module-guide.md` §2). At every height it stores one row — the
  * block's hash, how many Midnight transactions it carried, how many of them failed, and a running total — and serves
- * the rows over the module API, and publishes each new row to its topic `stats-module.blocks`.
+ * the rows over the module API, and publishes each new row to its topic `stats-module.blocks`. A second topic,
+ * `stats-module.outcomes`, declares a filter: a subscriber gives the outcomes it follows.
  */
 
 import { z } from "zod";
@@ -35,6 +36,15 @@ const blockOf = (row: Record<string, unknown>): z.output<typeof Block> => ({
 // The topic: each new row, sent to subscribers once its height commits. block_time is left out: it lives in the core's
 // blocks table, and on-db-write emits what it already has rather than reading the row back.
 const blocksTopic = defineTopic("blocks", Block.omit({ block_time: true }));
+
+// A topic with a filter: how many of a block's transactions had each outcome, one message per outcome. The filter names
+// a field of the message and takes its type, so a subscriber gives the outcomes it follows and gets only their
+// messages. indexBy is the field the core looks subscriptions up by.
+const OUTCOMES = ["success", "partial", "failure"] as const;
+const outcomesTopic = defineTopic("outcomes", z.strictObject({ height: uintText(64), outcome: z.enum(OUTCOMES), count: z.int() }), {
+  filter: { outcome: { optional: true } },
+  indexBy: "outcome",
+});
 
 const noRow = () => new RouteError("not-found", "no-row", "no row at that height");
 
@@ -111,7 +121,7 @@ export const statsModule = defineModule({
   migrations,
 
   // The topics it publishes to from on-db-write; subscribers name them `stats-module.<name>`.
-  topics: [blocksTopic],
+  topics: [blocksTopic, outcomesTopic],
 
   // The points: where the module's code runs. The runner calls each callback at its point, at startup or for every
   // block: on-db-write inside the block's transaction, on-start-api to register routes.
@@ -139,6 +149,11 @@ export const statsModule = defineModule({
         failed_count: failed,
         total_tx: totalTx,
       });
+      // The emit of a topic with a filter is the same call: the core reads the filter's field from the value.
+      for (const outcome of OUTCOMES) {
+        const count = counted.filter((one) => one === outcome).length;
+        if (count > 0) topics.emit(outcomesTopic, { height: block.height, outcome, count });
+      }
     },
 
     async "on-start-api"(processContext, api) {

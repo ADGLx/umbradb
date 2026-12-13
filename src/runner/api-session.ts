@@ -18,6 +18,15 @@
  * - `{ "type": "subscribe", "topics": [...] }` adds topics (`<module-id>.<name>`), all or none, and is answered
  *   `{ "type": "subscribed", "topics": [...held], "height" }`: the next frame is for `height + 1` (`height` null before
  *   any commit), so a client reads routes up to `height` and follows the frames from there;
+ * - `topics` of a `subscribe` is that list, or an object from a topic id to a filter, `{ "<id>": { "<field>": [...] } }`;
+ *   the list is the object with `{}` for each id. A filter gives, for filter fields the topic declares
+ *   (`../modules/topic.ts`), one value or a list of values, each read with the field's type. A subscribe sets the
+ *   filter of each topic it names, replacing the one held, and leaves the connection's other topics as they are; the
+ *   new filter applies from the frame after the acknowledgement's `height`. A filter the topic's declaration does not
+ *   take — a name that is no filter field, a required field left out, a value the field's type refuses, more values
+ *   than the field's `max`, anything but `{}` for a topic with no filter — is refused `invalid-request`, naming the
+ *   topic and the place, and the connection holds what it held. The session adds no limit of its own: a filter is at
+ *   most one message;
  * - `{ "type": "unsubscribe", "topics": [...] }` is answered `{ "type": "unsubscribed", "topics": [...held] }`;
  * - frames are the topic bus's (`./topic-bus.ts`), one per committed height from a `subscribe` (`topics: []` follows
  *   the heights alone) until an `unsubscribe` leaves no topic (`topics: []` stops a heights-only one) or it closes;
@@ -39,6 +48,7 @@ import { parseJsonLossless } from "../deterministic-postgresql/index.js";
 import { exceedsUtf8, type PrivateLinkChannel } from "../library/channels.js";
 import { type CoreHeaders, withCoreHeaders } from "./api-answers.js";
 import type { RequestHeaders } from "../modules/declaration.js";
+import { type HeldFilter, readFilter } from "../modules/topic-filter.js";
 import {
   type ApiError,
   apiErrorResponse,
@@ -229,6 +239,22 @@ export function moduleApiFetch(api: ModuleApi, options: { readonly maxBodyBytes?
   };
 }
 
+/** The filter the list form of `topics` gives each topic: none. */
+const NO_FILTER: Readonly<Record<string, unknown>> = Object.freeze({});
+
+/**
+ * `topics` of a `subscribe` as the filter given for each topic id, in the message's order: a list of ids, each with
+ * `{}`, or an object from a topic id to its filter. Undefined for anything else.
+ */
+function namedTopics(topics: unknown): Map<string, unknown> | undefined {
+  if (Array.isArray(topics)) {
+    if (!topics.every((topic) => typeof topic === "string")) return undefined;
+    return new Map(topics.map((topic: string) => [topic, NO_FILTER]));
+  }
+  if (typeof topics !== "object" || topics === null) return undefined;
+  return new Map(Object.keys(topics).map((id) => [id, (topics as Record<string, unknown>)[id]]));
+}
+
 /** A subscription protocol error message. */
 const errorMessage = (code: ApiError["code"], message: string) => ({ type: "error", error: { code, message } });
 
@@ -304,19 +330,38 @@ export class SubscriptionConnection implements TopicSubscriber {
       this.#refuse(errorMessage(INVALID, "a message is a JSON object with a type"));
     } else if (type !== "subscribe" && type !== "unsubscribe") {
       this.#refuse(errorMessage(INVALID, "a message's type is subscribe or unsubscribe"));
+    } else if (type === "subscribe") {
+      this.#subscribe(namedTopics(topics));
     } else if (!Array.isArray(topics) || !topics.every((topic) => typeof topic === "string")) {
       this.#refuse(errorMessage(INVALID, `${type} takes topics, a list of strings`));
-    } else if (type === "subscribe") {
-      const unknown = topics.find((topic) => !this.#topics.has(topic));
-      if (unknown !== undefined) {
-        this.#refuse(errorMessage("not-found", `no topic is named ${String(unknown).slice(0, 200)}`));
-        return;
-      }
-      const held = this.#topics.subscribe(this, topics);
-      this.#send({ type: "subscribed", topics: held, height: this.#topics.height });
     } else {
       this.#send({ type: "unsubscribed", topics: this.#topics.unsubscribe(this, topics) });
     }
+  }
+
+  /** A `subscribe` naming `named` (see {@link namedTopics}): every topic's filter is set, or none is. */
+  #subscribe(named: Map<string, unknown> | undefined): void {
+    if (named === undefined) {
+      this.#refuse(errorMessage(INVALID, "subscribe takes topics, a list of topic ids or an object from a topic id to a filter"));
+      return;
+    }
+    const ids = [...named.keys()];
+    const unknown = ids.find((id) => !this.#topics.has(id));
+    if (unknown !== undefined) {
+      this.#refuse(errorMessage("not-found", `no topic is named ${unknown.slice(0, 200)}`));
+      return;
+    }
+    const filters = new Map<string, HeldFilter>();
+    for (const [id, given] of named) {
+      const read = readFilter(this.#topics.filterOf(id), given);
+      if ("refused" in read) {
+        this.#refuse(errorMessage(INVALID, `the filter of ${id} is refused, ${read.refused}`));
+        return;
+      }
+      if (read.filter !== undefined) filters.set(id, read.filter);
+    }
+    const held = this.#topics.subscribe(this, ids, filters);
+    this.#send({ type: "subscribed", topics: held, height: this.#topics.height });
   }
 
   /** The carrier ended: the connection holds no topics any more. */

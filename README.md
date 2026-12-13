@@ -447,6 +447,33 @@ that misses heights reads routes to catch up.
 ← {"type":"unsubscribed","topics":[]}
 ```
 
+A topic may declare the fields of its message a subscriber may filter by. The module emits as for any topic, and a
+subscriber that gives values for a field gets only the messages whose field shares one of them. The example module's
+second topic counts a block's transactions by outcome, one message per outcome:
+
+```ts
+const OUTCOMES = ["success", "partial", "failure"] as const;
+const outcomesTopic = defineTopic("outcomes", z.strictObject({ height: uintText(64), outcome: z.enum(OUTCOMES), count: z.int() }), {
+  filter: { outcome: { optional: true } },   // a field of the message; a filter value has the field's type
+  indexBy: "outcome",                        // the field UmbraDB looks subscriptions up by
+});
+
+// In on-db-write, with no filtering code:
+topics.emit(outcomesTopic, { height: block.height, outcome, count });
+```
+
+A subscriber gives `topics` as an object from a topic's id to its filter; the list above is the same as `{}` for each
+id. This one follows the failed transactions only, so a height without any sends it an empty frame:
+
+```text
+→ {"type":"subscribe","topics":{"stats-module.outcomes":{"outcome":["failure"]}}}
+← {"type":"subscribed","topics":["stats-module.outcomes"],"height":"251"}
+← {"type":"height","height":"252","hash":"0xd445…","messages":[{"topic":"stats-module.outcomes","value":{"height":"252","outcome":"failure","count":1}}]}
+← {"type":"height","height":"253","hash":"0x91c0…","messages":[]}
+```
+
+A subscribe sets a topic's whole filter, replacing the one the connection held. The module guide's §7 has the rules.
+
 ## UmbraDB node architecture
 
 A process reads the Midnight node on two paths. Best blocks, not yet final, are worked on early and never stored.
@@ -574,7 +601,7 @@ checks the chain and subscribes to it, then the first fetch reads block 0 (300 K
 `/status` shows `starting`, then `syncing` with `cursor` null.
 
 Its routes: `GET /stats-module/latest`, `GET /stats-module/blocks/:height`, `GET /stats-module/recent?limit=N`, and the
-subscription `stats-module-blocks` (`args: { "minTx": n }`). `/recent` lists only blocks with transactions
+topics `stats-module.blocks` and `stats-module.outcomes` (the second with a filter by `outcome`). `/recent` lists only blocks with transactions
 (`tx_count > 0`), newest first, so its heights can lag `/latest` by the empty blocks between. At height 10,000 of
 preview:
 

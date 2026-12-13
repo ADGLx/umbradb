@@ -94,7 +94,7 @@ const NOT_UTF8 = new Uint8Array([0x7b, 0xff, 0xfe, 0x7d]);
 const PROTOCOL_ERRORS = [
   { type: "error", error: { code: "invalid-request", message: "a message is a JSON object with a type" } },
   { type: "error", error: { code: "invalid-request", message: "a message's type is subscribe or unsubscribe" } },
-  { type: "error", error: { code: "invalid-request", message: "subscribe takes topics, a list of strings" } },
+  { type: "error", error: { code: "invalid-request", message: "subscribe takes topics, a list of topic ids or an object from a topic id to a filter" } },
   { type: "error", error: { code: "not-found", message: "no topic is named mapi.nothing" } },
   // A message that is no text, as a WebSocket's binary frame.
   { type: "error", error: { code: "invalid-request", message: "a message is a JSON object with a type" } },

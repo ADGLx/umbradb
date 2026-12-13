@@ -47,6 +47,8 @@ import {
   requirementsOf,
   TABLE_KINDS,
 } from "./declaration.js";
+import type { Topic } from "./topic.js";
+import { planTopicFilter, TopicFilterRefusal } from "./topic-filter.js";
 
 /** Where a declaration comes from: UmbraDB's backbone, the core modules it ships, or the host program. */
 export type DeclarationOrigin = "backbone" | "core" | "user";
@@ -106,7 +108,7 @@ const TABLE_PROPERTIES = ["schema", "tables", "kind", "deterministic", "contentD
 const CONTENT_PROPERTIES = ["tables", "content"];
 const MIGRATION_PROPERTIES = ["id", "sql"];
 const TASK_PROPERTIES = ["name", "needsState", "run"];
-const TOPIC_PROPERTIES = ["name", "schema", "description"];
+const TOPIC_PROPERTIES = ["name", "schema", "description", "filter", "indexBy"];
 const TABLE_INDEX_PROPERTIES = ["item", "table", "columns", "where", "params"];
 /** A topic's name: lowerCamelCase, as a route's. */
 const TOPIC_NAME = /^[a-z][A-Za-z0-9]{0,63}$/;
@@ -393,7 +395,10 @@ function checkLedgerTasks(shape: Shape, value: Plain): void {
   }
 }
 
-/** Checks a declaration's `topics`: a list of `{ name, schema }`, names lowerCamelCase and unique, schemas JSON on the wire. */
+/**
+ * Checks a declaration's `topics`: a list of `{ name, schema }`, names lowerCamelCase and unique, schemas JSON on the
+ * wire; and a topic's filter against its schema (`./topic-filter.ts`).
+ */
 function checkTopics(shape: Shape, value: Plain): void {
   const topics = value.topics;
   if (topics === undefined) return;
@@ -424,6 +429,12 @@ function checkTopics(shape: Shape, value: Plain): void {
         "a schema JSON can carry",
         `${shape.who}'s topic ${name} has a schema JSON cannot carry (${why}): for an integer beyond 2^53, use bigintText()`,
       );
+    }
+    try {
+      planTopicFilter(topic as unknown as Topic);
+    } catch (error) {
+      if (!(error instanceof TopicFilterRefusal)) throw error;
+      shape.refuse(`${at}.${error.field}`, error.expected, `${shape.who}'s topic ${name} ${error.message}`);
     }
   });
 }

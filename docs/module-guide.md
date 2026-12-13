@@ -78,7 +78,7 @@ export const statsModule = defineModule({
   // SQL migrations: they create the module's table in its own schema, once each and in order (./sql.ts).
   migrations,
   // The topics it publishes to from on-db-write; subscribers name them `stats-module.<name>`.
-  topics: [blocksTopic],
+  topics: [blocksTopic, outcomesTopic],
   // The points: where the module's code runs. The runner calls each callback at its point, at startup or for every
   // block: on-db-write inside the block's transaction, on-start-api to register routes.
   points: {/* §2.3, §2.4 */},
@@ -142,6 +142,11 @@ has a primary key and uses the types of §4.
         failed_count: failed,
         total_tx: totalTx,
       });
+      // The emit of a topic with a filter is the same call: the core reads the filter's field from the value.
+      for (const outcome of OUTCOMES) {
+        const count = counted.filter((one) => one === outcome).length;
+        if (count > 0) topics.emit(outcomesTopic, { height: block.height, outcome, count });
+      }
     },
 ```
 
@@ -209,6 +214,15 @@ const blockOf = (row: Record<string, unknown>): z.output<typeof Block> => ({
 // blocks table, and on-db-write emits what it already has rather than reading the row back.
 const blocksTopic = defineTopic("blocks", Block.omit({ block_time: true }));
 
+// A topic with a filter: how many of a block's transactions had each outcome, one message per outcome. The filter names
+// a field of the message and takes its type, so a subscriber gives the outcomes it follows and gets only their
+// messages. indexBy is the field the core looks subscriptions up by.
+const OUTCOMES = ["success", "partial", "failure"] as const;
+const outcomesTopic = defineTopic("outcomes", z.strictObject({ height: uintText(64), outcome: z.enum(OUTCOMES), count: z.int() }), {
+  filter: { outcome: { optional: true } },
+  indexBy: "outcome",
+});
+
 const noRow = () => new RouteError("not-found", "no-row", "no row at that height");
 
 const getBlock = defineRoute({
@@ -243,7 +257,8 @@ A route is an operation: a name, a schema of its input and of its output, and a 
 committed height, adds the headers `X-Umbra-View`, `X-Umbra-Height` and `X-Umbra-Hash` (what the read saw), and answers
 503 before the first height commits. Routes are registered in `on-start-api`, and only there. A topic is declared in
 `topics` and emitted to from `on-db-write` (§2.3); its schema writes each message as a route's output schema writes an
-answer (§7). The example file has two more routes: `getLatest` (`/stats-module/latest`), and `listRecent`
+answer (§7). `outcomesTopic` declares a filter, so a subscriber may give the outcomes it follows; its emit is the call
+any topic has (§7). The example file has two more routes: `getLatest` (`/stats-module/latest`), and `listRecent`
 (`/stats-module/recent`, which uses `recentLimit` and lists only blocks with transactions).
 
 ### 2.5 The configuration file
@@ -307,6 +322,17 @@ the one after it, and every height after that gets a frame, empty or not:
 → {"type":"subscribe","topics":["stats-module.blocks"]}
 ← {"type":"subscribed","topics":["stats-module.blocks"],"height":"1233"}
 ← {"type":"height","height":"1234","hash":"0x…","messages":[{"topic":"stats-module.blocks","value":{"height":"1234","tx_count":2,…}}]}
+```
+
+For the topic with a filter, `topics` is an object from the topic's id to the filter. This subscriber follows the
+failed transactions: a height with none sends it an empty frame, and the messages of the other outcomes go only to
+the subscribers whose filter they pass.
+
+```text
+→ {"type":"subscribe","topics":{"stats-module.outcomes":{"outcome":["failure"]}}}
+← {"type":"subscribed","topics":["stats-module.outcomes"],"height":"1233"}
+← {"type":"height","height":"1234","hash":"0x…","messages":[{"topic":"stats-module.outcomes","value":{"height":"1234","outcome":"failure","count":1}}]}
+← {"type":"height","height":"1235","hash":"0x…","messages":[]}
 ```
 
 Next: types §4, chain data §6 and §9, routes §7, settings §8, ready-made tables §10, private data §14, changes §15–16.
@@ -723,7 +749,7 @@ counts and queue (after a restart, for one).
 - **Stating the height you read.** `answerChainData(read, answer)` as in §2.4. For other shapes:
   `readChainDataView(read)` gives `{ view, height, hash }`, `chainDataHeaders(view)` the three headers, and
   `withViewExtensions(body, view)` puts them in a GraphQL response's `extensions`, its `data` unchanged.
-- **Topics**, for live updates. Declare each with `defineTopic(name, schema, { description? })` in the module's
+- **Topics**, for live updates. Declare each with `defineTopic(name, schema, { description?, filter?, indexBy? })` in the module's
   `topics` (a name in lowerCamelCase; a schema under a route output's rules; one sentence the API's documentation
   shows), and emit to it from `on-db-write` with
   `topics.emit(topic, value)`. The value is checked and written by the schema at the call, so a value it refuses fails
@@ -734,6 +760,52 @@ counts and queue (after a restart, for one).
   disconnected for being more than 1 MiB behind, or a client that reconnects): it reads your routes up to the height the
   acknowledgement gave, then follows the frames. A private module's topics are served by its private process's own
   module API.
+- **Topic filters**, so a subscriber receives only the messages it selects. A topic declares the top-level fields of
+  its message a subscriber may filter by, and you write no filtering code: the emit is the same call.
+
+  ```ts
+  const bytes32Hex = z.string().regex(/^0x[0-9a-f]{64}$/);
+  const Changes = z.strictObject({ address: bytes32Hex, spent: z.array(Output), created: z.array(Output) });
+
+  const changes = defineTopic("changes", Changes, {
+    filter: { address: { max: 256 } },   // a field of Changes: required, 1 to 256 values, typed as the field is
+    indexBy: "address",                  // the field the core looks subscriptions up by
+  });
+
+  // In on-db-write, as for any topic:
+  for (const [address, { spent, created }] of changesByAddress) topics.emit(changes, { address, spent, created });
+  ```
+
+  ```text
+  → {"type":"subscribe","topics":{"mod-unshielded.changes":{"address":["0x1f…a2","0x77…0c"]}}}
+  ← {"type":"subscribed","topics":["mod-unshielded.changes"],"height":"3672992"}
+  ← {"type":"height","height":"3672993","hash":"0x…","messages":[{"topic":"mod-unshielded.changes","value":{"address":"0x1f…a2","spent":[…],"created":[…]}}]}
+  ← {"type":"height","height":"3672994","hash":"0x…","messages":[]}
+  ```
+
+  - **A filter field** is a top-level field of the message that holds one value or a list of values, each a text, an
+    integer or a boolean. A filter value has the field's type, or the type of its items when the field is a list, and
+    is compared in the form that type writes: for a `uintText(64)` field, `17` and `"17"` are one value. A filter
+    field declares only `optional` (a subscriber may leave it out; required when not declared) and `max` (the most
+    values a subscriber may give; no limit when not declared). The core adds no limit of its own, so set `max` on a
+    field a client fills.
+  - **`indexBy`** is required with a filter and names one of its fields: the core lists subscriptions under the values
+    they gave for it and finds a message's subscribers by a lookup. It changes how fast they are found, never which
+    messages a subscriber receives. A subscription that leaves the index field out (it must be `optional`) is checked
+    against every message of the topic.
+  - **The rule** is the same for every topic: a message passes a filter when, for each field the filter names, the
+    message's field shares at least one value with the filter's values. A field the filter does not name is not
+    checked, and a field the message lacks shares none. A filter selects whole messages and never trims one.
+  - **A subscription** gives `topics` as a list of topic ids, or as an object from a topic id to its filter; the list
+    is the object with `{}` for each id. One value may be given without a list. A subscribe sets the filter of each
+    topic it names, replacing the one the connection held for it, and leaves the connection's other topics as they
+    are; the new filter applies from the frame after the acknowledgement's height. A filter the declaration does not
+    take (a name that is no filter field, a required field left out, a value the field's type refuses, more values
+    than `max`, anything but `{}` for a topic with no filter) is answered `invalid-request`, and nothing the message
+    names is added or changed.
+  - **Startup refuses** a filter on a topic whose message schema is not a plain object, a filter field that is not in
+    the schema or does not hold values, a `max` that is not a positive integer, a filter with no `indexBy`, and an
+    `indexBy` that is not a filter field.
 
 ## 8. Settings
 
@@ -1577,7 +1649,8 @@ read-only. Settings (operational): `chainId`, `chainName`, `nativeCurrency` and 
   `invalid-request`, 404 `not-found`, 405 `method-not-allowed`, 413 `request-too-large` (a body over 1 MiB, or over a
   binary query route's `maxRequestBytes`), 500
   `internal-error`, 503 `no-committed-height`, 504 `query-timeout`. WebSocket, on the API address, any path:
-  `subscribe` (`topics`, all known or none taken; `[]` for the heights alone) is answered `subscribed` (`topics` held,
+  `subscribe` (`topics`, all known or none taken; `[]` for the heights alone; a list of topic ids, or an object from a
+  topic id to its filter, which sets that topic's filter, §7) is answered `subscribed` (`topics` held,
   `height` the committed one); then `height` (`height`, `hash`, `messages`: `{ topic, value }`) for every committed
   height; `unsubscribe` (`topics`) is answered `unsubscribed`, and stops the frames once no topic is left (`[]` stops a
   heights-only subscription); what cannot be done, `error`. A message has at

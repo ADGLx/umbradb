@@ -116,8 +116,8 @@ Optional HTTP routes and WebSocket subscriptions carry requests, parameters and 
 HTTP handlers read a committed snapshot with the configured PostgreSQL read timeout
 (`src/runner/module-api.ts:365`).
 Default limits are 1 MiB for HTTP bodies, 64 KiB for WebSocket messages and 1 MiB buffered output before a slow
-subscriber is disconnected (`src/runner/api-session.ts:39`, `src/runner/api-session.ts:43`,
-`src/runner/api-session.ts:45`, `src/runner/api-session.ts:220`).
+subscriber is disconnected (`src/runner/api-session.ts:65`, `src/runner/api-session.ts:69`,
+`src/runner/api-session.ts:71`, `src/runner/api-session.ts:230`).
 
 A binary query route declares its own body limit, `maxRequestBytes`, which may be far above 1 MiB (a padded private
 query of several megabytes) but not above 16 MiB, and its answer limit not above 64 MiB: a declaration above either is
@@ -126,15 +126,26 @@ module as bytes, never parsed by the core (`src/runner/route-binary.ts:191`). On
 `maxRequestBytes`; given on another route, it is refused at registration. The route is found before the body is read,
 so the body is read up to that route's limit: it is counted as it arrives and refused 413, its rest unread, the
 moment it passes the limit; the connection is then closed, and a refused body is never joined
-(`src/runner/api-socket.ts:223`, `src/runner/api-socket.ts:228`, `src/runner/api-session.ts:189`,
+(`src/runner/api-socket.ts:223`, `src/runner/api-socket.ts:228`, `src/runner/api-session.ts:199`,
 `src/runner/module-api.ts:425`). Every other route keeps the 1 MiB limit.
 A body within the limit is held in memory, once, while its request runs: its pieces are released once joined
-(`src/runner/api-session.ts:130`), so each request in flight to such a route holds up to its limit. A join whose
-memory cannot be had is answered 500, not thrown (`src/runner/api-session.ts:128`). Nothing bounds the number of such
+(`src/runner/api-session.ts:140`), so each request in flight to such a route holds up to its limit. A join whose
+memory cannot be had is answered 500, not thrown (`src/runner/api-session.ts:138`). Nothing bounds the number of such
 requests, the bytes they hold together, or a slow sender beyond Node.js's request timeout; the 1 MiB
 `MAX_BUFFERED_BYTES` counts only what a WebSocket subscriber holds unsent, not request bodies
-(`src/runner/api-session.ts:61`). So the bodies' memory is part of gap 6: a module should set the limit at its largest
+(`src/runner/api-session.ts:71`). So the bodies' memory is part of gap 6: a module should set the limit at its largest
 query, and an operator who exposes such routes should bound connections in front of the listener.
+
+A subscription may give a filter for each topic that declares one, in a `subscribe` message
+(`src/runner/api-session.ts:343`). A subscribe sets a topic's whole filter and never adds to it, so a connection
+makes the process hold at most one filter per declared topic, each read from one message of at most the session's
+limit, 64 KiB by default. The filter's values are kept as the field's type writes them, each value given twice held
+once (`src/modules/topic-filter.ts:165`), and listed under the topic's index field (`src/runner/topic-bus.ts:177`);
+they are released when the connection unsubscribes from the topic or ends (`src/runner/topic-bus.ts:206`). A topic's
+declaration may bound a field's values with `max` (`src/modules/topic-filter.ts:191`); the core adds no limit of its
+own and nothing bounds the number of connections, so the filters' memory is part of gap 6. A subscription that does
+not name the topic's index field is checked against every message of that topic at each commit, and can receive all
+of them in one frame; the 1 MiB rule for a slow subscriber applies to it as to any other.
 
 The listener supplies no authentication, authorization, TLS or WebSocket Origin policy
 (`src/runner/api-socket.ts:333`, `src/runner/api-socket.ts:299`).
@@ -145,7 +156,7 @@ answer allows credentials, and a WebSocket upgrade is accepted from any origin, 
 (`src/runner/api-cross-origin.ts:25`, `src/runner/api-socket.ts:117`, `src/runner/api-socket.ts:272`). The setting
 is no access control: a client that is not a browser reads every route either way.
 Aggregate connection and subscription admission limits are also absent
-(`src/runner/api-socket.ts:286`, `src/runner/api-session.ts:207`; gaps 5 and 6).
+(`src/runner/api-socket.ts:286`, `src/runner/api-session.ts:217`; gaps 5 and 6).
 
 Every HTTP answer identifies the build and configuration hash. View, height and block-hash envelopes require
 module use of the envelope helpers (`src/runner/api-answers.ts:57`, `src/runner/api-socket.ts:101`).
@@ -511,12 +522,13 @@ What may go into this repository's git history:
    (`src/config/core-settings.ts:59`,
    `src/admin/serve.ts:65`, `src/runner/api-socket.ts:333`, `src/runner/api-socket.ts:299`).
 
-6. **Service resource bounds — open.** Connections, subscriptions and request bodies (up to 16 MiB each on a binary
+6. **Service resource bounds — open.** Connections, subscriptions, their topic filters (one per topic and
+   connection, each at most one 64 KiB message) and request bodies (up to 16 MiB each on a binary
    query route) have no aggregate admission limit, transport results are materialized before the size
    check, PGlite read timeouts are not applied and ledger work has
    no deadline (`src/runner/api-socket.ts:239`, `src/private/core-transport.ts:455`,
    `src/private/core-transport.ts:391`, `src/private/core-transport.ts:404`,
-   `src/runner/api-session.ts:207`, `src/db/pglite.ts:307`, `src/ledger/worker/host.ts:16`).
+   `src/runner/api-session.ts:217`, `src/db/pglite.ts:307`, `src/ledger/worker/host.ts:16`).
 
 7. **Backup file mode — fixed, as built.** Files are created owner-only and set to `0600` before writing,
    with backup failure if `chmod` is refused; encryption and origin remain the operator's responsibilities

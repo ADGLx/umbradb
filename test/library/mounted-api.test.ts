@@ -153,7 +153,7 @@ const PROTOCOL_MESSAGES: readonly unknown[] = [
 const NOT_AN_OBJECT = { type: "error", error: { code: "invalid-request", message: "a message is a JSON object with a type" } };
 
 /** The answer to a `subscribe` without valid topics. */
-const NO_TOPICS = { type: "error", error: { code: "invalid-request", message: "subscribe takes topics, a list of strings" } };
+const NO_TOPICS = { type: "error", error: { code: "invalid-request", message: "subscribe takes topics, a list of topic ids or an object from a topic id to a filter" } };
 
 /** The answers the protocol's checks give (as the listener gives them), one for each of {@link PROTOCOL_MESSAGES}, then the poisoned unsubscribe's. */
 const PROTOCOL_ERRORS = [
