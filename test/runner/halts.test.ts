@@ -391,9 +391,8 @@ async function anotherWriterAbove(db: ProcessDatabase): Promise<CursorElsewhere>
   await Promise.race([atThree, endedFirst]);
   const block = inMemoryBlock(4n);
   await admin.unsafe(
-    "INSERT INTO core_block_commit.blocks (height, hash, parent_hash, spec_version, ledger_version, block_time) " +
-      "VALUES ($1, $2, $3, $4, $5, $6)",
-    [4, Buffer.from(block.hash), Buffer.from(block.parentHash), 0, "v9", new Date(0)],
+    "INSERT INTO core_block_commit.blocks (height, hash, block_time) VALUES ($1, $2, $3)",
+    [4, Buffer.from(block.hash), new Date(0)],
   );
   release();
   return { halt: await halting, left: 4n, kept: [1, 2, 4] };

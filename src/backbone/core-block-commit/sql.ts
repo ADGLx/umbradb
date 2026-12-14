@@ -3,12 +3,18 @@
  * block with, and the cursor reads.
  *
  * **The tables**, created by its migration `001` under the part's role:
- * - `core_block_commit.blocks (height) → hash, parent_hash, spec_version, ledger_version, block_time`; hashes are 32
- *   bytes (`CHECK`s). `block_time` is the block's own time, a `timestamptz` converted exactly from the node's milliseconds
- *   and read back as RFC 3339 text. The conversion uses PostgreSQL's integer interval input (`'<ms> milliseconds'`),
- *   never a floating-point value: `to_timestamp`, and `bigint * interval` (which multiplies by a `double precision`),
- *   both round far from 1970. On PostgreSQL 18.6 and PGlite 0.5.10, 253402300799999 ms becomes `…59.999008Z` that way.
- * - `core_block_commit.hashes (hash) → height`, whose primary key refuses a repeated hash.
+ * - `core_block_commit.blocks (height) → hash, block_time`. A hash is 32 bytes (`CHECK`) and unique: the unique index
+ *   {@link BLOCKS_HASH_KEY} refuses a block whose hash an earlier block already has. `block_time` is the block's own
+ *   time, a `timestamptz` converted exactly from the node's milliseconds and read back as RFC 3339 text. The conversion
+ *   uses PostgreSQL's integer interval input (`'<ms> milliseconds'`), never a floating-point value: `to_timestamp`, and
+ *   `bigint * interval` (which multiplies by a `double precision`), both round far from 1970. On PostgreSQL 18.6 and
+ *   PGlite 0.5.10, 253402300799999 ms becomes `…59.999008Z` that way.
+ * - `core_block_commit.runtimes (height) → spec_version, ledger_version`: a row at the first stored height (S) and at
+ *   each height whose spec version or ledger version differs from the height before's. The versions of a height are
+ *   the last row at or below it ({@link runtimeAt}).
+ *
+ * A block's parent hash is not stored with it: it is the hash at the height below, and block S's is the one
+ * `core_chain.identity` holds ({@link parentHashAt}).
  */
 
 import type { BlockWriteHandle, CommittedHeight, ReadHandle } from "../../db/api.js";
@@ -19,8 +25,8 @@ import { IDENTITY_TABLE } from "../core-chain/sql.js";
 /** The blocks table, whose last row is the cursor. */
 export const BLOCKS_TABLE = "core_block_commit.blocks";
 
-/** The hashes table: one row per block hash, with the hash as its primary key. */
-export const HASHES_TABLE = "core_block_commit.hashes";
+/** The runtimes table: the spec and ledger versions, a row where they change. */
+export const RUNTIMES_TABLE = "core_block_commit.runtimes";
 
 /**
  * The blocks table's former name, being retired (the cursor-table helper, `cursorTable`, is a different thing).
@@ -29,25 +35,22 @@ export const HASHES_TABLE = "core_block_commit.hashes";
  */
 export const CURSOR_TABLE = BLOCKS_TABLE;
 
-/** The hashes table's primary key, whose violation is `duplicate-block-hash`. */
-export const HASHES_PRIMARY_KEY = "hashes_pkey";
+/** The blocks table's unique constraint on `hash`, whose violation is `duplicate-block-hash`. */
+export const BLOCKS_HASH_KEY = "blocks_hash_key";
 
 /** `core-block-commit`'s migrations: applied once and recorded under `core-block-commit`; they never change. */
 export const CORE_BLOCK_COMMIT_MIGRATIONS: readonly { readonly id: string; readonly sql: string }[] = Object.freeze([
   {
     id: "001",
     sql: `CREATE TABLE ${BLOCKS_TABLE} (
-  height bigint NOT NULL CHECK (height >= 0),
-  hash bytea NOT NULL CHECK (octet_length(hash) = 32),
-  parent_hash bytea NOT NULL CHECK (octet_length(parent_hash) = 32),
-  spec_version integer NOT NULL CHECK (spec_version >= 0),
-  ledger_version text NOT NULL CHECK (ledger_version <> ''),
-  block_time timestamptz NOT NULL,
-  PRIMARY KEY (height)
+  height bigint PRIMARY KEY CHECK (height >= 0),
+  hash bytea NOT NULL UNIQUE CHECK (octet_length(hash) = 32),
+  block_time timestamptz NOT NULL
 );
-CREATE TABLE ${HASHES_TABLE} (
-  hash bytea PRIMARY KEY CHECK (octet_length(hash) = 32),
-  height bigint NOT NULL CHECK (height >= 0)
+CREATE TABLE ${RUNTIMES_TABLE} (
+  height bigint PRIMARY KEY CHECK (height >= 0),
+  spec_version integer NOT NULL CHECK (spec_version >= 0),
+  ledger_version text NOT NULL CHECK (ledger_version <> '')
 );`,
   },
 ]);
@@ -72,35 +75,59 @@ const START_PRESENT_SQL = `SELECT to_regclass('${IDENTITY_TABLE}') IS NOT NULL
   AND to_regclass('${BLOCKS_TABLE}') IS NOT NULL AS present`;
 const START_HASH_SQL = `SELECT b.hash FROM ${IDENTITY_TABLE} i JOIN ${BLOCKS_TABLE} b ON b.height = i.start_height
   WHERE i.id = 1`;
-const BLOCK_SQL = `INSERT INTO ${BLOCKS_TABLE} (height, hash, parent_hash, spec_version, ledger_version, block_time)
-  VALUES ($1, $2, $3, $4, $5, timestamptz 'epoch' + ($6::bigint::text || ' milliseconds')::interval)`;
-const HASH_SQL = `INSERT INTO ${HASHES_TABLE} (hash, height) VALUES ($1, $2)`;
+const BLOCK_SQL = `INSERT INTO ${BLOCKS_TABLE} (height, hash, block_time)
+  VALUES ($1, $2, timestamptz 'epoch' + ($3::bigint::text || ' milliseconds')::interval)`;
+const RUNTIME_SQL = `INSERT INTO ${RUNTIMES_TABLE} (height, spec_version, ledger_version) VALUES ($1, $2, $3)`;
+const RUNTIME_AT_SQL = `SELECT height, spec_version, ledger_version FROM ${RUNTIMES_TABLE}
+  WHERE height <= $1::bigint ORDER BY height DESC LIMIT 1`;
 const PARENT_SQL = `SELECT hash FROM ${BLOCKS_TABLE} WHERE height = $1`;
 
 /** One row of the blocks table, as {@link insertBlockRow} writes it. */
 export interface BlockRow {
   readonly height: bigint;
   readonly hash: Uint8Array;
-  readonly parentHash: Uint8Array;
-  readonly specVersion: number;
-  readonly ledgerVersion: string;
   /** The block's own time in milliseconds since 1970, converted exactly (see the file comment). */
   readonly timestampMs: bigint;
 }
 
-/** Inserts one row of the blocks table. */
+/** Inserts one row of the blocks table; a hash already there violates {@link BLOCKS_HASH_KEY}. */
 export async function insertBlockRow(w: Pick<BlockWriteHandle, "execute">, row: BlockRow): Promise<void> {
-  const { height, hash, parentHash, specVersion, ledgerVersion, timestampMs } = row;
-  await w.execute(BLOCK_SQL, [height, hash, parentHash, specVersion, ledgerVersion, timestampMs]);
+  const { height, hash, timestampMs } = row;
+  await w.execute(BLOCK_SQL, [height, hash, timestampMs]);
 }
 
-/** Inserts one row of the hashes table; a hash already there violates {@link HASHES_PRIMARY_KEY}. */
-export async function insertHashRow(
-  w: Pick<BlockWriteHandle, "execute">,
-  hash: Uint8Array,
-  height: bigint,
-): Promise<void> {
-  await w.execute(HASH_SQL, [hash, height]);
+/**
+ * A block's runtime versions: the spec version of the runtime that built it, and the ledger version it was applied
+ * with.
+ */
+export interface RuntimeVersions {
+  readonly specVersion: number;
+  readonly ledgerVersion: string;
+}
+
+/** One row of the runtimes table: the versions in force from `height` on, until the next row. */
+export interface RuntimeRow extends RuntimeVersions {
+  readonly height: bigint;
+}
+
+/** Inserts one row of the runtimes table. */
+export async function insertRuntimeRow(w: Pick<BlockWriteHandle, "execute">, row: RuntimeRow): Promise<void> {
+  await w.execute(RUNTIME_SQL, [row.height, row.specVersion, row.ledgerVersion]);
+}
+
+/**
+ * The runtime versions in force at `height`: the runtimes table's last row at or below it; null when none is (below
+ * the first stored height). The table holds rows of committed blocks only, so a read handle never sees one above the
+ * committed cursor. Takes any handle that reads.
+ */
+export async function runtimeAt(read: Pick<ReadHandle, "query">, height: bigint): Promise<RuntimeRow | null> {
+  const [row] = await read.query(RUNTIME_AT_SQL, [height]);
+  if (row === undefined) return null;
+  return Object.freeze({
+    height: BigInt(row.height as bigint | number | string),
+    specVersion: Number(row.spec_version),
+    ledgerVersion: row.ledger_version as string,
+  });
 }
 
 /** The hash of the block stored at `height`, or `undefined` if none is. */

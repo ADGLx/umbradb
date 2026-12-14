@@ -413,7 +413,7 @@ describe("on the recorded ranges from genesis (each skipped by name without its 
    */
   async function expectLoadsInV9(db: ProcessDatabase, hashAt: ReadonlyMap<string, string>, height: bigint): Promise<void> {
     const [row] = await db.query(
-      `SELECT encode(s.state_key, 'hex') AS key, encode(s.state_root, 'hex') AS root, b.ledger_version AS ledger
+      `SELECT encode(s.state_key, 'hex') AS key, encode(s.state_root, 'hex') AS root, (SELECT r.ledger_version FROM core_block_commit.runtimes r WHERE r.height <= b.height ORDER BY r.height DESC LIMIT 1) AS ledger
          FROM core_ledger_state.states s JOIN core_block_commit.blocks b USING (height) WHERE s.height = ${height}`,
     );
     expect(row).toMatchObject({ ledger: "v9-rc3" });

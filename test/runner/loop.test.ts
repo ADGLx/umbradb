@@ -783,21 +783,19 @@ describe.each(RUNNER_BACKENDS)("the finalized loop on $name", (backend) => {
     it("after 50 heights, every row is in an allowed schema and every row there was written through a handle", async () => {
       const { started, written, source } = await fifty();
       expect(await problems(started, written)).toEqual([]);
-      // Per height: the three modules' rows, and core-block-commit's two (its blocks and hashes rows); at S core-chain's
-      // identity row.
-      expect(written.rows).toBe(251);
+      // Per height: the three modules' rows and core-block-commit's blocks row; at S core-chain's identity row and
+      // core-block-commit's runtimes row (the versions never change).
+      expect(written.rows).toBe(202);
       // The cursor table holds one row per height, written by core-block-commit's callback from the source's blocks.
-      const blocks = await started.db.read((read) =>
-        read.query("SELECT height, hash, parent_hash FROM core_block_commit.blocks ORDER BY height"),
-      );
+      const blocks = await started.db.read((read) => read.query("SELECT height, hash FROM core_block_commit.blocks ORDER BY height"));
       const expected = await Promise.all(Array.from({ length: 50 }, (_, i) => source.block(BigInt(i + 1))));
-      expect(blocks).toEqual(expected.map((b) => ({ height: b.height, hash: b.hash, parent_hash: b.parentHash })));
+      expect(blocks).toEqual(expected.map((b) => ({ height: b.height, hash: b.hash })));
       const counts = await rowCounts(started);
       expect([...counts].filter(([, n]) => n > 0).map(([table]) => table)).toEqual([
         "alpha.rows",
         "beta.rows",
         "core_block_commit.blocks",
-        "core_block_commit.hashes",
+        "core_block_commit.runtimes",
         "core_chain.identity",
         "core_chain.migrations",
         "gamma.rows",
@@ -814,7 +812,7 @@ describe.each(RUNNER_BACKENDS)("the finalized loop on $name", (backend) => {
       const { started, written } = await fifty(WritingLoop);
       const found = await problems(started, written);
       expect(found).toEqual([
-        "the plan's schemas and core_chain.identity hold 301 rows; 251 were written through handles",
+        "the plan's schemas and core_chain.identity hold 252 rows; 202 were written through handles",
         `50 rows of alpha.rows were not written under ${started.plan.writeRole("alpha")}`,
         "alpha.rows holds 100 rows, not 50",
       ]);
@@ -1011,9 +1009,8 @@ describe.each(RUNNER_BACKENDS)("the finalized loop on $name", (backend) => {
                 points: {
                   async "on-db-write"(_p: unknown, b: BlockContext, w: BlockWriteHandle) {
                     await w.execute(
-                      "INSERT INTO core_block_commit.blocks (height, hash, parent_hash, spec_version, ledger_version, " +
-                        "block_time) VALUES ($1, $2, $3, 2000000, 'v9', timestamptz 'epoch')",
-                      [b.height, hashOf(b), b.parentHash],
+                      "INSERT INTO core_block_commit.blocks (height, hash, block_time) VALUES ($1, $2, timestamptz 'epoch')",
+                      [b.height, hashOf(b)],
                     );
                   },
                 },

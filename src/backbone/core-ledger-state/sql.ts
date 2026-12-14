@@ -23,7 +23,7 @@ import { checkedPositions } from "../positions.js";
 import type { BlockWriteHandle, ReadHandle } from "../../db/api.js";
 import { type LedgerEvent, type LedgerName, type NodeBatch, type StateSummary, ZSWAP_CIPHERTEXT_BYTES } from "../../ledger/types.js";
 import { repeatedStatement } from "../../db/repeated-statements.js";
-import { BLOCKS_TABLE } from "../core-block-commit/sql.js";
+import { BLOCKS_TABLE, RUNTIMES_TABLE } from "../core-block-commit/sql.js";
 
 /** Its tables. */
 export const NODES_TABLE = "core_ledger_state.nodes";
@@ -122,9 +122,11 @@ CREATE TABLE ${UNREFERENCED_TABLE} (
 
 const PARENT_TIME_SQL =
   `SELECT (extract(epoch FROM block_time) * 1000)::bigint AS ms FROM ${BLOCKS_TABLE} WHERE height = $1`;
-/** The state stored after a block, with the block's hash and ledger. */
-const STATE_AT_SQL = `SELECT s.state_key, s.state_root, b.hash, b.ledger_version FROM ${STATES_TABLE} s
-  JOIN ${BLOCKS_TABLE} b ON b.height = s.height WHERE s.height = $1`;
+/** The state stored after a block, with the block's hash and the ledger version in force there (its runtimes row). */
+const STATE_AT_SQL = `SELECT s.state_key, s.state_root, b.hash,
+    (SELECT r.ledger_version FROM ${RUNTIMES_TABLE} r WHERE r.height <= s.height ORDER BY r.height DESC LIMIT 1)
+      AS ledger_version
+  FROM ${STATES_TABLE} s JOIN ${BLOCKS_TABLE} b ON b.height = s.height WHERE s.height = $1`;
 /** The contracts deployed below height `$1`: every contract a state there holds, which all get a row at F. */
 const DEPLOYED_SQL =
   `SELECT DISTINCT contract_address FROM ${EVENTS_TABLE} WHERE kind = 'contract-deploy' AND height < $1`;
@@ -182,6 +184,7 @@ export interface StoredState {
 export async function stateAt(read: Pick<ReadHandle, "query">, height: bigint): Promise<StoredState> {
   const [row] = await read.query(STATE_AT_SQL, [height]);
   if (row === undefined) throw new Error(`${STATES_TABLE} holds no state after block ${height}`);
+  if (row.ledger_version === null) throw new Error(`${RUNTIMES_TABLE} holds no row at or below ${height}: the ledger of block ${height} is not known`);
   return {
     stateKey: bytesOf(row.state_key, `${STATES_TABLE}.state_key`),
     stateRoot: bytesOf(row.state_root, `${STATES_TABLE}.state_root`),

@@ -11,17 +11,18 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
+  blockHeaderOf,
   checkParent,
   CORE_BLOCK_COMMIT,
   startOf,
   writeBlockRow,
-  writeHashRow,
 } from "../../src/backbone/core-block-commit/core-block-commit.js";
+import { insertBlockRow } from "../../src/backbone/core-block-commit/sql.js";
 import { CORE_CHAIN, checkChain, type ChainCheckInput } from "../../src/backbone/core-chain/index.js";
 import { coreEntry } from "../../src/config/entries.js";
 import { UmbraError } from "../../src/db/errors.js";
 import { builtInNetwork } from "../../src/ledger/networks.js";
-import type { ModuleDeclaration } from "../../src/modules/declaration.js";
+import type { BlockContext, ModuleDeclaration } from "../../src/modules/declaration.js";
 import { NodeClient } from "../../src/node/index.js";
 import type { BlockRef } from "../../src/runner/block-source.js";
 import { InMemoryBlockSource, inMemoryBlock } from "../../src/runner/in-memory-source.js";
@@ -72,7 +73,7 @@ vi.mock("../../src/ledger/networks.js", async (importOriginal) => {
  *   tape, the real node's genesis is checked against a mainnet and a preprod configuration (skipped without
  *   `UMBRADB_TAPES`).
  * - After block S commits on an empty database, `core_chain.identity` holds the genesis hash, S and S's parent hash.
- * - There is one `blocks` and one `hashes` row per height, and the cursor is the last `blocks` row. Take a block whose
+ * - There is one `blocks` row per height, its hash unique, and the cursor is the last `blocks` row. Take a block whose
  *   parent links to the cursor but whose hash repeats an earlier block's: it fails with `duplicate-block-hash`, not
  *   `parent-mismatch`, and processing halts. The same block with a fresh hash commits.
  * - The node's milliseconds are stored in `block_time` exactly (the block-time part of the criterion).
@@ -114,8 +115,10 @@ function recorder(seen: Seen): ModuleDeclaration {
       },
       async "on-after-db-write"(_p, b, read) {
         const [row] = await read.query(
-          "SELECT height, hash, parent_hash, spec_version, ledger_version, block_time, " +
-            "(extract(epoch FROM block_time) * 1000000)::bigint AS microseconds FROM core_block_commit.blocks WHERE height = $1",
+          "SELECT b.height, b.hash, r.spec_version, r.ledger_version, b.block_time, " +
+            "(extract(epoch FROM b.block_time) * 1000000)::bigint AS microseconds FROM core_block_commit.blocks b " +
+            "CROSS JOIN LATERAL (SELECT spec_version, ledger_version FROM core_block_commit.runtimes x " +
+            "WHERE x.height <= b.height ORDER BY x.height DESC LIMIT 1) r WHERE b.height = $1",
           [b.height],
         );
         if (row !== undefined) seen.blocks.set(b.height, row);
@@ -284,9 +287,9 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
         },
       },
     };
-    // Block S's own cursor check finds its parent hash stored nowhere: S halts uncommitted.
+    // core-block-commit's check of block S finds no parent hash of S in the identity: S halts uncommitted.
     expect(a77Problems(await a77Run(late))).toEqual([
-      expect.stringMatching(/^processing did not wait at the head: failed: .*the cursor, block 5, has no parent hash stored/),
+      expect.stringMatching(/^processing did not wait at the head: failed: .*block S, at height 5, names the parent .*, but core_chain\.identity holds no parent hash of block S/),
       "the cursor after the head reached 7 is null",
       "S's parent hash is null",
       "S's parent hash was not recorded in block S's transaction",
@@ -810,14 +813,14 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
     readonly cursor: { readonly halted: unknown; readonly restarted: unknown };
   }
 
-  /** The `blocks` and `hashes` rows, per height: the hash, and its `hashes` rows. */
+  /** The `blocks` rows, per height: the hash, and how many rows hold it. */
   const rowsOf = async (db: ProcessDatabase) =>
     JSON.stringify(
       await outside(
         db,
         "SELECT b.height::text AS h, encode(b.hash, 'hex') AS hash, " +
-          "(SELECT count(*) FROM core_block_commit.hashes x WHERE x.height = b.height AND x.hash = b.hash)::int AS hashes, " +
-          "(SELECT count(*) FROM core_block_commit.hashes)::int AS total FROM core_block_commit.blocks b ORDER BY b.height",
+          "(SELECT count(*) FROM core_block_commit.blocks x WHERE x.hash = b.hash)::int AS holding " +
+          "FROM core_block_commit.blocks b ORDER BY b.height",
       ),
     );
 
@@ -865,12 +868,7 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
   const expectedRows = (from: bigint, to: bigint) => {
     const rows = [];
     for (let h = from; h <= to; h++) {
-      rows.push({
-        h: String(h),
-        hash: hex(inMemoryBlock(h).hash).slice(2),
-        hashes: 1,
-        total: Number(to - from + 1n),
-      });
+      rows.push({ h: String(h), hash: hex(inMemoryBlock(h).hash).slice(2), holding: 1 });
     }
     return JSON.stringify(rows);
   };
@@ -893,7 +891,7 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
   /** At 1,000,001: block 999,999 delivered again — its hash and its parent are 999,999's. */
   const again = (): BlockRef => ({ ...inMemoryBlock(999_999n), height: 1_000_001n });
 
-  it("one blocks and one hashes row per height; a linking block repeating an earlier hash halts with duplicate-block-hash; a fresh hash commits", async () => {
+  it("one blocks row per height, its hash held once; a linking block repeating an earlier hash halts with duplicate-block-hash; a fresh hash commits", async () => {
     expect(a90Problems(await a90Run(linking()), 1_000_001n)).toEqual([]);
   }, PATIENCE_MS * 2);
 
@@ -901,25 +899,24 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
     expect(a90Problems(await a90Run(again()), 1_000_001n)).toEqual([]);
   }, PATIENCE_MS * 2);
 
-  it("negative controls: no hashes row lets the repeat commit and the next block halt with parent-mismatch; the parent check first names parent-mismatch", async () => {
+  it("negative controls: the unique index's violation untranslated halts with database-error; the parent check first names parent-mismatch", async () => {
     const variant = (write: (w: never, b: never, start: bigint) => Promise<void>): ModuleDeclaration => ({
       ...CORE_BLOCK_COMMIT,
       points: { "on-db-write": async (p, b, w) => write(w as never, b as never, startOf(p)) },
     });
-    const noHashRow = variant(async (w, b, start) => {
-      await writeBlockRow(w, b);
+    const untranslated = variant(async (w, b: BlockContext, start) => {
+      await insertBlockRow(w, { height: b.height, hash: b.hash, timestampMs: blockHeaderOf(b).timestampMs });
       await checkParent(w, b, start);
     });
     const parentFirst = variant(async (w, b, start) => {
-      await writeBlockRow(w, b);
       await checkParent(w, b, start);
-      await writeHashRow(w, b);
+      await writeBlockRow(w, b);
     });
-    const unhashed = a90Problems(await a90Run(linking(), noHashRow), 1_000_001n);
-    expect(unhashed[0]).toBe(
-      'the repeated hash halted with {"state":"halted","height":"1000002","point":"on-db-write","module":"core-block-commit",' +
-        '"code":"parent-mismatch"}',
-    );
+    const unnamed = a90Problems(await a90Run(linking(), untranslated), 1_000_001n);
+    expect(unnamed).toEqual([
+      'the repeated hash halted with {"state":"halted","height":"1000001","point":"on-db-write","module":"core-block-commit",' +
+        '"code":"database-error"}',
+    ]);
     const reordered = a90Problems(await a90Run(again(), parentFirst), 1_000_001n);
     expect(reordered).toEqual([
       'the repeated hash halted with {"state":"halted","height":"1000001","point":"on-db-write","module":"core-block-commit",' +
@@ -961,7 +958,6 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
         return {
           height,
           hash: inMemoryBlock(height).hash,
-          parent_hash: inMemoryBlock(height).parentHash,
           spec_version: STAND_IN_SPEC_VERSION + index + 1,
           ledger_version: height < 3n ? "v8" : "v9",
           block_time: texts[index],

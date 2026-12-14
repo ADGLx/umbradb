@@ -85,17 +85,20 @@ export function recordingStatements(module: ModuleDeclaration, calls: SentCall[]
   return { ...module, points: points as ModuleDeclaration["points"] };
 }
 
-/** `module`, whose `on-db-write` handle calls `after` once each statement it sent resolved (see {@link BeforeRunOptions}). */
+/**
+ * `module`, whose `on-db-write` handle calls `after` once each statement it sent resolved, and once with no statement
+ * when the callback resolved (see {@link BeforeRunOptions}).
+ */
 export function afterWriteStatements(
   module: ModuleDeclaration,
-  after: (module: string, b: BlockContext, sql: string) => void,
+  after: (module: string, b: BlockContext, sql: string | null) => void,
 ): ModuleDeclaration {
   const write = module.points["on-db-write"];
   if (write === undefined) return module;
   type Statement = (sql: string, params?: readonly unknown[]) => Promise<unknown>;
   const points = {
     ...module.points,
-    "on-db-write": (p: unknown, b: BlockContext, w: Record<string, unknown>) => {
+    "on-db-write": async (p: unknown, b: BlockContext, w: Record<string, unknown>) => {
       const execute = w.execute as Statement;
       const query = w.query as Statement;
       const handle = Object.freeze({
@@ -109,7 +112,8 @@ export function afterWriteStatements(
           return result;
         },
       });
-      return (write as (...args: unknown[]) => Promise<void>).call(module.points, p, b, handle);
+      await (write as (...args: unknown[]) => Promise<void>).call(module.points, p, b, handle);
+      after(module.id, b, null);
     },
   };
   return { ...module, points: points as unknown as ModuleDeclaration["points"] };
@@ -138,7 +142,9 @@ export function ignoringContinues(module: ModuleDeclaration): ModuleDeclaration 
  */
 export const BLOCK_BEFORE_READS = Object.freeze({
   state:
-    "SELECT s.state_key, s.state_root, b.hash, b.ledger_version FROM core_ledger_state.states s JOIN core_block_commit.blocks b ON b.height = s.height WHERE s.height = $1",
+    "SELECT s.state_key, s.state_root, b.hash, (SELECT r.ledger_version FROM core_block_commit.runtimes r WHERE " +
+    "r.height <= s.height ORDER BY r.height DESC LIMIT 1) AS ledger_version FROM core_ledger_state.states s JOIN " +
+    "core_block_commit.blocks b ON b.height = s.height WHERE s.height = $1",
   time: "SELECT (extract(epoch FROM block_time) * 1000)::bigint AS ms FROM core_block_commit.blocks WHERE height = $1",
   keys: "SELECT height, state_key FROM core_ledger_state.states WHERE height >= $1 AND height < $2 ORDER BY height",
   parent: "SELECT hash FROM core_block_commit.blocks WHERE height = $1",
@@ -296,9 +302,10 @@ export interface BeforeRunOptions {
   readonly halts?: boolean;
   /**
    * Called once each statement `core-ledger-state`'s or `core-block-commit`'s `on-db-write` sent through its handle has
-   * resolved, before that callback goes on: the module's id, the block context and the statement's text.
+   * resolved, before that callback goes on: the module's id, the block context and the statement's text; and once
+   * with null for the text when the callback resolved.
    */
-  readonly afterWriteStatement?: (module: string, b: BlockContext, sql: string) => void;
+  readonly afterWriteStatement?: (module: string, b: BlockContext, sql: string | null) => void;
 }
 
 /** What a run gave. */

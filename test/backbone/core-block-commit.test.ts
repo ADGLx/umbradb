@@ -7,16 +7,16 @@ import {
   coreBlockCommit,
   MAX_BLOCK_TIME_MS,
   writeBlockRow,
-  writeHashRow,
 } from "../../src/backbone/core-block-commit/core-block-commit.js";
 import {
+  BLOCKS_HASH_KEY,
   BLOCKS_TABLE,
   CORE_BLOCK_COMMIT_MIGRATIONS,
   CURSOR_TABLE,
   cursorHeight,
-  HASHES_TABLE,
   openedCursorHeight,
   readCursor,
+  RUNTIMES_TABLE,
 } from "../../src/backbone/core-block-commit/sql.js";
 import { UMBRADB_VERSION } from "../../src/config/build.js";
 import type { BlockWriteHandle, Database } from "../../src/db/api.js";
@@ -36,12 +36,13 @@ import { CORE_CHAIN_STAND_IN } from "./core-chain-stand-in.js";
 
 /**
  * `core-block-commit`. It has:
- * - the `blocks` table: height, hash, parent hash, spec version, ledger version and block time; its last row is the
- *   cursor;
- * - the `hashes` table, whose primary key makes a repeated hash fail the block with `duplicate-block-hash`;
- * - the parent check, after it, which fails with `parent-mismatch` a block whose parent is not the block stored at
- *   h − 1, or a block other than S with no block stored at h − 1 (its stored hash null). S comes from the part's
- *   process context, as the runner gives it (`contextAt`).
+ * - the `blocks` table: height, hash and block time; its last row is the cursor; the unique index on its hash makes a
+ *   repeated hash fail the block with `duplicate-block-hash`;
+ * - the `runtimes` table: the spec and ledger versions, a row at S and wherever either changes;
+ * - the parent check, after the block's row, which fails with `parent-mismatch` a block whose parent is not the block
+ *   stored at h − 1, or a block other than S with no block stored at h − 1 (its stored hash null), or block S whose
+ *   parent is not the one `core_chain.identity` holds. S comes from the part's process context, as the runner gives
+ *   it (`contextAt`).
  *
  * The block time is the node's milliseconds, converted to `timestamptz` exactly (by PostgreSQL's integer interval
  * input, never through a floating-point value) and read back as RFC 3339 text.
@@ -77,14 +78,17 @@ function blockAt(height: bigint, rest: { hash?: Uint8Array; parentHash?: Uint8Ar
 const hex = (bytes: Uint8Array): string => `0x${Buffer.from(bytes).toString("hex")}`;
 
 /** `on-db-write` callbacks for the block: the part's, or a negative control's. */
-type Commit = (w: BlockWriteHandle, b: BlockContext) => Promise<void>;
+type Commit = (w: BlockWriteHandle, b: BlockContext) => Promise<unknown>;
 
 /** A database with `core-block-commit` started (its migration, as the runner runs it), and blocks written through it. */
 interface Committed {
   readonly db: Database;
   readonly plan: SchemaPlan;
-  /** One block transaction writing `b` through `commit` (the part's own `on-db-write` unless given). */
-  block(b: BlockContext, commit?: Commit): Promise<void>;
+  /**
+   * One block transaction writing `b` through `commit` (the part's own `on-db-write` unless given), after the stand-in
+   * `core-chain`'s, which records block S's row of the identity, unless `chain` is false.
+   */
+  block(b: BlockContext, commit?: Commit, chain?: boolean): Promise<void>;
   /** Rows of `sql` through a read. */
   rows(sql: string, params?: unknown[]): Promise<Record<string, unknown>[]>;
   /** Runs `sql` outside the API, as another writer of the database would. */
@@ -129,11 +133,11 @@ async function committed(backend: TestBackend, start = 1n): Promise<Committed> {
     db,
     plan,
     exec,
-    async block(b, commit = partWrite(start)) {
+    async block(b, commit = partWrite(start), chain = true) {
       const previous = await db.read((read) => cursorHeight(read));
       await db.transaction(async (tx) => {
         const writes = openBlockWrites(tx, plan, { height: previous });
-        await writes.write("core-chain", (w) => chainWrite(start)(w, b));
+        if (chain) await writes.write("core-chain", (w) => chainWrite(start)(w, b));
         await writes.write("core-block-commit", (w) => commit(w, b));
       });
     },
@@ -173,16 +177,17 @@ describe("core-block-commit's declaration", () => {
       {
         name: "blocks",
         lifetimes: ["table"],
-        table: { schema: "core_block_commit", tables: ["blocks", "hashes"], kind: "append-only" },
+        table: { schema: "core_block_commit", tables: ["blocks", "runtimes"], kind: "append-only" },
       },
     ]);
     expect(Object.keys(CORE_BLOCK_COMMIT.points)).toEqual(["on-db-write"]);
     expect(CORE_BLOCK_COMMIT.migrations).toEqual(CORE_BLOCK_COMMIT_MIGRATIONS.map(({ id, sql }) => ({ id, sql })));
   });
 
-  it("names its tables the blocks table and the hashes table; the cursor is the blocks table's last row (the note)", () => {
+  it("names its tables the blocks table and the runtimes table; the cursor is the blocks table's last row (the note)", () => {
     expect(BLOCKS_TABLE).toBe("core_block_commit.blocks");
-    expect(HASHES_TABLE).toBe("core_block_commit.hashes");
+    expect(RUNTIMES_TABLE).toBe("core_block_commit.runtimes");
+    expect(BLOCKS_HASH_KEY).toBe("blocks_hash_key");
     // The old name, kept for the finalized loop's message until it says BLOCKS_TABLE (the cursor-table helper is
     // another thing, `cursorTable`).
     expect(CURSOR_TABLE).toBe(BLOCKS_TABLE);
@@ -199,7 +204,7 @@ describe("core-block-commit's declaration", () => {
 });
 
 /** The pinned SHA-256 of migration 001's text: changing the text changes every database's checksum. */
-const MIGRATION_001_SHA256 = "fabb4162feb307d633eede1b24253dbf1b755117d60519aa1e72039493aaa05b";
+const MIGRATION_001_SHA256 = "f9a963ca09105daa5356f3a2e22aee7d0929b73cde83302b8f50100ee26e8f9f";
 
 describe("the block items core-block-commit reads (the block-header and ledger-version)", () => {
   // Refused before anything is sent: a handle that records every statement shows none.
@@ -264,7 +269,7 @@ describe("the block items core-block-commit reads (the block-header and ledger-v
   });
 });
 
-describe("the hashes table's error translation", () => {
+describe("the blocks table's error translation", () => {
   const failing = (error: unknown): BlockWriteHandle => ({
     height: null,
     query: async () => [],
@@ -274,24 +279,25 @@ describe("the hashes table's error translation", () => {
   });
   const b = contextOf(inMemoryBlock(4n));
 
-  it("passes every other failure of the hash's row on unchanged: another constraint, another code, a lost connection", async () => {
+  it("passes every other failure of the block's row on unchanged: the height's key, another constraint, another code, a lost connection", async () => {
     for (const error of [
-      new UmbraError("database-error", "check", { sqlstate: "23514", constraint: "hashes_hash_check" }),
+      new UmbraError("database-error", "check", { sqlstate: "23514", constraint: "blocks_hash_check" }),
+      // A height already stored: never a repeated hash.
       new UmbraError("database-error", "unique", { sqlstate: "23505", constraint: "blocks_pkey" }),
-      // The hashes table's key named with another code: only its unique violation is a repeated hash.
-      new UmbraError("database-error", "other code", { sqlstate: "23514", constraint: "hashes_pkey" }),
+      // The hash's unique index named with another code: only its unique violation is a repeated hash.
+      new UmbraError("database-error", "other code", { sqlstate: "23514", constraint: "blocks_hash_key" }),
       new UmbraError("database-error", "no details"),
       new UmbraError("connection-lost", "gone"),
       new Error("not an UmbraError"),
       "a thrown string",
     ]) {
-      expect(await failureOf(writeHashRow(failing(error), b))).toBe(error);
+      expect(await failureOf(writeBlockRow(failing(error), b))).toBe(error);
     }
   });
 
-  it("turns only the hashes table's primary-key violation into duplicate-block-hash, its cause kept", async () => {
-    const violation = new UmbraError("database-error", "duplicate", { sqlstate: "23505", constraint: "hashes_pkey" });
-    const error = await failureOf(writeHashRow(failing(violation), b));
+  it("turns only the violation of the unique index on the hash into duplicate-block-hash, its cause kept", async () => {
+    const violation = new UmbraError("database-error", "duplicate", { sqlstate: "23505", constraint: "blocks_hash_key" });
+    const error = await failureOf(writeBlockRow(failing(violation), b));
     expect(codeOf(error)).toBe("duplicate-block-hash");
     expect((error as UmbraError).cause).toBe(violation);
   });
@@ -310,7 +316,7 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
       ),
     ).toEqual([
       { name: "blocks", kind: "r", partition: false },
-      { name: "hashes", kind: "r", partition: false },
+      { name: "runtimes", kind: "r", partition: false },
     ]);
   }, 60_000);
 
@@ -318,63 +324,59 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
     const { rows } = await committed(backend);
     const columns = await rows(
       "SELECT table_name AS t, column_name AS c, data_type AS type, is_nullable AS nullable FROM information_schema.columns " +
-        "WHERE table_schema = 'core_block_commit' AND table_name IN ('blocks', 'hashes') ORDER BY table_name, ordinal_position",
+        "WHERE table_schema = 'core_block_commit' AND table_name IN ('blocks', 'runtimes') ORDER BY table_name, ordinal_position",
     );
     expect(columns).toEqual([
       { t: "blocks", c: "height", type: "bigint", nullable: "NO" },
       { t: "blocks", c: "hash", type: "bytea", nullable: "NO" },
-      { t: "blocks", c: "parent_hash", type: "bytea", nullable: "NO" },
-      { t: "blocks", c: "spec_version", type: "integer", nullable: "NO" },
-      { t: "blocks", c: "ledger_version", type: "text", nullable: "NO" },
       { t: "blocks", c: "block_time", type: "timestamp with time zone", nullable: "NO" },
-      { t: "hashes", c: "hash", type: "bytea", nullable: "NO" },
-      { t: "hashes", c: "height", type: "bigint", nullable: "NO" },
+      { t: "runtimes", c: "height", type: "bigint", nullable: "NO" },
+      { t: "runtimes", c: "spec_version", type: "integer", nullable: "NO" },
+      { t: "runtimes", c: "ledger_version", type: "text", nullable: "NO" },
     ]);
     const keys = await rows(
-      "SELECT conrelid::regclass::text AS t, pg_get_constraintdef(oid) AS def FROM pg_constraint " +
-        "WHERE conrelid IN ('core_block_commit.blocks'::regclass, 'core_block_commit.hashes'::regclass) " +
-        "AND contype IN ('p', 'c') ORDER BY 1, 2",
+      "SELECT conrelid::regclass::text AS t, conname AS name, pg_get_constraintdef(oid) AS def FROM pg_constraint " +
+        "WHERE conrelid IN ('core_block_commit.blocks'::regclass, 'core_block_commit.runtimes'::regclass) " +
+        "AND contype IN ('p', 'u', 'c') ORDER BY 1, 3",
     );
-    expect(keys).toEqual([
+    expect(keys.map(({ name: _name, ...key }) => key)).toEqual([
       { t: "core_block_commit.blocks", def: "CHECK ((height >= 0))" },
-      { t: "core_block_commit.blocks", def: "CHECK ((ledger_version <> ''::text))" },
       { t: "core_block_commit.blocks", def: "CHECK ((octet_length(hash) = 32))" },
-      { t: "core_block_commit.blocks", def: "CHECK ((octet_length(parent_hash) = 32))" },
-      { t: "core_block_commit.blocks", def: "CHECK ((spec_version >= 0))" },
       { t: "core_block_commit.blocks", def: "PRIMARY KEY (height)" },
-      { t: "core_block_commit.hashes", def: "CHECK ((height >= 0))" },
-      { t: "core_block_commit.hashes", def: "CHECK ((octet_length(hash) = 32))" },
-      { t: "core_block_commit.hashes", def: "PRIMARY KEY (hash)" },
+      { t: "core_block_commit.blocks", def: "UNIQUE (hash)" },
+      { t: "core_block_commit.runtimes", def: "CHECK ((height >= 0))" },
+      { t: "core_block_commit.runtimes", def: "CHECK ((ledger_version <> ''::text))" },
+      { t: "core_block_commit.runtimes", def: "CHECK ((spec_version >= 0))" },
+      { t: "core_block_commit.runtimes", def: "PRIMARY KEY (height)" },
     ]);
+    // The unique index's name is the one the duplicate translation matches.
+    expect(keys.find((key) => key.def === "UNIQUE (hash)")?.name).toBe(BLOCKS_HASH_KEY);
     const owners = await rows(
       "SELECT tablename AS t, tableowner AS owner FROM pg_tables WHERE schemaname = 'core_block_commit' ORDER BY 1",
     );
     expect(owners.map((row) => row.owner)).toEqual(Array(owners.length).fill("umbradb_m_core_block_commit"));
-    expect(owners.map((row) => row.t)).toEqual(["blocks", "hashes"]);
+    expect(owners.map((row) => row.t)).toEqual(["blocks", "runtimes"]);
   }, 60_000);
 
-  it("writes each block's row and its hash's row in the block's transaction, under the part's role", async () => {
+  it("writes each block's row in the block's transaction, and the runtimes row of S, under the part's role", async () => {
     const { block, rows } = await committed(backend);
     for (const height of [1n, 2n, 3n]) await block(contextOf(inMemoryBlock(height)));
-    const blocks = await rows(
-      "SELECT height, hash, parent_hash, spec_version, ledger_version, block_time, xmin::text AS x FROM core_block_commit.blocks ORDER BY height",
+    const blocks = await rows("SELECT height, hash, block_time, xmin::text AS x FROM core_block_commit.blocks ORDER BY height");
+    const runtimes = await rows(
+      "SELECT height, spec_version, ledger_version, xmin::text AS x FROM core_block_commit.runtimes ORDER BY height",
     );
-    const hashes = await rows("SELECT hash, height, xmin::text AS x FROM core_block_commit.hashes ORDER BY height");
     expect(blocks.map(({ x: _x, ...row }) => row)).toEqual(
       [1n, 2n, 3n].map((height) => ({
         height,
         hash: inMemoryBlock(height).hash,
-        parent_hash: inMemoryBlock(height).parentHash,
-        spec_version: STAND_IN_SPEC_VERSION,
-        ledger_version: STAND_IN_LEDGER,
         block_time: new Date(Number(standInHeader(height).timestampMs)).toISOString().replace(".000Z", "Z"),
       })),
     );
-    expect(hashes.map(({ x: _x, ...row }) => row)).toEqual(
-      [1n, 2n, 3n].map((height) => ({ hash: inMemoryBlock(height).hash, height })),
-    );
-    // One transaction per block wrote both of its rows.
-    expect(blocks.map((row) => row.x)).toEqual(hashes.map((row) => row.x));
+    // The three blocks have the same versions: one row, S's, written in S's transaction.
+    expect(runtimes.map(({ x: _x, ...row }) => row)).toEqual([
+      { height: 1n, spec_version: STAND_IN_SPEC_VERSION, ledger_version: STAND_IN_LEDGER },
+    ]);
+    expect(runtimes[0]?.x).toBe(blocks[0]?.x);
     expect(new Set(blocks.map((row) => row.x)).size).toBe(3);
   }, 60_000);
 
@@ -393,9 +395,8 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
     const throughFloat: Commit = async (w, b) => {
       const header = b.items.get("block-header") as { specVersion: number; timestampMs: bigint };
       await w.execute(
-        "INSERT INTO core_block_commit.blocks (height, hash, parent_hash, spec_version, ledger_version, block_time) " +
-          "VALUES ($1, $2, $3, $4, $5, to_timestamp($6::bigint / 1000.0))",
-        [b.height, b.hash, b.parentHash, header.specVersion, "v9", header.timestampMs],
+        "INSERT INTO core_block_commit.blocks (height, hash, block_time) VALUES ($1, $2, to_timestamp($3::bigint / 1000.0))",
+        [b.height, b.hash, header.timestampMs],
       );
     };
     for (const [index, { ms }] of A145_TIMES.entries()) {
@@ -422,10 +423,13 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
     expect((error as UmbraError).retryable).toBe(false);
     expect((error as UmbraError).message).toContain("height 1000001");
     expect((error as UmbraError).message).toContain(hex(repeated.hash));
-    // Raised from the hashes table's primary key.
-    expect((error as UmbraError).cause).toMatchObject({ code: "database-error", details: { sqlstate: "23505", constraint: "hashes_pkey" } });
+    // Raised from the unique index on the hash, not from the height's key.
+    expect((error as UmbraError).cause).toMatchObject({
+      code: "database-error",
+      details: { sqlstate: "23505", constraint: BLOCKS_HASH_KEY },
+    });
     expect(await rows("SELECT max(height) AS h FROM core_block_commit.blocks")).toEqual([{ h: 1_000_000n }]);
-    expect(await rows("SELECT count(*)::int AS n FROM core_block_commit.hashes")).toEqual([{ n: 3 }]);
+    expect(await rows("SELECT count(*)::int AS n FROM core_block_commit.blocks")).toEqual([{ n: 3 }]);
     // The same block with a fresh hash commits.
     await block(contextOf(blockAt(1_000_001n)));
     expect(await rows("SELECT height FROM core_block_commit.blocks WHERE height IN (999999, 1000001) ORDER BY 1")).toEqual([
@@ -447,13 +451,42 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
     });
     expect((error as UmbraError).message).toContain("height 7");
     expect(await rows("SELECT max(height) AS h FROM core_block_commit.blocks")).toEqual([{ h: 6n }]);
-    expect(await rows("SELECT count(*)::int AS n FROM core_block_commit.hashes")).toEqual([{ n: 2 }]);
   }, 60_000);
 
-  it("checks no parent for the anchor, block S, whose parent the database does not hold", async () => {
-    const { block, rows } = await committed(backend, 40n);
-    await block(contextOf(blockAt(40n, { parentHash: new Uint8Array(32).fill(3) })));
-    expect(await rows("SELECT height FROM core_block_commit.blocks")).toEqual([{ height: 40n }]);
+  it("refuses another hash at a stored height as the height's conflict, never as duplicate-block-hash", async () => {
+    const { block, rows } = await committed(backend);
+    for (const height of [1n, 2n]) await block(contextOf(inMemoryBlock(height)));
+    const other = blockAt(2n, { hash: new Uint8Array(32).fill(0x42), parentHash: inMemoryBlock(1n).hash });
+    const error = await failureOf(block(contextOf(other)));
+    expect(codeOf(error)).toBe("database-error");
+    expect((error as UmbraError).details).toMatchObject({ sqlstate: "23505", constraint: "blocks_pkey" });
+    expect(await rows("SELECT count(*)::int AS n FROM core_block_commit.blocks")).toEqual([{ n: 2 }]);
+  }, 60_000);
+
+  it("checks block S against the parent hash core-chain records in the same transaction, the only parent below S", async () => {
+    const parent = new Uint8Array(32).fill(3);
+    const s = contextOf(blockAt(40n, { parentHash: parent }));
+    // core-chain records the block's own parent hash first: it commits.
+    const recorded = await committed(backend, 40n);
+    await recorded.block(s);
+    expect(await recorded.rows("SELECT height FROM core_block_commit.blocks")).toEqual([{ height: 40n }]);
+    // The identity holds another parent hash: parent-mismatch, naming it.
+    const other = await committed(backend, 40n);
+    await other.exec(
+      "INSERT INTO core_chain.identity (id, genesis_hash, start_height, start_parent_hash) " +
+        `VALUES (1, decode('${"00".repeat(32)}', 'hex'), 40, decode('${"04".repeat(32)}', 'hex'))`,
+    );
+    const error = await failureOf(other.block(s, partWrite(40n), false));
+    expect(codeOf(error)).toBe("parent-mismatch");
+    expect((error as UmbraError).details).toEqual({ height: 40n, parentHash: hex(parent), stored: `0x${"04".repeat(32)}` });
+    expect((error as UmbraError).message).toContain("block S, at height 40");
+    // No parent hash recorded at all: parent-mismatch with none stored.
+    const none = await committed(backend, 40n);
+    const missing = await failureOf(none.block(s, partWrite(40n), false));
+    expect(codeOf(missing)).toBe("parent-mismatch");
+    expect((missing as UmbraError).details).toEqual({ height: 40n, parentHash: hex(parent), stored: null });
+    expect((missing as UmbraError).message).toContain("holds no parent hash of block S");
+    expect(await none.rows("SELECT count(*)::int AS n FROM core_block_commit.blocks")).toEqual([{ n: 0 }]);
   }, 60_000);
 
   it("refuses a block above S whose h − 1 holds no block, never written or deleted by another writer, with parent-mismatch and no stored hash", async () => {
@@ -475,9 +508,9 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
     expect(await rows("SELECT height FROM core_block_commit.blocks ORDER BY height")).toEqual([{ height: 5n }, { height: 6n }]);
     // Height 7 written, then deleted by another writer of the database: block 8 is refused alike.
     await block(contextOf(inMemoryBlock(7n)));
-    await exec("DELETE FROM core_block_commit.hashes WHERE height = 7; DELETE FROM core_block_commit.blocks WHERE height = 7");
+    await exec("DELETE FROM core_block_commit.blocks WHERE height = 7");
     await refusedAbove(8n);
-    expect(await rows("SELECT count(*)::int AS n FROM core_block_commit.hashes")).toEqual([{ n: 2 }]);
+    expect(await rows("SELECT count(*)::int AS n FROM core_block_commit.blocks")).toEqual([{ n: 2 }]);
     // Negative control: with block 7 stored again, the same block 8 commits; only the missing parent refused it.
     await block(contextOf(inMemoryBlock(7n)));
     await block(contextOf(inMemoryBlock(8n)));
@@ -502,22 +535,18 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
     expect(codeOf(await failureOf(block(contextOf(again))))).toBe("duplicate-block-hash");
   }, 60_000);
 
-  it("negative controls: the parent check before the hash's row names parent-mismatch; no hash row lets the repeat commit", async () => {
-    const { block, rows } = await committed(backend);
+  it("negative controls: the parent check before the block's row names parent-mismatch; without the unique index the repeat commits", async () => {
+    const { block, rows, exec } = await committed(backend);
     for (const height of [1n, 2n, 3n]) await block(contextOf(inMemoryBlock(height)));
     const again = contextOf(blockAt(4n, { hash: inMemoryBlock(2n).hash, parentHash: inMemoryBlock(1n).hash }));
     const parentFirst: Commit = async (w, b) => {
-      await writeBlockRow(w, b);
       await checkParent(w, b, 1n);
-      await writeHashRow(w, b);
+      await writeBlockRow(w, b);
     };
     expect(codeOf(await failureOf(block(again, parentFirst)))).toBe("parent-mismatch");
-    const noHashRow: Commit = async (w, b) => {
-      await writeBlockRow(w, b);
-      await checkParent(w, b, 1n);
-    };
+    await exec(`ALTER TABLE core_block_commit.blocks DROP CONSTRAINT ${BLOCKS_HASH_KEY}`);
     const linking = contextOf(blockAt(4n, { hash: inMemoryBlock(2n).hash }));
-    await block(linking, noHashRow);
+    await block(linking);
     expect(await rows("SELECT count(*)::int AS n FROM core_block_commit.blocks WHERE hash = $1", [inMemoryBlock(2n).hash])).toEqual([
       { n: 2 },
     ]);
@@ -534,11 +563,8 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
     const { plan, parts } = partsAt(3n);
     await startDatabase(db, { plan, parts, committedVersions: new Map(), handles: { height: null } });
     expect(await db.read((read) => readCursor(read))).toBeNull();
-    // The rows only, without the parent check, which refuses a block above a missing height: this reads the cursor.
-    const rowsOnly: Commit = async (w, b) => {
-      await writeBlockRow(w, b);
-      await writeHashRow(w, b);
-    };
+    // The row only, without the parent check, which refuses a block above a missing height: this reads the cursor.
+    const rowsOnly: Commit = (w, b) => writeBlockRow(w, b);
     const write = (b: BlockRef) =>
       db.transaction(async (tx) => {
         const writes = openBlockWrites(tx, plan, { height: null });
@@ -582,6 +608,8 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
     expect(await failureOf(block(contextOf(inMemoryBlock(9n), standInItems(9n), true), writes.failingAfter))).toBeInstanceOf(Error);
     await at(9n, true);
     expect(writes.parentReads()).toEqual(["8 read 7", "9 read 8"]);
+    // The runtime versions before a block alike: read where the hash is, taken from memory elsewhere.
+    expect(writes.runtimeReads()).toEqual(["8 runtime 7", "9 runtime 8"]);
   }, 60_000);
 
   it("keeps its own copy of the hash: the block context's hash changed after its write changes nothing the next block's check takes", async () => {
@@ -612,7 +640,7 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
     for (const [height, continues] of [[5n, false], [6n, true]] as const) {
       await block(contextOf(inMemoryBlock(height), standInItems(height), continues), plain.commit);
     }
-    await exec("DELETE FROM core_block_commit.hashes WHERE height = 6; DELETE FROM core_block_commit.blocks WHERE height = 6");
+    await exec("DELETE FROM core_block_commit.blocks WHERE height = 6");
     // The writer lock refuses such a writer; without the checking option nothing reads h − 1 to see it.
     await block(contextOf(inMemoryBlock(7n), standInItems(7n), true), plain.commit);
     expect(await rows("SELECT height FROM core_block_commit.blocks ORDER BY height")).toEqual([{ height: 5n }, { height: 7n }]);
@@ -623,23 +651,77 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
       await checkedBlock(contextOf(inMemoryBlock(height), standInItems(height), continues), checked.commit);
     }
     expect(checked.parentReads()).toEqual(["6 read 5"]);
-    await checkedExec("DELETE FROM core_block_commit.hashes WHERE height = 6; DELETE FROM core_block_commit.blocks WHERE height = 6");
+    await checkedExec("DELETE FROM core_block_commit.blocks WHERE height = 6");
     const error = await failureOf(checkedBlock(contextOf(inMemoryBlock(7n), standInItems(7n), true), checked.commit));
     expect((error as Error).message).toBe(
       `block 7: the block before as core-block-commit kept it in memory differs from the database: the hash of block 6 is ` +
         `${hex(inMemoryBlock(6n).hash)} in memory and none in the database`,
     );
   }, 60_000);
+
+  it("writes a runtimes row at S and where the spec or the ledger version changes, none where neither does, from the database or from memory alike", async () => {
+    // The versions of heights 5 to 10: the spec version changes at 7 and 10, the ledger at 8 and 10.
+    const versions = new Map<bigint, readonly [number, string]>([
+      [5n, [100, "v8"]],
+      [6n, [100, "v8"]],
+      [7n, [101, "v8"]],
+      [8n, [101, "v9"]],
+      [9n, [101, "v9"]],
+      [10n, [102, "v10"]],
+    ]);
+    const itemsAt = (height: bigint): Map<string, unknown> => {
+      const [specVersion, ledger] = versions.get(height) as readonly [number, string];
+      return new Map<string, unknown>([
+        ["block-header", { specVersion, timestampMs: standInHeader(height).timestampMs }],
+        ["ledger-version", ledger],
+      ]);
+    };
+    const expected = [5n, 7n, 8n, 10n].map((height) => {
+      const [spec_version, ledger_version] = versions.get(height) as readonly [number, string];
+      return { height, spec_version, ledger_version };
+    });
+    const runtimesOf = (rows: Committed["rows"]) =>
+      rows("SELECT height, spec_version, ledger_version FROM core_block_commit.runtimes ORDER BY height");
+    // Each block a run's first height: the versions before it read from the database.
+    const read = await committed(backend, 5n);
+    for (const height of versions.keys()) await read.block(contextOf(inMemoryBlock(height), itemsAt(height)));
+    expect(await runtimesOf(read.rows)).toEqual(expected);
+    // Each block continuing the one before: the versions before it from memory, no read of the runtimes.
+    const kept = await committed(backend, 5n);
+    const writes = keptWrites(contextAt(5n));
+    for (const height of versions.keys()) {
+      await kept.block(contextOf(inMemoryBlock(height), itemsAt(height), height > 5n), writes.commit);
+    }
+    expect(await runtimesOf(kept.rows)).toEqual(expected);
+    expect(writes.runtimeReads()).toEqual([]);
+  }, 60_000);
+
+  it("with the checking option, runtime versions kept in memory that differ from the database fail the block naming both", async () => {
+    const { block, exec } = await committed(backend, 5n);
+    const checked = keptWrites(contextAt(5n), { checkKept: true });
+    for (const [height, continues] of [[5n, false], [6n, true]] as const) {
+      await block(contextOf(inMemoryBlock(height), standInItems(height), continues), checked.commit);
+    }
+    expect(checked.runtimeReads()).toEqual(["6 runtime 5"]);
+    await exec("UPDATE core_block_commit.runtimes SET spec_version = 99 WHERE height = 5");
+    const error = await failureOf(block(contextOf(inMemoryBlock(7n), standInItems(7n), true), checked.commit));
+    expect((error as Error).message).toBe(
+      "block 7: the runtime versions before it as core-block-commit kept them in memory differ from the database: at " +
+        `height 6 spec version ${STAND_IN_SPEC_VERSION}, ledger ${STAND_IN_LEDGER} in memory and spec version 99, ` +
+        `ledger ${STAND_IN_LEDGER} in the database`,
+    );
+  }, 60_000);
 });
 
 /**
  * `core-block-commit`'s `on-db-write` in one process context `p` (so that what it keeps carries from block to block),
- * built with `options`, its parent reads recorded as `<h> read <h − 1>`; and the same followed by a failure, which rolls
- * the block back after the part's write.
+ * built with `options`, its parent reads recorded as `<h> read <h − 1>` and its reads of the runtimes as
+ * `<h> runtime <h − 1>`; and the same followed by a failure, which rolls the block back after the part's write.
  */
 function keptWrites(p: ProcessContext, options: Parameters<typeof coreBlockCommit>[0] = {}) {
   const part = coreBlockCommit(options);
   const reads: string[] = [];
+  const runtimeReads: string[] = [];
   const commit: Commit = async (w, b) => {
     const write = part.points["on-db-write"];
     if (write === undefined) throw new Error("core-block-commit registers no on-db-write");
@@ -649,6 +731,7 @@ function keptWrites(p: ProcessContext, options: Parameters<typeof coreBlockCommi
       },
       query: async (sql: Statement, params?: unknown[]) => {
         if (sql === "SELECT hash FROM core_block_commit.blocks WHERE height = $1") reads.push(`${b.height} read ${String(params?.[0])}`);
+        if (statementText(sql).includes("FROM core_block_commit.runtimes")) runtimeReads.push(`${b.height} runtime ${String(params?.[0])}`);
         return w.query(sql, params);
       },
       execute: (sql: string, params?: unknown[]) => w.execute(sql, params),
@@ -662,6 +745,7 @@ function keptWrites(p: ProcessContext, options: Parameters<typeof coreBlockCommi
       throw new Error("a later part failed");
     }) as Commit,
     parentReads: () => [...reads],
+    runtimeReads: () => [...runtimeReads],
   };
 }
 

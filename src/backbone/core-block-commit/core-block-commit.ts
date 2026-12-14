@@ -1,34 +1,42 @@
 /**
  * The backbone part `core-block-commit`. It owns the blocks table, `core_block_commit.blocks`, with one row per
- * committed block. The part's `on-db-write` writes it first among the parts that write in every block, inside the block's one
+ * committed block, and the runtimes table, `core_block_commit.runtimes`, with a row where the runtime versions change.
+ * The part's `on-db-write` writes them first among the parts that write in every block, inside the block's one
  * transaction.
  *
- * The table's last row is the cursor. (This is the blocks table, not the cursor-table helper in `src/helpers/`.) The
- * block sources read it through the read they are given (`readCursor`, in `./sql.ts`), and so does the database API's
- * committed height (`cursorHeight`), so a read's height and its snapshot always agree.
+ * The blocks table's last row is the cursor. (This is the blocks table, not the cursor-table helper in `src/helpers/`.)
+ * The block sources read it through the read they are given (`readCursor`, in `./sql.ts`), and so does the database
+ * API's committed height (`cursorHeight`), so a read's height and its snapshot always agree.
  *
  * **The tables** and every statement are in `./sql.ts`.
  *
  * **Per block** ({@link commitBlock}), in this order:
- * 1. the block's row ({@link writeBlockRow}, so the cursor comes first), from the block context and the `block` items
- *    `block-header` (its spec version and time) and `ledger-version`, which `core-block-fetch` puts at `on-fetch`. It
- *    is refused before anything is sent when the items are missing or unreadable.
- * 2. its hash's row ({@link writeHashRow}); a primary-key violation fails the block with `duplicate-block-hash`.
- * 3. the parent check ({@link checkParent}): a block whose parent hash is not the hash of the block stored at h − 1,
- *    or that has no block stored at h − 1, fails with `parent-mismatch`. Only the anchor, block S, has no stored parent
- *    and is not checked. The part takes S from its process context's revisions ({@link startOf}), in memory.
+ * 1. the block's row ({@link writeBlockRow}, so the cursor comes first): its height and hash from the block context,
+ *    its time from the `block` item `block-header`, which `core-block-fetch` puts at `on-fetch`. It is refused before
+ *    anything is sent when that item or the `ledger-version` item is missing or unreadable. A hash an earlier block
+ *    already has violates the unique index on `blocks.hash` and fails the block with `duplicate-block-hash`.
+ * 2. the parent check ({@link checkParent}): a block whose parent hash is not the hash of the block stored at h − 1,
+ *    or that has no block stored at h − 1, fails with `parent-mismatch`. Block S, whose parent is below the first
+ *    stored height, is checked against the parent hash `core-chain` recorded in `core_chain.identity` in the same
+ *    transaction (its `on-db-write` runs first). The part takes S from its process context's revisions
+ *    ({@link startOf}), in memory.
+ * 3. the block's runtimes row ({@link writeRuntimeRow}): at S, and wherever the block's spec version (from
+ *    `block-header`) or ledger version (the `ledger-version` item: the version the block was applied with, never one
+ *    derived from the spec version) differs from the versions in force at h − 1.
  *
- * **The block before, from memory.** The part keeps, per process context, the height and a copy of the hash of the last
- * block it wrote, taken before that block's first write, from which both its rows are written. A block whose context says the block before continues into it (`b.continues`: its `COMMIT` answered
- * in this run of processing, with no failure since, and the writer still has the database session that committed it)
- * and whose kept block is the one at h − 1 is checked against the kept hash, and the check sends no statement; a block
- * that does not extend the kept one fails with the same `parent-mismatch`, naming the kept hash as the stored one. Any
- * other block reads the hash at h − 1: a run's first height (a start, any retry, a replaced writer's session), a height
- * made again (the block kept is its own). So the check reads the database once per run of processing, not once per
- * block. Another writer can change the row at h − 1 only while it holds the writer lock, so only after the process's
- * session was lost, which makes the next block read it; a writer that ignores the lock is not seen. With the option
- * `checkKept` ({@link coreBlockCommit}: the tests and the replays of recorded chains) the hash is also read and
- * compared, and a difference fails the block naming both values.
+ * **The block before, from memory.** The part keeps, per process context, the height, a copy of the hash and the
+ * runtime versions of the last block it wrote, the hash taken before that block's first write, from which its rows are
+ * written. A block whose context says the block before continues into it (`b.continues`: its `COMMIT` answered in this
+ * run of processing, with no failure since, and the writer still has the database session that committed it) and
+ * whose kept block is the one at h − 1 is checked against the kept hash and compared with the kept versions, and
+ * sends no statement for either; a block that does not extend the kept one fails with the same `parent-mismatch`, naming the
+ * kept hash as the stored one. Any other block reads the hash at h − 1 and the runtimes row at or below it: a run's
+ * first height (a start, any retry, a replaced writer's session), a height made again (the block kept is its own). So
+ * the part reads the database once per run of processing, not once per block. Another writer can change the rows at
+ * h − 1 only while it holds the writer lock, so only after the process's session was lost, which makes the next block
+ * read them; a writer that ignores the lock is not seen. With the option `checkKept` ({@link coreBlockCommit}: the
+ * tests and the replays of recorded chains) the hash and the versions are also read and compared, and a difference
+ * fails the block naming both values.
  *
  * The duplicate check comes first, so an earlier block delivered again (its hash repeated, its parent not the cursor)
  * is named for what it is. Both failures are halts: the part's `on-db-write` rejects with the `UmbraError`, the block
@@ -40,13 +48,17 @@ import { UMBRADB_VERSION } from "../../config/build.js";
 import type { BlockWriteHandle } from "../../db/api.js";
 import { UmbraError } from "../../db/errors.js";
 import { type BlockContext, defineModule, type ProcessContext } from "../../modules/declaration.js";
+import { IDENTITY_TABLE } from "../core-chain/sql.js";
 import {
+  BLOCKS_HASH_KEY,
+  BLOCKS_TABLE,
   CORE_BLOCK_COMMIT_MIGRATIONS,
-  HASHES_PRIMARY_KEY,
-  HASHES_TABLE,
   hashAt,
   insertBlockRow,
-  insertHashRow,
+  insertRuntimeRow,
+  parentHashAt,
+  runtimeAt,
+  type RuntimeVersions,
 } from "./sql.js";
 
 /**
@@ -78,6 +90,14 @@ function hex(bytes: Uint8Array): string {
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   return a.length === b.length && a.every((byte, index) => byte === b[index]);
 }
+
+/** Whether two blocks' runtime versions are the same. */
+function sameRuntime(a: RuntimeVersions, b: RuntimeVersions): boolean {
+  return a.specVersion === b.specVersion && a.ledgerVersion === b.ledgerVersion;
+}
+
+/** Runtime versions as text, for a message. */
+const runtimeText = (runtime: RuntimeVersions): string => `spec version ${runtime.specVersion}, ledger ${runtime.ledgerVersion}`;
 
 /**
  * The `block-header` item of `b`, as {@link BlockHeaderItem}: throws a `TypeError`, naming the height, for a missing
@@ -122,38 +142,35 @@ export function ledgerVersionOf(b: BlockContext): string {
 }
 
 /**
- * Writes the block's row of the blocks table. Its height, hash and parent hash come from the block context; its spec
- * version, ledger version and time come from the block items (see {@link blockHeaderOf} and {@link ledgerVersionOf},
- * which refuse before anything is sent). The time is converted exactly (see the module comment).
+ * The runtime versions of `b`: the spec version of its `block-header` item and its `ledger-version` item, the ledger
+ * the block was applied with. Throws as {@link blockHeaderOf} and {@link ledgerVersionOf} do.
  */
-export async function writeBlockRow(w: Pick<BlockWriteHandle, "execute">, b: BlockContext): Promise<void> {
-  const { specVersion, timestampMs } = blockHeaderOf(b);
-  const ledger = ledgerVersionOf(b);
-  await insertBlockRow(w, {
-    height: b.height,
-    hash: b.hash,
-    parentHash: b.parentHash,
-    specVersion,
-    ledgerVersion: ledger,
-    timestampMs,
-  });
+export function runtimeOf(b: BlockContext): RuntimeVersions {
+  const { specVersion } = blockHeaderOf(b);
+  return { specVersion, ledgerVersion: ledgerVersionOf(b) };
 }
 
 /**
- * Writes the block's row of the hashes table. A hash another block already has fails the block with
- * `duplicate-block-hash` (with the height and the hash), raised from the table's primary-key violation as its cause.
+ * Writes the block's row of the blocks table: its height and hash from the block context, its time from the
+ * `block-header` item, converted exactly (see the module comment). Both block items are read first (see
+ * {@link runtimeOf}), so a block whose items are missing or unreadable is refused before anything is sent. A hash
+ * another block already has fails the block with `duplicate-block-hash` (with the height and the hash), raised from the
+ * unique index on `blocks.hash` ({@link BLOCKS_HASH_KEY}) as its cause; every other failure, a height already stored
+ * among them, is passed on unchanged.
  */
-export async function writeHashRow(w: Pick<BlockWriteHandle, "execute">, b: BlockContext): Promise<void> {
+export async function writeBlockRow(w: Pick<BlockWriteHandle, "execute">, b: BlockContext): Promise<void> {
+  const { timestampMs } = blockHeaderOf(b);
+  runtimeOf(b);
   try {
-    await insertHashRow(w, b.hash, b.height);
+    await insertBlockRow(w, { height: b.height, hash: b.hash, timestampMs });
   } catch (error) {
     const details = error instanceof UmbraError ? error.details : undefined;
-    if (details?.sqlstate !== "23505" || details.constraint !== HASHES_PRIMARY_KEY) throw error;
+    if (details?.sqlstate !== "23505" || details.constraint !== BLOCKS_HASH_KEY) throw error;
     throw new UmbraError(
       "duplicate-block-hash",
       `the block at height ${b.height} has the hash ${hex(b.hash)}, which an earlier block already has: a chain never ` +
-        `repeats a block's hash, so the block source gave a wrong block, and ${HASHES_TABLE}'s primary key refused it ` +
-        `; processing halts at ${b.height}`,
+        `repeats a block's hash, so the block source gave a wrong block, and the unique index on ${BLOCKS_TABLE}.hash ` +
+        `refused it; processing halts at ${b.height}`,
       { height: b.height, hash: hex(b.hash) },
       { cause: error },
     );
@@ -161,12 +178,30 @@ export async function writeHashRow(w: Pick<BlockWriteHandle, "execute">, b: Bloc
 }
 
 /**
+ * Writes block `b`'s row of the runtimes table where its versions take effect: at S (`start`), the first stored
+ * height, and wherever they differ from `before`, the versions in force at h − 1 (null when none are known). Resolves
+ * with the block's versions.
+ */
+export async function writeRuntimeRow(
+  w: Pick<BlockWriteHandle, "execute">,
+  b: BlockContext,
+  start: bigint,
+  before: RuntimeVersions | null,
+): Promise<RuntimeVersions> {
+  const runtime = runtimeOf(b);
+  if (b.height === start || before === null || !sameRuntime(before, runtime)) {
+    await insertRuntimeRow(w, { height: b.height, ...runtime });
+  }
+  return Object.freeze({ specVersion: runtime.specVersion, ledgerVersion: runtime.ledgerVersion });
+}
+
+/**
  * S, the database's start height, from `core-block-commit`'s process context `p`. The runner gives every backbone part
  * the `core` entry's revisions in start order (`processRevisions`, `src/runner/process.ts`), and S is the earliest
  * `core` entry's start, so it is the first revision's start: the height `core-chain` records in `core_chain.identity`
- * and whose block's hash it records as the anchor. A restored database keeps the backup's S, which restore requires
- * the configuration to have, so S is the same there. It is in memory, so the parent check sends no statement for it.
- * Throws a plain `Error` for a context without revisions, which the runner never gives a backbone part.
+ * with block S's parent hash. A restored database keeps the backup's S, which restore requires the configuration to
+ * have, so S is the same there. It is in memory, so the parent check sends no statement for it. Throws a plain `Error`
+ * for a context without revisions, which the runner never gives a backbone part.
  */
 export function startOf(p: Pick<ProcessContext, "revisions">): bigint {
   const first = p.revisions[0];
@@ -180,14 +215,15 @@ export function startOf(p: Pick<ProcessContext, "revisions">): bigint {
 }
 
 /**
- * The parent check, for a database whose start height is `start` (S). The anchor, block S, passes unchecked: its parent
- * is below S, which the database never holds. Every other block's parent hash must be the hash of the block stored at
- * h − 1 (the cursor, for the block the loop processes), or the block fails with `parent-mismatch`, with the height,
- * its parent hash and the stored hash.
+ * The parent check, for a database whose start height is `start` (S). Block S's parent hash must be the one
+ * `core_chain.identity` holds, which `core-chain` records from the same block earlier in its transaction; any other
+ * block's must be the hash of the block stored at h − 1 (the cursor, for the block the loop processes). Otherwise the
+ * block fails with `parent-mismatch`, with the height, its parent hash and the stored hash.
  *
- * With no block stored at h − 1 the block fails too, its stored hash null: committed, it would leave a missing height
- * that every later block extends. That happens when the loop's cursor is not the database's (a bug), when another
- * writer deleted the rows below the block, or for a first block that is not S.
+ * With nothing stored (no block at h − 1, or no parent hash of block S) the block fails too, its stored hash null:
+ * committed, it would leave a missing height that every later block extends. That happens when the loop's cursor is
+ * not the database's (a bug), when another writer deleted the rows below the block, or for a first block that is not
+ * S.
  *
  * Given the hash the part kept of the block at h − 1 (`kept`, see the module comment), it is the stored hash and no
  * statement is sent; with `check` it is also read and compared, and a difference fails the block naming both values.
@@ -199,7 +235,17 @@ export async function checkParent(
   kept: Uint8Array | null = null,
   check = false,
 ): Promise<void> {
-  if (b.height === start) return;
+  if (b.height === start) {
+    const recorded = await parentHashAt(w, b.height);
+    if (recorded !== null && sameBytes(recorded, b.parentHash)) return;
+    const found = recorded === null ? `${IDENTITY_TABLE} holds no parent hash of block S` : `${IDENTITY_TABLE} holds ${hex(recorded)}`;
+    throw new UmbraError(
+      "parent-mismatch",
+      `block S, at height ${b.height}, names the parent ${hex(b.parentHash)}, but ${found}: core-chain records it from ` +
+        `block S in the same transaction; processing halts at ${b.height}`,
+      { height: b.height, parentHash: hex(b.parentHash), stored: recorded === null ? null : hex(recorded) },
+    );
+  }
   const stored = kept !== null && !check ? kept : await hashAt(w, b.height - 1n);
   if (kept !== null && (stored === undefined || !sameBytes(stored, kept))) {
     const database = stored === undefined ? "none" : hex(stored);
@@ -222,29 +268,62 @@ export async function checkParent(
 }
 
 /**
- * `core-block-commit`'s work for block `b` of a database whose S is `start`, in its order (see the module comment); the
- * parent check given the hash kept of the block at h − 1, if any, and whether to check it ({@link checkParent}).
+ * The runtime versions in force at h − 1 for block `b` (above S): the kept ones, with no statement; or those of the
+ * runtimes row at or below h − 1, read when nothing is kept, and with `check` also read and compared with the kept
+ * ones, a difference failing the block naming both.
+ */
+async function runtimeBefore(
+  w: Pick<BlockWriteHandle, "query">,
+  b: BlockContext,
+  kept: RuntimeVersions | null,
+  check: boolean,
+): Promise<RuntimeVersions | null> {
+  if (kept !== null && !check) return kept;
+  const stored = await runtimeAt(w, b.height - 1n);
+  if (kept !== null && (stored === null || !sameRuntime(stored, kept))) {
+    throw new Error(
+      `block ${b.height}: the runtime versions before it as core-block-commit kept them in memory differ from the ` +
+        `database: at height ${b.height - 1n} ${runtimeText(kept)} in memory and ` +
+        `${stored === null ? "none" : runtimeText(stored)} in the database`,
+    );
+  }
+  return stored;
+}
+
+/** What the part keeps of the block it wrote last (see the module comment). */
+export interface KeptBlock {
+  readonly height: bigint;
+  readonly hash: Uint8Array;
+  readonly runtime: RuntimeVersions;
+}
+
+/**
+ * `core-block-commit`'s work for block `b` of a database whose S is `start`, in its order (see the module comment),
+ * given what the part kept of the block at h − 1, if anything, and whether to check it against the database
+ * ({@link checkParent}). Resolves with the block's runtime versions.
  */
 export async function commitBlock(
   w: Pick<BlockWriteHandle, "query" | "execute">,
   b: BlockContext,
   start: bigint,
-  kept: Uint8Array | null = null,
+  kept: KeptBlock | null = null,
   check = false,
-): Promise<void> {
+): Promise<RuntimeVersions> {
   await writeBlockRow(w, b);
-  await writeHashRow(w, b);
-  await checkParent(w, b, start, kept, check);
+  await checkParent(w, b, start, kept?.hash ?? null, check);
+  const before = b.height === start ? null : await runtimeBefore(w, b, kept?.runtime ?? null, check);
+  return writeRuntimeRow(w, b, start, before);
 }
 
-/** The last block each process context's `core-block-commit` wrote, its height and hash (see the module comment). */
-const WRITTEN = new WeakMap<ProcessContext, { readonly height: bigint; readonly hash: Uint8Array }>();
+/** The last block each process context's `core-block-commit` wrote (see the module comment). */
+const WRITTEN = new WeakMap<ProcessContext, KeptBlock>();
 
 /** What {@link coreBlockCommit} takes. */
 export interface CoreBlockCommitOptions {
   /**
-   * Whether the hash the parent check takes from memory is also read from the database and compared, a difference
-   * failing the block with both values; false by default. The tests and the replays of recorded chains build with it.
+   * Whether the hash and the runtime versions the part takes from memory are also read from the database and compared,
+   * a difference failing the block with both values; false by default. The tests and the replays of recorded chains
+   * build with it.
    */
   readonly checkKept?: boolean;
 }
@@ -263,7 +342,7 @@ export function coreBlockCommit(options: CoreBlockCommitOptions = {}) {
       {
         name: "blocks",
         lifetimes: ["table"],
-        table: { schema: "core_block_commit", tables: ["blocks", "hashes"], kind: "append-only" },
+        table: { schema: "core_block_commit", tables: ["blocks", "runtimes"], kind: "append-only" },
       },
     ],
     startsMidChain: true,
@@ -273,12 +352,12 @@ export function coreBlockCommit(options: CoreBlockCommitOptions = {}) {
       async "on-db-write"(p, b, w) {
         // The block before, written by this part in this process, when b continues it and it is the block at h − 1.
         const written = b.continues ? WRITTEN.get(p) : undefined;
-        const kept = written !== undefined && written.height === b.height - 1n ? written.hash : null;
+        const kept = written !== undefined && written.height === b.height - 1n ? written : null;
         // A copy taken before the first write: the block context's hash is a buffer modules share, which one may change
-        // while the writes go on. Both rows are written from it, and the same is kept.
+        // while the writes go on. The block's row is written from it, and the same is kept.
         const hash = Uint8Array.from(b.hash);
-        await commitBlock(w, Object.freeze({ ...b, hash }), startOf(p), kept, options.checkKept === true);
-        WRITTEN.set(p, Object.freeze({ height: b.height, hash }));
+        const runtime = await commitBlock(w, Object.freeze({ ...b, hash }), startOf(p), kept, options.checkKept === true);
+        WRITTEN.set(p, Object.freeze({ height: b.height, hash, runtime }));
       },
     },
   });
