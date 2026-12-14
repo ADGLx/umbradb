@@ -146,7 +146,13 @@ export type TransformProblem =
   /** A count, a delay or an error value out of range. */
   | "bad-argument"
   /** A call that names no block for "state unavailable", without a block given. */
-  | "no-block-hash";
+  | "no-block-hash"
+  /** A height the tape holds no single block with chain events at. */
+  | "no-such-block"
+  /** Chain event records the block's runtime cannot encode. */
+  | "bad-events"
+  /** A runtime type edit that cannot be made, or that would change a block not selected. */
+  | "bad-type-edit";
 
 /** `bad-transform`: a variant transform asked for something the tape lacks or cannot hold. */
 export class TransformError extends Error {
