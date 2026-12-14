@@ -138,7 +138,7 @@ const site = (transaction: number, index: number) => ({
 const CASES: readonly PositionCase[] = [
   {
     column: "core_block_parsed.transactions.tx_index",
-    write: (tx, h, p) => insertTransactionRows(tx, h, [{ index: p, hash: BYTES32, kind: "regular", size: 1, bytes: Uint8Array.of(1), segments: [] }]),
+    write: (tx, h, p) => insertTransactionRows(tx, h, [{ index: p, hash: BYTES32, kind: "regular", size: 1, bytes: Uint8Array.of(1), segments: [], unshielded: [] }]),
   },
   { column: "core_chain_events.events.event_index", write: (tx, h, p) => insertEventRows(tx, h, [chainEvent(p, 0)]) },
   { column: "core_chain_events.events.extrinsic_index", write: (tx, h, p) => insertEventRows(tx, h, [chainEvent(0, p)]) },
