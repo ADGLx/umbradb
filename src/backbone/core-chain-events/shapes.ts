@@ -46,7 +46,7 @@
  * **The modules that read fields** take the fields alone ({@link txOutcomeFieldsOf}, {@link systemTransactionFieldsOf},
  * {@link contractActionFieldsOf}): pallet, name and fields as above, whatever the phase and topics, which those modules
  * check by their own rules (a system transaction is placed under any phase). Null there means the module cannot do its
- * work, and it stops; storage of the same event never stops.
+ * work, and it stops with {@link shapeRefusal}; storage of the same event never stops.
  *
  * Pure: no Node.js import.
  */
@@ -529,6 +529,18 @@ export function txOutcomeFieldsOf(event: ChainEvent): TxOutcomeFields | null {
   const txHash = fields === null ? null : fixedBytes(fields.tx_hash, HASH_BYTES);
   if (txHash === null) return null;
   return Object.freeze({ txHash, outcome });
+}
+
+/**
+ * The error a module that reads `event`'s fields stops with when a field matcher gave null for it: block `height`, the
+ * event's index, name and field names, and `consequence`, what the module cannot do without the event.
+ */
+export function shapeRefusal(height: bigint, event: ChainEvent, consequence: string): Error {
+  const names = isStruct(event.fields) ? Object.keys(event.fields).join(", ") || "none" : "not named";
+  return new Error(
+    `block ${height}: event ${event.index}, ${event.pallet}::${event.name}, does not have the shape the protocol ` +
+      `defines (its fields: ${names}), so ${consequence}`,
+  );
 }
 
 /** `Midnight::TxApplied` or `TxPartialSuccess` of the protocol's shape, or null for any other event or shape. */

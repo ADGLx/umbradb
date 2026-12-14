@@ -34,7 +34,9 @@
  * - `TxApplied` or `TxPartialSuccess` under a phase whose extrinsic carries no regular transaction, or carries one this
  *   decoder cannot see (a signed or general extrinsic, whose call is not decoded,
  *   `src/backbone/core-block-fetch/extrinsics.ts`);
- * - a call or event whose fields are not the bytes these rules read.
+ * - a call whose fields are not the bytes these rules read;
+ * - a `TxApplied`, `TxPartialSuccess` or `SystemTransactionApplied` whose fields are not exactly the protocol's
+ *   (`../core-chain-events/shapes.ts`): a runtime that changed them needs a build that knows the new shape.
  *
  * A block is placed exactly or not at all. The module is pure: it has no Node.js import.
  */
@@ -43,7 +45,8 @@ import type { BlockBody } from "../core-block-fetch/items.js";
 import type { MetadataVariant, RuntimeMetadataView } from "../core-block-fetch/metadata.js";
 import { ScaleReader } from "../core-block-fetch/scale.js";
 import type { ChainEvent, EventPhase } from "../core-chain-events/events.js";
-import { type ScaleValue, ValueReader } from "../core-chain-events/scale-value.js";
+import { ValueReader } from "../core-chain-events/scale-value.js";
+import { shapeRefusal, systemTransactionFieldsOf, txOutcomeFieldsOf } from "../core-chain-events/shapes.js";
 
 /** The pallets, calls and events the rules read, by name. */
 export const MIDNIGHT = Object.freeze({
@@ -56,7 +59,6 @@ export const MIDNIGHT_SYSTEM = Object.freeze({
   pallet: "MidnightSystem",
   call: "send_mn_system_transaction",
   applied: "SystemTransactionApplied",
-  bytes: "serialized_system_transaction",
 } as const);
 export const SYSTEM = Object.freeze({ pallet: "System", failed: "ExtrinsicFailed" } as const);
 
@@ -132,14 +134,11 @@ function carried(
   return transactions;
 }
 
-/** A system transaction's bytes from its `SystemTransactionApplied` event. */
+/** A system transaction's bytes from its `SystemTransactionApplied` event, of exactly the protocol's shape. */
 function systemBytes(height: bigint, event: ChainEvent): Uint8Array {
-  const fields = event.fields as { readonly [name: string]: ScaleValue };
-  const bytes = typeof fields === "object" && fields !== null ? fields[MIDNIGHT_SYSTEM.bytes] : undefined;
-  if (!(bytes instanceof Uint8Array)) {
-    throw refuse(height, `event ${event.index}, ${MIDNIGHT_SYSTEM.pallet}::${MIDNIGHT_SYSTEM.applied}, has no ${MIDNIGHT_SYSTEM.bytes} bytes`);
-  }
-  return bytes;
+  const fields = systemTransactionFieldsOf(event);
+  if (fields === null) throw shapeRefusal(height, event, "its transactions cannot be placed");
+  return fields.body;
 }
 
 /**
@@ -174,6 +173,7 @@ export function placeTransactions(
     }
     const applied = is(event, MIDNIGHT.pallet, MIDNIGHT.applied) || is(event, MIDNIGHT.pallet, MIDNIGHT.partial);
     if (!applied && !is(event, SYSTEM.pallet, SYSTEM.failed)) continue;
+    if (applied && txOutcomeFieldsOf(event) === null) throw shapeRefusal(height, event, "its transactions cannot be placed");
     const i = event.phaseIndex;
     const own = i === null ? undefined : regular.get(i);
     if (i !== null && taken.has(i)) {

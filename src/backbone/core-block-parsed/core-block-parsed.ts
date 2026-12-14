@@ -42,9 +42,10 @@ import { ledgerVersionOf } from "../core-block-commit/core-block-commit.js";
 import type { BlockBody } from "../core-block-fetch/items.js";
 import { chainEventsItemOf, metadataView, runtimeMetadataOf } from "../core-chain-events/core-chain-events.js";
 import type { ChainEvent, EventPhase } from "../core-chain-events/events.js";
+import { systemTransactionFieldsOf, txOutcomeFieldsOf } from "../core-chain-events/shapes.js";
 import { outcomeOf } from "./outcomes.js";
 import { inThreadParser, type TransactionParser, workerParser } from "./parser.js";
-import { MIDNIGHT, MIDNIGHT_SYSTEM, placeTransactions } from "./placement.js";
+import { placeTransactions } from "./placement.js";
 import { CORE_BLOCK_PARSED_MIGRATIONS, insertTransactionRows } from "./sql.js";
 
 /** The module's id. */
@@ -118,19 +119,12 @@ const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.leng
 
 /**
  * The transaction hash a placing chain event carries — `Midnight::TxApplied` and `TxPartialSuccess`'s `tx_hash`,
- * `MidnightSystem::SystemTransactionApplied`'s `hash` —, or null for an event that carries none (`ExtrinsicFailed`).
+ * `MidnightSystem::SystemTransactionApplied`'s `hash` —, or null for an event that carries none (`ExtrinsicFailed`)
+ * or whose fields are not exactly the protocol's, which placement has refused already (`./placement.ts`).
  */
 export function chainHashOf(event: ChainEvent | undefined): Uint8Array | null {
   if (event === undefined) return null;
-  const fields = event.fields as { readonly [name: string]: unknown } | null;
-  const field =
-    event.pallet === MIDNIGHT.pallet && (event.name === MIDNIGHT.applied || event.name === MIDNIGHT.partial)
-      ? "tx_hash"
-      : event.pallet === MIDNIGHT_SYSTEM.pallet && event.name === MIDNIGHT_SYSTEM.applied
-        ? "hash"
-        : null;
-  const value = field === null || typeof fields !== "object" || fields === null ? undefined : fields[field];
-  return value instanceof Uint8Array ? value : null;
+  return (txOutcomeFieldsOf(event) ?? systemTransactionFieldsOf(event))?.txHash ?? null;
 }
 
 /** The `block-body` item of `b`; throws a `TypeError` when it has none. */

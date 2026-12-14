@@ -223,8 +223,29 @@ describe("placing a block's transactions", () => {
       topics: [],
     });
     expect(() => placeTransactions(6n, { specVersion: 1, extrinsics: [] }, [fake], () => VIEW)).toThrow(
-      /event 0, MidnightSystem::SystemTransactionApplied, has no serialized_system_transaction bytes/,
+      "block 6: event 0, MidnightSystem::SystemTransactionApplied, does not have the shape the protocol defines (its fields: hash), so its transactions cannot be placed",
     );
+  });
+
+  it("refuses a TxApplied or TxPartialSuccess whose fields are not exactly the protocol's, and places one with a topic", () => {
+    const one = [timestampSet(1n), ledgerTransaction([...tx(1)])];
+    for (const outcome of [ev.txApplied(1, fill(1)), ev.txPartial(1, fill(1))]) {
+      const { body, events } = block(6n, one, [ev.success(0), outcome]);
+      const [first, applied] = events as [ChainEvent, ChainEvent];
+      const cases: readonly (readonly [ScaleValue, string])[] = [
+        [{ tx_hash: fill(1), fee: 1n }, "tx_hash, fee"],
+        [{}, "none"],
+        [{ tx_hash: fill(1, 31) }, "tx_hash"],
+        [{ hash: fill(1) }, "hash"],
+      ];
+      for (const [fields, names] of cases) {
+        expect(() => placeTransactions(6n, body, [first, { ...applied, fields }], () => VIEW)).toThrow(
+          `block 6: event 1, Midnight::${applied.name}, does not have the shape the protocol defines (its fields: ${names}), so its transactions cannot be placed`,
+        );
+      }
+      const topic = placeTransactions(6n, body, [first, { ...applied, topics: [fill(7)] }], () => VIEW);
+      expect(topic.map((t) => [t.kind, t.eventIndex])).toEqual([["regular", 1]]);
+    }
   });
 });
 
@@ -392,10 +413,17 @@ describe("the remaining refusals of placement, core-block-parsed and core-tx-res
   it("refuses a SystemTransactionApplied whose fields are no record, and names every Midnight extrinsic without an outcome", () => {
     const fake = (fields: ScaleValue): ChainEvent =>
       Object.freeze({ index: 0, phase: "finalization", phaseIndex: null, pallet: "MidnightSystem", palletIndex: 6, name: "SystemTransactionApplied", eventIndex: 0, fields, topics: [] });
-    expect(() => placeTransactions(3n, { specVersion: 1, extrinsics: [] }, [fake("x")], () => VIEW)).toThrow(/has no serialized_system_transaction bytes/);
-    expect(() => placeTransactions(3n, { specVersion: 1, extrinsics: [] }, [fake({ serialized_system_transaction: "0x00" })], () => VIEW)).toThrow(
-      /has no serialized_system_transaction bytes/,
-    );
+    const refused = (fields: ScaleValue, names: string) =>
+      expect(() => placeTransactions(3n, { specVersion: 1, extrinsics: [] }, [fake(fields)], () => VIEW)).toThrow(
+        `block 3: event 0, MidnightSystem::SystemTransactionApplied, does not have the shape the protocol defines (its fields: ${names}), so its transactions cannot be placed`,
+      );
+    refused("x", "not named");
+    refused({ serialized_system_transaction: "0x00" }, "serialized_system_transaction");
+    refused({ hash: fill(1), serialized_system_transaction: "0x00" }, "hash, serialized_system_transaction");
+    refused({ hash: fill(1, 31), serialized_system_transaction: tx(1) }, "hash, serialized_system_transaction");
+    refused({ hash: fill(1), serialized_system_transaction: tx(1), extra: 1 }, "hash, serialized_system_transaction, extra");
+    const exact = placeTransactions(3n, { specVersion: 1, extrinsics: [] }, [fake({ hash: fill(1), serialized_system_transaction: tx(1) })], () => VIEW);
+    expect(exact.map((t) => [t.kind, t.bytes])).toEqual([["system", tx(1)]]);
     const three = [timestampSet(1n), ledgerTransaction([...tx(3)]), ledgerTransaction([...tx(2)]), ledgerTransaction([...tx(1)])];
     expect(place(3n, three, [ev.success(0), ev.txApplied(2, fill(2))])).toThrow(/the Midnight transaction of extrinsic 1, 3 has no TxApplied/);
   });
