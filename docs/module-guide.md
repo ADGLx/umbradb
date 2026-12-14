@@ -905,13 +905,14 @@ configSchema: z.object({
   serialization. What changes only by governance or with the ledger's version is answered from in-memory maps from the
   height each value takes effect at, rebuilt at each start from `core_ledger_parameters.changes` (one row a change:
   `global_ttl`, `shielded_root_ttl`, `night_dust_ratio`, `generation_decay_rate`, `dust_grace_period`, `parameters`,
-  `fee_prices_offset`); the fee prices are stored per height in `core_ledger_parameters.fee_prices` (80 bytes); the
-  latest height's parameters are cached. Its `block` item `ledger-parameters`, read with
+  `fee_prices_offset`); the fee prices are stored in `core_ledger_parameters.fee_prices` (80 bytes a row) at the first
+  height and wherever they differ from the height before's, a height's being its last row at or below it; the latest
+  height's parameters are cached. Its `block` item `ledger-parameters`, read with
   `ledgerParametersItemOf(block)`, is the parameters after the block (`LedgerParametersAt`); its `process` item, read
   with `ledgerParameterReaderOf(processContext)` (`LedgerParameterReader`), gives `governanceAt(height)` from the maps,
   null above the last height they cover (the block being computed included: read it from the block item), and
-  `at(height, read)` for a committed height. Its route `GET /core-ledger-parameters/v1/parameters` (`?height=`, the
-  latest by default) is in [`private-sync/common/parameters.md`](private-sync/common/parameters.md). It fails a block
+  `at(height, read)` for a committed height its revisions cover. Its route
+  `GET /core-ledger-parameters/v1/parameters` (`?height=`, the latest by default) is in [`private-sync/common/parameters.md`](private-sync/common/parameters.md). It fails a block
   whose parameters the adapter did not read, naming why; a server without it applies such a block.
 - **Contract logs.** Require `contract-logs`, not a provider: the operator picks one, and one may hand over to the
   other at a height. `core-contract-logs-full` (needs `vm-logs`; from 0 or a restored backup) stores the logs the ledger

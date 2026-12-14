@@ -32,7 +32,8 @@ import {
  * `core-ledger-parameters` through the process on PostgreSQL and PGlite, its `ledger-state` item from a stand-in for
  * `core-ledger-state` over the chain of `./ledger-parameters-chain.ts` (ledger 8 to 4, ledger 9 from 5; governance
  * changes at 2, 5 and 9; fee prices that move):
- * - the backup table holds one row a change, at exactly 0, 2, 5 and 9, and the fee prices table one row a height;
+ * - the backup table holds one row a change, at exactly 0, 2, 5 and 9, and the fee prices table a row at 0 and at each
+ *   height whose fee prices differ from the height before's, also across a restart;
  * - a watcher module reads the `process` item at each height: the latest height's parameters come from the cache, with
  *   no statement (counted through its read handle), an older height's from the tables, the same as its block item was;
  *   `globalTtl`, `shieldedRootTtl` and the Dust parameters come from the maps;
@@ -40,7 +41,7 @@ import {
  *   a second change at 14 and a second restart rebuild them from changes at 0, 2, 5, 9 and 14 (in height order, not
  *   their text's);
  * - the route on a real listener (a free port): the latest, a given height, a ledger 8 height, a height ahead, a
- *   malformed height;
+ *   malformed height; with the module stopped at a height, that height answered, the next refused `height-not-stored`;
  * - parameters the adapter did not read halt the process at their block, naming why, with nothing of it stored; without
  *   the module the same block commits.
  */
@@ -137,6 +138,7 @@ async function run(
   user: readonly ModuleDeclaration[],
   stop: number,
   during: (handle: ProcessHandle) => Promise<void> = async () => {},
+  stops: Readonly<Record<string, number>> = {},
 ): Promise<Run> {
   const parts = [ledgerStateStandIn(itemAt), ...modules];
   const lines: string[] = [];
@@ -146,7 +148,7 @@ async function run(
       data: {
         entries: [
           core(db.setting, 0, { stop, extra: { listen: { api: "127.0.0.1:0" } } }),
-          ...[...parts, ...user].map((part) => entryOf(part, 0)),
+          ...[...parts, ...user].map((part) => entryOf(part, 0, {}, stops[part.id])),
         ],
       },
     },
@@ -188,11 +190,52 @@ const itemAt = (height: bigint): LedgerStateItem => (chain[Number(height)] as Ch
 const blockOf = (block: ChainBlock): BlockContext =>
   ({ height: BigInt(block.height), items: new Map([[LEDGER_STATE_ITEM, block.item]]) }) as unknown as BlockContext;
 
+/** The heights of `blocks` whose fee prices differ from the block before's, and the first: the fee prices table's rows. */
+function feePriceRows(blocks: readonly ChainBlock[]): string[] {
+  const heights: string[] = [];
+  let before: string | null = null;
+  for (const block of blocks) {
+    const bytes = Buffer.from(parametersOf(blockOf(block)).feePrices).toString("hex");
+    if (bytes !== before) heights.push(String(block.height));
+    before = bytes;
+  }
+  return heights;
+}
+
+/** GETs `/v1/parameters` of `handle`'s module API for each query of `queries`, by name. */
+async function parametersAt(handle: ProcessHandle, queries: Readonly<Record<string, string>>): Promise<Record<string, { status: number; json: any }>> {
+  const api = handle.listening().api;
+  if (api === null) throw new Error("the module API does not listen");
+  const answers: Record<string, { status: number; json: any }> = {};
+  for (const [name, query] of Object.entries(queries)) {
+    answers[name] = await get(`http://${api.host}:${api.port}`, `/core-ledger-parameters/v1/parameters${query}`);
+  }
+  return answers;
+}
+
+/** What the route answers for `block`'s height: its parameters, as the package reads them. */
+function expectAnswer(got: { status: number; json: any }, block: ChainBlock): void {
+  const answer = parametersOf(blockOf(block)).answer;
+  expect(got.status).toBe(200);
+  expect(got.json).toEqual({
+    height: String(block.height),
+    globalTtl: String(answer.globalTtl),
+    shieldedRootTtl: String(answer.shieldedRootTtl),
+    dust: {
+      nightDustRatio: String(answer.dust.nightDustRatio),
+      generationDecayRate: String(answer.dust.generationDecayRate),
+      dustGracePeriodSeconds: String(answer.dust.dustGracePeriodSeconds),
+    },
+    feePrices: packageReading(block.ledger, block.item.parameters).feePrices,
+    parameters: `0x${Buffer.from(block.item.parameters).toString("hex")}`,
+  });
+}
+
 describe.each(PROCESS_BACKENDS)("core-ledger-parameters through the process on $name", (backend) => {
   beforeAll(() => backend.start(), 180_000);
   afterAll(() => backend.stop(), 60_000);
 
-  it("stores a change at 0, 2, 5 and 9 and the fee prices of every height; reads the latest from the cache; after a restart the same; the route", async () => {
+  it("stores a change at 0, 2, 5 and 9 and the fee prices where they change; reads the latest from the cache; after a restart the same; the route", async () => {
     const db = await backend.database();
     const first: Seen = { items: new Map(), problems: [], checked: { cached: 0, fromTables: 0, maps: 0 } };
     const done = await run(db, itemAt, [CORE_LEDGER_PARAMETERS], [watcher(first, () => undefined)], LAST);
@@ -217,7 +260,9 @@ describe.each(PROCESS_BACKENDS)("core-ledger-parameters through the process on $
       expect(row.parameters, `change ${row.height}`).toBe(Buffer.from(itemAt(BigInt(row.height as string)).parameters).toString("hex"));
       expect([row.ratio, row.rate]).toEqual(["5000000000", "8267"]);
     }
-    expect(stored.fees.map((row) => row.height)).toEqual(chain.slice(0, LAST + 1).map((block) => String(block.height)));
+    // A row at 0 and where the fee prices move; the chain has heights where they stay, which hold none.
+    expect(stored.fees.map((row) => row.height)).toEqual(feePriceRows(chain.slice(0, LAST + 1)));
+    expect(stored.fees.length).toBeLessThan(LAST + 1);
     for (const row of stored.fees) {
       const block = chain[Number(row.height)] as ChainBlock;
       expect(row.fee_prices, `fee prices ${row.height}`).toBe(Buffer.from(parametersOf(blockOf(block)).feePrices).toString("hex"));
@@ -225,21 +270,16 @@ describe.each(PROCESS_BACKENDS)("core-ledger-parameters through the process on $
 
     // A restart: the maps rebuilt from the table answer every height as before; the route on a real listener.
     const second: Seen = { items: new Map(), problems: [], checked: { cached: 0, fromTables: 0, maps: 0 } };
-    const answers: Record<string, { status: number; json: any }> = {};
+    let answers: Record<string, { status: number; json: any }> = {};
     const again = await run(db, itemAt, [CORE_LEDGER_PARAMETERS], [watcher(second, (height) => first.items.get(height))], AFTER_RESTART, async (handle) => {
-      const api = handle.listening().api;
-      if (api === null) throw new Error("the module API does not listen");
-      const origin = `http://${api.host}:${api.port}`;
-      for (const [name, query] of Object.entries({
+      answers = await parametersAt(handle, {
         latest: "",
         change: `?height=${CHANGE}`,
         ledger8: `?height=${LEDGER_8_CHANGE}`,
         ahead: `?height=${AFTER_RESTART + 1}`,
         malformed: "?height=abc",
         negative: "?height=-1",
-      })) {
-        answers[name] = await get(origin, `/core-ledger-parameters/v1/parameters${query}`);
-      }
+      });
     });
     expect(again.ended).toEqual({ kind: "stopped", height: BigInt(AFTER_RESTART), core: true, upgrade: null });
     expect(second.problems).toEqual([]);
@@ -249,7 +289,8 @@ describe.each(PROCESS_BACKENDS)("core-ledger-parameters through the process on $
     expect(after.changes.slice(stored.changes.length).map((row) => [row.height, row.global_ttl, row.root_ttl, row.grace])).toEqual([
       [String(SECOND_CHANGE), "1209600", "1209600", "10800"],
     ]);
-    expect(after.fees).toHaveLength(AFTER_RESTART + 1);
+    // The first height after the restart compares its fee prices with the row in force at the height before it.
+    expect(after.fees.map((row) => row.height)).toEqual(feePriceRows(chain.slice(0, AFTER_RESTART + 1)));
 
     // A second restart: the maps rebuilt from the five changes answer every height of both runs.
     const third: Seen = { items: new Map(), problems: [], checked: { cached: 0, fromTables: 0, maps: 0 } };
@@ -259,22 +300,6 @@ describe.each(PROCESS_BACKENDS)("core-ledger-parameters through the process on $
     expect(third.problems).toEqual([]);
     expect(third.checked.maps).toBe(AFTER_RESTART + 1 + (AFTER_RESTART + 2));
 
-    const expectAnswer = (got: { status: number; json: any }, block: ChainBlock) => {
-      const answer = parametersOf(blockOf(block)).answer;
-      expect(got.status).toBe(200);
-      expect(got.json).toEqual({
-        height: String(block.height),
-        globalTtl: String(answer.globalTtl),
-        shieldedRootTtl: String(answer.shieldedRootTtl),
-        dust: {
-          nightDustRatio: String(answer.dust.nightDustRatio),
-          generationDecayRate: String(answer.dust.generationDecayRate),
-          dustGracePeriodSeconds: String(answer.dust.dustGracePeriodSeconds),
-        },
-        feePrices: packageReading(block.ledger, block.item.parameters).feePrices,
-        parameters: `0x${Buffer.from(block.item.parameters).toString("hex")}`,
-      });
-    };
     expectAnswer(answers.latest!, chain[AFTER_RESTART]!);
     expectAnswer(answers.change!, chain[CHANGE]!);
     expectAnswer(answers.ledger8!, chain[LEDGER_8_CHANGE]!);
@@ -285,6 +310,35 @@ describe.each(PROCESS_BACKENDS)("core-ledger-parameters through the process on $
       expect(answers[name]!.json.error.code, name).toBe("invalid-request");
     }
   }, 600_000);
+
+  it("stopped at a height: the route answers every height up to it, refuses those after it as height-not-stored and those above the cursor as height-ahead", async () => {
+    const STOP = 6;
+    const db = await backend.database();
+    let answers: Record<string, { status: number; json: any }> = {};
+    const done = await run(
+      db,
+      itemAt,
+      [CORE_LEDGER_PARAMETERS],
+      [],
+      LAST,
+      async (handle) => {
+        answers = await parametersAt(handle, {
+          ...Object.fromEntries(Array.from({ length: STOP + 1 }, (_, height) => [String(height), `?height=${height}`])),
+          after: `?height=${STOP + 1}`,
+          last: `?height=${LAST}`,
+          ahead: `?height=${LAST + 1}`,
+        });
+      },
+      { [CORE_LEDGER_PARAMETERS.id]: STOP },
+    );
+    expect(done.ended).toEqual({ kind: "stopped", height: BigInt(LAST), core: true, upgrade: null });
+    for (let height = 0; height <= STOP; height++) expectAnswer(answers[String(height)]!, chain[height]!);
+    const notStored = { status: 404, json: { error: { code: "height-not-stored", message: "core-ledger-parameters stores no parameters at this height" } } };
+    expect(answers.after).toEqual(notStored);
+    expect(answers.last).toEqual(notStored);
+    expect(answers.ahead).toEqual({ status: 400, json: { error: { code: "height-ahead", message: "the height is above the committed height" } } });
+    expect((await tables(db)).fees.map((row) => row.height)).toEqual(feePriceRows(chain.slice(0, STOP + 1)));
+  }, 300_000);
 
   it("parameters the adapter did not read halt the process at their block with nothing of it stored; without the module it commits", async () => {
     const BROKEN = 3n;

@@ -80,7 +80,7 @@ export interface ParametersReplay {
   readonly kept: ReadonlyMap<bigint, Kept>;
   /** The heights of the backup rows, and the maps they rebuild. */
   readonly history: ParameterHistory;
-  /** The stored fee prices, by height. */
+  /** The fee prices table's rows, by height: the first height and each where the fee prices change. */
   readonly fees: ReadonlyMap<bigint, Uint8Array>;
   readonly digests: readonly string[];
 }
@@ -126,7 +126,15 @@ function checkReplay(replay: ParametersReplay, last: bigint): bigint[] {
   const what = replay.backend;
   expect(replay.status, what).toMatchObject({ cursor: last, reason: null });
   expect([...replay.kept.keys()], what).toEqual(Array.from({ length: Number(last) + 1 }, (_, i) => BigInt(i)));
-  expect(replay.fees.size, what).toBe(Number(last) + 1);
+  // A row at 0, and none that repeats the row before it: with the parameters at every height (below) equal to the
+  // block's, the rows are exactly the heights whose fee prices change.
+  const rows = [...replay.fees];
+  expect(rows[0]?.[0], `${what}: the first fee prices row`).toBe(0n);
+  for (const [index, [height, bytes]] of rows.entries()) {
+    const before = rows[index - 1]?.[1];
+    if (before !== undefined) expect(Buffer.from(bytes).equals(Buffer.from(before)), `${what}: the fee prices row at ${height} repeats the one before`).toBe(false);
+  }
+  let fee: Uint8Array | undefined;
   const expectedChanges: bigint[] = [];
   const expectedTtl: [bigint, bigint][] = [];
   const expectedRootTtl: [bigint, bigint][] = [];
@@ -135,8 +143,8 @@ function checkReplay(replay: ParametersReplay, last: bigint): bigint[] {
   };
   let before: string | null = null;
   for (const [height, block] of replay.kept) {
-    const fee = replay.fees.get(height);
-    if (fee === undefined) throw new Error(`${what}: no fee prices stored at ${height}`);
+    fee = replay.fees.get(height) ?? fee;
+    if (fee === undefined) throw new Error(`${what}: no fee prices stored at or below ${height}`);
     const answer = answerOf(height, replay.history.at(height)!, fee);
     expect(Buffer.from(answer.parameters).equals(Buffer.from(block.parameters)), `${what}: the parameters at ${height}`).toBe(true);
     for (const reader of READERS[block.ledger] as readonly Ledger[]) {
