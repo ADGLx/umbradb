@@ -37,8 +37,8 @@ first free position after that height's block, and `paths` has no `entries` of i
 ```
 
 - `root`: the tree's root after the height's block, 64 lower-case hex digits of its 32 little-endian bytes. It is the
-  root `core-ledger-state` stored for that height (`zswap_root`): the server refuses to publish a `paths` whose tree does
-  not reach it.
+  root `core-ledger-state` stored for that height (`core_ledger_state.zswap_tree`, its last row at or below the
+  height): the server refuses to publish a `paths` whose tree does not reach it.
 - `openRoot`: the root of the group still filling, group ⌊`commitments.entries` / 256⌋; 64 zero digits when the size
   is a multiple of 256.
 - `tables`, `rows`, `cols`: the group table's shape at the height ([../common/table-layout.md](../common/table-layout.md)).
