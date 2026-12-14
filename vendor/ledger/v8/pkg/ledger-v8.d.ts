@@ -3366,3 +3366,12 @@ export interface StateTrees {
 
 /** LG-16's tree values of `state`. */
 export function stateTrees(state: LedgerState): StateTrees;
+
+// UmbraDB additions: unshielded outputs.
+
+/**
+ * The intent hash of the output `claim` creates when it applies (32 bytes), as the ledger derives
+ * it from the claim's value, its owner's address and its nonce. The output is NIGHT, of the
+ * claim's value, owned by `addressFromKey(claim.owner)`, with output number 0.
+ */
+export function claimIntentHash(claim: ClaimRewardsTransaction<Signaturish>): Uint8Array;

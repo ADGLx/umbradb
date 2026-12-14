@@ -22,6 +22,17 @@
  * would come from the node store, which a parse at `on-parse`, with no database read open, cannot reach. The package's
  * `transactionHash()` exists only for proven, bound transactions, and agrees (`test/ledger/adapter-suite.ts`).
  *
+ * **Unshielded changes.** The same walk over a parsed transaction's intents that reads its calls and deploys reads
+ * its unshielded offers ({@link UnshieldedChange}), so nothing is deserialized again: every intent's guaranteed
+ * offer under segment 0, intents ascending, then each intent's fallible offer under the intent's own segment, each
+ * offer's inputs before its outputs. That is the order the ledger applies them in (`ledger/src/semantics.rs`
+ * `apply_section`, `UtxoState::apply_offer`). A created output's intent hash is the package's
+ * `Intent.intentHash(segment)` for the segment its offer applies in, read only for an offer that has outputs; a spent
+ * output's owner is the package's `addressFromKey` of the spend's key. A claim (`Transaction.rewards`) gives the one
+ * NIGHT output the ledger makes of it, with the intent hash the patches' `claimIntentHash` derives as the ledger
+ * does. A field in another form than the one read makes the transaction carry the reason instead
+ * ({@link UnreadUnshieldedChanges}), so a parse fails on none; a trap of the package ends the worker, as anywhere.
+ *
  * **Applying a block, as the official indexer does** (`midnight-indexer`
  * `chain-indexer/src/domain/ledger_state.rs` `apply_transactions`, `failed_regular_transaction`;
  * `indexer-common/src/domain/ledger/ledger_state.rs` `apply_regular_transaction`, `apply_system_transaction`,
@@ -85,6 +96,8 @@ import type {
   StateSummary,
   TransactionResult,
   UnreadParameterValues,
+  UnreadUnshieldedChanges,
+  UnshieldedChange,
   VmLog,
   ZswapEvidence,
 } from "./types.js";
@@ -134,8 +147,29 @@ export interface RawState {
   toString(compact?: boolean): string;
 }
 
+/** An unshielded offer as the package gives it: its spends and outputs are plain values, the offer a package object. */
+export interface RawUnshieldedOffer {
+  /** Each a `UtxoSpend`: `{ value, owner, type, intentHash, outputNo }`, the owner the spend's verifying key. */
+  readonly inputs: unknown[];
+  /** Each a `UtxoOutput`: `{ value, owner, type }`, the owner an address. */
+  readonly outputs: unknown[];
+}
+
 export interface RawIntent {
   readonly actions: object[];
+  /** A new object each read, freed by the reader. */
+  readonly guaranteedUnshieldedOffer: RawUnshieldedOffer | undefined;
+  /** A new object each read, freed by the reader. */
+  readonly fallibleUnshieldedOffer: RawUnshieldedOffer | undefined;
+  /** The intent's hash for the segment it is applied in, as hexadecimal text. */
+  intentHash(segmentId: number): string;
+}
+
+/** A claim of block rewards or of bridged NIGHT as the package gives it (`ClaimRewardsTransaction`). */
+export interface RawClaim {
+  readonly value: bigint;
+  /** The claimer's verifying key, in the form the package's `addressFromKey` takes. */
+  readonly owner: unknown;
 }
 
 export interface RawTransaction {
@@ -144,6 +178,8 @@ export interface RawTransaction {
   serialize(): Uint8Array;
   readonly intents: Map<number, RawIntent> | undefined;
   readonly fallibleOffer: Map<number, unknown> | undefined;
+  /** The claim a claim transaction is, a new object each read, freed by the reader; undefined for any other. */
+  readonly rewards: RawClaim | undefined;
 }
 
 export interface RawSystemTransaction {
@@ -200,7 +236,14 @@ export interface RawLedgerPackage {
   dustCommitment(output: object): bigint;
   /** The ledger's `transient_hash` of a field-aligned value (`Alignment`, `Value`). */
   transientHash(alignment: object[], value: Uint8Array[]): Uint8Array[];
+  /** The address of a verifying key, as hexadecimal text (the published `addressFromKey`). */
+  addressFromKey(key: never): string;
+  /** The intent hash of the output a claim creates, as the ledger derives it (`vendor/ledger/README.md`). */
+  claimIntentHash(claim: never): Uint8Array;
 }
+
+/** What reading a transaction's unshielded changes takes from a package. */
+export type UnshieldedFunctions = Pick<RawLedgerPackage, "addressFromKey" | "claimIntentHash">;
 
 /** What reading a Dust event's computed values takes from a package of ledger 9 or later. */
 export type DustFunctions = Pick<RawLedgerPackage, "dustCommitment" | "transientHash">;
@@ -884,6 +927,102 @@ export function parameterValuesOf(parameters: RawParameters, bytes: Uint8Array):
   }
 }
 
+/** The length of the ledger's `NIGHT` token type, which is that many zero bytes. */
+const NIGHT_BYTES = 32;
+
+/** Reads the fields of the package's unshielded values, checked; each names what it read when it is in another form. */
+const unshieldedField = {
+  /** 32 bytes the package gives as hexadecimal text (an intent hash, an address, a token type). */
+  bytes32(value: unknown, what: string): Uint8Array {
+    if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value)) throw new Error(`${what} is not 32 bytes of hexadecimal: ${String(value)}`);
+    return bytesOf(value);
+  },
+  /** A `u128`. */
+  value(value: unknown, what: string): bigint {
+    if (typeof value !== "bigint" || value < 0n || value >= U128_LIMIT) throw new Error(`${what} is not an integer from 0 below 2^128: ${String(value)}`);
+    return value;
+  },
+  /** A `u32`, which the package gives as a number. */
+  outputNo(value: unknown, what: string): number {
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value >= 2 ** 32) throw new Error(`${what} is not an integer from 0 below 2^32: ${String(value)}`);
+    return value;
+  },
+};
+
+/**
+ * The changes of one unshielded offer, `offer` of the intent `intent`, applied in `segment`: its spends, then its
+ * outputs ({@link UnshieldedChange}). The intent's hash is read only when the offer has an output.
+ */
+export function offerChangesOf(
+  functions: Pick<UnshieldedFunctions, "addressFromKey">,
+  intent: Pick<RawIntent, "intentHash">,
+  offer: RawUnshieldedOffer,
+  segment: number,
+): UnshieldedChange[] {
+  const read = unshieldedField;
+  const changes: UnshieldedChange[] = [];
+  const inputs = offer.inputs;
+  if (!Array.isArray(inputs)) throw new Error(`the inputs of segment ${segment}'s unshielded offer are not a list`);
+  inputs.forEach((input, i) => {
+    const what = `input ${i} of segment ${segment}'s unshielded offer`;
+    if (typeof input !== "object" || input === null) throw new Error(`${what} is missing`);
+    const spend = input as Record<string, unknown>;
+    changes.push({
+      kind: "spent",
+      source: "offer",
+      intentHash: read.bytes32(spend.intentHash, `the intent hash of ${what}`),
+      outputNo: read.outputNo(spend.outputNo, `the output number of ${what}`),
+      owner: read.bytes32(functions.addressFromKey(spend.owner as never), `the address of the key of ${what}`),
+      tokenType: read.bytes32(spend.type, `the token type of ${what}`),
+      value: read.value(spend.value, `the value of ${what}`),
+      segment,
+    });
+  });
+  const outputs = offer.outputs;
+  if (!Array.isArray(outputs)) throw new Error(`the outputs of segment ${segment}'s unshielded offer are not a list`);
+  if (outputs.length === 0) return changes;
+  const intentHash = read.bytes32(intent.intentHash(segment), `the intent's hash for segment ${segment}`);
+  outputs.forEach((output, outputNo) => {
+    const what = `output ${outputNo} of segment ${segment}'s unshielded offer`;
+    if (typeof output !== "object" || output === null) throw new Error(`${what} is missing`);
+    const made = output as Record<string, unknown>;
+    changes.push({
+      kind: "created",
+      source: "offer",
+      intentHash,
+      outputNo,
+      owner: read.bytes32(made.owner, `the owner of ${what}`),
+      tokenType: read.bytes32(made.type, `the token type of ${what}`),
+      value: read.value(made.value, `the value of ${what}`),
+      segment,
+    });
+  });
+  return changes;
+}
+
+/** The one output a claim creates when it applies ({@link UnshieldedChange}, `source` `claim`). */
+export function claimChangeOf(functions: UnshieldedFunctions, claim: RawClaim): UnshieldedChange {
+  const read = unshieldedField;
+  const intentHash = functions.claimIntentHash(claim as never);
+  if (!(intentHash instanceof Uint8Array) || intentHash.length !== 32) throw new Error("a claim's intent hash is not 32 bytes");
+  return {
+    kind: "created",
+    source: "claim",
+    intentHash: Uint8Array.from(intentHash),
+    outputNo: 0,
+    owner: read.bytes32(functions.addressFromKey(claim.owner as never), "the address of a claim's key"),
+    tokenType: new Uint8Array(NIGHT_BYTES),
+    value: read.value(claim.value, "a claim's value"),
+    segment: 0,
+  };
+}
+
+/** The reason unshielded changes were not read: `error`'s, unless it is a trap of the package, which is passed on. */
+function unreadUnshielded(error: unknown): UnreadUnshieldedChanges {
+  if (error instanceof WebAssembly.RuntimeError) throw error;
+  return { unread: error instanceof Error ? error.message : String(error) };
+}
+
 const asRaw = (state: StateHandle): RawState => state as unknown as RawState;
 const asHandle = (state: RawState): StateHandle => state as unknown as StateHandle;
 
@@ -913,8 +1052,27 @@ export function createLedgerAdapter(spec: AdapterSpec): LedgerPackage {
     return native;
   }
 
-  function segmentsOf(transaction: RawTransaction): ParsedTransaction["segments"] {
+  /**
+   * A regular transaction's segments and unshielded changes, from one walk over its intents (see the header). The
+   * guaranteed offers' changes come first, intents ascending, then each intent's fallible offer's.
+   */
+  function walk(transaction: RawTransaction): Pick<ParsedTransaction, "segments" | "unshielded"> {
     const intents = [...(transaction.intents ?? new Map<number, RawIntent>())].sort(([a], [b]) => a - b);
+    const guaranteed: UnshieldedChange[] = [];
+    const fallible: UnshieldedChange[] = [];
+    let unread: UnreadUnshieldedChanges | null = null;
+    const offerOf = (intent: RawIntent, segment: number, which: "guaranteedUnshieldedOffer" | "fallibleUnshieldedOffer", into: UnshieldedChange[]): void => {
+      if (unread !== null) return;
+      let offer: RawUnshieldedOffer | undefined;
+      try {
+        offer = intent[which];
+        if (offer !== undefined) into.push(...offerChangesOf(raw, intent, offer, segment));
+      } catch (error) {
+        unread = unreadUnshielded(error);
+      } finally {
+        freeGot(offer);
+      }
+    };
     const segments = intents.map(([segment, intent]) => {
       const actions = intent.actions;
       const result = {
@@ -929,12 +1087,27 @@ export function createLedgerAdapter(spec: AdapterSpec): LedgerPackage {
           .filter((action) => action instanceof raw.ContractDeploy)
           .map((action) => ({ address: bytesOf((action as { address: string }).address) })),
       };
+      // The ledger applies a guaranteed offer in segment 0 and a fallible one in its intent's own.
+      offerOf(intent, 0, "guaranteedUnshieldedOffer", guaranteed);
+      offerOf(intent, segment, "fallibleUnshieldedOffer", fallible);
       // New objects of the getters, freed at once (see `fallibleSegments`).
       for (const action of actions) freeGot(action);
       freeGot(intent);
       return result;
     });
-    return segments;
+    if (unread === null && intents.length === 0) {
+      // A claim holds no intent: its one output.
+      let claim: RawClaim | undefined;
+      try {
+        claim = transaction.rewards;
+        if (claim !== undefined) guaranteed.push(claimChangeOf(raw, claim));
+      } catch (error) {
+        unread = unreadUnshielded(error);
+      } finally {
+        freeGot(claim);
+      }
+    }
+    return { segments, unshielded: unread ?? [...guaranteed, ...fallible] };
   }
 
   function apply(handle: StateHandle, input: ApplyInput): AppliedBlock {
@@ -1093,7 +1266,7 @@ export function createLedgerAdapter(spec: AdapterSpec): LedgerPackage {
         kind: native.kind,
         size: bytes.length,
         bytes,
-        segments: native.kind === "system" ? [] : segmentsOf(native.transaction),
+        ...(native.kind === "system" ? { segments: [], unshielded: [] } : walk(native.transaction)),
       };
     },
     nativeTransaction: (bytes) => nativeOf(bytes).transaction,

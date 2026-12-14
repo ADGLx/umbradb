@@ -7,7 +7,12 @@ import { createHash } from "node:crypto";
 import type { AssetMetadata } from "../confidential-holdings/source.js";
 import type { SourcedHolding } from "../confidential-holdings/hub.js";
 
-export type TokenMetadata = AssetMetadata;
+/** What a token's `name`, `symbol` and `decimals` answer. */
+export interface TokenMetadata {
+  readonly name: string;
+  readonly symbol: string;
+  readonly decimals: number;
+}
 
 /** A token: its address on the network, the hub's asset, and what `name`, `symbol` and `decimals` answer. */
 export interface Token {
@@ -29,11 +34,15 @@ const LEDGER_TOKEN = /^(shielded|unshielded):0x([0-9a-f]{64})$/;
 const NIGHT = `unshielded:0x${"0".repeat(64)}`;
 
 /**
- * The asset's metadata: its source's, else NIGHT's, else a placeholder from the asset that MetaMask accepts (a symbol
- * of 2 to 11 characters), naming a ledger token's form, until token metadata is read from the chain.
+ * The asset's metadata: each field its source's, else NIGHT's, else a placeholder from the asset, naming a ledger
+ * token's form.
  */
 export function metadataOf(asset: string, metadata: AssetMetadata | null): TokenMetadata {
-  if (metadata !== null) return metadata;
+  const fallback = placeholderOf(asset);
+  return { name: metadata?.name ?? fallback.name, symbol: metadata?.symbol ?? fallback.symbol, decimals: metadata?.decimals ?? fallback.decimals };
+}
+
+function placeholderOf(asset: string): TokenMetadata {
   if (asset === NIGHT) return { name: "Night", symbol: "NIGHT", decimals: 6 };
   const [, form, color] = LEDGER_TOKEN.exec(asset) ?? [];
   const id = color ?? createHash("sha256").update(asset, "utf8").digest("hex");

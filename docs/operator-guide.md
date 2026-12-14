@@ -252,6 +252,39 @@ TOKEN_METADATA_API.entry({ start, config: {} }),
   added to a database whose indexer already ran, from a height above the cursor like any added entry.
 - **What it stores and serves** is what contracts published: untrusted text and URIs. It fetches nothing.
 
+## Unshielded outputs by address: `core-unshielded` and `mod-unshielded`
+
+Two modules give a wallet an address's unshielded outputs. `core-unshielded`, a core module that is off by default,
+stores one row per output in `core_unshielded.outputs`: inserted when the output is created, updated once when it is
+spent. `mod-unshielded`, a public feature module, serves that table on the module API (`listen.api`): two routes and
+one topic, in [mod-unshielded.md](mod-unshielded.md). The configuration file imports `MOD_UNSHIELDED` from `umbradb`,
+lists it in its `modules` export, and adds both entries with the core modules `core-unshielded` needs:
+
+```ts
+export const modules = [MOD_UNSHIELDED];
+// in `entries`, each from 0:
+CORE_CHAIN_EVENTS.entry({ start: 0, config: {} }),
+CORE_BLOCK_PARSED.entry({ start: 0, config: {} }),
+CORE_TX_RESULTS.entry({ start: 0, config: {} }),
+CORE_LEDGER_STATE.entry({ start: 0, config: {} }),
+CORE_UNSHIELDED.entry({ start: 0, config: {} }),
+MOD_UNSHIELDED.entry({ start: 0, config: {} }),
+```
+
+- **From height 0 only.** `core-unshielded` holds every output since the first block, so its entry starts at 0 with
+  the database. A database that ran without it is synced again to have it. `mod-unshielded` holds no state: its entry
+  is added to or taken from a database that has `core-unshielded` at any height.
+- **Addresses follow the network.** `mod-unshielded` takes and gives unshielded addresses as Bech32m text of the
+  core's `network`: `mn_addr1…` on mainnet, `mn_addr_preprod1…` on preprod, and so on. On a `custom` network its
+  entry names the network, `MOD_UNSHIELDED.entry({ start: 0, config: { networkId: "dev" } })`, and the module stops
+  the start without it. On a known network `networkId` is refused.
+- **Each block is checked against the ledger state.** After a block's rows are written, the table's count of unspent
+  outputs and its unspent NIGHT are compared with the ledger state's own. A difference halts the process at that
+  block (`callback-error`, the message gives both pairs of numbers) and nothing of the block is stored. A spend that
+  matches no unspent row, and an output created twice, halt it the same way.
+- **Size.** One row per output the chain ever created, spent or not, with two indexes by owner. The table is not
+  partitioned by height.
+
 ## Web pages on another origin: `apiCorsOrigins`
 
 A browser lets a page call a server of another origin only when the server's answers allow the page's origin (CORS).
