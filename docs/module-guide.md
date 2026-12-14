@@ -841,9 +841,7 @@ configSchema: z.object({
   `ledger-state` (the state after the block as plain data: its key, its root, the ledger parameters, the zswap and DUST
   trees' first free indexes and roots); `ledger-events` (every ledger event but contract logs: zswap inputs and
   outputs, deploys, DUST events, …); `segment-results` (per transaction, its outcome and each segment's success);
-  `unshielded-totals` (`{ count, night }`: the number of unspent unshielded outputs the state after the block holds,
-  of every token type, and the sum of the NIGHT ones, read from the ledger's own set); `vm-logs` (the contract logs of
-  the applied segments; none on ledger `v8`).
+  `vm-logs` (the contract logs of the applied segments; none on ledger `v8`).
 - **Ledger events.** `ledger-events` is an array of `LedgerEvent` (a type of the package entry), one per event in
   application order, and `core_ledger_state.events` (a public table) holds the same, one row each keyed
   `(height, tx_index, event_index)`: `kind`, `logical_segment`, `physical_segment`, `bytes` (the ledger's serialization
@@ -963,11 +961,8 @@ configSchema: z.object({
     read with `unshieldedChangesItemOf(block)` (exported, with the type `UnshieldedBlockChange`): each `{ kind
     ('created' or 'spent'), intentHash, outputNo, owner, tokenType, value, txIndex, seq }`, `seq` null for a spend.
   - It refuses a block, storing nothing of it, when a created output's key is stored already, when a spend does not
-    match exactly one unspent row with its key, owner, token type and value, when the adapter did not read a
-    transaction's changes, and when its totals differ from the ledger's: `core_unshielded.totals` (one row, the
-    module's own, part of no item) holds the number of unspent rows and the sum of the NIGHT ones, and after every
-    block both must equal `unshielded-totals`, which `core-ledger-state` reads from the ledger's own unspent set. The
-    halt is a `callback-error` whose message names the block and what differs.
+    match exactly one unspent row with its key, owner, token type and value, and when the adapter did not read a
+    transaction's changes. The halt is a `callback-error` whose message names the block and what differs.
 
 Their entries are written as for the others: `CORE_LEDGER_STATE.entry({ start: 0, config: {} })`,
 `CORE_CONTRACT_STATES`, `CORE_CONTRACT_LOGS_FULL`, `CORE_CONTRACT_LOGS_FAST`, `CORE_DUST_GENERATIONS`,

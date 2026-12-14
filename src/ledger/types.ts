@@ -450,16 +450,6 @@ export interface UnreadUnshieldedChanges {
   readonly unread: string;
 }
 
-/**
- * The number of outputs in a ledger state's set of unspent unshielded outputs and the sum of the NIGHT ones' values:
- * the annotation the ledger keeps at the set's root (`UtxoState.utxos`, `NightAnn`), from the vendored packages'
- * patched `unshieldedTotals`.
- */
-export interface UnshieldedTotals {
-  readonly count: bigint;
-  readonly night: bigint;
-}
-
 /** What modules on the main thread receive as `block-parsed`: plain, structured-cloneable data. */
 export interface ParsedTransaction {
   /** Application order. */
@@ -572,8 +562,6 @@ export interface LedgerPackage {
   stateRoot(state: StateHandle): Uint8Array;
   /** What `core_ledger_state.states` stores of the state besides its key and root. */
   stateSummary(state: StateHandle): StateSummary;
-  /** The totals of the state's set of unspent unshielded outputs ({@link UnshieldedTotals}), read without a scan. */
-  unshieldedTotals(state: StateHandle): UnshieldedTotals;
   /**
    * Frees now the WebAssembly memory of a state the worker no longer holds (wasm-bindgen's `free`). The handle must
    * not be used afterwards. Nodes it shares with another state stay.

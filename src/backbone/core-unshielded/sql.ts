@@ -1,6 +1,6 @@
 /**
- * The SQL of `core-unshielded` (`./core-unshielded.ts`): its two tables, its migration, and the statements of a
- * block's write.
+ * The SQL of `core-unshielded` (`./core-unshielded.ts`): its table, its migration, and the statements of a block's
+ * write.
  *
  * **The table** `core_unshielded.outputs (intent_hash, output_no)` has one row per unshielded output the chain created,
  * spent or not. A row is inserted when its output is created and given `spent_height` and `spent_tx_index` when it is
@@ -14,19 +14,12 @@
  * It is not partitioned by height: its key is the output, which is unique across the chain, and a spend updates a row
  * of any earlier height. Its two indexes serve reads by owner: every output in creation order, and the spent ones by
  * where they were spent.
- *
- * **The table** `core_unshielded.totals` has one row: the number of unspent rows of `outputs` and the sum of the NIGHT
- * ones' values. A block's write changes it by what the block created and spent, and it is then compared with the
- * figures the ledger's own unspent set gives after the block.
  */
 
 import type { BlockWriteHandle, ReadHandle } from "../../db/api.js";
 
 /** One row per unshielded output. */
 export const OUTPUTS_TABLE = "core_unshielded.outputs";
-
-/** The one row of totals. */
-export const TOTALS_TABLE = "core_unshielded.totals";
 
 /** 2^128: a value is below it. */
 const U128_LIMIT = "340282366920938463463374607431768211456";
@@ -50,13 +43,7 @@ export const UNSHIELDED_MIGRATIONS: readonly { readonly id: string; readonly sql
   PRIMARY KEY (intent_hash, output_no)
 );
 CREATE INDEX ON ${OUTPUTS_TABLE} (owner, height, tx_index, seq);
-CREATE INDEX ON ${OUTPUTS_TABLE} (owner, spent_height, spent_tx_index) WHERE spent_height IS NOT NULL;
-CREATE TABLE ${TOTALS_TABLE} (
-  only_row boolean PRIMARY KEY DEFAULT true CHECK (only_row),
-  unspent_count bigint NOT NULL CHECK (unspent_count >= 0),
-  unspent_night numeric NOT NULL CHECK (unspent_night >= 0)
-);
-INSERT INTO ${TOTALS_TABLE} (unspent_count, unspent_night) VALUES (0, 0);`,
+CREATE INDEX ON ${OUTPUTS_TABLE} (owner, spent_height, spent_tx_index) WHERE spent_height IS NOT NULL;`,
   },
 ]);
 
@@ -186,22 +173,4 @@ export async function unmatchedSpend(read: Pick<ReadHandle, "query">, height: bi
             sameFields: row.same_fields === true,
           },
   };
-}
-
-const ADD_TOTALS_SQL = `UPDATE ${TOTALS_TABLE} SET unspent_count = unspent_count + $1::bigint, unspent_night = unspent_night + $2::numeric`;
-
-/** Adds `count` and `night`, a block's changes of the two totals (either may be negative), to the one row. */
-export async function addTotals(w: Pick<BlockWriteHandle, "execute">, count: bigint, night: bigint): Promise<void> {
-  const rows = await w.execute(ADD_TOTALS_SQL, [count, night]);
-  if (rows !== 1) throw new Error(`core-unshielded: ${TOTALS_TABLE} holds ${rows} rows where its migration wrote one`);
-}
-
-const TOTALS_SQL = `SELECT unspent_count::text AS unspent_count, unspent_night::text AS unspent_night FROM ${TOTALS_TABLE}`;
-
-/** The totals the table holds: the number of unspent rows and the sum of the NIGHT ones' values. */
-export async function storedTotals(read: Pick<ReadHandle, "query">): Promise<{ count: bigint; night: bigint }> {
-  const rows = await read.query(TOTALS_SQL);
-  const [row] = rows;
-  if (row === undefined || rows.length !== 1) throw new Error(`core-unshielded: ${TOTALS_TABLE} holds ${rows.length} rows where its migration wrote one`);
-  return { count: BigInt(row.unspent_count as string), night: BigInt(row.unspent_night as string) };
 }

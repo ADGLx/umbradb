@@ -2,7 +2,7 @@ diff --git a/ledger-wasm/ledger-v9.template.d.ts b/ledger-wasm/ledger-v9.templat
 index de12827..67190dc 100644
 --- a/ledger-wasm/ledger-v9.template.d.ts
 +++ b/ledger-wasm/ledger-v9.template.d.ts
-@@ -2379,3 +2379,21 @@ export interface StateTrees {
+@@ -2379,3 +2379,12 @@ export interface StateTrees {
  
  /** LG-16's tree values of `state`. */
  export function stateTrees(state: LedgerState): StateTrees;
@@ -15,15 +15,6 @@ index de12827..67190dc 100644
 + * claim's value, owned by `addressFromKey(claim.owner)`, with output number 0.
 + */
 +export function claimIntentHash(claim: ClaimRewardsTransaction<Signaturish>): Uint8Array;
-+
-+/** The number of outputs in a state's unspent set and their total NIGHT. */
-+export interface UnshieldedTotals {
-+  count: bigint;
-+  night: bigint;
-+}
-+
-+/** The totals of `state`'s unspent set, read from the annotation at its root, without a scan. */
-+export function unshieldedTotals(state: LedgerState): UnshieldedTotals;
 diff --git a/ledger-wasm/src/umbradb.rs b/ledger-wasm/src/umbradb.rs
 index 28d3822..975fdd3 100644
 --- a/ledger-wasm/src/umbradb.rs
@@ -45,13 +36,13 @@ index 28d3822..975fdd3 100644
  use onchain_runtime::ops::LogEventType;
  use onchain_runtime::state::{ContractState, StateValue};
  use serialize::{Deserializable, Serializable, tagged_deserialize, tagged_serialize};
-@@ -595,3 +597,43 @@ pub fn state_trees(state: &LedgerState) -> Result<JsValue, JsError> {
+@@ -595,3 +597,30 @@ pub fn state_trees(state: &LedgerState) -> Result<JsValue, JsError> {
      )?;
      Ok(result.into())
  }
 +
 +// Unshielded outputs: what the ledger derives or holds of them and the published package does not
-+// give. Both functions read only; neither changes a state or a transaction.
++// give. It reads only; it changes no state and no transaction.
 +
 +/// The intent hash of the output a claim creates when it applies, its 32 bytes: the ledger's own
 +/// derivation (`ledger/src/semantics.rs` `claim_unshielded`: `OutputInstructionUnshielded {
@@ -75,17 +66,4 @@ index 28d3822..975fdd3 100644
 +    }
 +    .mk_intent_hash(NIGHT);
 +    Uint8Array::from(&hash.0.0[..])
-+}
-+
-+/// The number of outputs in the state's unspent set and their total NIGHT, `{ count, night }`,
-+/// each a `bigint`: the annotation at the set's root (`UtxoState.utxos`, `NightAnn`), read
-+/// without a scan.
-+#[wasm_bindgen(js_name = "unshieldedTotals")]
-+pub fn unshielded_totals(state: &LedgerState) -> Result<JsValue, JsError> {
-+    report_panics();
-+    let totals = state.0.utxo.utxos.ann();
-+    let result = Object::new();
-+    set_field(&result, "count", &BigInt::from(totals.size).into())?;
-+    set_field(&result, "night", &BigInt::from(totals.value).into())?;
-+    Ok(result.into())
 +}

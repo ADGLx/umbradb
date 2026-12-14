@@ -112,7 +112,6 @@ export type {
   UnreadDustFields,
   UnreadUnshieldedChanges,
   UnshieldedChange,
-  UnshieldedTotals,
   ZswapEvidence,
 } from "./ledger/types.js";
 export { type MessagePortLike, messagePortChannel, type PrivateLinkChannel } from "./library/channels.js";

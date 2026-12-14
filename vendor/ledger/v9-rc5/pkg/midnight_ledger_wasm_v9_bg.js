@@ -9513,22 +9513,6 @@ export function unshieldedToken() {
 }
 
 /**
- * The number of outputs in the state's unspent set and their total NIGHT, `{ count, night }`,
- * each a `bigint`: the annotation at the set's root (`UtxoState.utxos`, `NightAnn`), read
- * without a scan.
- * @param {LedgerState} state
- * @returns {any}
- */
-export function unshieldedTotals(state) {
-    _assertClass(state, LedgerState);
-    const ret = wasm.unshieldedTotals(state.__wbg_ptr);
-    if (ret[2]) {
-        throw takeFromExternrefTable0(ret[1]);
-    }
-    return takeFromExternrefTable0(ret[0]);
-}
-
-/**
  * @param {Date} ctime
  * @param {bigint} initial_value
  * @param {any} gen_info

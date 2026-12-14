@@ -71,7 +71,6 @@ function applied(height: bigint, rest: Partial<AppliedState> = {}): AppliedState
       dustGenerationFirstFree: 5n,
       dustGenerationRoot: Uint8Array.of(0x73, 3),
     },
-    unshieldedTotals: { count: 7n, night: 9_000_000n },
     output: { results: [], events: [], logs: [], parameters: Uint8Array.of(1), parameterValues: { unread: "a test output" } },
     contracts: [],
     batch: { inserts: [], rootCounts: [] },
@@ -331,9 +330,7 @@ describe("core-ledger-state's parts", () => {
     const w = { execute: async () => 1 } as never;
     await expect(points["on-db-write"]?.(p, block(1n), w, NO_TOPICS)).rejects.toThrow(/applied no such block/);
     await points["on-compute"]?.(p, block(1n), reading([{ ms: 1n }]) as never, { put: (k, v) => put.set(k, v) });
-    expect([...put.keys()]).toEqual(["ledger-state", "ledger-events", "segment-results", "unshielded-totals", "vm-logs"]);
-    expect(put.get("unshielded-totals")).toEqual({ count: 7n, night: 9_000_000n });
-    expect(Object.isFrozen(put.get("unshielded-totals"))).toBe(true);
+    expect([...put.keys()]).toEqual(["ledger-state", "ledger-events", "segment-results", "vm-logs"]);
     await expect(points["on-db-write"]?.(p, block(2n), w, NO_TOPICS)).rejects.toThrow(/applied no such block/);
     await points["on-compute"]?.(p, block(1n), reading([{ ms: 1n }]) as never, { put: () => undefined });
     await points["on-db-write"]?.(p, block(1n), w, NO_TOPICS);

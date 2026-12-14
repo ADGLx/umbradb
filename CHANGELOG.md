@@ -16,22 +16,21 @@ adheres to [Semantic Versioning](https://semver.org/).
   database synced by an earlier build must be synced again: `002` refuses one whose `core_ledger_state.events` holds
   any row, with a message that says so, so startup does not complete (`migration-failed`). The four vendored ledger
   packages are rebuilt with one more patch each, so their identities and the core version change.
-- The four vendored ledger packages are rebuilt with one more patch each, which gives a claim's output hash and the
-  unspent set's totals (`claimIntentHash`, `unshieldedTotals`; they read and change nothing), so their identities
-  change again. `ParsedTransaction` has a new required field, `unshielded`, and `LedgerPackage` a new method,
-  `unshieldedTotals`.
+- The four vendored ledger packages are rebuilt with one more patch each, which gives a claim's output hash
+  (`claimIntentHash`; it reads and changes nothing), so their identities change again. `ParsedTransaction` has a new
+  required field, `unshielded`.
 
 ### Added
 - Unshielded outputs by address, in two modules. `core-unshielded` (`CORE_UNSHIELDED`, a core module, off by default,
   from height 0 only) keeps one row per unshielded output in `core_unshielded.outputs`, inserted when the output is
-  created and updated once when it is spent, and refuses a block whose spend matches no unspent row or after which
-  the table's unspent count and NIGHT differ from the ledger state's. `mod-unshielded` (`MOD_UNSHIELDED`, a feature
+  created and updated once when it is spent, and refuses a block whose spend matches no unspent row or whose created
+  output is stored already. `mod-unshielded` (`MOD_UNSHIELDED`, a feature
   module without state) serves the table: `GET /mod-unshielded/v1/outputs` (every output of an address) and
   `GET /mod-unshielded/v1/changes` (those created or spent above a height; one created and spent above it is given
   twice), and the topic `mod-unshielded.changes`,
   filtered by address ([docs/mod-unshielded.md](docs/mod-unshielded.md), module guide §9, operator guide).
   An address is Midnight's Bech32m text of the configured network, `mn_addr1…` or `mn_addr_<network>1…`
-  (`src/helpers/bech32m.ts`). `core-ledger-state` provides one more block item, `unshielded-totals`.
+  (`src/helpers/bech32m.ts`, over `@scure/base`, a new runtime dependency).
 - Topic filters: a topic declares the top-level fields of its message a subscriber may filter by,
   `defineTopic(name, schema, { filter, indexBy })`, and a `subscribe` gives `topics` as an object from a topic id to a
   filter. A subscriber then gets only the messages whose fields share a value with each field its filter names; the

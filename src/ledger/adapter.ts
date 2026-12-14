@@ -98,7 +98,6 @@ import type {
   UnreadParameterValues,
   UnreadUnshieldedChanges,
   UnshieldedChange,
-  UnshieldedTotals,
   VmLog,
   ZswapEvidence,
 } from "./types.js";
@@ -241,8 +240,6 @@ export interface RawLedgerPackage {
   addressFromKey(key: never): string;
   /** The intent hash of the output a claim creates, as the ledger derives it (`vendor/ledger/README.md`). */
   claimIntentHash(claim: never): Uint8Array;
-  /** The totals of a state's set of unspent unshielded outputs (`vendor/ledger/README.md`). */
-  unshieldedTotals(state: RawState): UnshieldedTotals;
 }
 
 /** What reading a transaction's unshielded changes takes from a package. */
@@ -1294,10 +1291,6 @@ export function createLedgerAdapter(spec: AdapterSpec): LedgerPackage {
         dustGenerationFirstFree: trees.dustGenerationFirstFree,
         dustGenerationRoot: trees.dustGenerationRoot,
       };
-    },
-    unshieldedTotals(state) {
-      const totals = raw.unshieldedTotals(asRaw(state));
-      return { count: totals.count, night: totals.night };
     },
     dispose: (state) => free(state),
     load: (stateKey, store) => asHandle(raw.loadState(stateKey, store)),

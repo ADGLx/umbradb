@@ -36,9 +36,6 @@
  * - `ledger-state` ({@link LedgerStateItem}): the state's key, root, summary and parameters, as plain data;
  * - `ledger-events`: every ledger event except contract logs;
  * - `segment-results`: each transaction's outcome and segments;
- * - `unshielded-totals`: the number of outputs in the state's set of unspent unshielded outputs after the block and
- *   their total NIGHT, as the ledger keeps them at the set's root (`UnshieldedTotals`, `src/ledger/types.ts`); at
- *   block 0 the genesis state's, when that state is the state after block 0;
  * - `vm-logs`: the contract logs of applied segments, numbered in the block in emission order (none on ledger v8).
  *
  * **At `on-db-write`** it writes the block's own rows, in the block's transaction:
@@ -181,7 +178,6 @@ import type {
   StateSummary,
   TransactionResult,
   UnreadParameterValues,
-  UnshieldedTotals,
   VmLog,
 } from "../../ledger/types.js";
 import { type AppliedState, type ContractKeys, convertsFromV8, isEvictionRefused } from "../../ledger/worker/engine.js";
@@ -240,7 +236,6 @@ export const LEDGER_STATE_ITEM = "ledger-state";
 export const LEDGER_EVENTS_ITEM = "ledger-events";
 export const SEGMENT_RESULTS_ITEM = "segment-results";
 /** A `block` item only: the totals of the unspent unshielded outputs after the block (see the module comment). */
-export const UNSHIELDED_TOTALS_ITEM = "unshielded-totals";
 /** A `block` item only: the logs' table, `contract_logs.logs`, belongs to the `core-contract-logs-*` modules. */
 export const VM_LOGS_ITEM = "vm-logs";
 
@@ -834,7 +829,6 @@ export function itemsOf(applied: AppliedState): {
   readonly state: LedgerStateItem;
   readonly events: readonly LedgerEvent[];
   readonly segments: readonly TransactionResult[];
-  readonly unshieldedTotals: UnshieldedTotals;
   readonly logs: readonly VmLog[];
 } {
   const state: LedgerStateItem = Object.freeze({
@@ -852,7 +846,6 @@ export function itemsOf(applied: AppliedState): {
     state,
     events: Object.freeze([...applied.output.events]),
     segments: Object.freeze([...applied.output.results]),
-    unshieldedTotals: Object.freeze({ count: applied.unshieldedTotals.count, night: applied.unshieldedTotals.night }),
     logs: Object.freeze([...applied.output.logs]),
   });
 }
@@ -1177,7 +1170,6 @@ export function coreLedgerState(options: CoreLedgerStateOptions = {}): DefinedMo
         lifetimes: ["block", "table"],
         table: { schema: "core_ledger_state", tables: ["segment_results"], kind: "append-only" },
       },
-      { name: UNSHIELDED_TOTALS_ITEM, lifetimes: ["block"] },
       { name: VM_LOGS_ITEM, lifetimes: ["block"] },
     ],
     startsMidChain: false,
@@ -1194,7 +1186,6 @@ export function coreLedgerState(options: CoreLedgerStateOptions = {}): DefinedMo
         out.put(LEDGER_STATE_ITEM, items.state);
         out.put(LEDGER_EVENTS_ITEM, items.events);
         out.put(SEGMENT_RESULTS_ITEM, items.segments);
-        out.put(UNSHIELDED_TOTALS_ITEM, items.unshieldedTotals);
         out.put(VM_LOGS_ITEM, items.logs);
       },
       async "on-db-write"(p, b, w) {

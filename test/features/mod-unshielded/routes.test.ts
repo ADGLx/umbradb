@@ -82,18 +82,12 @@ describe.each(BACKENDS)("mod-unshielded's routes on $name", (backend) => {
   /** A database holding the chain's blocks up to `through`, and a way to write the later ones. */
   async function withChain<T>(through: bigint, body: (db: Database, more: (to: bigint) => Promise<void>) => Promise<T>): Promise<T> {
     const { db } = await backend.database(SCHEMA);
-    const totals = { count: 0n, night: 0n };
     let at = -1n;
     const more = async (to: bigint): Promise<void> => {
       for (const [height, changes] of CHAIN) {
         if (height <= at || height > to) continue;
-        for (const change of changes) {
-          const sign = change.kind === "created" ? 1n : -1n;
-          totals.count += sign;
-          if (change.tokenType.every((byte) => byte === 0)) totals.night += sign * change.value;
-        }
         await db.transaction(async (tx) => {
-          await writeUnshieldedBlock(tx, height, changes, totals);
+          await writeUnshieldedBlock(tx, height, changes);
           await tx.execute(
             "INSERT INTO core_block_commit.blocks (height, hash, block_time) VALUES ($1, $2, timestamptz 'epoch' + ($3::bigint::text || ' milliseconds')::interval)",
             [height, hash(Number(height)), timeMs(height)],

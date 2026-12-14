@@ -3,7 +3,6 @@ import {
   CORE_UNSHIELDED,
   coreUnshielded,
   OUTPUTS_TABLE,
-  TOTALS_TABLE,
   UNSHIELDED_CHANGES_ITEM,
   UNSHIELDED_MIGRATIONS,
   type UnshieldedBlockChange,
@@ -15,7 +14,7 @@ import type { Database } from "../../src/db/api.js";
 import type { BlockContext } from "../../src/modules/declaration.js";
 import { BACKENDS } from "../db/backends.js";
 import { hex, type Ledger } from "../ledger/adapter-fixtures.js";
-import { NIGHT_HEX, OTHER_TOKEN_HEX, type RecordedBlock, recordedChain, totalsOf } from "../ledger/unshielded-fixtures.js";
+import { NIGHT_HEX, OTHER_TOKEN_HEX, type RecordedBlock, recordedChain } from "../ledger/unshielded-fixtures.js";
 import { dustBlock } from "./dust-modules.js";
 
 /**
@@ -25,10 +24,10 @@ import { dustBlock } from "./dust-modules.js";
  * `success`, `partial` and `failure`, a transaction the chain reports failed, and an output created and spent in one
  * block. The oracle is the ledger's own set of unspent outputs after each block.
  * - the applied changes of each block give the ledger's set, for the four vendored builds;
- * - the table on PostgreSQL and PGlite: its unspent rows are the ledger's set after every block and its totals the
- *   ledger's, a spent row says where it was spent;
- * - each refusal: a created output dropped or made up (the totals), a spend that matches no unspent row, a key stored
- *   twice, changes the adapter did not read.
+ * - the table on PostgreSQL and PGlite: its unspent rows are the ledger's set after every block, a spent row says
+ *   where it was spent;
+ * - each refusal: a spend that matches no unspent row (an output the extraction dropped is refused where it is
+ *   spent), a key stored twice, changes the adapter did not read.
  */
 
 const LEDGERS: readonly Ledger[] = ["v8", "v9-rc3", "v9-rc5", "v9"];
@@ -46,7 +45,6 @@ function contextOf(ledger: Ledger, recorded: RecordedBlock, items: Record<string
     "block-parsed": { ledger, transactions: recorded.transactions },
     "segment-results": recorded.results,
     "tx-results": recorded.outcomes,
-    "unshielded-totals": recorded.totals,
     ...items,
   });
 }
@@ -73,7 +71,6 @@ describe.each(LEDGERS)("core-unshielded's changes of a %s chain", (ledger) => {
     for (const recorded of chainOf(ledger).blocks) {
       applyTo(set, unshieldedChangesOf(contextOf(ledger, recorded)));
       expect([...set].sort(), `after block ${recorded.height} (${recorded.what})`).toEqual(recorded.set);
-      expect(totalsOf([...set]), `after block ${recorded.height}`).toEqual(recorded.totals);
     }
   });
 
@@ -130,7 +127,7 @@ describe("core-unshielded's parts", () => {
     expect(() => unshieldedChangesOf(contextOf("v9", recorded, { "segment-results": undefined }))).toThrow(/no segment-results item core-unshielded can read/);
   });
 
-  it("puts its item at on-compute and writes it at on-db-write, comparing with unshielded-totals", async () => {
+  it("puts its item at on-compute and writes it at on-db-write", async () => {
     const recorded = chainOf("v9").blocks[0] as RecordedBlock;
     const points = CORE_UNSHIELDED.points;
     const put = new Map<string, unknown>();
@@ -149,21 +146,17 @@ describe("core-unshielded's parts", () => {
         statements.push(sql.trim().split(/\s+/).slice(0, 3).join(" "));
         return sql.startsWith("INSERT") ? (params[1] as unknown[]).length : 1;
       },
-      query: async () => [{ unspent_count: "2", unspent_night: "9000000" }],
+      query: async () => [],
     };
     await points["on-db-write"]?.({} as never, written, writer as never, {} as never);
-    expect(statements).toEqual([`INSERT INTO ${OUTPUTS_TABLE}`, `UPDATE ${TOTALS_TABLE} SET`]);
-    // Without the ledger's totals the write does not start.
-    await expect(points["on-db-write"]?.({} as never, contextOf("v9", recorded, { [UNSHIELDED_CHANGES_ITEM]: item, "unshielded-totals": undefined }), writer as never, {} as never)).rejects.toThrow(
-      /no unshielded-totals item core-unshielded can read/,
-    );
+    expect(statements).toEqual([`INSERT INTO ${OUTPUTS_TABLE}`]);
   });
 
-  it("is a public core module that requires the parsed block, both results and the totals, provides a mutable table and a block item, and cannot start mid-chain", () => {
+  it("is a public core module that requires the parsed block and both results, provides a mutable table and a block item, and cannot start mid-chain", () => {
     expect(CORE_UNSHIELDED).toMatchObject({
       id: "core-unshielded",
       side: "public",
-      requires: ["block-parsed", "tx-results", "segment-results", "unshielded-totals"],
+      requires: ["block-parsed", "tx-results", "segment-results"],
       provides: [
         { name: "unshielded-outputs", lifetimes: ["table"], table: { schema: "core_unshielded", tables: ["outputs"], kind: "mutable" } },
         { name: "unshielded-changes", lifetimes: ["block"] },
@@ -183,7 +176,6 @@ const SCHEMA = `CREATE SCHEMA core_unshielded;\n${(UNSHIELDED_MIGRATIONS[0] as {
 const ROWS_SQL = `SELECT encode(intent_hash, 'hex') AS intent_hash, output_no, encode(owner, 'hex') AS owner, encode(token_type, 'hex') AS token_type,
   value::text AS value, height::text AS height, tx_index::text AS tx_index, seq, spent_height::text AS spent_height, spent_tx_index::text AS spent_tx_index
   FROM ${OUTPUTS_TABLE} o ORDER BY o.height, o.tx_index, o.seq`;
-const TOTALS_SQL = `SELECT unspent_count::text AS count, unspent_night::text AS night FROM ${TOTALS_TABLE}`;
 
 type Row = Record<string, string | number | null>;
 const rowText = (row: Row): string => `${row.intent_hash}:${row.output_no}:${row.owner}:${row.token_type}:${row.value}`;
@@ -201,22 +193,19 @@ describe.each(BACKENDS)("core-unshielded's tables on $name", (backend) => {
     }
   }
   const rowsOf = (db: Database): Promise<Row[]> => db.read((read) => read.query(ROWS_SQL)) as Promise<Row[]>;
-  const totalsIn = async (db: Database) => (await db.read((read) => read.query(TOTALS_SQL)))[0];
   /** Writes the chain's blocks up to `through` (1-based), each in its own transaction. */
   async function replay(db: Database, ledger: Ledger, through: number): Promise<void> {
     for (const recorded of chainOf(ledger).blocks.slice(0, through)) {
-      await db.transaction((tx) => writeUnshieldedBlock(tx, recorded.height, unshieldedChangesOf(contextOf(ledger, recorded)), recorded.totals));
+      await db.transaction((tx) => writeUnshieldedBlock(tx, recorded.height, unshieldedChangesOf(contextOf(ledger, recorded))));
     }
   }
 
-  it.each(LEDGERS)("after every block of the %s chain the unspent rows are the ledger's set and the totals the ledger's", async (ledger) => {
+  it.each(LEDGERS)("after every block of the %s chain the unspent rows are the ledger's set", async (ledger) => {
     await withDatabase(async (db) => {
-      expect(await totalsIn(db)).toEqual({ count: "0", night: "0" });
       for (const recorded of chainOf(ledger).blocks) {
-        await db.transaction((tx) => writeUnshieldedBlock(tx, recorded.height, unshieldedChangesOf(contextOf(ledger, recorded)), recorded.totals));
+        await db.transaction((tx) => writeUnshieldedBlock(tx, recorded.height, unshieldedChangesOf(contextOf(ledger, recorded))));
         const rows = await rowsOf(db);
         expect(rows.filter((row) => row.spent_height === null).map(rowText).sort(), `after block ${recorded.height} (${recorded.what})`).toEqual(recorded.set);
-        expect(await totalsIn(db), `after block ${recorded.height}`).toEqual({ count: String(recorded.totals.count), night: String(recorded.totals.night) });
       }
       const rows = await rowsOf(db);
       // Ten outputs in creation order: 2 claims, 3 of block 2, 3 of block 3, 2 of block 6. Four are spent.
@@ -235,30 +224,22 @@ describe.each(BACKENDS)("core-unshielded's tables on $name", (backend) => {
     });
   });
 
-  it("refuses the block whose extraction lost a created output, and one with an output the ledger does not hold: the totals differ", async () => {
+  it("refuses the block that spends an output the extraction dropped: the spend matches no row", async () => {
     await withDatabase(async (db) => {
       await replay(db, "v9", 1);
-      const second = chainOf("v9").blocks[1] as RecordedBlock;
-      const changes = unshieldedChangesOf(contextOf("v9", second));
-      const lost = changes.filter((change) => !(change.kind === "created" && change.seq === 1));
-      await expect(db.transaction((tx) => writeUnshieldedBlock(tx, 2n, lost, second.totals))).rejects.toThrow(
-        /core-unshielded: block 2 is refused: after it the table holds 3 unspent outputs with 6000000 of NIGHT, and the ledger's unspent set holds 4 with 9000000 \(the block created 2 outputs and spent 1\)/,
-      );
-      // The same through the module with the rule replaced, as a negative control's build runs it.
-      const control = coreUnshielded({ changesOf: (b) => unshieldedChangesOf(b).filter((change) => !(change.kind === "created" && change.seq === 1)) });
-      const put = new Map<string, unknown>();
-      await control.points["on-compute"]?.({} as never, contextOf("v9", second), {} as never, { put: (name, value) => put.set(name, value) });
-      const dropped = contextOf("v9", second, { [UNSHIELDED_CHANGES_ITEM]: put.get(UNSHIELDED_CHANGES_ITEM) });
-      await expect(db.transaction((tx) => control.points["on-db-write"]?.({} as never, dropped, tx as never, {} as never) as Promise<void>)).rejects.toThrow(/block 2 is refused: after it the table holds 3 unspent outputs/);
-
-      const extra: UnshieldedBlockChange = { ...(changes[1] as UnshieldedBlockChange), intentHash: new Uint8Array(32).fill(0xee), seq: 3, tokenType: new Uint8Array(32).fill(0x5c) };
-      await expect(db.transaction((tx) => writeUnshieldedBlock(tx, 2n, [...changes, extra], second.totals))).rejects.toThrow(
-        /the table holds 5 unspent outputs with 9000000 of NIGHT, and the ledger's unspent set holds 4 with 9000000/,
-      );
-      // Nothing of a refused block is stored: the block itself still writes.
-      expect((await rowsOf(db)).map((row) => row.height)).toEqual(["1", "1"]);
-      await db.transaction((tx) => writeUnshieldedBlock(tx, 2n, changes, second.totals));
-      expect(await totalsIn(db)).toEqual({ count: "4", night: "9000000" });
+      const [second, third] = chainOf("v9").blocks.slice(1, 3) as [RecordedBlock, RecordedBlock];
+      // A negative control's build: block 2's second output (3,000,000 of NIGHT, spent at block 3) is dropped.
+      const control = coreUnshielded({ changesOf: (b) => unshieldedChangesOf(b).filter((change) => !(b.height === 2n && change.kind === "created" && change.seq === 1)) });
+      const run = async (recorded: RecordedBlock): Promise<void> => {
+        const put = new Map<string, unknown>();
+        await control.points["on-compute"]?.({} as never, contextOf("v9", recorded), {} as never, { put: (name, value) => put.set(name, value) });
+        const written = contextOf("v9", recorded, { [UNSHIELDED_CHANGES_ITEM]: put.get(UNSHIELDED_CHANGES_ITEM) });
+        await db.transaction((tx) => control.points["on-db-write"]?.({} as never, written, tx as never, {} as never) as Promise<void>);
+      };
+      await run(second);
+      await expect(run(third)).rejects.toThrow(/block 3 is refused: it has 2 spends and 1 unspent rows matched: transaction 0 spends the output 0x[0-9a-f]{64}:1 \(owner 0x[0-9a-f]{64}, token type 0x0{64}, value 3000000\), and the table has no row with that key/);
+      // Nothing of the refused block is stored.
+      expect((await rowsOf(db)).filter((row) => row.spent_height === "3")).toHaveLength(0);
     });
   });
 
@@ -269,7 +250,7 @@ describe.each(BACKENDS)("core-unshielded's tables on $name", (backend) => {
       const changes = unshieldedChangesOf(contextOf("v9", third));
       const spend = changes[0] as UnshieldedBlockChange;
       const withSpend = (other: Partial<UnshieldedBlockChange>) => changes.map((change, i) => (i === 0 ? { ...change, ...other } : change));
-      const refused = (given: readonly UnshieldedBlockChange[]) => db.transaction((tx) => writeUnshieldedBlock(tx, 3n, given, third.totals));
+      const refused = (given: readonly UnshieldedBlockChange[]) => db.transaction((tx) => writeUnshieldedBlock(tx, 3n, given));
       await expect(refused(withSpend({ intentHash: new Uint8Array(32).fill(0xdd) }))).rejects.toThrow(
         /block 3 is refused: it has 2 spends and 1 unspent rows matched: transaction 0 spends the output 0xdddd.*:0 \(owner 0x.*, value 4000000\), and the table has no row with that key/,
       );
@@ -292,18 +273,19 @@ describe.each(BACKENDS)("core-unshielded's tables on $name", (backend) => {
       const changes = unshieldedChangesOf(contextOf("v9", third));
       const stored = unshieldedChangesOf(contextOf("v9", chainOf("v9").blocks[0] as RecordedBlock))[0] as UnshieldedBlockChange;
       const again: UnshieldedBlockChange = { ...stored, txIndex: 0, seq: 3 };
-      await expect(db.transaction((tx) => writeUnshieldedBlock(tx, 3n, [...changes, again], third.totals))).rejects.toThrow(
+      await expect(db.transaction((tx) => writeUnshieldedBlock(tx, 3n, [...changes, again]))).rejects.toThrow(
         /block 3 is refused: it creates 4 outputs and 3 were inserted: the output 0x[0-9a-f]{64}:0 is stored already, created at block 1/,
       );
       const created = changes[1] as UnshieldedBlockChange;
-      await expect(db.transaction((tx) => writeUnshieldedBlock(tx, 3n, [...changes, { ...created, txIndex: 2, seq: 0 }], third.totals))).rejects.toThrow(
+      await expect(db.transaction((tx) => writeUnshieldedBlock(tx, 3n, [...changes, { ...created, txIndex: 2, seq: 0 }]))).rejects.toThrow(
         /block 3 is refused: it creates the output 0x[0-9a-f]{64}:0 twice \(the second in transaction 2\)/,
       );
-      expect(await totalsIn(db)).toEqual({ count: "4", night: "9000000" });
+      // Nothing of either refused block is stored: the rows are blocks 1 and 2's.
+      expect((await rowsOf(db)).map((row) => row.height)).toEqual(["1", "1", "2", "2", "2"]);
     });
   });
 
-  it("the tables refuse a value out of its range or length, a spent height without its transaction, and a second totals row", async () => {
+  it("the table refuses a value out of its range or length, and a spent height without its transaction", async () => {
     await withDatabase(async (_db, exec) => {
       const b = (n: number) => `'\\x${"ab".repeat(n)}'`;
       const output = (over: Record<string, string>) => {
@@ -316,9 +298,6 @@ describe.each(BACKENDS)("core-unshielded's tables on $name", (backend) => {
         output({ intent_hash: b(31) }), output({ owner: b(33) }), output({ token_type: b(31) }), output({ value: "-1" }),
         output({ value: "340282366920938463463374607431768211456" }), output({ output_no: "-1" }), output({ seq: "-1" }), output({ height: "-1" }),
         output({ spent_height: "6" }), output({ spent_tx_index: "0" }), output({ spent_height: "4", spent_tx_index: "0" }), output({ value: "NULL" }),
-        `INSERT INTO ${TOTALS_TABLE} (unspent_count, unspent_night) VALUES (0, 0)`,
-        `INSERT INTO ${TOTALS_TABLE} (only_row, unspent_count, unspent_night) VALUES (false, 0, 0)`,
-        `UPDATE ${TOTALS_TABLE} SET unspent_count = -1`,
       ];
       for (const sql of refused) await expect(exec(sql), sql).rejects.toThrow(/violates|null value|duplicate key/);
       await exec(output({ value: "340282366920938463463374607431768211455", spent_height: "5", spent_tx_index: "1" }));

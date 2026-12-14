@@ -13,18 +13,17 @@ import {
   offersTransaction,
   OTHER_TOKEN_HEX,
   setAfter,
-  totalsOf,
   utxoText,
   type Wallet,
   wallet,
 } from "./unshielded-fixtures.js";
 
-// A transaction's unshielded changes as each adapter gives them (`ParsedTransaction.unshielded`), and the totals of a
-// state's set of unspent outputs (`unshieldedTotals`), for the four vendored builds.
+// A transaction's unshielded changes as each adapter gives them (`ParsedTransaction.unshielded`), for the four vendored
+// builds.
 //
 // The oracle is the ledger's own set: after each block the set the changes give, taken by the block's segment results
-// and outcomes, must be the set the ledger's state holds (`LedgerState.utxo.utxos`), and the totals must be that set's
-// size and NIGHT sum. The transactions are built with the packages' published API (`unshielded-fixtures.ts`).
+// and outcomes, must be the set the ledger's state holds (`LedgerState.utxo.utxos`). The transactions are built with
+// the packages' published API (`unshielded-fixtures.ts`).
 
 const LEDGERS: readonly Ledger[] = ["v8", "v9-rc3", "v9-rc5", "v9"];
 const LONG = 240_000;
@@ -46,7 +45,7 @@ const changesOf = (transaction: ParsedTransaction): readonly UnshieldedChange[] 
 };
 
 for (const ledger of LEDGERS) {
-  describe(`${ledger} adapter: unshielded changes and the unspent set's totals`, () => {
+  describe(`${ledger} adapter: unshielded changes`, () => {
     const raw = RAW[ledger];
     let adapter: LedgerPackage;
     let a: Wallet;
@@ -60,7 +59,7 @@ for (const ledger of LEDGERS) {
     let claimed: v9.Utxo[] = [];
     let changeOfTransfer: v9.Utxo;
 
-    /** Applies the next block and checks the changes against the ledger's set and the totals against it. */
+    /** Applies the next block and checks the changes against the ledger's set. */
     const next = (transactions: Uint8Array[], outcomes?: ("success" | "partial" | "failure")[]): { parsed: ParsedTransaction[]; output: ApplyOutput } => {
       height += 1n;
       const parsed = transactions.map((bytes, index) => adapter.parseTransaction(bytes, index));
@@ -74,7 +73,6 @@ for (const ledger of LEDGERS) {
       state = applied.state;
       set = setAfter(set, parsed, applied.output.results);
       expect(set, `the set after block ${height}`).toEqual(ledgerSet(asRaw(state)));
-      expect(adapter.unshieldedTotals(state), `the totals after block ${height}`).toEqual(totalsOf(set));
       return { parsed, output: applied.output };
     };
     const utxosOf = (owner: Wallet): v9.Utxo[] => {
@@ -92,8 +90,8 @@ for (const ledger of LEDGERS) {
     }, LONG);
 
     it("a blank state holds no output, and a system transaction has no change", () => {
-      expect(adapter.unshieldedTotals(adapter.emptyState())).toEqual({ count: 0n, night: 0n });
-      expect(adapter.unshieldedTotals(state)).toEqual({ count: 0n, night: 0n });
+      expect(ledgerSet(asRaw(adapter.emptyState()))).toEqual([]);
+      expect(ledgerSet(asRaw(state))).toEqual([]);
       const parsed = adapter.parseTransaction(systemTransaction(ledger), 0);
       expect(parsed.kind).toBe("system");
       expect(parsed.unshielded).toEqual([]);
@@ -128,7 +126,6 @@ for (const ledger of LEDGERS) {
       claimed = utxosOf(a).sort((x, y) => Number(y.value - x.value));
       expect(claimed.map(utxoText)).toEqual([changeText(changesOf(parsed[0]!)[0]!), changeText(changesOf(parsed[1]!)[0]!)]);
       expect(set).not.toContain(changeText(changesOf(parsed[3]!)[0]!));
-      expect(adapter.unshieldedTotals(state)).toEqual({ count: 2n, night: 9_000_000n });
     });
 
     it("outcome success: the guaranteed offer's spend and outputs and the fallible offer's output all take effect, in the ledger's order", { timeout: LONG }, () => {
@@ -164,8 +161,6 @@ for (const ledger of LEDGERS) {
       expect(changeText(changes[0]!)).toBe(utxoText(claimed[0]!));
       expect(hex(changes[1]!.intentHash)).toBe(hex(changes[2]!.intentHash));
       expect(hex(changes[3]!.intentHash)).not.toBe(hex(changes[1]!.intentHash));
-      // The totals count the other token's output and sum NIGHT only.
-      expect(adapter.unshieldedTotals(state)).toEqual({ count: 4n, night: 9_000_000n });
       changeOfTransfer = utxosOf(a).find((utxo) => utxo.value === 3_000_000n)!;
       expect(changeOfTransfer).toBeDefined();
     });
@@ -236,7 +231,6 @@ for (const ledger of LEDGERS) {
           new Map([[1, { guaranteed: { spends: [{ utxo: claimed[0]!, by: a }], outputs: [{ value: 5_000_000n, owner: b.address, type: NIGHT_HEX }] } }]]),
         );
       const before = [...set];
-      const totals = adapter.unshieldedTotals(state);
       const failedByLedger = next([again()]);
       expect(failedByLedger.output.results).toEqual([{ outcome: "failure", segments: [{ segment: 0, success: false }, { segment: 1, success: false }] }]);
       expect(changesOf(failedByLedger.parsed[0]!).map((change) => change.kind)).toEqual(["spent", "created"]);
@@ -248,7 +242,6 @@ for (const ledger of LEDGERS) {
       expect(failedOnChain.output.results[0]!.outcome).toBe("failure");
       expect(changesOf(failedOnChain.parsed[0]!)).toHaveLength(1);
       expect(set).toEqual(before);
-      expect(adapter.unshieldedTotals(state)).toEqual(totals);
     });
 
     it("gives the changes as plain data: no package object among them", () => {

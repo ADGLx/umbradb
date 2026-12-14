@@ -395,7 +395,7 @@ describe("vendored ledger builds: the recorded sources and pins", () => {
     expect(patchesOf("v8").some((patch) => patch.endsWith("-ledger-wasm-load-contract-state.patch"))).toBe(false);
   });
 
-  it("gives every version the same two unshielded exports, which read and change nothing", () => {
+  it("gives every version the same one unshielded export, which reads and changes nothing", () => {
     const added = (version: string): string[] => {
       const name = patchesOf(version).find((patch) => patch.endsWith("-ledger-wasm-unshielded-outputs.patch"));
       expect(name, version).toBeDefined();
@@ -404,11 +404,9 @@ describe("vendored ledger builds: the recorded sources and pins", () => {
     for (const version of ["v8", "v9-rc3", "v9-rc5"]) expect(added(version), version).toEqual(added("v9"));
     const text = added("v9").join("\n");
     expect(text).toContain('#[wasm_bindgen(js_name = "claimIntentHash")]');
-    expect(text).toContain('#[wasm_bindgen(js_name = "unshieldedTotals")]');
-    // Both take what they read by shared reference, and the totals are the annotation the ledger's own map keeps.
+    expect(text).not.toContain("unshieldedTotals");
+    // It takes the claim by shared reference.
     expect(text).toContain("pub fn claim_intent_hash(claim: &ClaimRewardsTransaction) -> Uint8Array {");
-    expect(text).toContain("pub fn unshielded_totals(state: &LedgerState) -> Result<JsValue, JsError> {");
-    expect(text).toContain("state.0.utxo.utxos.ann()");
     expect(text).not.toMatch(/&mut |\.insert\(|\.remove\(/);
   });
 

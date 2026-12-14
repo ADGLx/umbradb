@@ -74,7 +74,7 @@ Its patches are v9's where they apply:
 - `0007-midnight-circuits-poseidon-pre-computation-kept.patch` — as v8's `0006-…` and v9's `0008-…` (below);
 - `0008-ledger-wasm-zswap-output-evidence.patch` — a zswap output's preimage evidence, as v9's `0009-…` (below);
 - `0009-ledger-wasm-load-contract-state.patch` — a contract's state by its key, as v9's `0010-…` (below);
-- `0010-ledger-wasm-unshielded-outputs.patch` — a claim's output hash and the unspent set's totals, as v9's `0011-…`
+- `0010-ledger-wasm-unshielded-outputs.patch` — a claim's output hash, as v9's `0011-…`
   (below).
 
 v9's `0004-…` (the translation's timers) and `0005-…` (the conversion) do not apply: `midnight-node` 2.0.0-rc.4 carries
@@ -251,19 +251,14 @@ request time. The v8 package does not have it, so contract states stored below t
 Unshielded outputs (`v8/patches/0008-…`, `v9-rc3/patches/0010-…`, `v9-rc5/patches/0011-…`, `v9/patches/0011-…`, the
 same lines in each). The published packages give a transaction's unshielded offers (each spend and output with its
 value, owner, token type, intent hash and output number) and a claim's value, owner and nonce (`Transaction.rewards`),
-but neither the hash the ledger gives the output a claim creates nor the size of its unspent set. Two functions read
-them, changing nothing:
+but not the hash the ledger gives the output a claim creates. One function reads it, changing nothing:
 
 - `claimIntentHash(claim)`: the 32-byte intent hash of the output `claim` creates when it applies: the ledger's own
   derivation (`ledger/src/semantics.rs` `claim_unshielded`), `OutputInstructionUnshielded { amount, target_address,
   nonce }.mk_intent_hash(NIGHT)`. The output is NIGHT, number 0, of the claim's value and owner.
-- `unshieldedTotals(state)`: `{ count, night }`, the annotation the ledger keeps at the root of its unspent set
-  (`UtxoState.utxos`, a map annotated with `NightAnn`): the number of unspent outputs of every token type, and the sum
-  of the NIGHT ones. Reading it walks nothing: the map holds it.
 
-The adapter derives each transaction's unshielded changes from the first and the offers (`src/ledger/adapter.ts`), the
-worker reads the second after every block (`src/ledger/worker/engine.ts`), and `core-unshielded` compares its table
-with it. `test/ledger/unshielded-changes.test.ts` checks both, in each package, against the set the package's own
+The adapter derives each transaction's unshielded changes from it and the offers (`src/ledger/adapter.ts`).
+`test/ledger/unshielded-changes.test.ts` checks them, in each package, against the set the package's own
 `LedgerState.utxo` gives.
 
 The v8 package has no `decodeLogItem`: v8 contract logs are not MIP-0002 events, and the v8 adapter returns null for

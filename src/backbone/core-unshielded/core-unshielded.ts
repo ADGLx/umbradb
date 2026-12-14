@@ -15,20 +15,16 @@
  * **At `on-compute`** it puts the `block` item `unshielded-changes`: the block's applied changes in that order, each a
  * frozen {@link UnshieldedBlockChange}, read with {@link unshieldedChangesItemOf}.
  *
- * **At `on-db-write`** ({@link writeUnshieldedBlock}) it inserts the created outputs, marks the spent ones, adds the
- * block's changes to the totals row, and compares the totals with the ledger's. A block is refused, with nothing of
- * it stored, when:
+ * **At `on-db-write`** ({@link writeUnshieldedBlock}) it inserts the created outputs and marks the spent ones. A block
+ * is refused, with nothing of it stored, when:
  * - a transaction's changes were not read (the adapter gives the reason);
  * - a created output's intent hash and output number are stored already, or two of the block's are the same;
- * - a spend does not match exactly one unspent row with its intent hash, output number, owner, token type and value;
- * - the number of unspent rows, or the sum of the NIGHT ones, is not what the ledger's own unspent set holds after
- *   the block (`core-ledger-state`'s `unshielded-totals`). An output the extraction missed, or one it made up, shows
- *   here at the block that holds it.
+ * - a spend does not match exactly one unspent row with its intent hash, output number, owner, token type and value.
  *
- * It requires `block-parsed`, `tx-results`, `segment-results` and `unshielded-totals`, so it is off by default and
+ * It requires `block-parsed`, `tx-results` and `segment-results`, so it is off by default and
  * cannot start mid-chain (`core-ledger-state` cannot): the table covers the chain from height 0. Its points run for
  * every block, whatever the sync mode. Its table item `unshielded-outputs` is `mutable`: a spend updates a row of any
- * earlier height, so the table is not partitioned by height. The totals table is its own and part of no item.
+ * earlier height, so the table is not partitioned by height.
  *
  * The declaration ({@link CORE_UNSHIELDED}) is a constant built over its rule. A negative control's build composes its
  * own with {@link coreUnshielded}.
@@ -37,12 +33,12 @@
 import { z } from "zod";
 import { UMBRADB_VERSION } from "../../config/build.js";
 import type { BlockWriteHandle } from "../../db/api.js";
-import type { TransactionResult, UnshieldedTotals } from "../../ledger/types.js";
+import type { TransactionResult } from "../../ledger/types.js";
 import { type BlockContext, type DefinedModule, defineModule, type ModuleDeclaration } from "../../modules/declaration.js";
 import { BLOCK_PARSED_ITEM, blockParsedItemOf } from "../core-block-parsed/core-block-parsed.js";
-import { SEGMENT_RESULTS_ITEM, UNSHIELDED_TOTALS_ITEM } from "../core-ledger-state/core-ledger-state.js";
+import { SEGMENT_RESULTS_ITEM } from "../core-ledger-state/core-ledger-state.js";
 import { TX_RESULTS_ITEM, txResultsItemOf } from "../core-tx-results/core-tx-results.js";
-import { addTotals, type CreatedRow, insertOutputs, markSpent, type SpentRow, storedBefore, storedTotals, UNSHIELDED_MIGRATIONS, unmatchedSpend } from "./sql.js";
+import { type CreatedRow, insertOutputs, markSpent, type SpentRow, storedBefore, UNSHIELDED_MIGRATIONS, unmatchedSpend } from "./sql.js";
 
 /** The module's id. */
 export const CORE_UNSHIELDED_ID = "core-unshielded";
@@ -74,8 +70,6 @@ export interface UnshieldedBlockChange {
 
 const hex = (bytes: Uint8Array): string => `0x${Buffer.from(bytes).toString("hex")}`;
 const keyOf = (change: { intentHash: Uint8Array; outputNo: number }): string => `${hex(change.intentHash)}:${change.outputNo}`;
-const isNight = (tokenType: Uint8Array): boolean => tokenType.every((byte) => byte === 0);
-
 /** The `segment-results` item of `b`; throws a `TypeError` when it has none. */
 function segmentResultsOf(b: BlockContext): readonly TransactionResult[] {
   const results = b.items.get(SEGMENT_RESULTS_ITEM);
@@ -83,15 +77,6 @@ function segmentResultsOf(b: BlockContext): readonly TransactionResult[] {
     throw new TypeError(`the block at height ${b.height} has no segment-results item ${CORE_UNSHIELDED_ID} can read: core-ledger-state puts it at on-compute`);
   }
   return results as readonly TransactionResult[];
-}
-
-/** The `unshielded-totals` item of `b`; throws a `TypeError` when it has none. */
-function ledgerTotalsOf(b: BlockContext): UnshieldedTotals {
-  const totals = b.items.get(UNSHIELDED_TOTALS_ITEM) as Partial<UnshieldedTotals> | undefined;
-  if (typeof totals?.count !== "bigint" || typeof totals.night !== "bigint") {
-    throw new TypeError(`the block at height ${b.height} has no unshielded-totals item ${CORE_UNSHIELDED_ID} can read: core-ledger-state puts it at on-compute`);
-  }
-  return totals as UnshieldedTotals;
 }
 
 /** Block `b`'s applied unshielded changes, in the ledger's order (see the module comment). */
@@ -146,15 +131,13 @@ export function unshieldedChangesItemOf(b: BlockContext): readonly UnshieldedBlo
 }
 
 /**
- * Writes block `height`: `changes`' created outputs, then its spends, then the totals, and compares the totals with
- * `ledger`'s, the ledger's own after the block. Throws, naming the block and what differs, for each refusal of the
+ * Writes block `height`: `changes`' created outputs, then its spends. Throws, naming the block and what differs, for each refusal of the
  * module comment; the block's transaction then stores nothing.
  */
 export async function writeUnshieldedBlock(
   w: Pick<BlockWriteHandle, "execute" | "query">,
   height: bigint,
   changes: readonly UnshieldedBlockChange[],
-  ledger: UnshieldedTotals,
 ): Promise<void> {
   const refused = (what: string): Error => new Error(`${CORE_UNSHIELDED_ID}: block ${height} is refused: ${what}`);
   const created = changes.filter((change) => change.kind === "created") as (UnshieldedBlockChange & CreatedRow)[];
@@ -200,19 +183,6 @@ export async function writeUnshieldedBlock(
       throw refused(`it has ${spent.length} spends and ${marked} unspent rows matched: ${why}`);
     }
   }
-
-  if (created.length > 0 || spent.length > 0) {
-    const night = (rows: readonly { tokenType: Uint8Array; value: bigint }[]): bigint =>
-      rows.reduce((sum, row) => (isNight(row.tokenType) ? sum + row.value : sum), 0n);
-    await addTotals(w, BigInt(created.length - spent.length), night(created) - night(spent));
-  }
-  const stored = await storedTotals(w);
-  if (stored.count !== ledger.count || stored.night !== ledger.night) {
-    throw refused(
-      `after it the table holds ${stored.count} unspent outputs with ${stored.night} of NIGHT, and the ledger's unspent set holds ` +
-        `${ledger.count} with ${ledger.night} (the block created ${created.length} outputs and spent ${spent.length})`,
-    );
-  }
 }
 
 /** The rule a negative control may replace (see the module comment). */
@@ -223,7 +193,7 @@ export interface CoreUnshieldedOptions {
 
 /**
  * `core-unshielded` with `options`' rule (see the module comment): a core module that requires `block-parsed`,
- * `tx-results`, `segment-results` and `unshielded-totals`, provides `unshielded-outputs` and `unshielded-changes`, and
+ * `tx-results` and `segment-results`, provides `unshielded-outputs` and `unshielded-changes`, and
  * cannot start mid-chain.
  */
 export function coreUnshielded(options: CoreUnshieldedOptions = {}): DefinedModule<ModuleDeclaration> {
@@ -231,7 +201,7 @@ export function coreUnshielded(options: CoreUnshieldedOptions = {}): DefinedModu
     id: CORE_UNSHIELDED_ID,
     version: UMBRADB_VERSION,
     side: "public",
-    requires: [BLOCK_PARSED_ITEM, TX_RESULTS_ITEM, SEGMENT_RESULTS_ITEM, UNSHIELDED_TOTALS_ITEM],
+    requires: [BLOCK_PARSED_ITEM, TX_RESULTS_ITEM, SEGMENT_RESULTS_ITEM],
     provides: [
       {
         name: UNSHIELDED_OUTPUTS_ITEM,
@@ -248,7 +218,7 @@ export function coreUnshielded(options: CoreUnshieldedOptions = {}): DefinedModu
         out.put(UNSHIELDED_CHANGES_ITEM, Object.freeze([...(options.changesOf ?? unshieldedChangesOf)(b)]));
       },
       async "on-db-write"(_p, b, w) {
-        await writeUnshieldedBlock(w, b.height, unshieldedChangesItemOf(b), ledgerTotalsOf(b));
+        await writeUnshieldedBlock(w, b.height, unshieldedChangesItemOf(b));
       },
     },
   });

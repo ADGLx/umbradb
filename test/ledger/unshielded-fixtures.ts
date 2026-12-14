@@ -159,16 +159,6 @@ export function setAfter(before: readonly string[], parsed: readonly ParsedTrans
   return [...set].sort();
 }
 
-/** The totals of a set as the ledger keeps them: its size and the sum of its NIGHT values. */
-export function totalsOf(set: readonly string[]): { count: bigint; night: bigint } {
-  let night = 0n;
-  for (const text of set) {
-    const [, , , type, value] = text.split(":") as [string, string, string, string, string];
-    if (type === NIGHT_HEX) night += BigInt(value);
-  }
-  return { count: BigInt(set.length), night };
-}
-
 /** One block of {@link recordedChain}: what the adapter parsed and the ledger answered, and the ledger's set after it. */
 export interface RecordedBlock {
   readonly height: bigint;
@@ -180,8 +170,6 @@ export interface RecordedBlock {
   readonly outcomes: readonly ("success" | "partial" | "failure")[];
   /** The ledger's set of unspent outputs after the block, each as {@link utxoText}, sorted. */
   readonly set: readonly string[];
-  /** The totals of the ledger's set after the block, as the adapter reads them. */
-  readonly totals: { readonly count: bigint; readonly night: bigint };
 }
 
 /**
@@ -224,7 +212,6 @@ export async function recordedChain(ledger: Ledger): Promise<{ readonly a: Walle
       results: applied.output.results,
       outcomes: given ?? applied.output.results.map((result) => result.outcome),
       set: ledgerSet(asRaw(state)),
-      totals: adapter.unshieldedTotals(state),
     };
     blocks.push(recorded);
     return recorded;

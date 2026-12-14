@@ -3543,12 +3543,3 @@ export function stateTrees(state: LedgerState): StateTrees;
  * claim's value, owned by `addressFromKey(claim.owner)`, with output number 0.
  */
 export function claimIntentHash(claim: ClaimRewardsTransaction<Signaturish>): Uint8Array;
-
-/** The number of outputs in a state's unspent set and their total NIGHT. */
-export interface UnshieldedTotals {
-  count: bigint;
-  night: bigint;
-}
-
-/** The totals of `state`'s unspent set, read from the annotation at its root, without a scan. */
-export function unshieldedTotals(state: LedgerState): UnshieldedTotals;

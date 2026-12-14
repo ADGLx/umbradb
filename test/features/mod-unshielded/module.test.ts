@@ -157,7 +157,7 @@ function recordedProvider(blocks: readonly RecordedBlock[]): ModuleDeclaration {
     version: "1.0.0",
     side: "public",
     requires: ["block-header"],
-    provides: ["block-parsed", "tx-results", "segment-results", "unshielded-totals"].map((name) => ({ name, lifetimes: ["block" as const] })),
+    provides: ["block-parsed", "tx-results", "segment-results"].map((name) => ({ name, lifetimes: ["block" as const] })),
     startsMidChain: true,
     configSchema: z.object({}),
     migrations: [],
@@ -167,7 +167,6 @@ function recordedProvider(blocks: readonly RecordedBlock[]): ModuleDeclaration {
         out.put("block-parsed", { ledger: "v9", transactions: recorded?.transactions ?? [] });
         out.put("tx-results", recorded?.outcomes ?? []);
         out.put("segment-results", recorded?.results ?? []);
-        out.put("unshielded-totals", recorded?.totals ?? { count: 0n, night: 0n });
       },
     },
   }) as ModuleDeclaration;

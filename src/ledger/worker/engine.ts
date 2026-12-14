@@ -110,7 +110,6 @@ import type {
   ParsedTransaction,
   StateHandle,
   StateSummary,
-  UnshieldedTotals,
   StoredNode,
   LedgerTask,
 } from "../types.js";
@@ -243,8 +242,6 @@ export interface AppliedState extends BlockId {
   readonly stateKey: Uint8Array;
   readonly stateRoot: Uint8Array;
   readonly summary: StateSummary;
-  /** The totals of the state's set of unspent unshielded outputs, after the block. */
-  readonly unshieldedTotals: UnshieldedTotals;
   readonly output: ApplyOutput;
   readonly batch: NodeBatch;
   /** The keys of each contract {@link ApplyBlock.contracts} named, in its order; none for block 0. */
@@ -482,7 +479,6 @@ export class LedgerEngine {
     // Read before the flush, while every node of the state is still pending in memory (see the module comment).
     const stateRoot = timed("stateRoot", () => adapter.stateRoot(state));
     const summary = timed("summary", () => adapter.stateSummary(state));
-    const unshieldedTotals = timed("unshieldedTotals", () => adapter.unshieldedTotals(state));
     timed("persist", () => adapter.persist(key));
     let contracts: ContractKeys[];
     let batch: NodeBatch;
@@ -512,7 +508,6 @@ export class LedgerEngine {
       stateKey: key,
       stateRoot,
       summary,
-      unshieldedTotals,
       output,
       batch,
       contracts,

@@ -196,7 +196,6 @@ function appliedAt(height: bigint, empty: boolean, releasing = false): AppliedSt
       dustGenerationFirstFree: 5n,
       dustGenerationRoot: Uint8Array.of(0x73, 3),
     },
-    unshieldedTotals: { count: 0n, night: 0n },
     output: { results: [], events: [], logs: [], parameters: Uint8Array.of(1), parameterValues: { unread: "a test output" } },
     contracts: [],
     batch: empty
