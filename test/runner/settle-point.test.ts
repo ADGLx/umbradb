@@ -112,7 +112,7 @@ const DIGEST_AT_DB_WRITE: ModuleDeclaration = Object.freeze({
 });
 
 /** How many statements each block of the statements test sends: the first block also reads the captured tables. */
-const DIGEST_STATEMENTS = [19, 16, 16];
+const DIGEST_STATEMENTS = [22, 18, 18];
 
 describe.each(RUNNER_BACKENDS)("the on-settle point on $name", (backend) => {
   beforeAll(() => backend.start(), 180_000);
@@ -395,20 +395,23 @@ describe.each(RUNNER_BACKENDS)("the on-settle point on $name", (backend) => {
     }
     const now = await statementsOf(DIGEST_BACKBONE);
     const before = await statementsOf(DIGEST_BACKBONE.map((part) => (part.id === "core-digest" ? DIGEST_AT_DB_WRITE : part)));
-    // Each block: core-block-commit's role and rows, plain's role and row, the reset to the login, core-digest's reads
-    // and writes (at 1 also the captured tables, read once per process), and the cursor check's two reads. Block 1 is
-    // S, and 2 and 3 continue the block before, so core-block-commit's parent check sends nothing at any of them. The
+    // Each block: core-chain's reset to the login (at 1, S, also its identity row), core-block-commit's role and rows,
+    // plain's role and row, the reset to the login, core-digest's reads and writes (at 1 also the captured tables, read
+    // once per process), and the cursor check's three reads (the table, the last row, its parent hash). Block 1 is S,
+    // and 2 and 3 continue the block before, so core-block-commit's parent check sends nothing at any of them. The
     // texts, parameters and order are those of core-digest at on-db-write.
     expect(now).toEqual(before);
     expect(now.map((sent) => sent.length)).toEqual(DIGEST_STATEMENTS);
     for (const sent of now) {
+      // core-chain runs as the login, so its callback starts with a reset.
       expect(sent.filter((statement) => statement.startsWith("SET LOCAL ROLE") || statement.startsWith("RESET ROLE"))).toEqual([
+        "RESET ROLE []",
         'SET LOCAL ROLE "umbradb_m_core_block_commit" []',
         'SET LOCAL ROLE "umbradb_m_plain" []',
         "RESET ROLE []",
       ]);
       expect(sent.findIndex((statement) => statement.includes("core_digest."))).toBeGreaterThan(
-        sent.indexOf("RESET ROLE []"),
+        sent.lastIndexOf("RESET ROLE []"),
       );
     }
   }, 60_000);

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { writeBlockRow, writeHashRow } from "../../src/backbone/core-block-commit/core-block-commit.js";
+import { writeBlockRow } from "../../src/backbone/core-block-commit/core-block-commit.js";
 import type { BlockWriteHandle, ReadHandle, ReadOnlyDatabase, Transaction } from "../../src/db/api.js";
 import { UmbraError } from "../../src/db/errors.js";
 import { readOnlyDatabase } from "../../src/db/read-only.js";
@@ -764,9 +764,12 @@ describe.each(RUNNER_BACKENDS)("the finalized loop on $name", (backend) => {
       for (const [table, n] of counts) {
         const schema = table.split(".")[0] as string;
         if (n > 0 && !allowed.has(schema)) found.push(`${table} holds ${n} rows outside every allowed schema`);
-        if (planSchemas.has(schema)) inPlan += n;
+        // core-chain's identity row is written through its handle at S; its other tables are written at startup.
+        if (planSchemas.has(schema) || table === "core_chain.identity") inPlan += n;
       }
-      if (inPlan !== written.rows) found.push(`the plan's schemas hold ${inPlan} rows; ${written.rows} were written through handles`);
+      if (inPlan !== written.rows) {
+        found.push(`the plan's schemas and core_chain.identity hold ${inPlan} rows; ${written.rows} were written through handles`);
+      }
       for (const id of ["alpha", "beta", "gamma"]) {
         const rows = await started.db.read((read) => read.query(`SELECT height, written_as FROM ${id}.rows ORDER BY height`));
         const role = started.plan.writeRole(id);
@@ -780,8 +783,9 @@ describe.each(RUNNER_BACKENDS)("the finalized loop on $name", (backend) => {
     it("after 50 heights, every row is in an allowed schema and every row there was written through a handle", async () => {
       const { started, written, source } = await fifty();
       expect(await problems(started, written)).toEqual([]);
-      // Per height: the three modules' rows, and core-block-commit's two (its blocks and hashes rows).
-      expect(written.rows).toBe(250);
+      // Per height: the three modules' rows, and core-block-commit's two (its blocks and hashes rows); at S core-chain's
+      // identity row.
+      expect(written.rows).toBe(251);
       // The cursor table holds one row per height, written by core-block-commit's callback from the source's blocks.
       const blocks = await started.db.read((read) =>
         read.query("SELECT height, hash, parent_hash FROM core_block_commit.blocks ORDER BY height"),
@@ -794,6 +798,7 @@ describe.each(RUNNER_BACKENDS)("the finalized loop on $name", (backend) => {
         "beta.rows",
         "core_block_commit.blocks",
         "core_block_commit.hashes",
+        "core_chain.identity",
         "core_chain.migrations",
         "gamma.rows",
       ]);
@@ -809,7 +814,7 @@ describe.each(RUNNER_BACKENDS)("the finalized loop on $name", (backend) => {
       const { started, written } = await fifty(WritingLoop);
       const found = await problems(started, written);
       expect(found).toEqual([
-        "the plan's schemas hold 300 rows; 250 were written through handles",
+        "the plan's schemas and core_chain.identity hold 301 rows; 251 were written through handles",
         `50 rows of alpha.rows were not written under ${started.plan.writeRole("alpha")}`,
         "alpha.rows holds 100 rows, not 50",
       ]);
@@ -947,7 +952,8 @@ describe.each(RUNNER_BACKENDS)("the finalized loop on $name", (backend) => {
         code: "parent-mismatch",
         details: { height: 7n, stored: null },
       });
-      // Its rows written without the parent check, the loop's own check before the COMMIT stops it.
+      // Its row written without the parent check, the loop's own check before the COMMIT stops it. The row below it is
+      // written too, so the cursor's parent is stored: a cursor whose parent is stored nowhere fails the cursor read.
       const { db } = await backend.database();
       const rowsOnly = LOOP_BACKBONE.map((d) =>
         d.id === "core-block-commit"
@@ -955,8 +961,11 @@ describe.each(RUNNER_BACKENDS)("the finalized loop on $name", (backend) => {
               ...d,
               points: {
                 async "on-db-write"(_p: unknown, b: BlockContext, w: BlockWriteHandle) {
+                  if (b.height === 7n) {
+                    const below = inMemoryBlock(6n);
+                    await writeBlockRow(w, Object.freeze({ ...b, height: below.height, hash: below.hash, parentHash: below.parentHash }));
+                  }
                   await writeBlockRow(w, b);
-                  await writeHashRow(w, b);
                 },
               },
             }

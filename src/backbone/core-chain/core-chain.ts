@@ -25,8 +25,8 @@
  * 3. On a database without a cursor, once the module API listens, {@link waitForNode} waits (state `starting`,
  *    condition `waiting-for-node`) while S is above the node's finalized head.
  *
- * **Per block**, its `on-db-write` ({@link coreChainDbWrite}) records the anchor hash in block S's own transaction and
- * writes nothing at any other height. The fixed backbone order runs it first, before `core-block-commit`'s, although
+ * **Per block**, its `on-db-write` ({@link coreChainDbWrite}) records block S's parent hash in block S's own
+ * transaction and writes nothing at any other height. The fixed backbone order runs it first, before `core-block-commit`'s, although
  * the chain-data requirement says the latter runs first.
  *
  * The declaration ({@link CORE_CHAIN}) is a constant, as `CORE_DIGEST` is. Its callbacks find their process's facts
@@ -48,7 +48,7 @@ import type { DeclarationSet } from "../../modules/validation.js";
 import type { NodeClient, NodeClientOptions } from "../../node/client.js";
 import type { BlockRef, BlockSource } from "../../runner/block-source.js";
 import { recordHistory } from "./history.js";
-import { type ChainIdentity, CORE_CHAIN_MIGRATIONS, IDENTITY_TABLE, recordAnchor, recordIdentity } from "./sql.js";
+import { type ChainIdentity, CORE_CHAIN_MIGRATIONS, IDENTITY_TABLE, recordIdentity, recordStartParent } from "./sql.js";
 
 /** The part's id: the first in the fixed backbone order (`BACKBONE_ORDER`). */
 export const CORE_CHAIN_ID = "core-chain";
@@ -342,18 +342,18 @@ export async function coreChainStartDb(
 }
 
 /**
- * `core-chain`'s `on-db-write` (see the module comment). At block S it records the anchor hash (the block's hash) in
- * the block's transaction, and fails the block when the identity has no row or already holds an anchor. At every other
- * height it does nothing.
+ * `core-chain`'s `on-db-write` (see the module comment). At block S it records the block's parent hash in the block's
+ * transaction (at S = 0 the genesis block's, as the block source gives it), and fails the block when the identity has
+ * no row of this S or already holds a parent hash. At every other height it does nothing.
  */
 export async function coreChainDbWrite(p: ProcessContext, b: BlockContext, w: BlockWriteHandle): Promise<void> {
   const { facts } = boundTo(p, "on-db-write");
   if (b.height !== facts.start) return;
-  const recorded = await recordAnchor(w, b.hash);
+  const recorded = await recordStartParent(w, b.parentHash, b.height);
   if (recorded !== 1) {
     throw new Error(
-      `core-chain could not record the anchor hash of block S (${b.height}) in ${IDENTITY_TABLE}: the row is missing ` +
-        "or holds an anchor already, which only block S's own transaction writes",
+      `core-chain could not record the parent hash of block S (${b.height}) in ${IDENTITY_TABLE}: the row of this S ` +
+        "is missing or holds a parent hash already, which only block S's own transaction writes",
     );
   }
 }

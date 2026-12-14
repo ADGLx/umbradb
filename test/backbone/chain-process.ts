@@ -59,7 +59,7 @@ vi.mock("../../src/ledger/networks.js", async (importOriginal) => {
  * `core-block-commit` and `core-digest`. Each process opens its database from the configuration's `database` setting.
  *
  * - With S above the source's finalized head, the process stays `starting` with `waiting-for-node`, its bootstrap
- *   done. It commits S once the head reaches it, and records the anchor in S's transaction. A bootstrap killed before
+ *   done. It commits S once the head reaches it, and records S's parent hash in S's transaction. A bootstrap killed before
  *   S commits is repeated by the next start without error: a real process killed with SIGKILL while it waits, or
  *   inside block S's transaction.
  * - Startup refuses, before any migration:
@@ -71,7 +71,7 @@ vi.mock("../../src/ledger/networks.js", async (importOriginal) => {
  *   A node whose head is below the cursor makes the process wait with `waiting-for-node`. With the recorded preprod
  *   tape, the real node's genesis is checked against a mainnet and a preprod configuration (skipped without
  *   `UMBRADB_TAPES`).
- * - After block S commits on an empty database, `core_chain.identity` holds the genesis hash, S and the anchor hash.
+ * - After block S commits on an empty database, `core_chain.identity` holds the genesis hash, S and S's parent hash.
  * - There is one `blocks` and one `hashes` row per height, and the cursor is the last `blocks` row. Take a block whose
  *   parent links to the cursor but whose hash repeats an earlier block's: it fails with `duplicate-block-hash`, not
  *   `parent-mismatch`, and processing halts. The same block with a fresh hash commits.
@@ -181,11 +181,11 @@ function rootOf(error: unknown): unknown {
 /** Rows of `sql` from outside the process, which must not hold the database (PGlite). */
 const outside = (db: ProcessDatabase, sql: string) => db.query(sql);
 
-/** The identity row, the anchor's transaction compared with block S's, from outside the process. */
+/** The identity row, the transaction that recorded S's parent hash compared with block S's, from outside the process. */
 async function identityOf(db: ProcessDatabase, start: bigint) {
   const [row] = await outside(
     db,
-    "SELECT encode(genesis_hash, 'hex') AS genesis, start_height::text AS start, encode(anchor_hash, 'hex') AS anchor, " +
+    "SELECT encode(genesis_hash, 'hex') AS genesis, start_height::text AS start, encode(start_parent_hash, 'hex') AS parent, " +
       `(SELECT b.xmin::text = i.xmin::text FROM core_block_commit.blocks b WHERE b.height = ${start}) AS same_transaction ` +
       "FROM core_chain.identity i",
   );
@@ -206,6 +206,8 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
     /** The conditions once S committed. */
     readonly conditionsAfter: readonly string[];
     readonly cursor: unknown;
+    /** How the run settled once the head reached S + 2: `waiting`, or how its processing ended. */
+    readonly settled: string;
   }
 
   async function a77Run(chain?: ModuleDeclaration): Promise<A77Observation> {
@@ -216,6 +218,7 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
     let waiting: A77Observation["waiting"];
     let bootstrapped: A77Observation["bootstrapped"] = { migrations: 0, identity: null };
     let conditionsAfter: readonly string[] = [];
+    let settled: string;
     try {
       const condition = await waitingFor(handle);
       const status = handle.status();
@@ -224,18 +227,19 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
         const [migrations] = await outside(db, "SELECT count(*)::int AS n FROM core_chain.migrations");
         const [identity] = await outside(
           db,
-          "SELECT encode(genesis_hash, 'hex') AS genesis, start_height::text AS start, anchor_hash IS NULL AS no_anchor FROM core_chain.identity",
+          "SELECT encode(genesis_hash, 'hex') AS genesis, start_height::text AS start, start_parent_hash IS NULL AS no_parent FROM core_chain.identity",
         );
         bootstrapped = { migrations: migrations?.n as number, identity };
       }
       source.finalize(start + 2n);
-      expect(await settle(handle, source, start + 2n)).toBe("waiting");
+      const end = await settle(handle, source, start + 2n);
+      settled = end === "waiting" ? end : `${end.kind}: ${"error" in end && end.error instanceof Error ? end.error.message : String("error" in end ? end.error : "no error")}`;
       conditionsAfter = handle.status().conditions.map((condition) => condition.code);
     } finally {
       await handle.stop();
     }
     const [{ h: cursor } = { h: undefined }] = await outside(db, "SELECT max(height)::text AS h FROM core_block_commit.blocks");
-    return { waiting, bootstrapped, after: await identityOf(db, start), cursor, conditionsAfter };
+    return { waiting, bootstrapped, after: await identityOf(db, start), cursor, conditionsAfter, settled };
   }
 
   /** The bootstrap's oracle: the problems found, none when the bootstrap behaved as required. */
@@ -249,40 +253,47 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
     if (waiting.cursor !== null) problems.push(`the cursor was ${String(waiting.cursor)} while waiting`);
     if (backend.kind === "postgres") {
       const { migrations, identity } = observed.bootstrapped;
-      // Every bootstrap step ran before the wait: the migrations, the identity with no anchor yet.
+      // Every bootstrap step ran before the wait: the migrations, the identity with no parent hash of S yet.
       if (migrations === 0) problems.push("no migration ran before the wait");
-      const expected = { genesis: hex(inMemoryBlock(0n).hash).slice(2), start: "5", no_anchor: true };
+      const expected = { genesis: hex(inMemoryBlock(0n).hash).slice(2), start: "5", no_parent: true };
       if (JSON.stringify(identity) !== JSON.stringify(expected)) problems.push(`the identity while waiting was ${JSON.stringify(identity)}`);
     }
+    if (observed.settled !== "waiting") problems.push(`processing did not wait at the head: ${observed.settled}`);
     if (observed.cursor !== "7") problems.push(`the cursor after the head reached 7 is ${String(observed.cursor)}`);
     const after = observed.after;
     if (after?.genesis !== hex(inMemoryBlock(0n).hash).slice(2)) problems.push(`the genesis hash is ${String(after?.genesis)}`);
     if (after?.start !== "5") problems.push(`S is ${String(after?.start)}`);
-    if (after?.anchor !== hex(inMemoryBlock(5n).hash).slice(2)) problems.push(`the anchor hash is ${String(after?.anchor)}`);
-    if (after?.same_transaction !== true) problems.push("the anchor was not recorded in block S's transaction");
+    if (after?.parent !== hex(inMemoryBlock(5n).parentHash).slice(2)) problems.push(`S's parent hash is ${String(after?.parent)}`);
+    if (after?.same_transaction !== true) problems.push("S's parent hash was not recorded in block S's transaction");
     if (observed.conditionsAfter.length > 0) problems.push(`once S committed the conditions are ${observed.conditionsAfter}`);
     return problems;
   }
 
-  it("waits starting with waiting-for-node while S is above the head, then commits S with the anchor in its transaction", async () => {
+  it("waits starting with waiting-for-node while S is above the head, then commits S with its parent hash in its transaction", async () => {
     expect(a77Problems(await a77Run())).toEqual([]);
   }, PATIENCE_MS * 2);
 
-  it("negative control: a core-chain that records the anchor in the next block's transaction fails", async () => {
+  it("negative control: a core-chain that records S's parent hash in the next block's transaction fails", async () => {
     const late: ModuleDeclaration = {
       ...CORE_CHAIN,
       points: {
         ...CORE_CHAIN.points,
         async "on-db-write"(_p, b, w) {
           if (b.height !== 6n) return;
-          await w.execute("UPDATE core_chain.identity SET anchor_hash = (SELECT hash FROM core_block_commit.blocks WHERE height = 5)");
+          await w.execute("UPDATE core_chain.identity SET start_parent_hash = $1", [inMemoryBlock(5n).parentHash]);
         },
       },
     };
-    expect(a77Problems(await a77Run(late))).toEqual(["the anchor was not recorded in block S's transaction"]);
+    // Block S's own cursor check finds its parent hash stored nowhere: S halts uncommitted.
+    expect(a77Problems(await a77Run(late))).toEqual([
+      expect.stringMatching(/^processing did not wait at the head: failed: .*the cursor, block 5, has no parent hash stored/),
+      "the cursor after the head reached 7 is null",
+      "S's parent hash is null",
+      "S's parent hash was not recorded in block S's transaction",
+    ]);
   }, PATIENCE_MS * 2);
 
-  it("after block S commits on an empty database, core_chain.identity holds the genesis hash, S and the anchor hash", async () => {
+  it("after block S commits on an empty database, core_chain.identity holds the genesis hash, S and S's parent hash", async () => {
     for (const start of [0n, 12n]) {
       const db = await backend.database();
       const genesis: BlockRef = { height: 0n, hash: new Uint8Array(32).fill(0x5a), parentHash: new Uint8Array(32) };
@@ -294,11 +305,12 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
       } finally {
         await handle.stop();
       }
-      const anchor = start === 0n ? genesis.hash : inMemoryBlock(start).hash;
+      // At S = 0 the genesis block's parent hash, as the source gives it.
+      const parent = start === 0n ? genesis.parentHash : inMemoryBlock(start).parentHash;
       expect(await identityOf(db, start)).toEqual({
         genesis: hex(genesis.hash).slice(2),
         start: String(start),
-        anchor: hex(anchor).slice(2),
+        parent: hex(parent).slice(2),
         same_transaction: true,
       });
     }
@@ -317,7 +329,7 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
     } finally {
       await second.stop();
     }
-    expect(await identityOf(db, 5n)).toMatchObject({ start: "5", anchor: hex(inMemoryBlock(5n).hash).slice(2), same_transaction: true });
+    expect(await identityOf(db, 5n)).toMatchObject({ start: "5", parent: hex(inMemoryBlock(5n).parentHash).slice(2), same_transaction: true });
     // One history row: the core entry, recorded once.
     expect(await outside(db, "SELECT entry_id, start::text AS start FROM core_chain.config")).toEqual([{ entry_id: "core", start: "5" }]);
   }, PATIENCE_MS * 2);
@@ -390,7 +402,7 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
     } finally {
       await handle.stop();
     }
-    expect(await identityOf(db, 5n)).toMatchObject({ start: "5", anchor: hex(inMemoryBlock(5n).hash).slice(2), same_transaction: true });
+    expect(await identityOf(db, 5n)).toMatchObject({ start: "5", parent: hex(inMemoryBlock(5n).parentHash).slice(2), same_transaction: true });
   }, PATIENCE_MS * 2);
 
   for (const mode of ["wait", "hold"] as const) {
@@ -413,9 +425,9 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
           if (worker.child.exitCode === null && worker.child.signalCode === null) worker.child.kill("SIGKILL");
           await worker.exited;
         }
-        // Killed before S committed: no block, no anchor; the bootstrap's own steps had committed.
+        // Killed before S committed: no block, no parent hash of S; the bootstrap's own steps had committed.
         expect(await outside(db, "SELECT count(*)::int AS n FROM core_block_commit.blocks")).toEqual([{ n: 0 }]);
-        expect(await outside(db, "SELECT anchor_hash IS NULL AS none FROM core_chain.identity")).toEqual([{ none: true }]);
+        expect(await outside(db, "SELECT start_parent_hash IS NULL AS none FROM core_chain.identity")).toEqual([{ none: true }]);
         const before = await outside(db, "SELECT module, migration_id FROM core_chain.migrations ORDER BY module, position");
         const source = new InMemoryBlockSource({ head: 6n });
         const handle = startProcess({
@@ -432,7 +444,7 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
         expect(await identityOf(db, 5n)).toEqual({
           genesis: hex(inMemoryBlock(0n).hash).slice(2),
           start: "5",
-          anchor: hex(inMemoryBlock(5n).hash).slice(2),
+          parent: hex(inMemoryBlock(5n).parentHash).slice(2),
           same_transaction: true,
         });
         expect(await outside(db, "SELECT height::int AS h, count(*)::int AS n FROM w.rows GROUP BY height ORDER BY height")).toEqual([
@@ -521,7 +533,7 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
       await outside(
         db,
         "SELECT (SELECT string_agg(module || '/' || migration_id, ',' ORDER BY module, position) FROM core_chain.migrations) AS m, " +
-          "(SELECT encode(genesis_hash, 'hex') || encode(anchor_hash, 'hex') FROM core_chain.identity) AS i, " +
+          "(SELECT encode(genesis_hash, 'hex') || encode(start_parent_hash, 'hex') FROM core_chain.identity) AS i, " +
           "(SELECT count(*) FROM core_chain.config)::int AS c, (SELECT max(height)::text FROM core_block_commit.blocks) AS b",
       ),
     );
@@ -586,7 +598,7 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
     const stored = await observe(tampered, []);
     const cursorHash = await observe(await committedTo3(), [{ ...inMemoryBlock(3n), hash: new Uint8Array(32).fill(3) }]);
     const db = await committedTo3();
-    const identitySql = "SELECT encode(genesis_hash, 'hex') || start_height || encode(anchor_hash, 'hex') || xmin AS row FROM core_chain.identity";
+    const identitySql = "SELECT encode(genesis_hash, 'hex') || start_height || encode(start_parent_hash, 'hex') || xmin AS row FROM core_chain.identity";
     const [identityBefore] = await outside(db, identitySql);
     const source = new InMemoryBlockSource({ head: 1n });
     const handle = chainProcess(db, 1n, source, { user: [growing(1)], ...options });

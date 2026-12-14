@@ -316,9 +316,10 @@ describe.each(PROCESS_BACKENDS)("ingest over the node source on $name", (backend
     );
     expect(zero).toEqual({ hash: g.hex.slice(2), parent: "00".repeat(32), s: 2_000_000, l: "v9", t: text });
     const [identity] = await db.query(
-      "SELECT encode(genesis_hash, 'hex') AS g, start_height::int AS s, encode(anchor_hash, 'hex') AS a FROM core_chain.identity",
+      "SELECT encode(genesis_hash, 'hex') AS g, start_height::int AS s, encode(start_parent_hash, 'hex') AS p FROM core_chain.identity",
     );
-    expect(identity).toEqual({ g: g.hex.slice(2), s: 0, a: g.hex.slice(2) });
+    // At S = 0 the parent hash of block S is the genesis block's, as the node gives it.
+    expect(identity).toEqual({ g: g.hex.slice(2), s: 0, p: "00".repeat(32) });
     // Block 0's runtime and metadata at block 0 itself (`contentStateOf`); blocks 1 and 2 take the version block 0
     // confirmed, asking nothing.
     expect(run.node.calls.filter((c) => c.method === "state_getMetadata").map((c) => c.params)).toEqual([[g.hex]]);

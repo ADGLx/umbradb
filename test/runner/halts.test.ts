@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { writeBlockRow, writeHashRow } from "../../src/backbone/core-block-commit/core-block-commit.js";
+import { writeBlockRow } from "../../src/backbone/core-block-commit/core-block-commit.js";
 import type { BlockItemSource } from "../../src/backbone/core-block-fetch/index.js";
 import type { BlockWriteHandle, Transaction } from "../../src/db/api.js";
 import { UmbraError } from "../../src/db/errors.js";
@@ -318,18 +318,23 @@ function shiftedSource(): BlockSource & BlockItemSource {
 }
 
 /**
- * A test's `core-block-commit`: it writes the block's two rows without its parent check, so a block above a missing
- * height is not refused in its `on-db-write` and reaches the loop's cursor check before the `COMMIT`, as in the loop's
- * own test of that check (`loop.test.ts`). Every other part is the build's.
+ * A test's `core-block-commit`: at height 3 it does the part's own work, then writes block 4's row of the blocks table
+ * too, so the block transaction reaches the loop's cursor check before the `COMMIT` with the cursor one height above
+ * the block, its parent (block 3, written in the same transaction) stored. Every other part is the build's.
  */
-function rowsWithoutParentCheck(part: ModuleDeclaration): ModuleDeclaration {
+function rowAboveThree(part: ModuleDeclaration): ModuleDeclaration {
   if (part.id !== "core-block-commit") return part;
+  const own = part.points?.["on-db-write"];
+  if (own === undefined) throw new Error("core-block-commit has no on-db-write");
   return {
     ...part,
     points: {
-      async "on-db-write"(_p: unknown, b: BlockContext, w: BlockWriteHandle) {
-        await writeBlockRow(w, b);
-        await writeHashRow(w, b);
+      ...part.points,
+      async "on-db-write"(p: never, b: BlockContext, w: BlockWriteHandle, topics: never) {
+        await own(p, b, w, topics);
+        if (b.height !== 3n) return;
+        const next = inMemoryBlock(4n);
+        await writeBlockRow(w, Object.freeze({ ...b, height: next.height, hash: next.hash, parentHash: next.parentHash }));
       },
     },
   } as ModuleDeclaration;
@@ -353,10 +358,11 @@ interface CursorElsewhere {
 
 /**
  * On PostgreSQL, as a real run meets it: another writer, a session of the server outside UmbraDB (the writer lock keeps
- * out another UmbraDB process, not a session that writes the tables), adds block 7's row to the blocks table while the
+ * out another UmbraDB process, not a session that writes the tables), adds block 4's row to the blocks table while the
  * process holds height 3 in a module's `on-compute`. Block 3's parent is stored, so core-block-commit's parent check
- * passes; the block transaction's cursor read then finds block 7's row, the table's last, and the loop's check before
- * the `COMMIT` halts. Block 3 rolls back; the table keeps 1, 2 and the other writer's 7.
+ * passes; the block transaction's cursor read then finds block 4's row, the table's last, with its parent, the block
+ * transaction's own block 3, and the loop's check before the `COMMIT` halts. Block 3 rolls back; the table keeps 1, 2
+ * and the other writer's 4.
  */
 async function anotherWriterAbove(db: ProcessDatabase): Promise<CursorElsewhere> {
   const admin = db.admin;
@@ -383,26 +389,25 @@ async function anotherWriterAbove(db: ProcessDatabase): Promise<CursorElsewhere>
   const endedFirst = halting.then(() => Promise.reject(new Error("processing ended before height 3's on-compute")));
   endedFirst.catch(() => undefined);
   await Promise.race([atThree, endedFirst]);
-  const block = inMemoryBlock(7n);
+  const block = inMemoryBlock(4n);
   await admin.unsafe(
     "INSERT INTO core_block_commit.blocks (height, hash, parent_hash, spec_version, ledger_version, block_time) " +
       "VALUES ($1, $2, $3, $4, $5, $6)",
-    [7, Buffer.from(block.hash), Buffer.from(block.parentHash), 0, "v9", new Date(0)],
+    [4, Buffer.from(block.hash), Buffer.from(block.parentHash), 0, "v9", new Date(0)],
   );
   release();
-  return { halt: await halting, left: 7n, kept: [1, 2, 7] };
+  return { halt: await halting, left: 4n, kept: [1, 2, 4] };
 }
 
 /**
  * On PGlite the process holds the database's one connection, so no other writer exists; and with the real backbone, a
  * block of another height never reaches the loop's cursor check: above the cursor + 1 core-block-commit's parent check
  * refuses it (`parent-mismatch`), at or below the cursor the block stored there does (the blocks table's primary key,
- * or at S core-chain's anchor, which is recorded once). The check is reached through
- * {@link rowsWithoutParentCheck} instead, the source answering height 3 with block 4 ({@link shiftedSource}). Block 3's
- * transaction, which wrote block 4's row, rolls back; the table keeps 1 and 2.
+ * or at S the parent hash core-chain records once). The check is reached through {@link rowAboveThree} instead, which
+ * writes block 4's row in block 3's transaction. That transaction rolls back; the table keeps 1 and 2.
  */
 async function rowsOfAnotherHeight(db: ProcessDatabase): Promise<CursorElsewhere> {
-  return { halt: await haltOf(db, [], shiftedSource(), rowsWithoutParentCheck), left: 4n, kept: [1, 2] };
+  return { halt: await haltOf(db, [], undefined, rowAboveThree), left: 4n, kept: [1, 2] };
 }
 
 describe("a failure before COMMIT leaves nothing and halts; after it, halts with h committed, on PostgreSQL and on PGlite", () => {

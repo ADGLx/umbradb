@@ -152,7 +152,7 @@ describe("configOf: what /config shows, every secret redacted", () => {
     ]);
     expect(shown.history).toBeNull();
     expect(shown.modules).toBeNull();
-    expect(shown.chain).toEqual({ network: "custom", genesisHash: ADMIN_GENESIS, start: "1", anchorHash: null });
+    expect(shown.chain).toEqual({ network: "custom", genesisHash: ADMIN_GENESIS, start: "1", startHash: null });
     expect(shown.ledger).toEqual({ table: { rows: TEST_LEDGER_TABLE.rows, pins: [] }, packages: buildCoreVersion().ledgers });
     expect(shown.database).toEqual({ backend: "postgres", version: null, writerLock: false });
     // The build's version and no commit: a running build does not know its commit.
@@ -194,7 +194,7 @@ describe("configOf: what /config shows, every secret redacted", () => {
     const declarations: DeclarationSet<ModuleDeclaration> = validateDeclarations({ backbone: [CORE_CHAIN, CORE_BLOCK_COMMIT, CORE_DIGEST, CORE_CONFIG], core: [], user: [m] });
     // The chain's genesis hash, as startup's check found it, over the configured one.
     const genesis = new Uint8Array(32).fill(0x82);
-    const anchor = new Uint8Array(32).fill(0x0a);
+    const startHash = new Uint8Array(32).fill(0x0a);
     const shown = configOf(
       {
         redactor: configRedactor(now.checked),
@@ -206,7 +206,7 @@ describe("configOf: what /config shows, every secret redacted", () => {
           declarations,
           modules: [CORE_CHAIN, CORE_DIGEST, CORE_CONFIG, m],
           genesisHash: genesis,
-          identity: { genesisHash: genesis, start: 1n, anchorHash: anchor },
+          startHash,
           databaseVersion: "18.6",
         },
       },
@@ -229,7 +229,7 @@ describe("configOf: what /config shows, every secret redacted", () => {
         dataHash: row.dataHash === null ? null : hex(row.dataHash),
       })),
     );
-    expect(shown.chain).toEqual({ network: "custom", genesisHash: hex(genesis), start: "1", anchorHash: hex(anchor) });
+    expect(shown.chain).toEqual({ network: "custom", genesisHash: hex(genesis), start: "1", startHash: hex(startHash) });
     expect(shown.chain?.genesisHash).not.toBe(ADMIN_GENESIS);
     expect(shown.database).toEqual({ backend: "postgres", version: "18.6", writerLock: true });
     expect(shown.modules?.map((part) => `${part.origin} ${part.id}`)).toEqual(["backbone core-chain", "backbone core-digest", "backbone core-config", "user m"]);
@@ -282,7 +282,7 @@ describe("recordedHistory: core_chain.config once core-chain recorded the histor
   });
 });
 
-describe("ProcessAdmin's /config facts: the database's version, the anchor once recorded, the writer lock", () => {
+describe("ProcessAdmin's /config facts: the database's version, block S's hash once committed, the writer lock", () => {
   /** A fake admin server that records what it is published. */
   function recording() {
     const published: AdminSnapshot[] = [];
@@ -296,7 +296,7 @@ describe("ProcessAdmin's /config facts: the database's version, the anchor once 
   const running = (facts: Partial<StatusFacts> = {}) =>
     statusOf({ phase: "running", start: 1n, cursor: 1n, head: 1n, followingThreshold: 3, readinessLag: null, conditions: [], ended: null, reason: null, ...facts });
 
-  it("reads the server's version once and the identity until its anchor is recorded; the writer lock as the process knows it", async () => {
+  it("reads the server's version once and block S's hash until block S has committed; the writer lock as the process knows it", async () => {
     const fake = recording();
     let status = running();
     const admin = new ProcessAdmin({ status: () => status, log: () => undefined, start: fake.start });
@@ -304,7 +304,7 @@ describe("ProcessAdmin's /config facts: the database's version, the anchor once 
     await admin.serve(config, config.entries[0] as never, writtenAdmin(config));
     expect(fake.published.at(-1)?.config).toMatchObject({ database: { backend: "postgres", version: null, writerLock: false } });
     const queries: string[] = [];
-    let anchor: Uint8Array | null = null;
+    let startHash: Uint8Array | null = null;
     const genesis = new Uint8Array(32).fill(0x81);
     const db = {
       read: async <T>(body: (read: { query(sql: string): Promise<Record<string, unknown>[]> }) => Promise<T>): Promise<T> =>
@@ -313,7 +313,7 @@ describe("ProcessAdmin's /config facts: the database's version, the anchor once 
             queries.push(sql);
             if (sql.includes("server_version")) return [{ version: "18.6" }];
             if (sql.includes("to_regclass")) return [{ present: true }];
-            if (sql.includes("core_chain.identity")) return [{ genesis_hash: genesis, start_height: 1n, anchor_hash: anchor }];
+            if (sql.includes("JOIN core_block_commit.blocks")) return startHash === null ? [] : [{ hash: startHash }];
             return [];
           },
         }),
@@ -333,19 +333,19 @@ describe("ProcessAdmin's /config facts: the database's version, the anchor once 
     const config1 = fake.published.at(-1)?.config;
     expect(config1?.database).toEqual({ backend: "postgres", version: "18.6", writerLock: true });
     expect(config1?.history?.map((row) => row.id)).toEqual(["gone", ...check.writes.map((row) => row.id)]);
-    expect(config1?.chain).toMatchObject({ anchorHash: null });
+    expect(config1?.chain).toMatchObject({ startHash: null });
     expect(queries.filter((sql) => sql.includes("server_version"))).toHaveLength(1);
-    // Block S commits: the anchor is read at the next publication, and no more once it is known.
-    anchor = new Uint8Array(32).fill(0x0b);
+    // Block S commits: its hash is read at the next publication, and no more once it is known.
+    startHash = new Uint8Array(32).fill(0x0b);
     admin.committed();
     admin.publish();
     await sleep(10);
-    expect(fake.published.at(-1)?.config.chain).toMatchObject({ anchorHash: hex(anchor) });
-    const identityReads = queries.filter((sql) => sql.includes("core_chain.identity")).length;
+    expect(fake.published.at(-1)?.config.chain).toMatchObject({ startHash: hex(startHash) });
+    const startReads = queries.filter((sql) => sql.includes("JOIN core_block_commit.blocks")).length;
     admin.committed();
     admin.publish();
     await sleep(10);
-    expect(queries.filter((sql) => sql.includes("core_chain.identity"))).toHaveLength(identityReads);
+    expect(queries.filter((sql) => sql.includes("JOIN core_block_commit.blocks"))).toHaveLength(startReads);
     expect(queries.filter((sql) => sql.includes("server_version"))).toHaveLength(1);
     // The writer lock: not while a lost connection is retried, never after writer-lock-lost.
     status = running({ conditions: [{ code: "database-retrying", attempts: 1, height: 2n }] });

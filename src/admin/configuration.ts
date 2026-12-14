@@ -11,8 +11,8 @@
  * - **the configuration history** as startup read it from `core_chain.config`: data fields only, with their URL
  *   credentials redacted.
  * - **the parts of the database with their declarations**, without callbacks ({@link declarationView}).
- * - **the chain identity**: the network, the genesis hash (as configured, then the chain's), S, and the anchor hash
- *   once block S has committed.
+ * - **the chain identity**: the network, the genesis hash (as configured, then the chain's), S, and block S's hash
+ *   (`startHash`, read from its `core_block_commit.blocks` row) once block S has committed.
  * - **the ledger version table in effect** (the process revision's `ledgerTable`: the built-in table with the
  *   configuration's rows and pins), **with the build's package identities** (`buildCoreVersion().ledgers`).
  * - **the database**: its backend, the server's version, and whether the process holds its writer lock. The caller
@@ -36,7 +36,6 @@ import type { HistoryRow } from "../config/history.js";
 import { type PlainData, type PlainObject } from "../config/plain-data.js";
 import type { Redactor } from "../config/redact.js";
 import { type CheckedConfig, type CheckedEntry, fieldKinds, type PlacedEntry } from "../config/validate.js";
-import type { ChainIdentity } from "../backbone/core-chain/sql.js";
 import { migrationChecksum } from "../db/roles.js";
 import { type ModuleDeclaration, POINTS } from "../modules/declaration.js";
 import type { DeclarationSet } from "../modules/validation.js";
@@ -96,8 +95,8 @@ export interface OpenedConfig {
   readonly modules: readonly ModuleDeclaration[];
   /** The chain's genesis hash, as startup's check found it. */
   readonly genesisHash: Uint8Array;
-  /** `core_chain.identity` as last read; null before it has a row. */
-  readonly identity: ChainIdentity | null;
+  /** Block S's hash, from its `core_block_commit.blocks` row as last read; null until block S commits. */
+  readonly startHash: Uint8Array | null;
   /** The server's version (`server_version`); null until read. */
   readonly databaseVersion: string | null;
 }
@@ -188,7 +187,7 @@ export function configOf(facts: ConfigFacts, writerLock: boolean): ConfigSnapsho
   const placed = opened === null ? undefined : opened.entries;
   const configured = typeof settings.genesisHash === "string" ? settings.genesisHash : null;
   const genesisHash = opened === null ? configured : hex(opened.genesisHash);
-  const anchorHash = opened?.identity?.anchorHash ?? null;
+  const startHash = opened?.startHash ?? null;
   return Object.freeze({
     core: Object.freeze({ start: core.start, settings: shownSettings(redactor, core) }),
     entries: Object.freeze(checked.entries.map((entry) => entryView(redactor, entry, placed?.find((each) => each.index === entry.index)))),
@@ -201,7 +200,7 @@ export function configOf(facts: ConfigFacts, writerLock: boolean): ConfigSnapsho
       network: String(settings.network),
       genesisHash,
       start: String(checked.start),
-      anchorHash: anchorHash === null ? null : hex(anchorHash),
+      startHash: startHash === null ? null : hex(startHash),
     }),
     ledger: Object.freeze({ table: jsonReady(settings.ledgerTable), packages: jsonReady(buildCoreVersion().ledgers) as PlainData }),
     database: Object.freeze({

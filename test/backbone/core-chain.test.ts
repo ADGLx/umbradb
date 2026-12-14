@@ -57,7 +57,7 @@ import { chainDeclarations } from "./chain-build.js";
  * - the part's work once the runner binds it to its process context ({@link bindCoreChain}). In `on-start-db`: the
  *   history recorded; the identity's genesis hash and S recorded on a database without a cursor; and the four
  *   `process` items published (`config`, `node-client`, `db` (read-only) and `ledger-table`). In `on-db-write` of block
- *   S: the anchor hash, in S's own transaction.
+ *   S: block S's parent hash, in S's own transaction.
  *
  * The same through the real process are in `chain-process.ts`.
  */
@@ -142,14 +142,14 @@ describe("core-chain's declaration", () => {
 });
 
 /** The pinned SHA-256 of migration 001: `core_chain.config` (with its `provides`) and `core_chain.identity`. */
-const CORE_CHAIN_MIGRATION_SHA256 = "b8656c45d3574634d6622d017d06fc97a0aa9eeea5827ba0c31eb69e26048ef3";
+const CORE_CHAIN_MIGRATION_SHA256 = "8d167ae21af3905863b5b5c0c503f42773bb0e1f47ef17f7b63913198a9be37b";
 
 describe("the startup checks and the wait for the node", () => {
   const signal = () => new AbortController().signal;
-  const identityOf = (genesis: BlockRef, start = S): { genesisHash: Uint8Array; start: bigint; anchorHash: Uint8Array | null } => ({
+  const identityOf = (genesis: BlockRef, start = S): { genesisHash: Uint8Array; start: bigint; startParentHash: Uint8Array | null } => ({
     genesisHash: genesis.hash,
     start,
-    anchorHash: inMemoryBlock(start).hash,
+    startParentHash: inMemoryBlock(start).parentHash,
   });
 
   it("on a new database: gives the source's genesis hash, block 0's, compares nothing and waits for nothing", async () => {
@@ -551,7 +551,7 @@ async function runTo(started: ChainStarted, source: InMemoryBlockSource, head: b
 }
 
 const identityRow = (db: Database) =>
-  db.read((read) => read.query("SELECT id, genesis_hash, start_height, anchor_hash, xmin::text AS x FROM core_chain.identity"));
+  db.read((read) => read.query("SELECT id, genesis_hash, start_height, start_parent_hash, xmin::text AS x FROM core_chain.identity"));
 
 describe.each(BACKENDS)("core-chain bound to a process on $name", (backend: TestBackend) => {
   beforeAll(() => backend.start(), 180_000);
@@ -570,7 +570,7 @@ describe.each(BACKENDS)("core-chain bound to a process on $name", (backend: Test
       { c: "id", type: "smallint", nullable: "NO" },
       { c: "genesis_hash", type: "bytea", nullable: "NO" },
       { c: "start_height", type: "bigint", nullable: "NO" },
-      { c: "anchor_hash", type: "bytea", nullable: "YES" },
+      { c: "start_parent_hash", type: "bytea", nullable: "YES" },
     ]);
     const checks = await db.read((read) =>
       read.query(
@@ -580,8 +580,8 @@ describe.each(BACKENDS)("core-chain bound to a process on $name", (backend: Test
     );
     expect(checks.map((row) => row.def)).toEqual([
       "CHECK ((id = 1))",
-      "CHECK ((octet_length(anchor_hash) = 32))",
       "CHECK ((octet_length(genesis_hash) = 32))",
+      "CHECK ((octet_length(start_parent_hash) = 32))",
       "CHECK ((start_height >= 0))",
       "PRIMARY KEY (id)",
     ]);
@@ -606,12 +606,12 @@ describe.each(BACKENDS)("core-chain bound to a process on $name", (backend: Test
     await started.close();
   }, 120_000);
 
-  it("records the genesis hash and S on a new database, the anchor still null, in its on-start-db", async () => {
+  it("records the genesis hash and S on a new database, the parent hash of block S still null, in its on-start-db", async () => {
     const { db } = await backend.database("SELECT 1", cursorHeight);
     const started = await startChain(db);
     const [row] = await identityRow(db);
-    expect(row).toMatchObject({ id: 1, genesis_hash: inMemoryBlock(0n).hash, start_height: S, anchor_hash: null });
-    expect(await db.read((read) => readIdentity(read))).toEqual({ genesisHash: inMemoryBlock(0n).hash, start: S, anchorHash: null });
+    expect(row).toMatchObject({ id: 1, genesis_hash: inMemoryBlock(0n).hash, start_height: S, start_parent_hash: null });
+    expect(await db.read((read) => readIdentity(read))).toEqual({ genesisHash: inMemoryBlock(0n).hash, start: S, startParentHash: null });
     expect(Object.isFrozen(await db.read((read) => readIdentity(read)))).toBe(true);
     // The history was recorded in the same callback: the core entry's row.
     expect((await db.read((read) => readHistory(read))).map((h) => [h.id, h.start])).toEqual([["core", S]]);
@@ -633,11 +633,11 @@ describe.each(BACKENDS)("core-chain bound to a process on $name", (backend: Test
     // is repeated, not refused: the genesis hash is compared only on a database with a cursor.
     const second = await startChain(db, { genesis: OTHER_GENESIS.hash, starts: [3n, S] });
     const [row] = await identityRow(db);
-    expect(row).toMatchObject({ genesis_hash: OTHER_GENESIS.hash, start_height: 3n, anchor_hash: null });
+    expect(row).toMatchObject({ genesis_hash: OTHER_GENESIS.hash, start_height: 3n, start_parent_hash: null });
     await second.close();
   }, 120_000);
 
-  it("records the anchor hash in block S's own transaction, writing nothing at any other height", async () => {
+  it("records block S's parent hash in block S's own transaction, writing nothing at any other height", async () => {
     const { db } = await backend.database("SELECT 1", cursorHeight);
     const started = await startChain(db);
     const source = new InMemoryBlockSource({ head: S });
@@ -646,7 +646,7 @@ describe.each(BACKENDS)("core-chain bound to a process on $name", (backend: Test
     const [block] = await db.read((read) =>
       read.query("SELECT xmin::text AS x FROM core_block_commit.blocks WHERE height = $1", [S]),
     );
-    expect(row).toMatchObject({ genesis_hash: inMemoryBlock(0n).hash, start_height: S, anchor_hash: inMemoryBlock(S).hash });
+    expect(row).toMatchObject({ genesis_hash: inMemoryBlock(0n).hash, start_height: S, start_parent_hash: inMemoryBlock(S).parentHash });
     expect(row?.x).toBe(block?.x);
     // Later heights leave the row as it is.
     source.finalize(S + 3n);
@@ -667,12 +667,12 @@ describe.each(BACKENDS)("core-chain bound to a process on $name", (backend: Test
     await second.close();
   }, 120_000);
 
-  it("fails block S when the identity holds an anchor already, or no row, rather than overwrite it", async () => {
+  it("fails block S when the identity holds a parent hash already, or no row, rather than overwrite it", async () => {
     const { db } = await backend.database("SELECT 1", cursorHeight);
     const started = await startChain(db);
-    await db.transaction((tx) => tx.execute("UPDATE core_chain.identity SET anchor_hash = $1", [new Uint8Array(32).fill(4)]));
+    await db.transaction((tx) => tx.execute("UPDATE core_chain.identity SET start_parent_hash = $1", [new Uint8Array(32).fill(4)]));
     const error = await rejectionOf(runTo(started, new InMemoryBlockSource({ head: S }), S));
-    expect((error as Error).message).toMatch(/anchor/);
+    expect((error as Error).message).toMatch(/could not record the parent hash of block S \(5\)/);
     expect(await db.read((read) => readCursor(read))).toBeNull();
     await started.close();
   }, 120_000);

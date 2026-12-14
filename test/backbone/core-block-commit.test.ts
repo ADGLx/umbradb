@@ -32,6 +32,7 @@ import type { BlockRef } from "../../src/runner/block-source.js";
 import { inMemoryBlock } from "../../src/runner/in-memory-source.js";
 import { BACKENDS, type TestBackend } from "../db/backends.js";
 import { STAND_IN_LEDGER, STAND_IN_SPEC_VERSION, standInHeader, standInItems } from "./block-fetch-stand-in.js";
+import { CORE_CHAIN_STAND_IN } from "./core-chain-stand-in.js";
 
 /**
  * `core-block-commit`. It has:
@@ -99,25 +100,42 @@ const partWrite =
     return write.call(CORE_BLOCK_COMMIT.points, contextAt(start), b, w);
   };
 
-/** A database started for a process whose S is `start` (1 unless given), the default chain's first height. */
+/** The stand-in `core-chain`'s own `on-db-write`, in a process whose S is `start`: block S's row of the identity. */
+const chainWrite =
+  (start: bigint): Commit =>
+  (w, b) => {
+    const write = CORE_CHAIN_STAND_IN.points["on-db-write"];
+    if (write === undefined) throw new Error("the core-chain stand-in registers no on-db-write");
+    return write.call(CORE_CHAIN_STAND_IN.points, contextAt(start), b, w);
+  };
+
+/** The two parts' schema plan and migration parts, for a process whose S is `start`. */
+function partsAt(start: bigint) {
+  const plan = schemaPlan([CORE_CHAIN_STAND_IN, CORE_BLOCK_COMMIT]);
+  const parts = [migrationPart(CORE_CHAIN_STAND_IN, contextAt(start)), migrationPart(CORE_BLOCK_COMMIT, contextAt(start))];
+  return { plan, parts };
+}
+
+/**
+ * A database started for a process whose S is `start` (1 unless given), the default chain's first height, with the
+ * stand-in `core-chain` (`./core-chain-stand-in.ts`) before the part, as the backbone orders them: block S's
+ * transaction records the identity's row, with block S's parent hash.
+ */
 async function committed(backend: TestBackend, start = 1n): Promise<Committed> {
   const { db, exec } = await backend.database("SELECT 1", cursorHeight);
-  const plan = schemaPlan([CORE_BLOCK_COMMIT]);
-  await startDatabase(db, {
-    plan,
-    parts: [migrationPart(CORE_BLOCK_COMMIT, contextAt(start))],
-    committedVersions: new Map(),
-    handles: { height: null },
-  });
+  const { plan, parts } = partsAt(start);
+  await startDatabase(db, { plan, parts, committedVersions: new Map(), handles: { height: null } });
   return {
     db,
     plan,
     exec,
     async block(b, commit = partWrite(start)) {
-      const previous = await db.read((read) => readCursor(read));
-      await db.transaction((tx) =>
-        openBlockWrites(tx, plan, { height: previous?.height ?? null }).write("core-block-commit", (w) => commit(w, b)),
-      );
+      const previous = await db.read((read) => cursorHeight(read));
+      await db.transaction(async (tx) => {
+        const writes = openBlockWrites(tx, plan, { height: previous });
+        await writes.write("core-chain", (w) => chainWrite(start)(w, b));
+        await writes.write("core-block-commit", (w) => commit(w, b));
+      });
     },
     rows: (sql, params) => db.read((read) => read.query(sql, params)),
   };
@@ -513,13 +531,8 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
     const { db } = await backend.database("SELECT 1", cursorHeight);
     expect(await db.read((read) => readCursor(read))).toBeNull();
     expect(await db.read(async (read) => read.height)).toBeNull();
-    const plan = schemaPlan([CORE_BLOCK_COMMIT]);
-    await startDatabase(db, {
-      plan,
-      parts: [migrationPart(CORE_BLOCK_COMMIT, contextAt(3n))],
-      committedVersions: new Map(),
-      handles: { height: null },
-    });
+    const { plan, parts } = partsAt(3n);
+    await startDatabase(db, { plan, parts, committedVersions: new Map(), handles: { height: null } });
     expect(await db.read((read) => readCursor(read))).toBeNull();
     // The rows only, without the parent check, which refuses a block above a missing height: this reads the cursor.
     const rowsOnly: Commit = async (w, b) => {
@@ -527,9 +540,13 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
       await writeHashRow(w, b);
     };
     const write = (b: BlockRef) =>
-      db.transaction((tx) => openBlockWrites(tx, plan, { height: null }).write("core-block-commit", (w) => rowsOnly(w, contextOf(b))));
-    // A high row, then lower heights written after it: the highest is the cursor.
-    for (const height of [5_000_007n, 3n, 4_999_999n]) await write(inMemoryBlock(height));
+      db.transaction(async (tx) => {
+        const writes = openBlockWrites(tx, plan, { height: null });
+        await writes.write("core-chain", (w) => chainWrite(3n)(w, contextOf(b)));
+        await writes.write("core-block-commit", (w) => rowsOnly(w, contextOf(b)));
+      });
+    // A high row, then lower heights written after it: the highest is the cursor, its parent the hash below it.
+    for (const height of [5_000_007n, 3n, 5_000_006n]) await write(inMemoryBlock(height));
     const cursor = await db.read((read) => readCursor(read));
     expect(cursor).toEqual(inMemoryBlock(5_000_007n));
     expect(Object.isFrozen(cursor)).toBe(true);

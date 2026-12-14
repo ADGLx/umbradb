@@ -14,6 +14,7 @@
 import type { BlockWriteHandle, CommittedHeight, ReadHandle } from "../../db/api.js";
 import { repeatedStatement } from "../../db/repeated-statements.js";
 import type { BlockRef } from "../../runner/block-source.js";
+import { IDENTITY_TABLE } from "../core-chain/sql.js";
 
 /** The blocks table, whose last row is the cursor. */
 export const BLOCKS_TABLE = "core_block_commit.blocks";
@@ -52,10 +53,25 @@ CREATE TABLE ${HASHES_TABLE} (
 ]);
 
 const PRESENT_SQL = "SELECT to_regclass('core_block_commit.blocks') IS NOT NULL AS present";
-/** The head read, at every block and every read: prepared on PostgreSQL (`../../db/repeated-statements.ts`). */
-const CURSOR_SQL = repeatedStatement(
-  `SELECT height, hash, parent_hash FROM ${BLOCKS_TABLE} ORDER BY height DESC LIMIT 1`,
-);
+/**
+ * The committed height, read first in every read: prepared on PostgreSQL (`../../db/repeated-statements.ts`). It names
+ * only `blocks.height`, a column every schema of the table has, so it runs on a database an earlier build wrote and the
+ * startup's migration checksum check can refuse that database by name.
+ */
+const HEIGHT_SQL = repeatedStatement(`SELECT height FROM ${BLOCKS_TABLE} ORDER BY height DESC LIMIT 1`);
+/** The head read, in every block's transaction (the cursor check): prepared on PostgreSQL. */
+const CURSOR_SQL = repeatedStatement(`SELECT height, hash FROM ${BLOCKS_TABLE} ORDER BY height DESC LIMIT 1`);
+/**
+ * Block h's parent hash: the hash stored at h − 1, or for block S the parent hash `core-chain` recorded in the
+ * identity. Null below S, without an identity row, or with neither stored.
+ */
+const PARENT_HASH_SQL = `SELECT CASE WHEN i.start_height = $1::bigint THEN i.start_parent_hash ELSE b.hash END AS parent_hash
+  FROM ${IDENTITY_TABLE} i LEFT JOIN ${BLOCKS_TABLE} b ON b.height = $1::bigint - 1 AND i.start_height < $1::bigint
+  WHERE i.id = 1`;
+const START_PRESENT_SQL = `SELECT to_regclass('${IDENTITY_TABLE}') IS NOT NULL
+  AND to_regclass('${BLOCKS_TABLE}') IS NOT NULL AS present`;
+const START_HASH_SQL = `SELECT b.hash FROM ${IDENTITY_TABLE} i JOIN ${BLOCKS_TABLE} b ON b.height = i.start_height
+  WHERE i.id = 1`;
 const BLOCK_SQL = `INSERT INTO ${BLOCKS_TABLE} (height, hash, parent_hash, spec_version, ledger_version, block_time)
   VALUES ($1, $2, $3, $4, $5, timestamptz 'epoch' + ($6::bigint::text || ' milliseconds')::interval)`;
 const HASH_SQL = `INSERT INTO ${HASHES_TABLE} (hash, height) VALUES ($1, $2)`;
@@ -94,23 +110,55 @@ export async function hashAt(w: Pick<BlockWriteHandle, "query">, height: bigint)
 }
 
 /**
+ * The parent hash of block `height`, in one statement: the hash of the block stored at `height` − 1, or for block S
+ * the parent hash `core_chain.identity` holds (S = 0 included). Null below S, before the identity has a row, and when
+ * neither is stored (block S not committed yet, or no block at `height` − 1). Takes any handle that reads.
+ */
+export async function parentHashAt(read: Pick<ReadHandle, "query">, height: bigint): Promise<Uint8Array | null> {
+  const [row] = await read.query(PARENT_HASH_SQL, [height]);
+  return (row?.parent_hash as Uint8Array | null | undefined) ?? null;
+}
+
+/**
+ * The hash of block S, from its blocks row (the row at `core_chain.identity`'s start height); null before both tables
+ * exist, before the identity has a row and until block S commits. Takes any handle that reads.
+ */
+export async function readStartHash(read: Pick<ReadHandle, "query">): Promise<Uint8Array | null> {
+  const [tables] = await read.query(START_PRESENT_SQL);
+  if (tables?.present !== true) return null;
+  const [row] = await read.query(START_HASH_SQL);
+  return (row?.hash as Uint8Array | undefined) ?? null;
+}
+
+/**
  * The cursor, read through `read` (a read handle, or the block's transaction): the blocks table's row of the highest
- * height; null before the table exists (a database before its first startup) or while it holds no row.
+ * height, with its parent hash from {@link parentHashAt}; null before the table exists (a database before its first
+ * startup) or while it holds no row. Throws a plain `Error` for a cursor whose parent hash is stored nowhere, which a
+ * database this build wrote never has: block S's transaction records it with the block.
  */
 export async function readCursor(read: Pick<ReadHandle, "query">): Promise<BlockRef | null> {
   const [table] = await read.query(PRESENT_SQL);
   if (table?.present !== true) return null;
   const [row] = await read.query(CURSOR_SQL);
   if (row === undefined) return null;
-  return Object.freeze({
-    height: row.height as bigint,
-    hash: row.hash as Uint8Array,
-    parentHash: row.parent_hash as Uint8Array,
-  });
+  const height = row.height as bigint;
+  const parentHash = await parentHashAt(read, height);
+  if (parentHash === null) {
+    throw new Error(
+      `the cursor, block ${height}, has no parent hash stored: neither a block at ${height - 1n} in ${BLOCKS_TABLE} ` +
+        `nor, for block S, the parent hash in ${IDENTITY_TABLE}; the database was not written by this build's backbone`,
+    );
+  }
+  return Object.freeze({ height, hash: row.hash as Uint8Array, parentHash });
 }
 
 /** The database API's committed height: the cursor's height, read through the read's own handle. */
-export const cursorHeight: CommittedHeight = async (read) => (await readCursor(read))?.height ?? null;
+export const cursorHeight: CommittedHeight = async (read) => {
+  const [table] = await read.query(PRESENT_SQL);
+  if (table?.present !== true) return null;
+  const [row] = await read.query(HEIGHT_SQL);
+  return (row?.height as bigint | undefined) ?? null;
+};
 
 /**
  * {@link cursorHeight} for one opened database: once a read found the blocks table, later reads skip the `to_regclass`
@@ -124,7 +172,7 @@ export function openedCursorHeight(): CommittedHeight {
       if (table?.present !== true) return null;
       present = true;
     }
-    const [row] = await read.query(CURSOR_SQL);
+    const [row] = await read.query(HEIGHT_SQL);
     return (row?.height as bigint | undefined) ?? null;
   };
 }
