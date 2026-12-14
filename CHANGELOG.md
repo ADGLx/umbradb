@@ -52,8 +52,8 @@ adheres to [Semantic Versioning](https://semver.org/).
     `position-out-of-range`.
 - `core-block-parsed` and `core-ledger-state` read `TxApplied`, `TxPartialSuccess`, `SystemTransactionApplied` and
   `ContractMaintain` only in the protocol's exact shape (a contract address only with the `[v2]` tag), and halt the
-  block (`callback-error`, naming the event) on any other. `taggedAddress` is no longer exported, and `MIDNIGHT_SYSTEM`
-  has no `bytes` key.
+  block on any other with the new halt `chain-event-shape`, whose details hold the height, the event's index and its
+  `Pallet::Name` (operator guide). `taggedAddress` is no longer exported, and `MIDNIGHT_SYSTEM` has no `bytes` key.
 - The admin configuration's `anchorHash` is renamed `startHash`: block S's hash, read from `core_block_commit.blocks`.
 
 ### Added

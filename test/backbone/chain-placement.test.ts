@@ -15,6 +15,7 @@ import { readRuntimeMetadata } from "../../src/backbone/core-block-fetch/metadat
 import { type ChainEvent, decodeChainEvents } from "../../src/backbone/core-chain-events/events.js";
 import type { ScaleValue } from "../../src/backbone/core-chain-events/scale-value.js";
 import { outcomeOf } from "../../src/backbone/core-block-parsed/outcomes.js";
+import { UmbraError } from "../../src/db/errors.js";
 import { txResultsItemOf, txResultsOf } from "../../src/backbone/core-tx-results/core-tx-results.js";
 import { loadLedgerPackage } from "../../src/ledger/load.js";
 import type { LedgerName, LedgerPackage, ParsedTransaction } from "../../src/ledger/types.js";
@@ -55,6 +56,17 @@ const METADATA = midnightMetadata(V2_0);
 const VIEW = readRuntimeMetadata(METADATA);
 const fill = (byte: number, length = 32): Uint8Array => new Uint8Array(length).fill(byte);
 const tx = (byte: number): Uint8Array => fill(byte, 8);
+
+/** What `run` throws, as `chain-event-shape`'s code, message and details; fails when it throws no `UmbraError`. */
+function shapeError(run: () => unknown): { code: string; message: string; details: unknown } {
+  try {
+    run();
+  } catch (error) {
+    if (!(error instanceof UmbraError)) throw error;
+    return { code: error.code, message: error.message, details: error.details };
+  }
+  throw new Error("it threw nothing");
+}
 
 /** A block's body and events, as the items give them. */
 function block(height: bigint, extrinsics: readonly Uint8Array[], records: readonly (readonly number[])[] | null) {
@@ -227,7 +239,7 @@ describe("placing a block's transactions", () => {
     );
   });
 
-  it("refuses a TxApplied or TxPartialSuccess whose fields are not exactly the protocol's, and places one with a topic", () => {
+  it("halts with chain-event-shape on a TxApplied or TxPartialSuccess whose fields are not exactly the protocol's, and places one with a topic", () => {
     const one = [timestampSet(1n), ledgerTransaction([...tx(1)])];
     for (const outcome of [ev.txApplied(1, fill(1)), ev.txPartial(1, fill(1))]) {
       const { body, events } = block(6n, one, [ev.success(0), outcome]);
@@ -239,9 +251,11 @@ describe("placing a block's transactions", () => {
         [{ hash: fill(1) }, "hash"],
       ];
       for (const [fields, names] of cases) {
-        expect(() => placeTransactions(6n, body, [first, { ...applied, fields }], () => VIEW)).toThrow(
-          `block 6: event 1, Midnight::${applied.name}, does not have the shape the protocol defines (its fields: ${names}), so its transactions cannot be placed`,
-        );
+        expect(shapeError(() => placeTransactions(6n, body, [first, { ...applied, fields }], () => VIEW))).toEqual({
+          code: "chain-event-shape",
+          message: `block 6: event 1, Midnight::${applied.name}, does not have the shape the protocol defines (its fields: ${names}), so its transactions cannot be placed`,
+          details: { height: 6n, eventIndex: 1, event: `Midnight::${applied.name}` },
+        });
       }
       const topic = placeTransactions(6n, body, [first, { ...applied, topics: [fill(7)] }], () => VIEW);
       expect(topic.map((t) => [t.kind, t.eventIndex])).toEqual([["regular", 1]]);
@@ -414,9 +428,11 @@ describe("the remaining refusals of placement, core-block-parsed and core-tx-res
     const fake = (fields: ScaleValue): ChainEvent =>
       Object.freeze({ index: 0, phase: "finalization", phaseIndex: null, pallet: "MidnightSystem", palletIndex: 6, name: "SystemTransactionApplied", eventIndex: 0, fields, topics: [] });
     const refused = (fields: ScaleValue, names: string) =>
-      expect(() => placeTransactions(3n, { specVersion: 1, extrinsics: [] }, [fake(fields)], () => VIEW)).toThrow(
-        `block 3: event 0, MidnightSystem::SystemTransactionApplied, does not have the shape the protocol defines (its fields: ${names}), so its transactions cannot be placed`,
-      );
+      expect(shapeError(() => placeTransactions(3n, { specVersion: 1, extrinsics: [] }, [fake(fields)], () => VIEW))).toEqual({
+        code: "chain-event-shape",
+        message: `block 3: event 0, MidnightSystem::SystemTransactionApplied, does not have the shape the protocol defines (its fields: ${names}), so its transactions cannot be placed`,
+        details: { height: 3n, eventIndex: 0, event: "MidnightSystem::SystemTransactionApplied" },
+      });
     refused("x", "not named");
     refused({ serialized_system_transaction: "0x00" }, "serialized_system_transaction");
     refused({ hash: fill(1), serialized_system_transaction: "0x00" }, "hash, serialized_system_transaction");

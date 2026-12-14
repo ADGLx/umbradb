@@ -29,9 +29,10 @@ import { LEDGER_CORE } from "./ledger-restart.js";
  * - Storage never stops: with `core-chain-events` alone the sync commits the tape's last block, and the eight tables
  *   hold exactly what they would hold for the recorded events, except that every changed event is in `other_events`
  *   with its name, fields and topics as decoded.
- * - A module that reads the changed event's fields stops at the first changed block, with an error naming the event,
- *   and commits nothing from that block on: the parser for `TxApplied`, `TxPartialSuccess` and
- *   `SystemTransactionApplied`, `core-ledger-state` (with `core-contract-states` on) for `ContractMaintain`.
+ * - A module that reads the changed event's fields halts at the first changed block with `chain-event-shape`, whose
+ *   details name the height, the first changed event's index and its name, and commits nothing from that block on: the
+ *   parser for `TxApplied`, `TxPartialSuccess` and `SystemTransactionApplied`, `core-ledger-state` (with
+ *   `core-contract-states` on) for `ContractMaintain`.
  * - Where no module reads the changed fields, the parser commits the tape too.
  */
 
@@ -56,6 +57,14 @@ const READERS: Readonly<Record<string, Reader>> = {
   "Midnight::ContractMaintain": LEDGER,
 };
 
+/** The first error with a code on `error`'s chain of causes (the runner wraps a callback's failure), or undefined. */
+function codedCause(error: unknown): { code: string; details: unknown } | undefined {
+  for (let at = error; at instanceof Error; at = at.cause) {
+    if (typeof (at as { code?: unknown }).code === "string") return at as unknown as { code: string; details: unknown };
+  }
+  return undefined;
+}
+
 /** The highest height `db` committed, or null. */
 async function lastCommitted(db: ProcessDatabase): Promise<bigint | null> {
   const [row] = await db.query("SELECT max(height)::text AS h FROM core_block_commit.blocks");
@@ -70,7 +79,10 @@ describe.runIf(MANIFEST.tapes.length > 0)(
 
     for (const edit of CHAIN_EVENT_EDITS) {
       const reader = edit.reader === "stop" ? (READERS[edit.event] as Reader) : PARSER;
-      const outcome = edit.reader === "stop" ? `${reader.module} stops at its first block` : "the parser commits too";
+      const outcome =
+        edit.reader === "stop"
+          ? `${reader.module} halts with chain-event-shape at its first block`
+          : "the parser commits too";
       tapeTest(
         edit.tape,
         `${edit.tape}: ${edit.name}: storage puts it in other_events and commits; ${outcome}`,
@@ -114,8 +126,18 @@ describe.runIf(MANIFEST.tapes.length > 0)(
           }
           expect(status).toMatchObject({
             state: "halted",
-            reason: { code: "callback-error", height: first, module: reader.module, point: reader.point },
+            reason: { code: "chain-event-shape", height: first, module: reader.module, point: reader.point },
           });
+          const firstChanged = blocks
+            .find((block) => block.height === first)
+            ?.chainEvents.find((event) => `${event.pallet}::${event.name}` === edit.event);
+          const ended = status.ended as { readonly kind: string; readonly error?: unknown } | null;
+          expect(ended?.kind).toBe("failed");
+          expect(codedCause(ended?.error)).toMatchObject({
+            code: "chain-event-shape",
+            details: { height: first, eventIndex: firstChanged?.index, event: edit.event },
+          });
+          expect(firstChanged).toBeDefined();
           const refusal = new RegExp(
             `block ${first}: event \\d+, ${edit.event}, does not have the shape the protocol defines`,
           );

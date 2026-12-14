@@ -173,6 +173,15 @@ export const ERROR_CODES = [
   "pin-mismatch",
   "metadata-mismatch",
   /**
+   * A chain event whose fields a core module reads does not have the shape the protocol defines: `TxApplied`,
+   * `TxPartialSuccess` or `SystemTransactionApplied` for `core-block-parsed`, `ContractMaintain` (with a `[v2]`
+   * contract address) for `core-ledger-state` (`src/backbone/core-chain-events/shapes.ts`); `details { height,
+   * eventIndex, event }`, `event` as `Pallet::Name`. A runtime changed the event, and only a build that knows its new
+   * shape reads it. Processing halts at the block, with nothing of it stored; storing the event alone never halts. Not
+   * retryable.
+   */
+  "chain-event-shape",
+  /**
    * A ledger package's files are not the ones the core version records: its manifest's SHA-256, or a file's against
    * its manifest (`src/ledger/identity.ts`). Startup refuses.
    */

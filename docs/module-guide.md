@@ -554,7 +554,8 @@ counts and queue (after a restart, for one).
   takes or of another shape, is a row of `other_events` with its phase, pallet, name, topics and fields as JSON (wide
   integers as text, bytes as `0x` hex), so a runtime upgrade never stops storage. A reader of an event reads its typed
   table and `other_events`. The modules that read event fields, `core-block-parsed` and `core-ledger-state`, take only
-  the exact shape, and halt the block on any other.
+  the exact shape, and halt the block on any other with `chain-event-shape` (its details: `height`, `eventIndex` and
+  `event` as `Pallet::Name`).
 - **`block-parsed`** is `{ ledger, transactions }`, in the order the ledger applied them; each transaction (the
   package's `ParsedTransaction` type) has `index`, `hash`, `kind` (`regular` or `system`), `size`, `bytes` and
   `segments` (each one's calls and deploys), where the chain put it (`phase`, `phaseIndex`, `eventIndex`: null at block
@@ -1583,7 +1584,7 @@ read-only. Settings (operational): `chainId`, `chainName`, `nativeCurrency` and 
     `requires-resync`, `no-primary-key`, `unsupported-column-type`, `unsupported-key-type`,
     `non-deterministic-column`, `non-deterministic-table`, `shared-item-migrations-differ`.
   - Processing halts: `callback-error`, `handle-closed`, `truncate-not-allowed`, `database-error`, `root-mismatch`,
-    `ledger-refcount-invalid`.
+    `ledger-refcount-invalid`, `chain-event-shape`.
   - A call your code may catch: `query-timeout`, `no-committed-height`, `state-not-retained`.
   - A host's start (§17): `invalid-configuration` (`invalid-option`), `modules-given-twice`,
     `ledger-tasks-need-modules-from`, `source-refused`, `library-setting-refused`, `network-address-conflict`,
