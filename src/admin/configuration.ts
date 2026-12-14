@@ -20,8 +20,8 @@
  * - **the build**: UmbraDB's version. There is no commit, since a running build does not know the commit it was built
  *   from.
  * - **the network** ({@link withNetwork}): how each surface runs, as the process's network plan has it, and, for a
- *   library process, the process revision's `listen` and `privateLink` as the plan's addresses as bound — a requested
- *   port 0 shown as the port bound, an address absent where nothing listens or connects at it. The command's revision
+ *   library process, the process revision's `listen` as the plan's addresses as bound — a requested port 0 shown as
+ *   the port bound, an address absent where nothing listens at it. The command's revision
  *   keeps its `listen` as written (its plan is the written addresses, admin's default among them). The entries in
  *   effect show every revision as validated.
  *
@@ -65,12 +65,12 @@ export const UNVALIDATED_CONFIG: ConfigSnapshot = Object.freeze({
 
 /**
  * What `/config` shows of the process's network (see the module comment): each surface's mode, and the process
- * revision's addresses as the plan has them bound — `listen`'s `api`, `admin` and (a public process's) `privateLink`,
- * and a private process's `privateLink` — or null to show the revision's own (the command's).
+ * revision's addresses as the plan has them bound — `listen`'s `api` and `admin` — or null to show the revision's own
+ * (the command's).
  */
 export interface NetworkShown {
-  readonly modes: { readonly api: string; readonly admin: string; readonly privateLink: string };
-  readonly addresses: { readonly listen: Readonly<Record<string, string>>; readonly privateLink: string | null } | null;
+  readonly modes: { readonly api: string; readonly admin: string };
+  readonly addresses: { readonly listen: Readonly<Record<string, string>> } | null;
 }
 
 /**
@@ -81,13 +81,7 @@ export function withNetwork(config: ConfigSnapshot, shown: NetworkShown | null):
   if (config.core === null || shown === null) return config;
   const network = Object.freeze({ ...shown.modes });
   if (shown.addresses === null) return Object.freeze({ ...config, network });
-  const { privateLink: _written, ...rest } = config.core.settings;
-  const { addresses } = shown;
-  const settings = Object.freeze({
-    ...rest,
-    listen: Object.freeze({ ...addresses.listen }),
-    ...(addresses.privateLink === null ? {} : { privateLink: addresses.privateLink }),
-  });
+  const settings = Object.freeze({ ...config.core.settings, listen: Object.freeze({ ...shown.addresses.listen }) });
   return Object.freeze({ ...config, core: Object.freeze({ ...config.core, settings }), network });
 }
 
@@ -124,7 +118,6 @@ export function declarationView(declaration: ModuleDeclaration, origin: Declarat
   return Object.freeze({
     id: declaration.id,
     version: declaration.version,
-    side: declaration.side,
     origin,
     requires: Object.freeze([...declaration.requires]),
     mayUse: Object.freeze([...(declaration.mayUse ?? [])]),
@@ -148,7 +141,6 @@ export function declarationView(declaration: ModuleDeclaration, origin: Declarat
     startsMidChain: declaration.startsMidChain,
     developmentOnly: declaration.developmentOnly === true,
     requiresResync: declaration.requiresResync === true,
-    needsLockstep: declaration.needsLockstep === true,
     settings: fieldKinds(declaration.configSchema),
     migrations: Object.freeze(declaration.migrations.map(({ id, sql }) => Object.freeze({ id, checksum: migrationChecksum(sql) }))),
     points: Object.freeze(POINTS.filter((point) => typeof declaration.points[point] === "function")),

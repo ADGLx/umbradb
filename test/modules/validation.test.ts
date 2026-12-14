@@ -360,10 +360,10 @@ const SHAPES: readonly ShapeCase[] = [
   },
   { name: "no version", build: () => loose("stats", (d) => void delete d.version), field: "version" },
   {
-    name: "a side that is neither public nor private",
-    build: () => loose("stats", (d) => void (d.side = "both")),
+    name: "a property a declaration does not have (side)",
+    build: () => loose("stats", (d) => void (d.side = "public")),
     field: "side",
-    says: ['"public" or "private"'],
+    says: ["has the property side, which a module declaration does not have"],
   },
   { name: "no requires", build: () => loose("stats", (d) => void delete d.requires), field: "requires" },
   { name: "requires not a list", build: () => loose("stats", (d) => void (d.requires = "block-header")), field: "requires" },
@@ -504,13 +504,11 @@ const SHAPES: readonly ShapeCase[] = [
     field: "latestStarts.mainnet",
   },
   { name: "a latest start as text", build: () => loose("stats", (d) => void (d.latestStarts = { preview: "10" })), field: "latestStarts.preview" },
-  { name: "needsLockstep not a boolean", build: () => loose("stats", (d) => void (d.needsLockstep = "yes")), field: "needsLockstep" },
-  // A private module's own field on a public module.
   {
-    name: "needsLockstep on a public module",
+    name: "a property a declaration does not have (needsLockstep)",
     build: () => loose("stats", (d) => Object.assign(d, { needsLockstep: false })),
     field: "needsLockstep",
-    says: ["is a public module and declares needsLockstep", "only a private module declares", 'declare the module side: "private"'],
+    says: ["has the property needsLockstep, which a module declaration does not have"],
   },
   { name: "developmentOnly not a boolean", build: () => loose("stats", (d) => void (d.developmentOnly = 1)), field: "developmentOnly" },
   {
@@ -578,17 +576,9 @@ describe("a declaration of a shape its type forbids is refused (invalid-declarat
   }
 
   it("names the module by its id when it has one, and by its place when it has none", () => {
-    const named = refusal(() => validateDeclarations(userModules([loose("stats", (d) => void (d.side = "x"))])));
-    expect(named.details).toEqual({
-      module: "stats",
-      origin: "user",
-      index: 0,
-      field: "side",
-      expected: '"public" or "private"',
-    });
-    expect(named.message).toBe(
-      'the user module stats: side is "x", where a module declaration has "public" or "private"',
-    );
+    const named = refusal(() => validateDeclarations(userModules([loose("stats", (d) => void (d.version = "1.0"))])));
+    expect(named.details).toMatchObject({ module: "stats", origin: "user", index: 0, field: "version" });
+    expect(named.message).toMatch(/^the user module stats: version is "1\.0", where a module declaration has /);
     const placed = refusal(() => validateDeclarations({ backbone: [], core: [declaration("core-a"), 7], user: [] }));
     expect(placed.details).toMatchObject({ module: null, origin: "core", index: 1, field: "" });
     expect(placed.message).toContain("the core module at position 2");
@@ -597,12 +587,11 @@ describe("a declaration of a shape its type forbids is refused (invalid-declarat
   it("accepts every optional property absent, or set to undefined, and every one present", () => {
     const optional = {
       mayUse: ["prices"],
-      needsLockstep: true,
       developmentOnly: false,
       requiresResync: true,
     };
     const withUndefined = Object.fromEntries(Object.keys(optional).map((key) => [key, undefined]));
-    const d = declaration("stats", { side: "private", ...optional });
+    const d = declaration("stats", { ...optional });
     const undefinedOnes = { ...declaration("other"), ...withUndefined };
     const item = { name: "plain", lifetimes: ["process" as const], table: undefined };
     const items = declaration("third", { provides: [item] });
@@ -622,7 +611,6 @@ describe("a declaration of a shape its type forbids is refused (invalid-declarat
     class Stats {
       readonly id = "stats";
       readonly version = "2.1.0-rc.1+build.5";
-      readonly side = "public";
       readonly requires = ["block-header"];
       readonly provides = [];
       readonly startsMidChain = false;

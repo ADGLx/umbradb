@@ -1,15 +1,14 @@
 import { createHash } from "node:crypto";
 import { CORE_CHAIN_MIGRATIONS } from "../../src/backbone/core-chain/sql.js";
 import { CORE_LEDGER_STATE_MIGRATIONS } from "../../src/backbone/core-ledger-state/sql.js";
-import { CORE_PRIVATE_SOURCE_MIGRATIONS } from "../../src/backbone/core-private-source/sql.js";
 import { type ManifestMigration, manifestLine, readManifestLine } from "../../src/backup/manifest.js";
 import { UmbraError } from "../../src/db/errors.js";
 
 /**
  * A database written by an earlier build, as this build's one migration per part meets it.
  *
- * The builds before one migration per part (`v0.10.0-rc.2`, and this branch before it) gave `core-chain`,
- * `core-ledger-state` and `core-private-source` two migrations each, `001` and `002`, and a database they wrote
+ * The builds before one migration per part (`v0.10.0-rc.2`, and this branch before it) gave `core-chain` and
+ * `core-ledger-state` two migrations each, `001` and `002`, and a database they wrote
  * recorded both. Their checksums are pinned here (SHA-256 of each migration's SQL as those builds declared it). This
  * build declares one migration per part, `001`, whose SQL creates every table of the two, so its checksum is not the
  * recorded `001`'s: startup refuses such a database before any migration runs (`migration-checksum-changed`), and a
@@ -21,7 +20,7 @@ import { UmbraError } from "../../src/db/errors.js";
  */
 
 /** The parts whose two migrations this build folds into one. */
-export type FoldedPart = "core-chain" | "core-ledger-state" | "core-private-source";
+export type FoldedPart = "core-chain" | "core-ledger-state";
 
 /** The checksums an earlier build recorded for each part's `001` and `002`, as lowercase hex. */
 export const EARLIER_BUILD: Readonly<Record<FoldedPart, readonly [string, string]>> = Object.freeze({
@@ -32,10 +31,6 @@ export const EARLIER_BUILD: Readonly<Record<FoldedPart, readonly [string, string
   "core-ledger-state": [
     "03d6dfb6e31fc032b6968c47eb2aa56f70c7b4ee18817a21d5b81ea70e313309",
     "89fd6b3df548a5f7ea30b4489804496790d91386e80a18f78b8b12f38328ba47",
-  ],
-  "core-private-source": [
-    "31673417978dfbf75bf29712de9623c553c5c15e4d0410786fd1b37edc103ffb",
-    "0cd0b65c4ca164afa597534893f2190ac711a44c0eba1fe67b2e1622e2d2b329",
   ],
 });
 
@@ -55,7 +50,6 @@ const recorded = (migrations: readonly { readonly id: string; readonly sql: stri
 export const THIS_BUILD: Readonly<Record<FoldedPart, readonly RecordedMigration[]>> = Object.freeze({
   "core-chain": recorded(CORE_CHAIN_MIGRATIONS),
   "core-ledger-state": recorded(CORE_LEDGER_STATE_MIGRATIONS),
-  "core-private-source": recorded(CORE_PRIVATE_SOURCE_MIGRATIONS),
 });
 
 /** The migrations an earlier build recorded for `part`. */

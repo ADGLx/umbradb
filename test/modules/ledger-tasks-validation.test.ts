@@ -78,12 +78,6 @@ describe("ledgerTasks in a declaration", () => {
       field: "requires",
       says: "declares ledger tasks and does not require block-parsed",
     },
-    {
-      name: "a private module with tasks",
-      build: () => changed((d) => void (d.side = "private")),
-      field: "ledgerTasks",
-      says: "is a private module and declares ledger tasks: a private process has no ledger worker",
-    },
   ];
   for (const c of cases) {
     it(`refuses ${c.name} (invalid-declaration)`, () => {

@@ -4,15 +4,13 @@
  * (`src/runner/process.ts`).
  *
  * **In this order:**
- * - A private process's backup is refused without the development opt-in (`private-backup-refused`).
  * - The dump tool is found (`./tools.ts`), or the backup fails with `backup-tools-missing`.
  * - One snapshot serves both the manifest and the dump, as described below.
  *
  * **The snapshot, by backend:**
  * - **PostgreSQL:** one read of the database API, a `REPEATABLE READ READ ONLY` transaction on a read connection. It
  *   reads the manifest's facts (`./facts.ts`: the cursor, the identity, the history, the migrations, the state root),
- *   refuses a private database without the opt-in, and exports its snapshot
- *   (`pg_export_snapshot()`). While the transaction stays open, it runs `pg_dump --snapshot=<id> --no-owner
+ *   and exports its snapshot (`pg_export_snapshot()`). While the transaction stays open, it runs `pg_dump --snapshot=<id> --no-owner
  *   --no-privileges`, whose output follows the manifest line in the file. Its tables' rows are `COPY … FROM stdin`
  *   data, which loads many times faster than one `INSERT` per row. The database URL's password reaches
  *   `pg_dump` in its environment (`PGPASSWORD`), never on its command line.
@@ -47,14 +45,13 @@ import { basename, dirname, join } from "node:path";
 import { finished } from "node:stream/promises";
 import { UmbraError } from "../db/errors.js";
 import type { PostgresConnection } from "../db/postgres.js";
+import { readBackupFacts } from "./facts.js";
 import { type Manifest, manifestLine, type ManifestTool, readManifestLine } from "./manifest.js";
 import {
   type DumpInput,
-  factsOf,
   manifestOf,
   type PgliteDump,
   pgliteBackupText,
-  privateRefused,
   type SnapshotSeams,
 } from "./pglite-backup.js";
 import { type Environment, findPgDump, loadPgliteDump, type PgDumpTool } from "./tools.js";
@@ -64,7 +61,7 @@ export type BackupTarget =
   | { readonly backend: "postgres"; readonly connection: PostgresConnection }
   | { readonly backend: "pglite" };
 
-/** What {@link writeBackup} backs up, and where (the database, its side and opt-in: `DumpInput`). */
+/** What {@link writeBackup} backs up, and where (the database: `DumpInput`). */
 export interface BackupInput extends DumpInput {
   readonly target: BackupTarget;
   /** The file to write: replaced only once the new backup is complete. */
@@ -218,7 +215,7 @@ async function postgresBackup(
 ): Promise<Manifest> {
   const name: ManifestTool = { name: "pg_dump", version: tool.version };
   if (seams.outsideSnapshot !== undefined) {
-    const facts = await input.db.read((read) => factsOf(read, input));
+    const facts = await input.db.read((read) => readBackupFacts(read));
     await seams.outsideSnapshot.between();
     const manifest = manifestOf(facts, name);
     await writeText(stream, manifestLine(manifest));
@@ -226,7 +223,7 @@ async function postgresBackup(
     return manifest;
   }
   return input.db.read(async (read) => {
-    const facts = await factsOf(read, input);
+    const facts = await readBackupFacts(read);
     const manifest = manifestOf(facts, name);
     const [exported] = await read.query("SELECT pg_export_snapshot() AS snapshot");
     await writeText(stream, manifestLine(manifest));
@@ -237,11 +234,10 @@ async function postgresBackup(
 
 /**
  * Writes a backup of `input.db` to `input.out` (see the module comment) and resolves with it; rejects with
- * `private-backup-refused`, `backup-tools-missing`, `no-committed-height`, or the database's and the tool's failures,
+ * `backup-tools-missing`, `no-committed-height`, or the database's and the tool's failures,
  * leaving no file at `input.out` (an earlier one there is kept).
  */
 export async function writeBackup(input: BackupInput, seams: BackupSeams = {}): Promise<BackupWritten> {
-  if (input.side === "private" && !input.developmentOptIn) throw privateRefused();
   const env = input.env ?? process.env;
   const pgDump = input.target.backend === "postgres" ? await findPgDump(env) : null;
   const pgliteDump = input.target.backend === "pglite" ? await loadPgliteDump(seams.pgliteTools) : null;

@@ -134,7 +134,6 @@ export interface ModuleDeclaration {
   id: string;
   /** A semver version, recorded in the configuration history. */
   version: string;
-  side: "public" | "private";
   /** The names of the items it needs: at least one, except for backbone parts, which may need none. */
   requires: string[];
   /**
@@ -154,8 +153,6 @@ export interface ModuleDeclaration {
    * move with it). Networks it does not name are unaffected.
    */
   latestStarts?: Readonly<Record<string, number>>;
-  /** Set by a private module that reads mutable public tables, so it runs in step with the public side. */
-  needsLockstep?: boolean;
   /** The module runs only when development modules are explicitly enabled. */
   developmentOnly?: boolean;
   /** The module's settings; every field is marked data, operational or secret. */
@@ -291,9 +288,7 @@ export interface ApiRegistry {
 
 /**
  * The callbacks a module may register, one per point. The read handles see the database at these heights:
- * `on-finalized` at the cursor, `on-start-height` at h − 1, and `on-stop-height` at h. In a private process,
- * `on-fetch` gets a read of the public database at its committed height (the public cursor, which is at least h), so
- * the module must select the public rows it needs by height. In the core, `on-fetch` gets no read handle.
+ * `on-finalized` at the cursor, `on-start-height` at h − 1, and `on-stop-height` at h. `on-fetch` gets no read handle.
  *
  * `on-settle` gets no block context: it is called for a run of heights ({@link BlockRun}), inside the transaction that
  * holds the run's last block, after every `on-db-write` of that block and before its `COMMIT`, with a block write
@@ -304,7 +299,7 @@ export interface PointCallbacks {
   "on-start-db"(p: ProcessContext, w: SchemaWriteHandle): Promise<void>;
   "on-start-api"(p: ProcessContext, api: ApiRegistry): Promise<void>;
   "on-best-block"(p: ProcessContext, header: BlockHeader): Promise<void>;
-  "on-fetch"(p: ProcessContext, b: BlockContext, out: ItemSink, read?: ReadHandle): Promise<void>;
+  "on-fetch"(p: ProcessContext, b: BlockContext, out: ItemSink): Promise<void>;
   "on-parse"(p: ProcessContext, b: BlockContext, out: ItemSink): Promise<void>;
   "on-rollback"(p: ProcessContext, dropped: BlockHeader[]): Promise<void>;
   "on-finalized"(p: ProcessContext, head: { height: bigint; hash: Uint8Array }, read: ReadHandle): Promise<void>;

@@ -7,7 +7,7 @@ import {
 /**
  * `./release-version.ts`'s scan on small sources — the import forms `versionBindings` must skip (a bare specifier, a
  * side-effect import, a default or namespace import, another name of `build.ts`), `build.ts`'s own binding, a name an
- * anonymous function cannot hide, constants given twice, sides that are not literals, the version constant's own
+ * anonymous function cannot hide, constants given twice, objects that are no declaration, the version constant's own
  * declaration — and `changelogProblems`' section and notice bounds.
  */
 
@@ -15,7 +15,7 @@ const FILE = "src/backbone/core-x/core-x.ts";
 const at = (text: string, file = FILE): SourceText => ({ file, text });
 const scan = (text: string, file = FILE) => scanDeclarations(at(text, file), stringConstants([at(text, file)])).problems;
 const rule = "not the build's UMBRADB_VERSION imported from src/config/build.ts (task 17.4)";
-const BODY = 'export const X = { id: "core-x", version: UMBRADB_VERSION, side: "public" };';
+const BODY = 'export const X = defineModule({ id: "core-x", version: UMBRADB_VERSION });';
 
 describe("release-version.ts's scan, form by form", () => {
   it("binds only a named value import of UMBRADB_VERSION from build.ts by a relative path", () => {
@@ -63,15 +63,16 @@ describe("release-version.ts's scan, form by form", () => {
     expect(Object.fromEntries(stringConstants([at(others)]))).toEqual({});
   });
 
-  it("finds a declaration by a literal side only, and reads its id through a constant", () => {
-    const declared = (side: string) =>
-      `import { UMBRADB_VERSION } from "../../config/build.js";\nconst ID = "core-x";\n` +
-      `export const X = { id: ID, version: "1", side: ${side} };`;
-    expect(scan(declared('"public"'))).toEqual([`${FILE}:3: core-x declares version "1", ${rule}`]);
-    expect(scan(declared("`private`"))).toEqual([`${FILE}:3: core-x declares version "1", ${rule}`]);
-    expect(scan(declared('"both"'))).toEqual([]);
-    expect(scan(declared("SIDE"))).toEqual([]);
-    expect(scan(declared("sideOf()"))).toEqual([]);
+  it("finds a declaration given to defineModule or with its own id and startsMidChain, and reads its id through a constant", () => {
+    const head = `import { UMBRADB_VERSION } from "../../config/build.js";\nconst ID = "core-x";\n`;
+    const refused = [`${FILE}:3: core-x declares version "1", ${rule}`];
+    expect(scan(`${head}export const X = defineModule({ id: ID, version: "1" });`)).toEqual(refused);
+    expect(scan(`${head}export const X = { id: ID, version: "1", startsMidChain: true };`)).toEqual(refused);
+    // Not a declaration: no startsMidChain, another function, or defineModule's second argument.
+    expect(scan(`${head}export const X = { id: ID, version: "1" };`)).toEqual([]);
+    expect(scan(`${head}export const X = other({ id: ID, version: "1" });`)).toEqual([]);
+    expect(scan(`${head}export const X = defineModule(base, { id: ID, version: "1" });`)).toEqual([]);
+    expect(scan(`${head}export const X = { id: idOf(), version: "1", startsMidChain: true };`)).toEqual([]);
   });
 
   it("looks for a hidden version only in a file that imports it, and not in build.ts", () => {

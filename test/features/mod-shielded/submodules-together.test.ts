@@ -114,7 +114,6 @@ function holdAfter(height: number, hold: () => void): ModuleDeclaration {
   return defineModule({
     id: "test-hold-after",
     version: "1.0.0",
-    side: "public",
     requires: ["blocks"],
     provides: [],
     startsMidChain: true,

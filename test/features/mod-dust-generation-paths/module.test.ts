@@ -66,9 +66,9 @@ async function served(core: SyncModuleCore) {
 }
 
 describe("mod-dust-generation-paths: the declaration and its files", () => {
-  it("is a public module of no table, route or setting, requiring mod-dust's registry and the tables it reads", () => {
+  it("is a module of no table, route or setting, requiring mod-dust's registry and the tables it reads", () => {
     expect(MOD_DUST_GENERATION_PATHS.id).toBe(MOD_DUST_GENERATION_PATHS_ID);
-    expect(MOD_DUST_GENERATION_PATHS).toMatchObject({ side: "public", provides: [], migrations: [], startsMidChain: true });
+    expect(MOD_DUST_GENERATION_PATHS).toMatchObject({ provides: [], migrations: [], startsMidChain: true });
     expect(MOD_DUST_GENERATION_PATHS.requires).toEqual([MOD_DUST_REGISTRY_ITEM, LEDGER_STATE_ITEM, DUST_GENERATIONS_ITEM]);
     expect(Object.keys(MOD_DUST_GENERATION_PATHS.points)).toEqual(["on-start-api"]);
     expect(MOD_DUST_GENERATION_PATHS.configSchema.parse({})).toEqual({});

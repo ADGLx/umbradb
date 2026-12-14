@@ -31,7 +31,6 @@ function moduleM(seen: Seen[]) {
   return defineModule({
     id: "m",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [{ name: "m-rows", lifetimes: ["table"], table: { schema: "m", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

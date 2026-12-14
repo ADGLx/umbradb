@@ -7,17 +7,15 @@ import { type ConnectSocket, connectWebSocket, NodeClient, type NodeSocket } fro
 import type { TapeRecord } from "../../../tools/tape/index.js";
 import { ask } from "../../admin/admin-harness.js";
 import { schemaFile, validatorOf } from "../../admin/json-schema.js";
-import { launchPrivate, startPublicCore } from "../../private/builds.js";
-import { originOf } from "../../private/privacy-checks.js";
-import type { ProcessBackend, ProcessDatabase } from "../../runner/process-backends.js";
+import type { ProcessDatabase } from "../../runner/process-backends.js";
 import { branchOf, type ChainBlock, chainOf, content, finalized, finalizedHead, newHead, opening, RUNTIME } from "../fetch-fixtures.js";
 import { FENCE, type Ingest, ingest, until } from "../ingest-harness.js";
 
 /**
  * What a core's `/status` shows of its node: the connection's state, the best head the node announced last, and the
  * best-block queue's depth. They are read over HTTP from the process's admin endpoints, while a real process runs over
- * the node source against a tape node, and on a private process, which has no node. Shared by `node-fields.test.ts`
- * and its negative control's file; imports nothing of Vitest.
+ * the node source against a tape node. Shared by `node-fields.test.ts` and its negative control's file; imports
+ * nothing of Vitest.
  *
  * **The core's run** ({@link a168Run}): `ingest()` (the process with UmbraDB's backbone and `core-block-fetch`'s node
  * source, as `umbradb run` makes it) from S = 100, the node's finalized head, with `tipCap` 2 and `backoffCeilingMs`
@@ -39,10 +37,6 @@ import { FENCE, type Ingest, ingest, until } from "../ingest-harness.js";
  * 4. the tape node closed — the node gone —: `retrying`, `retries` at least 1, then counting past what it showed;
  * 5. after `stop()`, `on-compute` still held: `stopping`, `closed`.
  * Every body read, with its three node fields, is checked against `./status.schema.json`.
- *
- * **The private run** ({@link privateRun}): a public core over the in-memory chain to 3 and a private process reading
- * its public database directly, with its admin endpoints: once it is at 3, `/status` shows `node` null — the three
- * fields with it.
  */
 
 const STATUS_SCHEMA = validatorOf(schemaFile(new URL("./status.schema.json", import.meta.url)));
@@ -130,7 +124,6 @@ function holding(height: bigint): { readonly module: ModuleDeclaration; reached:
     module: {
       id: "hold",
       version: "1.0.0",
-      side: "public",
       // Every module requires an item; the block's header places it after core-block-fetch.
       requires: ["block-header"],
       provides: [],
@@ -342,31 +335,6 @@ export async function a168Run(db: ProcessDatabase, options: A168RunOptions): Pro
   }
   // Every phase ran: the reader was made before the first.
   return (reader as StatusReader).observation();
-}
-
-/** The private run on `backend` (see the module comment). */
-export async function privateRun(backend: ProcessBackend, patienceMs: number): Promise<A168Observation> {
-  const core = await startPublicCore({ database: (await backend.database()).setting, head: 3n });
-  const lines: string[] = [];
-  try {
-    const running = launchPrivate({
-      database: (await backend.database()).setting,
-      direct: () => core.db(),
-      extra: { listen: { admin: "127.0.0.1:0" } },
-      admin: true,
-      lines,
-    });
-    try {
-      await running.reach(3n);
-      const reader = new StatusReader(await originOf(lines, "the private process"), patienceMs);
-      await reader.phase("a private process at 3", { cursor: is("3"), "instance.role": is("private"), node: is(null) });
-      return reader.observation();
-    } finally {
-      await running.stop();
-    }
-  } finally {
-    await core.stop();
-  }
 }
 
 /**

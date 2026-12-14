@@ -37,8 +37,6 @@ const CORE_ARCH = {
   "**/src/node/**": { lines: 90, branches: 85 },
   // The default for `src/**`, added with the admin endpoints' directory.
   "**/src/admin/**": { lines: 90, branches: 85 },
-  // The default for `src/**`, added with the process transport's directory.
-  "**/src/private/**": { lines: 90, branches: 85 },
   // The default for `src/**`, added with the library entry's directory.
   "**/src/library/**": { lines: 90, branches: 85 },
   // Public modules shipped with the package (token-metadata): the default for `src/**`.

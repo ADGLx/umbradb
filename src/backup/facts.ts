@@ -3,18 +3,15 @@
  * taken in.
  *
  * The facts:
- * - the committed height and its block's hash, from the cursor: `core-block-commit`'s, or a private process's own
- *   `core_private_source.cursor`;
+ * - the committed height and its block's hash, from `core-block-commit`'s cursor;
  * - the chain's identity (`core_chain.identity`);
  * - every `core_chain.config` and `core_chain.migrations` row;
  * - the ledger state root stored for that height, when `core_ledger_state.states` exists;
- * - the server's version;
- * - whether the database is a private process's, which is the case when it holds `core_private_source.cursor`.
+ * - the server's version.
  */
 
 import { readCursor } from "../backbone/core-block-commit/sql.js";
 import { readIdentity } from "../backbone/core-chain/sql.js";
-import { readPrivateCursor } from "../backbone/core-private-source/sql.js";
 import type { PlainObject } from "../config/plain-data.js";
 import type { ReadHandle } from "../db/api.js";
 import { UmbraError } from "../db/errors.js";
@@ -26,7 +23,6 @@ export function hex(bytes: Uint8Array): string {
   return `0x${Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("hex")}`;
 }
 
-const PRIVATE_SQL = "SELECT to_regclass('core_private_source.cursor') IS NOT NULL AS private";
 const STATES_PRESENT_SQL = "SELECT to_regclass('core_ledger_state.states') IS NOT NULL AS present";
 const STATE_ROOT_SQL = "SELECT state_root FROM core_ledger_state.states WHERE height = $1";
 const VERSION_SQL = "SELECT current_setting('server_version') AS version";
@@ -42,17 +38,9 @@ async function present(read: Pick<ReadHandle, "query">, name: string): Promise<b
   return row?.present === true;
 }
 
-/** What {@link readBackupFacts} reads: the manifest's fields of the database, and whether it is private. */
+/** What {@link readBackupFacts} reads: the manifest's fields of the database. */
 export interface BackupFacts {
-  /** True for a private process's database. */
-  readonly private: boolean;
   readonly manifest: Omit<Manifest, "format" | "umbradb" | "tool">;
-}
-
-/** Whether the database `read` sees is a private process's: one that holds `core_private_source.cursor`. */
-export async function isPrivateDatabase(read: Pick<ReadHandle, "query">): Promise<boolean> {
-  const [row] = await read.query(PRIVATE_SQL);
-  return row?.private === true;
 }
 
 /**
@@ -60,8 +48,7 @@ export async function isPrivateDatabase(read: Pick<ReadHandle, "query">): Promis
  * `no-committed-height` when nothing is committed yet: a backup holds one committed height.
  */
 export async function readBackupFacts(read: Pick<ReadHandle, "query">): Promise<BackupFacts> {
-  const isPrivate = await isPrivateDatabase(read);
-  const cursor = isPrivate ? await readPrivateCursor(read) : await readCursor(read);
+  const cursor = await readCursor(read);
   const identity = await readIdentity(read);
   if (cursor === null || identity === null) {
     throw new UmbraError(
@@ -101,7 +88,6 @@ export async function readBackupFacts(read: Pick<ReadHandle, "query">): Promise<
   }
   const [server] = await read.query(VERSION_SQL);
   return Object.freeze({
-    private: isPrivate,
     manifest: Object.freeze({
       genesisHash: hex(identity.genesisHash),
       start: String(identity.start),

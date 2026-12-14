@@ -362,7 +362,6 @@ function rowsWatcher(rows: Map<bigint, Record<string, string>>): ModuleDeclarati
   return {
     id: "block-before-rows",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [{ name: "block-before-rows-seen", lifetimes: ["table"], table: { schema: "block_before_rows", tables: ["seen"], kind: "append-only" } }],
     startsMidChain: true,
@@ -401,7 +400,6 @@ function faultsModule(options: BeforeRunOptions, holder: { db?: Database }): Mod
   return {
     id: "block-before-faults",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header", "ledger-state"],
     provides: [
       { name: "block-before-faults-rows", lifetimes: ["table"], table: { schema: "block_before_faults", tables: ["rows"], kind: "append-only" } },

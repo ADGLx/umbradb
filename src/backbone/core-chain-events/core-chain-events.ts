@@ -151,7 +151,6 @@ export async function writeEventRows(w: Pick<BlockWriteHandle, "execute">, b: Bl
 export const CORE_CHAIN_EVENTS = defineModule({
   id: CORE_CHAIN_EVENTS_ID,
   version: UMBRADB_VERSION,
-  side: "public",
   requires: ["block-header", "runtime-metadata"],
   provides: [
     {

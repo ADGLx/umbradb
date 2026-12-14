@@ -29,7 +29,6 @@ export interface Guard {
 export const GUARDS: readonly Guard[] = Object.freeze([
   { name: "commandBuild", caller: "src/runner/resolve.ts" },
   { name: "buildDeclarations", caller: "src/runner/resolve.ts" },
-  { name: "inferSide", caller: "src/runner/resolve.ts" },
   { name: "validateConfig", caller: "src/runner/resolve.ts" },
   { name: "processCoreEntry", caller: "src/runner/resolve.ts" },
   { name: "planNetwork", caller: "src/runner/process.ts" },

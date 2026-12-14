@@ -7,7 +7,7 @@
  * the ledger worker) and `core-tx-results`. `core-ledger-state` needs history from genesis or a restored backup, so it
  * is not enabled.
  *
- * There is no user module and no private instance: a build with its own configuration module adds them
+ * There is no user module: a build with its own configuration module adds them
  * (`node browser/build.ts --configuration <module>`).
  */
 
@@ -33,7 +33,7 @@ function core(run: BrowserRun) {
       entries: [
         coreEntry({
           start: run.start,
-          config: { network, ...custom, node: run.node, database: databaseOf(run.storage, "core"), developmentOptIn: true } as never,
+          config: { network, ...custom, node: run.node, database: databaseOf(run.storage), developmentOptIn: true } as never,
         }),
         ...(modules as never[]),
       ],

@@ -1,6 +1,5 @@
 /**
- * The column-type rules of the `deterministic_postgresql` component. For each column of a module table, in every
- * database (the core's or a private process's), they decide whether its type may be stored (as a value) and whether it
+ * The column-type rules of the `deterministic_postgresql` component. For each column of a module table, they decide whether its type may be stored (as a value) and whether it
  * may be part of the primary key (as a key); and when it may not, why, and what to use instead.
  *
  * They also refuse non-deterministic columns and tables: identity and `serial` columns, defaults that are not

@@ -66,7 +66,6 @@ export async function coreBlockFetchOnFetch(p: ProcessContext, b: BlockContext, 
 export const CORE_BLOCK_FETCH = defineModule({
   id: CORE_BLOCK_FETCH_ID,
   version: UMBRADB_VERSION,
-  side: "public",
   requires: ["node-client", "ledger-table"],
   provides: CORE_BLOCK_ITEMS.map((name) => ({ name, lifetimes: ["block" as const] })),
   startsMidChain: true,

@@ -58,7 +58,6 @@ export function modDustGenerationPaths(options: ModDustGenerationPathsOptions = 
   return defineModule({
     id: MOD_DUST_GENERATION_PATHS_ID,
     version: UMBRADB_VERSION,
-    side: "public",
     requires: [MOD_DUST_REGISTRY_ITEM, LEDGER_STATE_ITEM, DUST_GENERATIONS_ITEM],
     provides: [],
     startsMidChain: true,

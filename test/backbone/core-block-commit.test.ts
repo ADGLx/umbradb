@@ -150,7 +150,6 @@ describe("core-block-commit's declaration", () => {
     expect(set.backbone).toEqual([CORE_BLOCK_COMMIT]);
     expect(CORE_BLOCK_COMMIT.id).toBe("core-block-commit");
     expect(CORE_BLOCK_COMMIT.version).toBe(UMBRADB_VERSION);
-    expect(CORE_BLOCK_COMMIT.side).toBe("public");
     // Every backbone part starts at S, a mid-chain start when S is above 0.
     expect(CORE_BLOCK_COMMIT.startsMidChain).toBe(true);
     expect(typeof (CORE_BLOCK_COMMIT as { entry?: unknown }).entry).toBe("function");

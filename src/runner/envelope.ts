@@ -15,8 +15,7 @@
  * Before block S commits there is no committed height. The read's view ({@link readChainDataView}) then fails with
  * `no-committed-height`, which the module API answers with HTTP 503 when the handler does not catch it.
  *
- * Heights are written as decimal strings and hashes as `0x`-prefixed lowercase hex, as the process transport writes
- * them. The hash is read in the request's own read, so it is the hash of the height that read reports. The module API
+ * Heights are written as decimal strings and hashes as `0x`-prefixed lowercase hex. The hash is read in the request's own read, so it is the hash of the height that read reports. The module API
  * mounts handlers on `listen.api` and gives each request its read.
  */
 

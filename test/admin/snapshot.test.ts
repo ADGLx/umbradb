@@ -4,7 +4,7 @@ import { ALLOWED_DETAILS, errorMessage, MAX_FINDINGS, sanitizedError } from "../
 import { earlyRedactor, shownSettings } from "../../src/admin/redaction.js";
 import { DEFAULT_LIVENESS_TIMEOUT_MS, jsonReady, snapshotOf } from "../../src/admin/snapshot.js";
 import { buildCoreVersion } from "../../src/config/build.js";
-import { coreSettingsSchema, DEFAULT_ADMIN_ADDRESS } from "../../src/config/core-settings.js";
+import { CORE_SCHEMA, DEFAULT_ADMIN_ADDRESS } from "../../src/config/core-settings.js";
 import { coreEntry } from "../../src/config/entries.js";
 import { configRedactor, REDACTED, redactor } from "../../src/config/redact.js";
 import { validateConfig } from "../../src/config/validate.js";
@@ -52,8 +52,7 @@ const FACTS = {
   redactor: null,
   config: UNVALIDATED_CONFIG,
   startedNs: 0n,
-  side: "public" as const,
-  instanceId: null,
+  configured: true,
   tipCap: 600,
   lastCommitMs: null,
   modules: null,
@@ -66,7 +65,7 @@ const NO_MODULES: DeclarationSet = { backbone: [], core: [], user: [] };
 /** A validated configuration of one `core` revision on {@link DATABASE_PARTS}. */
 function checked() {
   const entry = coreEntry({ start: 1, config: { network: "preprod", database: DATABASE_PARTS, node: "ws://node:9944" } });
-  return validateConfig({ config: { data: { entries: [entry as never] } }, declarations: NO_MODULES as never, side: "public" });
+  return validateConfig({ config: { data: { entries: [entry as never] } }, declarations: NO_MODULES as never });
 }
 
 describe("the snapshot of status()", () => {
@@ -90,13 +89,10 @@ describe("the snapshot of status()", () => {
         head: "9",
         lag: "6",
         reason: null,
-        instance: { role: "core", id: null },
         lastCommitAt: null,
         node: { finalizedHead: "9", bestHead: null, connection: null, retries: 2, queueDepth: null, tipCap: 600, finalityStall: false, calls: null, batches: null },
         modules: null,
         ledger: null,
-        privateInstances: null,
-        public: null,
       },
       config: UNVALIDATED_CONFIG,
     });
@@ -143,10 +139,8 @@ describe("the snapshot of status()", () => {
     expect(JSON.stringify(snapshot)).not.toContain(PASSWORD);
   });
 
-  it("the liveness timeout before the configuration is validated is the core schemas' own default", () => {
-    for (const side of ["public", "private"] as const) {
-      expect(DEFAULT_LIVENESS_TIMEOUT_MS).toBe(coreSettingsSchema(side).shape.livenessTimeoutMs.parse(undefined));
-    }
+  it("the liveness timeout before the configuration is validated is the core schema's own default", () => {
+    expect(DEFAULT_LIVENESS_TIMEOUT_MS).toBe(CORE_SCHEMA.shape.livenessTimeoutMs.parse(undefined));
     expect(DEFAULT_LIVENESS_TIMEOUT_MS).toBeGreaterThan(0);
   });
 
@@ -263,7 +257,7 @@ describe("the settings as they may be shown (4.2's note (d)), and the early reda
 
   it("earlyRedactor: the configuration's secrets as the validation would read them; without one, URL credentials only", () => {
     const data = { entries: [{ id: "core", start: 1, version: buildCoreVersion(), config: { database: DATABASE_PARTS, node: "ws://n" } }] };
-    const early = earlyRedactor({ config: { data }, declarations: NO_MODULES as never, side: "public" });
+    const early = earlyRedactor({ config: { data }, declarations: NO_MODULES as never });
     expect(early.text(`password ${PASSWORD} and ${encodeURIComponent(PASSWORD)}`)).toBe(`password ${REDACTED} and ${REDACTED}`);
     expect(earlyRedactor(undefined).text(`see ${DATABASE}`)).toBe(`see postgres://${REDACTED}@db.example:5432/umbra`);
     expect(earlyRedactor(undefined).text(PASSWORD)).toBe(PASSWORD);

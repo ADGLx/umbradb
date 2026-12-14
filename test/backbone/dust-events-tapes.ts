@@ -51,7 +51,6 @@ function erasWatcher(seen: { runs: readonly LedgerRun[]; eraStart: bigint | unde
   return {
     id: "dust-eras-watch",
     version: "1.0.0",
-    side: "public",
     requires: ["blocks", "ledger-version"],
     provides: [],
     startsMidChain: true,

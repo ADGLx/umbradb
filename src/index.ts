@@ -20,7 +20,7 @@
  * - **Contract logs**: {@link contractLogsItemOf} and {@link unresolvedLogSitesOf}, a module's reads of the
  *   `contract-logs` item (its logs and its unresolved log sites), with their types.
  * - **A host program**: {@link startUmbraDB}, UmbraDB run in the host's own process, with its options, its handle and
- *   their types (the network request, the mounted handlers, the private link's channel); {@link finalizedHeight}, a
+ *   their types (the network request, the mounted handlers, the module API's channel); {@link finalizedHeight}, a
  *   node's finalized height for a new database's start; {@link InMemoryBlockSource} and `BlockRef`, an in-memory chain;
  *   the ledger package's types; and {@link UmbraError} with its error codes. The engine they start through
  *   (`startProcess`), its handle and the block-source interface are internal.
@@ -111,7 +111,6 @@ export type {
   UnreadDustFields,
   ZswapEvidence,
 } from "./ledger/types.js";
-export { type MessagePortLike, messagePortChannel, type PrivateLinkChannel } from "./library/channels.js";
 export { finalizedHeight } from "./library/finalized-height.js";
 export {
   type Address,

@@ -1,6 +1,6 @@
 /**
  * The `mod-shielded-nullifiers` module: a submodule of `mod-shielded` that gives both parts of its name `nullifiers`.
- * A public module, off by default: a configuration enables it with `MOD_SHIELDED_NULLIFIERS.entry(...)` beside
+ * A module, off by default: a configuration enables it with `MOD_SHIELDED_NULLIFIERS.entry(...)` beside
  * `MOD_SHIELDED`.
  *
  * - **The file** `nullifiers`: 7 bytes a shielded nullifier, one entry per nullifier in chain order. A wallet compares
@@ -33,7 +33,6 @@ export const MOD_SHIELDED_NULLIFIERS_ID = "mod-shielded-nullifiers";
 export const MOD_SHIELDED_NULLIFIERS: DefinedModule<ModuleDeclaration> = defineModule({
   id: MOD_SHIELDED_NULLIFIERS_ID,
   version: UMBRADB_VERSION,
-  side: "public",
   requires: [MOD_SHIELDED_REGISTRY_ITEM, LEDGER_EVENTS_ITEM],
   provides: [],
   startsMidChain: true,

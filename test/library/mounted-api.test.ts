@@ -42,8 +42,8 @@ import {
  *   valid topics, an unknown type, an `unsubscribe` whose topics are an object whose conversion to text throws are
  *   answered `invalid-request` (the connection goes on), an unknown topic `not-found`; a message over the module API's 64 KiB closes the connection (1009); a subscriber holding more
  *   than 1 MiB unsent is disconnected; the upgrade's 101 carries `X-Umbra-Version` and `X-Umbra-Config-Hash`, which
- *   holds no secret and does not change with one (a password in `database` on PostgreSQL; a TLS key and a node URL's
- *   credentials on PGlite; the run and oracle are `./config-hash-cases.ts`'s). Controls, each on the mounted path only:
+ *   holds no secret and does not change with one (a password in `database` on PostgreSQL; a node URL's credentials on
+ *   PGlite; the run and oracle are `./config-hash-cases.ts`'s). Controls, each on the mounted path only:
  *   no error answers, no message limit, no slow-subscriber check, no core headers; and, in
  *   `./mounted-api.negative-control.test.ts`, a configuration hash over the secrets on the mounted handlers only.
  */

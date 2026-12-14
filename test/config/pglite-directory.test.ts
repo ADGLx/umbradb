@@ -76,7 +76,7 @@ afterAll(async () => {
 
 let files = 0;
 
-/** A configuration file of a public process on `database` reading the tape node `node`: one `core` entry, from S. */
+/** A configuration file of a process on `database` reading the tape node `node`: one `core` entry, from S. */
 function runConfigText(database: DatabaseParts, node: string): string {
   return [
     `import { coreEntry, defineConfig } from ${JSON.stringify(project.builders)};`,
@@ -267,7 +267,6 @@ describe("openConfiguredDatabase and a PGlite directory's missing parents", () =
       validateConfig({
         config: { data: plainData({ entries: [core(database, 1, { extra })] }) },
         declarations,
-        side: "public",
       }),
     );
 

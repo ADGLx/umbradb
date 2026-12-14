@@ -1144,7 +1144,6 @@ export function coreLedgerState(options: CoreLedgerStateOptions = {}): DefinedMo
   return defineModule({
     id: CORE_LEDGER_STATE_ID,
     version: UMBRADB_VERSION,
-    side: "public",
     requires: ["block-header", "ledger-version", "block-parsed", "tx-results", "config"],
     provides: [
       {

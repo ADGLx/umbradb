@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 /**
  * The file-mode observer and oracle: the modes of a backup's files, seen from outside the code that writes them, from
  * each file's creation to after its rename (`docs/THREAT_MODEL.md`,
- * known gap 7).
+ * known gap 5).
  *
  * - **At creation, and at each open and rename** ({@link watchFileModes}): Node.js's own functions that create, open or
  *   rename a file — `open`, `openSync`, `writeFile`, `writeFileSync`, `appendFile`, `appendFileSync`, `copyFile`,

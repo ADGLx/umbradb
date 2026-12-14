@@ -35,7 +35,6 @@ function moduleM(version: Version, log: string[]) {
   return defineModule({
     id: "m",
     version,
-    side: "public",
     requires: ["block-header"],
     provides: [{ name: "m-rows", lifetimes: ["table"], table: { schema: "m", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

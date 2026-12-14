@@ -21,7 +21,7 @@ function core(run: BrowserRun) {
         coreEntry({
           start: run.start,
           ...(stop === undefined ? {} : { stop: Number(stop) }),
-          config: { network: "preprod", node: run.node, database: databaseOf(run.storage, "core"), developmentOptIn: true },
+          config: { network: "preprod", node: run.node, database: databaseOf(run.storage), developmentOptIn: true },
         }),
         ...modules.map((module) => ({ id: module.id, version: module.version, start: run.start, config: {} })),
       ] as never,

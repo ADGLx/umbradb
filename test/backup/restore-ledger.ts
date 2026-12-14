@@ -126,7 +126,6 @@ function restoreConfig(database: DatabaseParts, records: readonly TapeRecord[], 
   const config = validateConfig({
     config: { file: undefined, data: plainData({ entries }, undefined) },
     declarations,
-    side: "public",
   });
   return { config, declarations };
 }

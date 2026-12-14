@@ -1104,12 +1104,11 @@ describe("backbone first, then Kahn's algorithm by UTF-8 id, core-digest last at
     expect(utf8Order("é", "z")).toBeGreaterThan(0);
   });
 
-  it("lists the backbone parts' fixed order, core-digest after the core and private processes' own", () => {
+  it("lists the backbone parts' fixed order, core-digest after the parts that write the chain", () => {
     expect(BACKBONE_ORDER).toEqual([
       "core-chain",
       "core-block-fetch",
       "core-block-commit",
-      "core-private-source",
       "core-digest",
       "core-health",
       "core-status",

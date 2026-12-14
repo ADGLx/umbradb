@@ -50,7 +50,6 @@ export function watcher(seen: Watched): ModuleDeclaration {
   return {
     id: "watch",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header", "block-body", "runtime-metadata"],
     provides: [{ name: "watch-rows", lifetimes: ["table"], table: { schema: "watch", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,
@@ -93,7 +92,6 @@ export function fenceAt(height: bigint): ModuleDeclaration {
   return {
     id: "fence",
     version: "1.0.0",
-    side: "public",
     requires: ["node-client", "block-header"],
     provides: [{ name: "fence-rows", lifetimes: ["table"], table: { schema: "fence", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,
@@ -116,7 +114,6 @@ export function slow(ms: number): ModuleDeclaration {
   return {
     id: "slow",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [{ name: "slow-rows", lifetimes: ["table"], table: { schema: "slow", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

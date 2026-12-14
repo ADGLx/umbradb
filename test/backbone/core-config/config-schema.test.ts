@@ -41,8 +41,8 @@ function moded(version = "1.0.0"): ModuleDeclaration {
 
 /** A library process's network as `/config` shows it: its plan's modes, its addresses as bound. */
 const LIBRARY_NETWORK: NetworkShown = {
-  modes: { api: "mounted", admin: "listening", privateLink: "channels" },
-  addresses: { listen: { admin: "127.0.0.1:41234" }, privateLink: null },
+  modes: { api: "mounted", admin: "listening" },
+  addresses: { listen: { admin: "127.0.0.1:41234" } },
 };
 
 /** A full `/config` body as `configOf` builds it, on the test network, with `network` shown when given. */
@@ -50,7 +50,7 @@ function body(network: NetworkShown | null = null): Record<string, unknown> {
   const m = moded();
   const declarations = validateDeclarations({ backbone: [], core: [], user: [m] });
   const entries = [coreEntry({ start: 1, config: adminCoreSettings({ kind: "pglite", memory: true }) as never }), entryOf(m, 1, { mode: "b" })];
-  const checked = validateConfig({ config: { data: { entries: entries as never } }, declarations, side: "public" });
+  const checked = validateConfig({ config: { data: { entries: entries as never } }, declarations });
   const check = checkHistory({ config: checked, cursor: null, declarations, history: [], process: processCoreEntry(checked) });
   const genesis = new Uint8Array(32).fill(0x81);
   const shown = configOf(
@@ -81,10 +81,10 @@ describe("/config's JSON schema", () => {
 
   it("a body with the network shown validates: each surface's mode, and a library process's addresses as bound", () => {
     expect(CONFIG_SCHEMA.problems(body(LIBRARY_NETWORK))).toEqual([]);
-    const command: NetworkShown = { modes: { api: "none", admin: "listening", privateLink: "listening" }, addresses: null };
+    const command: NetworkShown = { modes: { api: "none", admin: "listening" }, addresses: null };
     expect(CONFIG_SCHEMA.problems(body(command))).toEqual([]);
     const shown = body(LIBRARY_NETWORK) as Record<string, any>;
-    expect(shown.network).toEqual({ api: "mounted", admin: "listening", privateLink: "channels" });
+    expect(shown.network).toEqual({ api: "mounted", admin: "listening" });
     expect(shown.core.settings.listen).toEqual({ admin: "127.0.0.1:41234" });
   });
 
@@ -122,10 +122,10 @@ describe("/config's JSON schema", () => {
       "a writer lock as text": (b) => (b.database.writerLock = "held"),
       "a build commit (none since Q134 D)": (b) => (b.build.commit = "a75ed95"),
       "a build commit of null": (b) => (b.build.commit = null),
-      "a network without its link's mode": (b) => (b.network = { api: "mounted", admin: "listening" }),
-      "a module API connecting": (b) => (b.network = { api: "connecting", admin: "listening", privateLink: "none" }),
-      "admin over channels": (b) => (b.network = { api: "mounted", admin: "channels", privateLink: "none" }),
-      "a link mounted": (b) => (b.network = { api: "mounted", admin: "listening", privateLink: "mounted" }),
+      "a network without its admin's mode": (b) => (b.network = { api: "mounted" }),
+      "a module API connecting": (b) => (b.network = { api: "connecting", admin: "listening" }),
+      "admin over channels": (b) => (b.network = { api: "mounted", admin: "channels" }),
+      "a network with a link's mode": (b) => (b.network = { api: "mounted", admin: "listening", privateLink: "none" }),
       "a network as text": (b) => (b.network = "listening"),
     };
     for (const [name, change] of Object.entries(wrong)) {

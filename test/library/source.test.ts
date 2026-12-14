@@ -1,13 +1,11 @@
 import { existsSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { ChainCheck, ChainCheckInput } from "../../src/backbone/core-chain/index.js";
 import type { NodeClient, NodeClientOptions } from "../../src/node/client.js";
 import { engineInputOf, startUmbraDB, type UmbraDBHandle } from "../../src/library/start-umbradb.js";
-import type { BlockRef } from "../../src/runner/block-source.js";
+import type { BlockRef, QueueRunner } from "../../src/runner/block-source.js";
 import { InMemoryBlockSource } from "../../src/runner/in-memory-source.js";
 import type { ProcessHandle } from "../../src/runner/process.js";
-import { privateCoreEntry } from "../private/builds.js";
 import { PROCESS_BACKENDS, type ProcessBackend } from "../runner/process-backends.js";
 import { startProcess } from "../runner/process-build.js";
 import { cursorReaches, libraryData, PGLITE_MEMORY, rowsModule } from "./library-fixtures.js";
@@ -17,8 +15,7 @@ import { cursorReaches, libraryData, PGLITE_MEMORY, rowsModule } from "./library
  *
  * - `[NEG]`: a `source` that is not exactly an `InMemoryBlockSource` — a subclass carrying one of the engine's hook
  *   members, a hook-free subclass, a plain object implementing the block source's interface, an instance given a hook
- *   of its own, a proxy of one, a value of another kind —, and a `source` on a private process, are refused
- *   `source-refused`, the process ending `refused` by itself with nothing opened. The negative control gives the same
+ *   of its own, a proxy of one, a value of another kind —, are refused `source-refused`, the process ending `refused` by itself with nothing opened. The negative control gives the same
  *   sources to the engine through its test seam, unchecked: none is refused, and the subclass's hook runs.
  * - With an in-memory `source` the process makes no node client — the engine's node client factory is never
  *   called for the input `startUmbraDB` gives it — and opens no connection to `node` (a TCP server listening at the
@@ -30,14 +27,14 @@ import { cursorReaches, libraryData, PGLITE_MEMORY, rowsModule } from "./library
  *   process item left unpublished is still refused `process-item-missing`, on PostgreSQL and PGlite.
  */
 
-/** A hook member's stand-in of the subclass below: it notes that it ran, then fails the start. */
+/** A hook member's stand-in of the subclass below: it notes that it ran. */
 const hookRuns: string[] = [];
 
-/** A subclass carrying one of the engine's hooks (`checkChain`, a private process's own chain check). */
+/** A subclass carrying one of the engine's hooks (`attach`, which the loop calls with its queue runner). */
 class HookedSource extends InMemoryBlockSource {
-  async checkChain(_input: ChainCheckInput): Promise<ChainCheck> {
-    hookRuns.push("checkChain");
-    throw new Error("the subclass's checkChain ran in the engine");
+  attach(_runner: QueueRunner): () => void {
+    hookRuns.push("attach");
+    return () => undefined;
   }
 }
 
@@ -58,12 +55,12 @@ function lookalike(head: bigint): object {
 
 /** The sources that are not exactly an `InMemoryBlockSource`, with the reason each refusal names. */
 const NOT_EXACT: readonly (readonly [string, () => unknown, string])[] = [
-  ["a subclass carrying a hook (checkChain)", () => new HookedSource({ head: 2n }), "not-in-memory-source"],
+  ["a subclass carrying a hook (attach)", () => new HookedSource({ head: 2n }), "not-in-memory-source"],
   ["a hook-free subclass", () => new PlainSubclass({ head: 2n }), "not-in-memory-source"],
   ["a plain object implementing the interface", () => lookalike(2n), "not-in-memory-source"],
   [
-    "an instance given a hook of its own (committedHeight)",
-    () => Object.assign(new InMemoryBlockSource({ head: 2n }), { committedHeight: () => Promise.resolve(null) }),
+    "an instance given a hook of its own (prepared)",
+    () => Object.assign(new InMemoryBlockSource({ head: 2n }), { prepared: () => Promise.reject(new Error("not prepared")) }),
     "hook-members",
   ],
   ["a proxy of an instance", () => new Proxy(new InMemoryBlockSource({ head: 2n }), {}), "not-in-memory-source"],
@@ -104,24 +101,13 @@ describe.each(PROCESS_BACKENDS)("source-refused on $name", (backend: ProcessBack
 
   it("an instance given a hook names the hook members it carries", async () => {
     const db = await backend.database();
-    const source = Object.assign(new InMemoryBlockSource({ head: 2n }), { attach: () => () => undefined, fetchRead: null });
+    const source = Object.assign(new InMemoryBlockSource({ head: 2n }), { attach: () => () => undefined, prepared: null });
     const handle = startUmbraDB({ config: { data: libraryData(db.setting) }, source });
     await expect(handle.started).rejects.toMatchObject({
       code: "source-refused",
-      details: { reason: "hook-members", members: ["attach", "fetchRead"] },
+      details: { reason: "hook-members", members: ["attach", "prepared"] },
     });
     await closedByItself(handle);
-  });
-
-  it("an in-memory source on a private process is refused source-refused; nothing opened", async () => {
-    const db = await backend.database();
-    const other = await backend.database();
-    const entry = privateCoreEntry({ database: db.setting, instanceId: "library-private", publicDatabase: other.setting });
-    const handle = startUmbraDB({ config: { data: { entries: [entry] } }, source: new InMemoryBlockSource({ head: 2n }) });
-    await expect(handle.started).rejects.toMatchObject({ code: "source-refused", details: { reason: "private-process" } });
-    await closedByItself(handle);
-    expect(handle.status()).toMatchObject({ state: "refused", reason: { code: "source-refused" } });
-    for (const opened of [db, other]) if (opened.directory !== undefined) expect(existsSync(opened.directory)).toBe(false);
   });
 
   it("negative control: the engine given the same sources unchecked refuses none of them source-refused; the hook runs", async () => {
@@ -138,8 +124,8 @@ describe.each(PROCESS_BACKENDS)("source-refused on $name", (backend: ProcessBack
       await handle.stop();
     }
     expect(codes).not.toContain("source-refused");
-    // The hooked subclass's checkChain replaced core-chain's check in the engine.
-    expect(hookRuns).toEqual(["checkChain"]);
+    // The loop attached its queue runner to the hooked subclass.
+    expect(hookRuns).toEqual(["attach"]);
     hookRuns.length = 0;
   }, 120_000);
 });

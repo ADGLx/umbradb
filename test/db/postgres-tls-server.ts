@@ -14,8 +14,7 @@ import { POSTGRES_IMAGE } from "../postgres-image.js";
  * - It runs the repository's one image through Testcontainers (its `withSSL`, which hands the key to the server's
  *   user).
  * - Its certificate is issued by a CA made when the test runs, with the `openssl` command in a temporary directory
- *   that is removed once the server has started. This is how `test/private/certificates.ts` makes the transport's
- *   certificates: no key is ever committed.
+ *   that is removed once the server has started: no key is ever committed.
  * - The certificate names `DNS:localhost` only (not `127.0.0.1`), so a connection to the IP address fails the host
  *   name check of `verify-full`.
  * - Its `pg_hba.conf` admits TCP connections over TLS only (`hostnossl … reject`), so a client that sends no TLS

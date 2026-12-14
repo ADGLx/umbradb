@@ -7,19 +7,16 @@
  * 1. Load the configuration ({@link EngineConfig}): a `{ file }` imported against `cwd` (`loadConfig`), with its
  *    `modules` export, or the data given; and a module file's list when the user modules come from one
  *    (`loadModuleList`, `startUmbraDB`'s `modulesFrom`). No other file is looked for.
- * 2. Resolve the build and the configuration (`resolve`, `./resolve.ts`): the side the configuration describes, the
- *    command's build for it with the user modules ({@link UserModulesSource}) validated, the data held to the
+ * 2. Resolve the build and the configuration (`resolve`, `./resolve.ts`): the command's build with the user modules ({@link UserModulesSource}) validated, the data held to the
  *    plain-data rules and validated, and the `core` entry's operational and secret fields taken from its latest
  *    revision of the build's version, for the whole run: the database, the node, `listen.api`, the timeouts, the
  *    development opt-in, the core's stop. User modules given as objects that declare ledger tasks refuse here
  *    (`ledger-tasks-need-modules-from`: the ledger worker imports files, never objects). Then the network plan
- *    (`planNetwork`, {@link EngineNetwork}): what listens, what connects and how the private link runs, from the
- *    request and the addresses the revision writes; a host's request at odds with them refuses here
- *    (`network-address-conflict`, `private-link-misconfigured`). A host program's own checks of this step
+ *    (`planNetwork`, {@link EngineNetwork}): what listens and what connects, from the request and the addresses the
+ *    revision writes; a host's request at odds with them refuses here (`network-address-conflict`). A host program's own checks of this step
  *    ({@link LibraryChecks}: its options, before the load; what resolved, after) refuse here too.
  * 3. Make the process's one node client from this revision's `node` (`nodeOptionsOf`), and the block source from the
- *    revision and that client: the node's (`core-block-fetch`'s node source, `nodeSourceOf`) on the core, the private
- *    intake's on a private process.
+ *    revision and that client: the node's (`core-block-fetch`'s node source, `nodeSourceOf`).
  * 4. Open the database that revision names (`openConfiguredDatabase`; PGlite is refused without its opt-in) and start
  *    its writer (`startWriter`: the lock, and the durability probe, whose warnings are logged).
  * 5. In one read, read the cursor (the block source's), the configuration history (`readHistory`) and the chain's
@@ -30,8 +27,7 @@
  *    of the `core` revision). On a database with a cursor, the checks also compare the stored genesis hash
  *    (`genesis-mismatch`), wait while the node's finalized head is below the cursor (the condition
  *    `waiting-for-node`), and compare the node's hash at the cursor (`cursor-hash-mismatch`).
- * 7. Resolve the graph from the check (`resolveGraph`, `graphInputOf`); on a private process the graph also counts the
- *    public core's `table` items that its source's check read. Then:
+ * 7. Resolve the graph from the check (`resolveGraph`, `graphInputOf`). Then:
  *    - build the schema plan and the process contexts, with each part's revisions ({@link processRevisions});
  *    - bind `core-chain` to its context with what startup checked and opened (`bindCoreChain`: the configuration, the
  *      declarations, the cursor, the database, S, the genesis hash, the node client, the revision's ledger table);
@@ -147,7 +143,7 @@
  *
  * During startup, a stop takes effect before the next step and ends every wait for the chain at once. It closes the
  * node client and the block source first. So each node call that startup awaits ends (an unreachable node's retries
- * included), no connection is attempted after the stop, and on a private process a wait for its public side ends too.
+ * included), and no connection is attempted after the stop.
  *
  * Once the loop runs, a stop closes the node client at once when no block transaction is open, or else as soon as the
  * open one has committed or rolled back. A node call that the loop awaits outside a transaction then ends with
@@ -182,43 +178,12 @@
  *
  * A stop waits for a backup being written before it closes the database.
  *
- * **A private process** (`side: "private"`) starts the same way, with the private `core` schema. Its block source is
- * `core-private-source`'s (`src/backbone/core-private-source/`): its cursor and committed height are the private
- * cursor's, and its blocks are the public database's. Step 6 is that source's own check: it reads the public
- * database's chain identity, whose genesis hash `core-chain` records (the binding to the public side is the part's
- * own). Step 8's bootstrap wait waits for the public cursor to reach the private S. The source is closed with the
- * database.
- *
  * **The configuration hash** is read once at startup, after step 7's `on-start-db` recorded the configuration
  * (`readConfigHash`: the hash of the process's own `core_chain.config`). It is kept in memory for the run: the module
- * API sets it as `X-Umbra-Config-Hash` on every answer, and the core's transport sends it on its messages.
+ * API sets it as `X-Umbra-Config-Hash` on every answer.
  *
  * **Paths.** Every relative path the process meets — a `{ file }`, a PGlite `path`, a backup's target, at the stop and
  * on SIGUSR2 included — resolves against {@link EngineOptions.cwd}; nothing here reads the working directory.
- *
- * **The process transport** (`../private/core-transport.ts`, its sessions). A public process whose network plan serves
- * its private link starts it once its database is open and its chain known (step 7, before the bootstrap's wait):
- * listening over WebSocket (`../private/core-socket.ts`; the command's at `listen.privateLink`), or over the channels a
- * host hands it (`../private/core-channels.ts`, `publicSide: { channels: true }`), which queue from the process's start
- * until then. The process tells it each commit (`committed`) and closes it at its stop or at a refusal; the queued
- * channels are closed at once at either (`private-link-not-accepting`), as is every channel a process not accepting
- * them is given ({@link ProcessHandle.privateLink}). A listener that cannot listen refuses startup (`listen-failed`).
- *
- * On PostgreSQL the transport's reads run on a read pool of their own, logged in as `core.transportReader`
- * (`../private/transport-reader.ts`). Startup first checks that this login cannot write (`transport-reader-can-write`),
- * and the pool closes with the transport. On PGlite the reads share the database's one session.
- *
- * A private process's side of the transport belongs to its block source (`openPublicSide`), which the process gives S,
- * its log and the plan's link: the address it connects to, with the revision's `tls`, or the host's `connect`, which
- * opens a channel on each (re)connection ({@link SourceShared}).
- *
- * **Lockstep** (`../private/lockstep.ts`). A public process whose `core` revision lists `lockstepInstances` keeps one
- * bookkeeping of them for its run. Its transport tells that bookkeeping of the instances' `hello`s, reports and closes,
- * and the loop awaits it before each block's `BEGIN` (`LoopInput.lockstep`). While the loop waits, the process raises
- * `waiting-for-lockstep`. Without a link no listed instance can connect, and the core waits for them.
- *
- * On a private process, the source checks the resolved graph's modules after step 7 resolves the graph and before any
- * migration (`BlockSource.checkModules`: `needs-lockstep-not-listed`).
  *
  * **Logs** go through the configuration's redaction (`configRedactor`) once it is validated, and before that through
  * the data's secrets as far as they are known (the resolver's `knownSecrets`, from the moment the data is given or the
@@ -298,13 +263,9 @@ import {
   waitForNode,
 } from "../backbone/core-chain/index.js";
 import { readinessOf } from "../backbone/core-health/readiness.js";
-import { type PrivateLink, publicLockstepOf } from "../backbone/core-private-source/index.js";
 import { buildCoreVersion, type CoreVersion } from "../config/build.js";
-import type { ProcessSide } from "../config/core-settings.js";
 import { openConfiguredDatabase } from "../config/database.js";
-import { type DatabaseParts, databaseText, type TransportReader } from "../config/database-parts.js";
-import { openPostgres } from "../db/postgres.js";
-import { refuseWritingReader, transportReaderFacts, type TransportReaderFacts } from "../private/transport-reader.js";
+import { type DatabaseParts, databaseText } from "../config/database-parts.js";
 import { CORE_ENTRY_ID } from "../config/entries.js";
 import { checkHistory, graphInputOf, type HistoryCheck, versionText } from "../config/history.js";
 import { configModules, configModuleUrl, configPath, importConfig, loadModuleList } from "../config/load.js";
@@ -326,7 +287,7 @@ import type { ModuleDeclaration, PointName, Revision } from "../modules/declarat
 import { backoffDelay } from "../node/backoff.js";
 import type { NetworkShown } from "../admin/configuration.js";
 import { mountedAdminFetch, mountedAdminHandler } from "../admin/mounted.js";
-import { type AdminSeams, type PrivateSideFacts, ProcessAdmin } from "../admin/process-admin.js";
+import { type AdminSeams, ProcessAdmin } from "../admin/process-admin.js";
 import { type NodeFacts, utcText } from "../admin/snapshot.js";
 import type { AdminStarter } from "../admin/server.js";
 import { NodeClient, type NodeClientOptions, type NodeRetry } from "../node/client.js";
@@ -348,7 +309,6 @@ import { followAll } from "./transaction-follower.js";
 import { nodeSourceOf } from "../backbone/core-block-fetch/node-source.js";
 import {
   addressText,
-  type LinkPlan,
   type NetworkPlan,
   type NetworkRequest,
   type NetworkRule,
@@ -359,7 +319,7 @@ import {
   resolve as resolveBuild,
   type ServicePlan,
 } from "./resolve.js";
-import type { BlockRef, BlockSource, SourceCondition } from "./block-source.js";
+import type { BlockSource, SourceCondition } from "./block-source.js";
 import type { InMemoryBlockSource } from "./in-memory-source.js";
 import { configurationRefusalLines, shownRefusal } from "./configuration-refusal.js";
 import { CallbackFailure, isBackbonePart } from "./dispatch.js";
@@ -375,17 +335,12 @@ import {
 } from "./loop.js";
 import { LoopPauses, type PauseBy, type PauseHold } from "./pause.js";
 import { ProcessContexts } from "./process-context.js";
-import type { PrivateLinkChannel } from "../library/channels.js";
-import { type CoreChannelSeams, CoreChannels, refuseChannel } from "../private/core-channels.js";
-import type { CoreLink, TransportTls } from "../private/core-transport.js";
-import { type CoreTransport, startCoreTransport } from "../private/core-socket.js";
+import type { ApiChannel } from "../library/channels.js";
 import { type BackupInput, type BackupSeams, type BackupWritten, backupAtStop, writeBackup } from "../backup/backup.js";
 import { databaseTarget } from "../config/database.js";
 import { handleClosed, UmbraError } from "../db/errors.js";
 import type { ContentDefinedTables } from "../determinism/contents-hash.js";
 import type { TableName } from "../deterministic-postgresql/index.js";
-import { privateInstancesOf } from "../private/instances.js";
-import { Lockstep, type LockstepCondition } from "../private/lockstep.js";
 
 /**
  * The configuration a process runs with: a file to load — a path, absolute or relative to {@link EngineOptions.cwd}, or
@@ -408,8 +363,8 @@ export type UserModulesSource =
   | { readonly modules: readonly unknown[] };
 
 /**
- * The build: its user modules, which the resolver joins to UmbraDB's own backbone parts and core modules for the side
- * the configuration describes (`resolve`, `./resolve.ts`) — or, for the tests only, a build of their own (their test
+ * The build: its user modules, which the resolver joins to UmbraDB's own backbone parts and core modules (`resolve`,
+ * `./resolve.ts`) — or, for the tests only, a build of their own (their test
  * backbone, core modules and user modules), not validated, in its place.
  */
 export type EngineBuild =
@@ -418,9 +373,8 @@ export type EngineBuild =
 
 /**
  * Which surfaces listen and connect, as the network plan makes it from this and the addresses the `core` revision
- * writes (`planNetwork`, `./resolve.ts`): `"configured"`, `umbradb run`'s — the module API at `listen.api`, a public
- * process's private link at its `listen.privateLink`, a private process's to its `privateLink`, each when written, and
- * admin at `listen.admin` or its default —, or a host program's request ({@link NetworkRequest}): nothing unless
+ * writes (`planNetwork`, `./resolve.ts`): `"configured"`, `umbradb run`'s — the module API at `listen.api` when written,
+ * and admin at `listen.admin` or its default —, or a host program's request ({@link NetworkRequest}): nothing unless
  * asked, the module API's and admin's handlers then the host's to mount. Admin listens only through the
  * {@link EngineOptions.adminListener} port.
  */
@@ -451,14 +405,13 @@ export interface EngineOptions {
   readonly cwd: string;
   /**
    * The block source, or how to make it from the process's `core` revision and what the process shares with it, its
-   * node client: a test seam. Unless given, the engine reads the chain as the resolver says (`sourceKind`): the node
-   * through `core-block-fetch`'s node source (`nodeSourceOf`), or a private process's public side through its private
-   * intake. A function is called once, after the configuration is validated and before the database opens.
+   * node client: a test seam. Unless given, the engine reads the node through `core-block-fetch`'s node source
+   * (`nodeSourceOf`). A function is called once, after the configuration is validated and before the database opens.
    */
   readonly source?: BlockSource | ((core: CheckedEntry, shared: SourceShared) => BlockSource);
   /**
    * A host program's chain in memory (`startUmbraDB`'s `source`, which the library holds to exactly an
-   * `InMemoryBlockSource` on a public process): the process's block source in place of the node's, and the process makes
+   * `InMemoryBlockSource`): the process's block source in place of the node's, and the process makes
    * no node client — the `core` revision's `node`, validated as the configuration format requires, is never contacted,
    * and the `node-client` item is absent (a module requiring it finds none).
    */
@@ -527,13 +480,6 @@ export interface EngineOptions {
    */
   readonly configHash?: (read: ReadHandle, core: CheckedEntry) => Promise<string>;
   /**
-   * The public configuration hash the operator accepts for this start (`umbradb run --update-hash`, `startUmbraDB`'s
-   * `acceptPublicConfigHash`). A private process's source records it after the full checks, when it is the hash the
-   * start finds in place of the one the private database accepted. It is given to the block source
-   * ({@link SourceShared}); a public process's source ignores it.
-   */
-  readonly acceptPublicConfigHash?: string;
-  /**
    * A port: where SIGUSR2 comes from for the `core` revision's `backupOnSignal` — `umbradb run`'s relay, which listens
    * for SIGUSR2 itself for the whole command and logs one it ignores, or a test's emitter. It is listened to only when
    * `backupOnSignal` is set, from the moment the process's `core` revision is known until the process has closed (see
@@ -541,17 +487,6 @@ export interface EngineOptions {
    * process logs.
    */
   readonly backupSignals?: BackupSignals;
-  /**
-   * A test seam for the core transport's read path. `"unconfined"` turns off the transport's check of each statement,
-   * so that a statement it would refuse reaches the database, which then refuses a write by the transport reader's
-   * login. Unless given, each statement is checked first (`"confined"`).
-   */
-  readonly transportReads?: "confined" | "unconfined";
-  /**
-   * The negative control's judgement of the transport reader's login: `canWriteFindings`
-   * (`../private/transport-reader.ts`) unless given.
-   */
-  readonly transportReaderCheck?: (facts: TransportReaderFacts) => readonly string[];
   /**
    * The fault tests' named program point in every close (`stop()`'s, startup's after a refusal, the end of a refused
    * configuration): called with each step's name before the step runs; what it throws or rejects with is that step's
@@ -567,13 +502,6 @@ export interface EngineOptions {
   readonly mountedApi?: MountedApiSeams;
   /** The fact-read tests' hold and the negative controls' admin (`AdminSeams`); none unless given. */
   readonly adminSeams?: AdminSeams;
-  /**
-   * The tests' and the negative controls' changes of the private link over channels only, on both sides: the
-   * endpoints' clock, the link's limits, and on the public side a message read without the link's schemas, a second
-   * `hello` accepted, the read gate off, the transport reader's check skipped (`readerCheck: "skip"`); none unless
-   * given. The socket link is unchanged by them.
-   */
-  readonly channelLink?: CoreChannelSeams & { readonly readerCheck?: "skip" };
 }
 
 /** What {@link startProcess}, the engine, takes: the build and the options. */
@@ -589,17 +517,10 @@ export interface BackupSignals {
 export interface SourceShared {
   /** The node client made from the process's `core` revision (`nodeOptionsOf`), or null for a revision with no node. */
   readonly nodeClient: NodeClient | null;
-  /** S, the database's start (a private process's `hello` before its first commit gives S − 1). */
+  /** S, the database's start. */
   readonly start: bigint;
-  /** The process's log, redacted (a private source's transport logs its connections). */
+  /** The process's log, redacted. */
   readonly log: (line: string) => void;
-  /** {@link EngineOptions.acceptPublicConfigHash}, when given (a private source's). */
-  readonly updateHash?: string;
-  /**
-   * A private process's link to the core, as its network plan connects — the address with the `tls` setting, or the
-   * host's `connect` for channels —, or null for none: a private source's; a public process's source ignores it.
-   */
-  readonly link: PrivateLink | null;
 }
 
 /** The process's state: exactly one at a time. */
@@ -683,8 +604,7 @@ export interface PausedCondition {
 }
 
 /**
- * The process's conditions, among them the block source's own (`finality-stall`), `slow-block`, `waiting-for-lockstep`
- * and `paused`.
+ * The process's conditions, among them the block source's own (`finality-stall`), `slow-block` and `paused`.
  */
 export type ProcessCondition =
   | UpgradeCondition
@@ -692,7 +612,6 @@ export type ProcessCondition =
   | WaitingCondition
   | SourceCondition
   | SlowBlockCondition
-  | LockstepCondition
   | PausedCondition;
 
 /** How processing ended. */
@@ -736,8 +655,6 @@ export interface StartedProcess {
   readonly core: CheckedEntry;
   /** Where the module API listens (where the plan puts it: the command's `listen.api`), or null without it. */
   readonly api: { readonly host: string; readonly port: number } | null;
-  /** The process's side, as the resolver took it from the configuration. */
-  readonly side: ProcessSide;
   /** S, the database's start. */
   readonly start: bigint;
 }
@@ -755,7 +672,6 @@ export interface BoundAddress {
 export interface ProcessListening {
   readonly api: BoundAddress | null;
   readonly admin: BoundAddress | null;
-  readonly privateLink: BoundAddress | null;
 }
 
 /** What {@link ProcessHandle.opened} gives while the module API is open. */
@@ -797,17 +713,16 @@ export interface ProcessHandle {
   /**
    * Writes a backup of the process's database at its committed height to the file `out` (a path relative to
    * {@link EngineOptions.cwd}; `../backup/`), while processing runs or after it ended: on PostgreSQL in one read's
-   * snapshot beside the commits, on PGlite as one job of the database's queue, so commits wait for it. Resolves with the backup once its file is complete; rejects with
-   * startup's refusal, with `handle-closed` once the process is stopping, and with the backup's refusals
-   * (`private-backup-refused`, `backup-tools-missing`, `no-committed-height`), writing no file. `seams` are the
+   * snapshot beside the commits, on PGlite as one job of the database's queue, so commits wait for it. Resolves with the
+   * backup once its file is complete; rejects with startup's refusal, with `handle-closed` once the process is
+   * stopping, and with the backup's refusals (`backup-tools-missing`, `no-committed-height`), writing no file. `seams` are the
    * negative controls' only (`BackupSeams`: a dump outside the manifest's snapshot), not for programs.
    */
   backup(out: string, seams?: BackupSeams): Promise<BackupWritten>;
   /**
    * Pauses the finalized loop between heights. At its next point between two heights (no transaction open, every read
    * of the previous height ended; at once while it waits for the head), it stops and starts nothing (no head read, no
-   * point, no height) until {@link resume}. A wait for the head already running goes on, so on a private process it
-   * can still raise the reported head. Reads go on meanwhile: the module API, the admin endpoints, a
+   * point, no height) until {@link resume}. A wait for the head already running goes on. Reads go on meanwhile: the module API, the admin endpoints, a
    * {@link backup}.
    *
    * Resolves once the loop is paused, once processing has ended (nothing processes then), or once `resume()` came
@@ -829,7 +744,7 @@ export interface ProcessHandle {
     /** The same module API for a fetch-style `Request` (the browser demo's; internal). Never rejects. */
     readonly fetch: FetchHandler;
     /** The module API's subscriptions on a host's channel (the browser demo's; internal). Never throws. */
-    readonly connect: (channel: PrivateLinkChannel) => void;
+    readonly connect: (channel: ApiChannel) => void;
   };
   /** Admin's handlers a host mounts, from the start on (`../admin/mounted.ts`); `fetch` the demo's. */
   readonly admin: { readonly http: NodeHttpHandler; readonly fetch: FetchHandler };
@@ -839,13 +754,6 @@ export interface ProcessHandle {
    * backup read through it (internal).
    */
   opened(): OpenedProcess | null;
-  /**
-   * The private link's channels a host hands a public process whose network request asks for them
-   * (`publicSide: { channels: true }`): queued until the link starts, then sessions of the link
-   * (`../private/core-channels.ts`); on any other process, after a refusal and once stopping, closed
-   * `private-link-not-accepting` with a line logged. Never throws.
-   */
-  readonly privateLink: { readonly accept: (channel: PrivateLinkChannel) => void };
 }
 
 /** What {@link statusOf} computes the state from. */
@@ -1077,48 +985,6 @@ export function ledgerWorkerOf(
     startLedgerWorker({ output, ...(entry === undefined ? {} : { entry }), ...(modules === null ? {} : { modules }) });
 }
 
-/**
- * Whether `network` asks for the public side of the private link over channels (`publicSide: { channels: true }`):
- * then channels are queued from the start, before the plan judges the request.
- */
-function asksForChannels(network: EngineNetwork): boolean {
-  if (network === "configured") return false;
-  const publicSide = network.privateLink?.publicSide;
-  return typeof publicSide === "object" && publicSide !== null && (publicSide as { readonly channels?: unknown }).channels === true;
-}
-
-/**
- * A private process's link from its plan: the address it connects to with the revision's `tls`, or the host's
- * `connect` with the channel link's seams; null when the plan connects to nothing.
- */
-function privateLinkOf(plan: NetworkPlan, core: CheckedEntry, seams: EngineOptions["channelLink"]): PrivateLink | null {
-  const link = plan.privateLink;
-  if (link.mode === "connecting") return { address: link.address.text, tls: (core.settings as PlainObject).tls as TransportTls | undefined };
-  if (link.mode !== "connect") return null;
-  const carried = {
-    ...(seams?.timers === undefined ? {} : { timers: seams.timers }),
-    ...(seams?.limits === undefined ? {} : { limits: seams.limits }),
-    ...(seams?.message === undefined ? {} : { message: seams.message }),
-  };
-  return { connect: link.connect, seams: carried };
-}
-
-/**
- * How the engine reads the chain unless a test gives its block source: as the resolver says (`sourceKind`), the node
- * through `core-block-fetch`'s node source, or a private process's public side through its private intake.
- */
-function sourceOf(resolved: Resolved): (core: CheckedEntry, shared: SourceShared) => BlockSource {
-  if (resolved.sourceKind === "node") return nodeSourceOf;
-  const intake = resolved.privateIntake;
-  if (intake === null) {
-    throw new Error(
-      "a test's private build (EngineBuild.declarations) carries its own private intake: give the process that " +
-        "intake's block source (EngineOptions.source)",
-    );
-  }
-  return (core, shared) => intake.source(core, shared);
-}
-
 /** What startup leaves for the loop. */
 interface Startup {
   readonly loop: FinalizedLoop;
@@ -1173,8 +1039,6 @@ class Process implements ProcessHandle {
   #known: { readonly secrets: readonly string[]; readonly redactor: Redactor } = { secrets: [], redactor: redactor([]) };
   /** The redaction a refusal of the configuration step was shown with (its log lines, admin), for its rejection. */
   #refusalRedactor: Redactor | undefined;
-  /** The process's side, once the resolver took it from the configuration; public until then. */
-  #side: ProcessSide = "public";
   /**
    * Whether startup is still at its configuration step (steps 1 and 2, a host's checks included), where a refusal is of
    * class A and ends the process.
@@ -1213,29 +1077,10 @@ class Process implements ProcessHandle {
   #ledger: LedgerHost | undefined;
   /** The network plan, once startup made it (see {@link EngineNetwork}). */
   #plan: NetworkPlan | undefined;
-  /** A public process's process transport where its plan listens (`../private/core-socket.ts`). */
-  #transport: CoreTransport | undefined;
-  /**
-   * The transport's address from the moment it listens, before its start returns and before the line that logs it:
-   * {@link listening} shows it as it binds.
-   */
-  #transportBound: { readonly host: string; readonly port: number } | undefined;
-  /**
-   * A public process's link over channels, from the start on when its network request asks for it: the queue, then
-   * the link once started (`../private/core-channels.ts`).
-   */
-  readonly #channels: CoreChannels | undefined;
-  /** The link a public process serves, over its socket or its channels, once started. */
-  #link: CoreLink | undefined;
-  /** Whether the transport's and the module API's listeners were closed: their addresses are then no more. */
-  #transportClosed = false;
+  /** Whether the module API's listener was closed: its address is then no more. */
   #apiClosed = false;
-  /** The transport's read pool on PostgreSQL, logged in as `core.transportReader`. */
-  #transportReader: Database | undefined;
   /** The loop startup made (for its slow height). */
   #loop: FinalizedLoop | undefined;
-  /** A public process's bookkeeping of its `lockstepInstances`, once startup read them. */
-  #lockstep: Lockstep | undefined;
   /** The schema plan's tables declared `deterministic: false`, for the contents hash ({@link opened}). */
   #optedOut: readonly TableName[] = [];
   /** The schema plan's content-defined tables, for the contents hash ({@link opened}). */
@@ -1271,7 +1116,7 @@ class Process implements ProcessHandle {
       const api = this.#openApi();
       return api === undefined ? Promise.resolve(notServingResponse(this.status(), this.#configHash)) : api.fetch(request);
     },
-    connect: (channel: PrivateLinkChannel): void => {
+    connect: (channel: ApiChannel): void => {
       const api = this.#openApi();
       if (api === undefined) refuseChannelNotServing(channel, this.status());
       else api.connect(channel);
@@ -1284,29 +1129,12 @@ class Process implements ProcessHandle {
     fetch: mountedAdminFetch((method, url) => this.#admin.answer(method, url)),
   });
 
-  /** The private link's channels (see {@link ProcessHandle.privateLink}): never throws. */
-  readonly privateLink = Object.freeze({
-    accept: (channel: PrivateLinkChannel): void => {
-      try {
-        if (this.#channels === undefined) refuseChannel(channel, (line) => this.#log(line), "this process accepts no channels");
-        else this.#channels.accept(channel);
-      } catch {
-        // A host's channel that throws is ended as far as this process goes; nothing reaches the host.
-      }
-    },
-  });
-
   constructor(input: EngineInput) {
     this.#input = input;
-    // Channels queue from the start when the request asks for them; the plan, once made, judges the request.
-    this.#channels = asksForChannels(input.network)
-      ? new CoreChannels({ log: (line) => this.#log(line), ...input.channelLink })
-      : undefined;
     const { adminListener } = input;
     this.#admin = new ProcessAdmin({
       status: () => this.status(),
       log: (line) => this.#log(line),
-      privateSide: () => this.#privateSide(),
       node: () => this.#nodeFacts(),
       network: () => this.#networkShown(),
       ...(adminListener === undefined ? {} : { start: adminListener }),
@@ -1341,7 +1169,6 @@ class Process implements ProcessHandle {
 
   status(): ProcessStatus {
     const settings = this.#core?.settings;
-    const lockstep = this.#lockstep?.condition() ?? null;
     return statusOf({
       phase: this.#phase,
       start: this.#start,
@@ -1354,7 +1181,6 @@ class Process implements ProcessHandle {
         ...(this.#source?.conditions?.() ?? []),
         ...this.#slowBlock(),
         ...this.#paused(),
-        ...(lockstep === null ? [] : [lockstep]),
         ...(this.#retrying === null ? [] : [this.#retrying]),
         ...(this.#nodeAttempts === null || this.#retrying?.code === "node-retrying"
           ? []
@@ -1382,7 +1208,6 @@ class Process implements ProcessHandle {
     return Object.freeze({
       api: this.#apiClosed ? null : bound(this.#api?.server),
       admin: bound(this.#admin.listening()),
-      privateLink: this.#transportClosed ? null : bound(this.#transport ?? this.#transportBound),
     });
   }
 
@@ -1408,16 +1233,6 @@ class Process implements ProcessHandle {
     if (this.#api === undefined) return;
     this.#apiClosed = true;
     await this.#api.close();
-  }
-
-  /**
-   * Closes the process transport, if any — its address is then no more ({@link listening}) —, and the link over
-   * channels, if any: its queue and its sessions.
-   */
-  async #closeTransport(): Promise<void> {
-    if (this.#transport !== undefined || this.#transportBound !== undefined) this.#transportClosed = true;
-    await this.#transport?.close();
-    await this.#channels?.close();
   }
 
   stop(): Promise<void> {
@@ -1550,7 +1365,7 @@ class Process implements ProcessHandle {
   }
 
   /**
-   * What a backup of the process's database is given: its backend, its side and its opt-in.
+   * What a backup of the process's database is given: its backend and the file.
    */
   #backupInput(out: string): BackupInput {
     const settings = (this.#core as CheckedEntry).settings as PlainObject;
@@ -1559,8 +1374,6 @@ class Process implements ProcessHandle {
       db: this.#db as Database,
       target: target.backend === "postgres" ? { backend: "postgres", connection: target.connection } : { backend: "pglite" },
       out,
-      side: this.#side,
-      developmentOptIn: settings.developmentOptIn === true,
     };
   }
 
@@ -1616,8 +1429,6 @@ class Process implements ProcessHandle {
     const starting = this.#phase === "starting";
     this.#log(`stopping (${cause}): ${this.#inProgress()}`);
     this.#phase = "stopping";
-    // From the stop on no channel is accepted, and the queued ones are closed; open ones close with the link.
-    this.#channels?.stopAccepting("the process is stopping");
     this.#admin.publish();
     this.#stop.abort();
     // The waits for the chain end now, not once startup or the loop has ended.
@@ -1630,8 +1441,6 @@ class Process implements ProcessHandle {
       await this.#closeAll([
         ["module API", () => this.#closeApi()],
         ["the stop's waits", () => waits],
-        ["core transport", () => this.#closeTransport()],
-        ["transport reader", () => this.#transportReader?.close()],
         ["node client", () => this.#closeNode()],
         ["ledger worker", () => this.#ledger?.close()],
         // A backup on SIGUSR2 being written ends before the database closes.
@@ -1678,8 +1487,7 @@ class Process implements ProcessHandle {
    *
    * The node client is closed, so each call startup awaits on it (`checkChain`'s blocks, the node source's
    * subscriptions and head read, a module's call in `on-start-db`) ends with `handle-closed`, and no connection is
-   * attempted after the stop. The block source is closed, which ends a wait for its head and, on a private process, a
-   * wait for its public side (its transport's connection, its reads). A step cut short fails, its transaction rolled
+   * attempted after the stop. The block source is closed, which ends a wait for its head. A step cut short fails, its transaction rolled
    * back, and startup ends with the stop. Both are closed again with the rest; closing is idempotent. Never rejects.
    */
   async #endStartupWaits(): Promise<void> {
@@ -1714,17 +1522,6 @@ class Process implements ProcessHandle {
   }
 
   /**
-   * What `/status` shows of the private side: on the core, its private instances from its lockstep bookkeeping and its
-   * transport; on a private process, whether its source is lockstep.
-   */
-  #privateSide(): PrivateSideFacts {
-    return Object.freeze({
-      instances: privateInstancesOf(this.#lockstep?.instances() ?? [], this.#link?.instances() ?? []),
-      lockstep: publicLockstepOf(this.#source),
-    });
-  }
-
-  /**
    * What `/status` shows of the node besides `status()`: the node client's connection state and call counts, and the
    * best head announced last and the queue's depth as the block source reports them (`nodeView`); null without them.
    */
@@ -1746,26 +1543,23 @@ class Process implements ProcessHandle {
   /**
    * What `/config` shows of the network ({@link NetworkShown}): each surface's mode in the plan, and for a host's
    * request the process revision's addresses as bound — a listener's the plan's host with the port it bound, absent
-   * until it binds and once it closed; a private process's link the address it connects to. The command's plan shows
+   * until it binds and once it closed. The command's plan shows
    * the revision's addresses as written. Null before the plan.
    */
   #networkShown(): NetworkShown | null {
     const plan = this.#plan;
     if (plan === undefined) return null;
-    const modes = { api: plan.api.mode, admin: plan.admin.mode, privateLink: plan.privateLink.mode };
+    const modes = { api: plan.api.mode, admin: plan.admin.mode };
     if (plan.configured) return { modes, addresses: null };
     const listening = this.listening();
     const listen: Record<string, string> = {};
-    const bound = (surface: ServicePlan | LinkPlan, at: BoundAddress | null): string | null =>
+    const bound = (surface: ServicePlan, at: BoundAddress | null): string | null =>
       surface.mode === "listening" && at !== null ? addressText(surface.address.host, at.port) : null;
     const api = bound(plan.api, listening.api);
     const admin = bound(plan.admin, listening.admin);
-    const link = this.#side === "public" ? bound(plan.privateLink, listening.privateLink) : null;
     if (api !== null) listen.api = api;
     if (admin !== null) listen.admin = admin;
-    if (link !== null) listen.privateLink = link;
-    const connecting = plan.privateLink.mode === "connecting" ? plan.privateLink.address.text : null;
-    return { modes, addresses: { listen, privateLink: connecting } };
+    return { modes, addresses: { listen } };
   }
 
   /**
@@ -1915,7 +1709,6 @@ class Process implements ProcessHandle {
       // A module's ledger tasks run through points of its own (`src/ledger/tasks.ts`).
       const declarations = withLedgerTaskPoints(resolved.declarations);
       const { checked, core } = resolved;
-      this.#side = resolved.side;
       this.#redactor = configRedactor(checked);
       this.#start = BigInt(checked.start);
       this.#core = core;
@@ -1950,19 +1743,15 @@ class Process implements ProcessHandle {
         nodeClient: this.#nodeClient,
         start: BigInt(checked.start),
         log: (line) => this.#log(line),
-        ...(input.acceptPublicConfigHash === undefined ? {} : { updateHash: input.acceptPublicConfigHash }),
-        // A private process connects to the core where its plan says, with the revision's tls, or over the host's
-        // channels.
-        link: privateLinkOf(plan, core, input.channelLink),
       };
-      const given = input.inMemorySource ?? input.source ?? sourceOf(resolved);
+      const given = input.inMemorySource ?? input.source ?? nodeSourceOf;
       const source: BlockSource = typeof given === "function" ? given(core, shared) : given;
       this.#source = source;
       // `/status` shows the client's `connecting` and the source's queue from now on.
       this.#admin.publish();
-      // A read's height is the cursor's: the core's cursor table, or a private process's own (its source's).
+      // A read's height is the cursor's: the cursor table's.
       const db = await openConfiguredDatabase(core, {
-        committedHeight: source.committedHeight ?? openedCursorHeight(),
+        committedHeight: openedCursorHeight(),
         // A relative PGlite path is the process's working directory's, never the host's own.
         cwd: input.cwd,
         log: (line) => this.#log(line),
@@ -1995,13 +1784,9 @@ class Process implements ProcessHandle {
           this.#log(`startup refused: ${reasonOf(error).code}: ${messageOf(error)}`);
         }
       }
-      // A refusal accepts no more channels, and closes the queued ones.
-      this.#channels?.stopAccepting("startup was refused");
       // The module API opens in the last step, after which only a stop throws: the stop closes it. Every step runs and
       // the refusal stays the one thrown, whatever a step does.
       await this.#closeAll([
-        ["core transport", () => this.#closeTransport()],
-        ["transport reader", () => this.#transportReader?.close()],
         ["node client", () => this.#closeNode()],
         ["ledger worker", () => this.#ledger?.close()],
         ["database", () => this.#db?.close()],
@@ -2012,37 +1797,6 @@ class Process implements ProcessHandle {
   }
 
   /** Startup's steps once the database opened (4 to 7 of the module comment), run again after a retryable failure. */
-  /**
-   * What the process transport reads on:
-   * - on PostgreSQL, a read pool of its own, logged in as `core.transportReader` (with the host, port, name and `ssl`
-   *   of `database`; the schema requires it there). It is refused with `transport-reader-can-write` when that login
-   *   could write (`../private/transport-reader.ts`); the judgement is `input.transportReaderCheck`'s when given (the
-   *   negative control's);
-   * - on PGlite, the database itself, whose one session is the writer's.
-   */
-  async #transportReads(settings: PlainObject, db: Database, source: BlockSource, overChannels: boolean): Promise<Pick<Database, "read">> {
-    const database = settings.database as unknown as DatabaseParts;
-    if (database.kind !== "postgres") return db;
-    const reader = settings.transportReader as unknown as TransportReader;
-    const { kind: _kind, password: _password, ...parts } = database;
-    const connection = { ...parts, user: reader.user, ...(reader.password === undefined ? {} : { password: reader.password }) };
-    // A retried startup opens it again.
-    await this.#transportReader?.close();
-    // Private clients send this pool their own SQL, whose texts vary: it prepares none of it.
-    const pool = openPostgres({
-      connection,
-      committedHeight: source.committedHeight ?? openedCursorHeight(),
-      preparedStatements: false,
-    });
-    this.#transportReader = pool;
-    // The negative control's channel link skips the check; the socket link always runs it.
-    if (overChannels && this.#input.channelLink?.readerCheck === "skip") return pool;
-    const facts = await pool.read((read) => transportReaderFacts(read, database.user));
-    refuseWritingReader(facts, this.#input.transportReaderCheck);
-    this.#log(`transport reads as ${facts.user}, a login that may only read`);
-    return pool;
-  }
-
   async #open({ declarations, checked, core, source, db }: Opened): Promise<Startup> {
     const input = this.#input;
     const settings = core.settings as PlainObject;
@@ -2059,8 +1813,7 @@ class Process implements ProcessHandle {
     this.#cursorRead = true;
     const check = checkHistory({ config: checked, cursor: this.#cursor, declarations, history, process: core });
     const waiting = (wait: NodeWait | null): void => this.#waiting(wait);
-    // A private process's source checks its chain itself, since a private process never talks to the node.
-    const { genesisHash, publicItems } = await (input.checkChain ?? source.checkChain?.bind(source) ?? checkChain)({
+    const { genesisHash } = await (input.checkChain ?? checkChain)({
       source,
       identity,
       cursor,
@@ -2069,10 +1822,7 @@ class Process implements ProcessHandle {
       onWaiting: waiting,
     });
     this.#step();
-    // A private process's graph counts the public core's table items its source read.
-    const graph = resolveGraph({ ...graphInputOf(check, declarations), ...(publicItems === undefined ? {} : { publicItems }) });
-    // A private process's source refuses a module it cannot run: needsLockstep on an instance that is not lockstep.
-    source.checkModules?.(graph.modules);
+    const graph = resolveGraph(graphInputOf(check, declarations));
     const plan = schemaPlan(graph.modules);
     this.#optedOut = plan.optedOut;
     this.#contentDefined = plan.contentDefined;
@@ -2119,11 +1869,10 @@ class Process implements ProcessHandle {
         bindCoreLedgerState(contexts.of(CORE_LEDGER_STATE_ID), { ledger: this.#ledger, source });
       }
     }
-    const publicNames = new Set((publicItems ?? []).map(({ item }) => item));
     await startDatabase(db, {
       plan,
       parts: graph.modules.map((part) =>
-        namedStartDb({ ...contexts.startDbPart(part), tableIndexes: tableIndexRequests(part, graph.modules, publicNames) }),
+        namedStartDb({ ...contexts.startDbPart(part), tableIndexes: tableIndexRequests(part, graph.modules) }),
       ),
       committedVersions: check.committedVersions,
       handles: { height: this.#cursor },
@@ -2131,7 +1880,7 @@ class Process implements ProcessHandle {
     this.#step();
     contexts.seal();
     // The configuration hash: read once, now that core-chain recorded the configuration, and kept in memory for the
-    // run. It goes on X-Umbra-Config-Hash of every module API answer and on the transport's messages.
+    // run. It goes on X-Umbra-Config-Hash of every module API answer.
     const configHash = await db.read((read) => (input.configHash === undefined ? readConfigHash(read) : input.configHash(read, core)));
     // From now on the module API's answers carry it, the lifecycle's included.
     this.#configHash = configHash;
@@ -2145,53 +1894,7 @@ class Process implements ProcessHandle {
       history,
       genesisHash,
     });
-    // The process transport: a public process whose plan listens for its private link (the command's at
-    // listen.privateLink, a host's where its request says) listens for private ones from here on, once, before the
-    // bootstrap's wait, so that they connect before S commits.
     const network = this.#plan as NetworkPlan;
-    const transportAddress = network.privateLink.mode === "listening" ? network.privateLink.address.text : undefined;
-    const lockstepInstances = (settings.lockstepInstances as unknown as readonly string[] | undefined) ?? [];
-    // Lockstep: one bookkeeping for the run, which the transport tells and the loop waits on.
-    if (this.#lockstep === undefined && lockstepInstances.length > 0) {
-      this.#lockstep = new Lockstep({ listed: lockstepInstances, log: (line) => this.#log(line) });
-    }
-    const overChannels = network.privateLink.mode === "channels";
-    if (this.#link === undefined && this.#side === "public" && (transportAddress !== undefined || overChannels)) {
-      const reads = await this.#transportReads(settings, db, source, overChannels);
-      const sessions = {
-        db: reads,
-        genesis: genesisHash,
-        start,
-        cursor: () => this.#cursor,
-        lockstepInstances,
-        ...(this.#lockstep === undefined ? {} : { lockstep: this.#lockstep }),
-        readTimeoutMs: settings.apiReadTimeoutMs as number,
-        configHash,
-        log: (line: string) => this.#log(line),
-      };
-      if (transportAddress !== undefined) {
-        this.#transport = await startCoreTransport({
-          address: transportAddress,
-          tls: settings.tls as TransportTls | undefined,
-          ...(input.transportReads === undefined ? {} : { reads: input.transportReads }),
-          ...sessions,
-          // Shown from the bind on, before the line that logs it.
-          listening: (address) => {
-            this.#transportBound = address;
-          },
-        });
-        this.#link = this.#transport;
-      } else {
-        // The channels queued until now become sessions, in the order they were accepted.
-        const channels = this.#channels as CoreChannels;
-        channels.start(sessions);
-        this.#link = channels;
-        this.#log("private link: accepting channels");
-      }
-      // `/status` and `/config` show where it listens at once.
-      this.#admin.publish();
-      this.#step();
-    }
     // The bootstrap's wait: every bootstrap step has run, and nothing is processed until block S commits. It comes
     // before the module API, so that a retried startup (a node unreachable meanwhile) never finds it listening.
     if (cursor === null) await waitForNode(source, start, this.#stop.signal, waiting);
@@ -2230,7 +1933,6 @@ class Process implements ProcessHandle {
       coreStop: core.stop === null ? null : BigInt(core.stop),
       boundary: this.#upgrade?.height ?? null,
       slowBlockMs: settings.slowBlockMs as number,
-      ...(this.#lockstep === undefined ? {} : { lockstep: this.#lockstep }),
       pause: this.#pauses,
       // The ledger worker's host follows each block's transaction: it commits in the worker the blocks applied there.
       // The topic bus follows them too: it sends each height's frame once the height commits.
@@ -2247,7 +1949,6 @@ class Process implements ProcessHandle {
           this.#cursor = block.height;
           this.#recovered();
           this.#admin.committed();
-          this.#link?.committed(block);
         },
       },
     });
@@ -2256,7 +1957,7 @@ class Process implements ProcessHandle {
     const api = server === null ? null : Object.freeze({ host: server.host, port: server.port });
     // Not stopping (the step above): from here on a stop finds the loop running.
     this.#phase = "running";
-    return { loop, started: Object.freeze({ core, api, side: this.#side, start }) };
+    return { loop, started: Object.freeze({ core, api, start }) };
   }
 
   /**

@@ -1,6 +1,5 @@
 /**
- * `umbradb run [--config <file>] [--update-hash=<hash>]`: starts a core or private process from its configuration
- * file, with the user modules the file exports, and runs it until it is signalled, or until a refusal of the
+ * `umbradb run [--config <file>]`: starts a process from its configuration file, with the user modules the file exports, and runs it until it is signalled, or until a refusal of the
  * configuration itself ends it.
  *
  * **What it starts** ({@link runProcess}). The process is the engine's (`startProcess`, `src/runner/process.ts`),
@@ -8,18 +7,14 @@
  * - the configuration file (`--config`, or `umbradb.config.ts` in the working directory: the command's default, which
  *   the engine never looks for itself), which the engine loads once, holding its data to the plain-data rule;
  * - as its user modules, the ones the file exports in `modules`. The engine's resolver joins them to UmbraDB's own
- *   backbone parts and core modules for the side the file describes (private when a `core` entry has `instanceId` and
- *   none has `node`), validates them and refuses a fault, naming the module. A public process reads the chain from the
- *   `core` entry's `node`, a private one from its public database through its private intake; a public process's
- *   ledger worker imports the file for its user modules' ledger tasks, as the main thread does
- * ;
+ *   backbone parts and core modules, validates them and refuses a fault, naming the module. The process reads the chain
+ *   from the `core` entry's `node`; its ledger worker imports the file for its user modules' ledger tasks, as the main
+ *   thread does;
  * - its ports, the program-level behaviour that only the command has: the admin listener on `listen.admin`
  *   (`0.0.0.0:8081` unless configured, the admin worker's `startAdminServer`); its log on standard
  *   error, redacted by the process; the worker threads' output on the command's own standard output and
  *   standard error (`workerOutput: "inherit"`); the backup at the configured stop (`backupAtStop`) and SIGUSR2's
- *   relay (below);
- * - `--update-hash`, when given, as its `acceptPublicConfigHash`: the public configuration hash a private process
- *   accepts at this start, which a public process's block source ignores.
+ *   relay (below).
  *
  * A file that cannot be loaded is refused by the engine as itself, with UmbraDB's own modules only.
  *
@@ -173,8 +168,6 @@ export function backupSignalRelay(source: BackupSignals, log: (line: string) => 
 export interface RunOptions {
   /** `--config`: the configuration file, relative to `cwd`; `umbradb.config.ts` when absent. */
   readonly file?: string | undefined;
-  /** `--update-hash`: the public configuration hash a private process accepts at this start. */
-  readonly updateHash?: string | undefined;
   /** The working directory. */
   readonly cwd: string;
   /** Where the process's log lines go (already redacted by the process). */
@@ -226,7 +219,6 @@ export async function runProcess(options: RunOptions, seams: RunSeams = {}): Pro
       workerOutput: "inherit",
       backupAtStop: true,
       backupSignals: usr2.signals,
-      ...(options.updateHash === undefined ? {} : { acceptPublicConfigHash: options.updateHash }),
     });
     seams.started?.(handle);
     handle.started.then(usr2.settled, usr2.settled);

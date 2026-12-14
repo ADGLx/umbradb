@@ -239,7 +239,6 @@ export function mapiModule(hooks: MapiHooks): ModuleDeclaration {
   return {
     id: "mapi",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [{ name: "mapi-rows", lifetimes: ["table"], table: { schema: "mapi", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

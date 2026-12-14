@@ -82,7 +82,6 @@ function keeperModule(builders: string): string {
     "export const keeper = defineModule({",
     '  id: "keeper",',
     '  version: "1.0.0",',
-    '  side: "public",',
     '  requires: ["db"],',
     "  provides: [],",
     "  startsMidChain: true,",

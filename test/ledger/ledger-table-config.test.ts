@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PRIVATE_CORE_SCHEMA, PUBLIC_CORE_SCHEMA } from "../../src/config/core-settings.js";
+import { CORE_SCHEMA } from "../../src/config/core-settings.js";
 import { coreEntry } from "../../src/config/entries.js";
 import { type Finding, validateConfig } from "../../src/config/validate.js";
 import { UmbraError } from "../../src/db/errors.js";
@@ -63,20 +63,8 @@ describe("the default: the network's built-in table", () => {
     expect(Object.isFrozen(coreSettingsOf(withCore({})).settings?.ledgerTable)).toBe(true);
   });
 
-  it("checks a private process's table by the same rules", () => {
-    const required = { database: { kind: "pglite", memory: true }, instanceId: "wallet-1" };
-    const paths = (settings: Record<string, unknown>) =>
-      (PRIVATE_CORE_SCHEMA.safeParse({ ...required, ...settings }).error?.issues ?? []).map((issue) => issue.path);
-    expect(paths({ network: "custom", genesisHash: H(1) })).toEqual([["ledgerTable"]]);
-    expect(paths({ network: "preprod", ledgerTable: { rows: [{ specVersionMin: 9, specVersionMax: 8, ledger: "v8" }] } })).toEqual([
-      ["ledgerTable", "rows", 0],
-    ]);
-  });
-
-  it("gives a private process's revision the same table", () => {
-    const parsed = PRIVATE_CORE_SCHEMA.parse({ network: "preprod", database: { kind: "pglite", memory: true }, instanceId: "wallet-1" });
-    expect(parsed.ledgerTable).toEqual(BUILT_IN_PREPROD);
-    expect(PUBLIC_CORE_SCHEMA.parse({ ...CORE_SETTINGS }).ledgerTable).toEqual(BUILT_IN_PREPROD);
+  it("parses the core settings with the network's table", () => {
+    expect(CORE_SCHEMA.parse({ ...CORE_SETTINGS }).ledgerTable).toEqual(BUILT_IN_PREPROD);
   });
 
   it("refuses a custom network without its own rows: no file has its table", () => {

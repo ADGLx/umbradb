@@ -77,8 +77,8 @@ export function pageUrl(origin: string, params: Readonly<Record<string, string>>
   return `${origin}/?${new URLSearchParams(params).toString()}`;
 }
 
-/** A process of the page: the core, or a private instance by its id. */
-export type ProcessName = "core" | string;
+/** A process of the page: the core, its only one. */
+export type ProcessName = "core";
 
 /** `/status`'s body, as far as the tests read it (heights as decimal text). */
 export interface StatusBody {
@@ -89,7 +89,6 @@ export interface StatusBody {
   readonly lag?: string | null;
   readonly reason: { readonly code: string; readonly module: string | null; readonly message: string } | null;
   readonly conditions: readonly { readonly code: string }[];
-  readonly public?: { readonly cursor: string | null; readonly lockstep: boolean | null } | null;
   readonly node?: { readonly finalizedHead: string | null } | null;
 }
 
@@ -97,13 +96,11 @@ export interface StatusBody {
 export interface PageEvent {
   readonly type: string;
   readonly start?: number;
-  readonly instances?: readonly string[];
   readonly error?: { readonly name: string; readonly message: string; readonly code: string | null; readonly details: unknown };
   readonly end?: unknown;
 }
 
-const viewOf = (who: ProcessName): string =>
-  who === "core" ? "window.umbradb?.core" : `window.umbradb?.instances?.[${JSON.stringify(who)}]`;
+const viewOf = (who: ProcessName): string => `window.umbradb?.${who}`;
 
 /** Calls `method` of `who` in the page; null while the page or the process is not there yet. */
 export async function call<T>(tab: ChromeTab, who: ProcessName, method: string, ...args: unknown[]): Promise<T | null> {
@@ -195,18 +192,6 @@ export async function eventWhen(tab: ChromeTab, who: ProcessName, type: string, 
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${who}'s ${type}\n${await tabReport(tab, [who])}`);
     await sleep(200);
   }
-}
-
-/** A link channel the page made (`browser/src/page.ts`'s `LinkRecord`). */
-export interface PageLink {
-  readonly link: number;
-  readonly instance: string;
-  readonly dropped: boolean;
-}
-
-/** Every link channel the page made, in order. */
-export async function linksOf(tab: ChromeTab): Promise<PageLink[]> {
-  return (await tab.evaluate<PageLink[] | null>("window.umbradb?.links ?? null").catch(() => null)) ?? [];
 }
 
 /**

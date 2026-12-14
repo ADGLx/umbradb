@@ -21,7 +21,6 @@ const OTHER = `0x${"ef".repeat(20)}`;
 const FAKE_SOURCE_MODULE = defineModule({
   id: "holdings-fake",
   version: "1.0.0",
-  side: "public",
   requires: [CONFIDENTIAL_HOLDINGS_ITEM],
   provides: [],
   startsMidChain: true,

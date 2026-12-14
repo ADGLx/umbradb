@@ -22,7 +22,6 @@ function digestProbe(seen: string[]): ModuleDeclaration {
   return defineModule({
     id: "token-metadata-digests",
     version: "1.0.0",
-    side: "public",
     requires: ["token-metadata-state"],
     provides: [{ name: "token-metadata-digests-rows", lifetimes: ["table"], table: { schema: "token_metadata_digests", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

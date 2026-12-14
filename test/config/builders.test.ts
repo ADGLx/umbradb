@@ -185,46 +185,27 @@ describe("negative control: a builder typed loosely accepts every one of these",
 });
 
 describe("the core entry's settings are typed as the settings table lists them", () => {
-  it("rejects a private process's field in a public process's core entry, and the reverse", () => {
-    const mixedPublic = () =>
+  it("rejects a field the core settings do not list, and requires the node", () => {
+    const unlisted = () =>
       coreEntry({
         start: 0,
-        // @ts-expect-error `instanceId` is a private process's field, and this entry has the public one's `node`.
+        // @ts-expect-error `instanceId` is no core setting.
         config: { ...CORE_SETTINGS, instanceId: "wallet-1" },
       });
-    const mixedPrivate = () =>
-      coreEntry({
-        start: 0,
-        // @ts-expect-error `lockstepInstances` is the public core's, and this entry has a private `instanceId`.
-        config: { network: "preprod", database: { kind: "pglite", memory: true }, instanceId: "wallet-1", lockstepInstances: [] },
-      });
-    expectTypeOf(mixedPublic).toBeFunction();
-    expectTypeOf(mixedPrivate).toBeFunction();
-  });
-
-  it("requires a public process's node or a private one's instanceId, and refuses the other's fields built first", () => {
-    // Types, not literals: an object built first gets no excess-property check, so only the types refuse these.
+    expectTypeOf(unlisted).toBeFunction();
+    // Types, not literals: an object built first gets no excess-property check (an unlisted key is the validation's).
     type Minimal = { network: "preprod"; database: DatabasePartsInput };
-    expectTypeOf<Accepts<typeof coreEntry, Minimal & { node: string }>>().toEqualTypeOf<true>();
-    expectTypeOf<Accepts<typeof coreEntry, Minimal & { instanceId: string }>>().toEqualTypeOf<true>();
+    type Given = Minimal & { node: string };
+    expectTypeOf<Accepts<typeof coreEntry, Given>>().toEqualTypeOf<true>();
     expectTypeOf<Accepts<typeof coreEntry, Minimal>>().toEqualTypeOf<false>();
-    type Public = Minimal & { node: string };
-    expectTypeOf<Accepts<typeof coreEntry, Public & { instanceId: string }>>().toEqualTypeOf<false>();
-    expectTypeOf<Accepts<typeof coreEntry, Public & { publicDatabase: DatabasePartsInput }>>().toEqualTypeOf<false>();
-    expectTypeOf<Accepts<typeof coreEntry, Public & { privateLink: string }>>().toEqualTypeOf<false>();
-    type Private = Minimal & { instanceId: string };
-    expectTypeOf<Accepts<typeof coreEntry, Private & { node: string }>>().toEqualTypeOf<false>();
-    expectTypeOf<Accepts<typeof coreEntry, Private & { lockstepInstances: string[] }>>().toEqualTypeOf<false>();
-    expectTypeOf<Accepts<typeof coreEntry, Private & { transportReader: { user: string } }>>().toEqualTypeOf<false>();
     // A connection string is no database setting.
     expectTypeOf<Accepts<typeof coreEntry, { network: "preprod"; database: string; node: string }>>().toEqualTypeOf<false>();
     // The negative control: the loose builder accepts each of them.
     expectTypeOf<Accepts<typeof loose, Minimal>>().toEqualTypeOf<true>();
-    expectTypeOf<Accepts<typeof loose, Public & { instanceId: string }>>().toEqualTypeOf<true>();
   });
 
-  it("accepts every field of the table, for a public and a private process", () => {
-    const publicCore = coreEntry({
+  it("accepts every field of the table", () => {
+    const core = coreEntry({
       start: 0,
       stop: 99,
       config: {
@@ -239,14 +220,11 @@ describe("the core entry's settings are typed as the settings table lists them",
         retainStates: 0,
         database: { kind: "postgres", host: "db", port: 5432, user: "indexer", password: "p", name: "umbradb", ssl: "require" },
         node: "ws://127.0.0.1:9944",
-        listen: { api: "0.0.0.0:8080", admin: "0.0.0.0:8081", privateLink: "0.0.0.0:8082" },
-        transportReader: { user: "umbradb_transport", password: "r" },
+        listen: { api: "0.0.0.0:8080", admin: "0.0.0.0:8081" },
         tipCap: 600,
         prefetchWindow: 64,
         backoffCeilingMs: 30_000,
-        lockstepInstances: ["wallet-1"],
         backupAtStop: "/backups/at-stop.dump",
-        tls: { certificate: "-----BEGIN CERTIFICATE-----", key: "-----BEGIN PRIVATE KEY-----", trustedRoots: [] },
         livenessTimeoutMs: 30_000,
         apiReadTimeoutMs: 30_000,
         apiDocs: "ui",
@@ -258,19 +236,7 @@ describe("the core entry's settings are typed as the settings table lists them",
         reclamationCache: { keys: 100_000, verify: false },
       },
     });
-    const privateCore = coreEntry({
-      start: 0,
-      config: {
-        network: "preprod",
-        database: { kind: "pglite", path: "/var/lib/umbradb/wallet" },
-        instanceId: "wallet-1",
-        publicDatabase: { kind: "postgres", host: "db", user: "reader", name: "umbradb", ssl: "verify-full" },
-        privateLink: "core.internal:8082",
-        developmentOptIn: true,
-      },
-    });
-    expect(plainData(publicCore)).toEqual(publicCore);
-    expect(plainData(privateCore)).toEqual(privateCore);
+    expect(plainData(core)).toEqual(core);
   });
 });
 

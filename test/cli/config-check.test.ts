@@ -374,14 +374,12 @@ describe("the type check's options, as the process loads the file", () => {
   });
 });
 
-describe("the process's side, from the configuration", () => {
-  it("a private configuration is validated against the private core schema", async () => {
-    const settings = JSON.stringify({ network: "preprod", database: unanswered, instanceId: "wallet-1" });
-    const file = project.write("private.config.ts", coreOnly(settings));
+describe("the core's settings", () => {
+  it("refuses a setting the core does not have", async () => {
+    const settings = JSON.stringify({ network: "preprod", node: "ws://127.0.0.1:9944", database: unanswered, instanceId: "wallet-1" });
+    const file = project.write("unknown-setting.config.ts", coreOnly(settings));
     const report = await configCheck({ file, cwd: project.dir });
-    expect(codesOf(report, "configuration")).toEqual([]);
-    const forced = await configCheck({ file, cwd: project.dir, side: "public" });
-    expect(codesOf(forced, "configuration")).toContain("invalid-configuration settings-unknown entries[0].config.instanceId");
+    expect(codesOf(report, "configuration")).toEqual(["invalid-configuration settings-unknown entries[0].config.instanceId"]);
   });
 });
 
@@ -391,7 +389,7 @@ describe("modules: the build's, or a host program's", () => {
     return configText(project.builders, [
       'import { z } from "zod";',
       "const stats = defineModule({",
-      '  id: "stats", version: "1.2.0", side: "public", requires: ["block-header"], provides: [],',
+      '  id: "stats", version: "1.2.0", requires: ["block-header"], provides: [],',
       "  startsMidChain: true, migrations: [], points: {},",
       '  configSchema: z.object({ pollMs: z.number().int().meta({ kind: "operational" }) }),',
       "});",
@@ -407,7 +405,6 @@ describe("modules: the build's, or a host program's", () => {
   const STATS = defineModule({
     id: "stats",
     version: "1.2.0",
-    side: "public",
     requires: ["block-header"],
     provides: [],
     startsMidChain: true,
@@ -422,19 +419,19 @@ describe("modules: the build's, or a host program's", () => {
     const result = await check(file);
     expect(result.code).toBe(EXIT.failed);
     expect(result.stdout).toContain("entries[1].id (stats from 10): this build has no module stats");
-    expect(resolveDeclarations({ userModules: [], side: "public" }).user).toEqual([]);
+    expect(resolveDeclarations({ userModules: [] }).user).toEqual([]);
   });
 
   it("a host program passes its own declarations to configCheck, and the file checks against them", async () => {
     const file = project.write("stats-host.config.ts", withStats());
-    const build = resolveDeclarations({ userModules: [], side: "public" });
+    const build = resolveDeclarations({ userModules: [] });
     const declarations = validateDeclarations({ backbone: build.backbone, core: build.core, user: [STATS] });
     const report = await configCheck({ file, cwd: project.dir, declarations });
     expect(report.passed).toBe(true);
   });
 
   it("the build's modules are its backbone parts and core modules with declarations, validated", () => {
-    const build = resolveDeclarations({ userModules: [], side: "public" });
+    const build = resolveDeclarations({ userModules: [] });
     expect(build.backbone.map((part) => part.id)).toEqual(["core-chain", "core-block-fetch", "core-block-commit", "core-digest", "core-health", "core-status", "core-config"]);
     // The optional core modules, off unless a configuration enables them.
     expect(build.core.map((part) => part.id)).toEqual([
@@ -511,7 +508,6 @@ describe("the report's other paths", () => {
         defineModule({
           id: "kindless",
           version: "1.0.0",
-          side: "public",
           requires: ["block-header"],
           provides: [],
           startsMidChain: true,

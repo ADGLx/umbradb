@@ -35,7 +35,6 @@ function ledgerEventsStandIn(eventsAt: (height: bigint) => readonly LedgerEvent[
   return {
     id: "ledger-events-stand-in",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header", "ledger-version"],
     provides: [{ name: LEDGER_EVENTS_ITEM, lifetimes: ["block"] }],
     startsMidChain: true,

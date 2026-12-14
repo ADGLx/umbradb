@@ -83,12 +83,10 @@ export function schemaPlan(declarations: readonly ModuleDeclaration[]): SchemaPl
  * `declaration`'s table indexes, each with its item's schema from the `table` item a module of `modules` (the
  * requirement graph's) provides. Leaves out an index on a `mayUse` item no module provides: it is built once one does.
  * Refuses with `invalid-declaration` any other item no module provides as a table, or a table the item does not list.
- * `publicItems` (a private process's) are refused: it cannot index those.
  */
 export function tableIndexRequests(
   declaration: ModuleDeclaration,
   modules: readonly ModuleDeclaration[],
-  publicItems: ReadonlySet<string> = new Set(),
 ): TableIndexRequest[] {
   const mayUse = declaration.mayUse ?? [];
   return (declaration.tableIndexes ?? []).flatMap((index, position) => {
@@ -96,15 +94,12 @@ export function tableIndexRequests(
     const table = modules
       .flatMap((module) => module.provides)
       .find((item) => item.name === index.item && item.table !== undefined)?.table;
-    if (table === undefined && mayUse.includes(index.item) && !publicItems.has(index.item)) return [];
+    if (table === undefined && mayUse.includes(index.item)) return [];
     if (table === undefined || !table.tables.includes(index.table)) {
       const why =
         table !== undefined
           ? `${index.item}'s tables are ${table.tables.join(", ")}`
-          : publicItems.has(index.item)
-            ? `${index.item} is a public item, which a private process only reads: copy what the module needs into a ` +
-              "private table at on-fetch, or have a public module declare the index"
-            : `no module of this database provides ${index.item} as a table item`;
+          : `no module of this database provides ${index.item} as a table item`;
       const message = `module ${declaration.id}: ${field} indexes ${index.item}'s table ${index.table}, but ${why}`;
       throw new UmbraError("invalid-declaration", message, {
         module: declaration.id,

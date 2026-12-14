@@ -111,7 +111,6 @@ const pirStandIns =
         defineModule({
           id,
           version: "0.10.0", // as the snapshot recorded it
-          side: "public",
           requires: ["blocks"],
           provides: [],
           startsMidChain: true,

@@ -139,9 +139,9 @@ describe.each(PROCESS_BACKENDS)("mod-dust-spends in the process on $name", (back
 });
 
 describe("the declaration of mod-dust-spends", () => {
-  it("is a public module with no table, migration, route, topic or setting, requiring the registry and the rows it reads", () => {
+  it("is a module with no table, migration, route, topic or setting, requiring the registry and the rows it reads", () => {
     const d = MOD_DUST_SPENDS as ModuleDeclaration;
-    expect([d.id, d.side, d.startsMidChain, d.migrations, d.provides, Object.keys(d.points)]).toEqual(["mod-dust-spends", "public", true, [], [], ["on-start-api"]]);
+    expect([d.id, d.startsMidChain, d.migrations, d.provides, Object.keys(d.points)]).toEqual(["mod-dust-spends", true, [], [], ["on-start-api"]]);
     expect(d.requires).toEqual(["mod-dust-registry", "dust-spends", "ledger-state"]);
     expect(d.configSchema.safeParse({}).success).toBe(true);
     expect(d.configSchema.safeParse({ folder: "x" }).success).toBe(true);

@@ -106,7 +106,6 @@ function generationsProvider(): ModuleDeclaration {
   return defineModule({
     id: "test-dust-generations",
     version: "1.0.0",
-    side: "public",
     requires: ["blocks"],
     provides: [{ name: DUST_GENERATIONS_ITEM, lifetimes: ["process"] }],
     startsMidChain: true,

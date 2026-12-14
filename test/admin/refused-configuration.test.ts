@@ -404,7 +404,6 @@ function stoppedWith(handle: ProcessHandle, also: () => Promise<void>): ProcessH
     resume: () => handle.resume(),
     api: handle.api,
     admin: handle.admin,
-    privateLink: handle.privateLink,
     opened: () => handle.opened(),
     stop: () => {
       stopping ??= (async () => {
@@ -580,7 +579,7 @@ describe.each(PROCESS_BACKENDS)("a refused configuration ends startUmbraDB on $n
     await expect(handle.started).rejects.toMatchObject({ code: "invalid-declaration", details: { module: "Bad" } });
     expect(await within(handle.closed, ENDS_WITHIN_MS)).toBe(true);
     expect(handle.status()).toMatchObject({ state: "refused", reason: { code: "invalid-declaration", module: "Bad" } });
-    expect(handle.status().listening).toEqual({ api: null, admin: null, privateLink: null });
+    expect(handle.status().listening).toEqual({ api: null, admin: null });
     expect(lines).toEqual([
       "startup refused: invalid-declaration (1 finding); the process ends",
       expect.stringMatching(/^startup refused: the user module Bad: .* \[invalid-declaration\]$/),

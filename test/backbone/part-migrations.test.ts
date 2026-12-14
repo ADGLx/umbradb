@@ -30,8 +30,7 @@ import { type LedgerScenario, ledgerScenario } from "./ledger-tapes.js";
  *   build wrote, with one part's records an earlier build's, nothing changes, and the same database starts again once
  *   its records are this build's.
  *
- * `core-private-source`'s, on a private process, is `../private/part-migrations.test.ts`; a backup carrying an earlier
- * build's migrations, `../backup/restore-earlier-build.test.ts`.
+ * A backup carrying an earlier build's migrations is `../backup/restore-earlier-build.test.ts`.
  */
 
 /** Two empty v9 blocks from a blank genesis state: enough for startup, the migrations and a committed head. */
@@ -70,10 +69,8 @@ async function startOn(db: ProcessDatabase, records: readonly TapeRecord[], head
 }
 
 describe("the parts that had two migrations", () => {
-  it("core-chain, core-ledger-state and core-private-source each declare one migration, 001, and core-ledger-state a later 002", () => {
-    for (const part of ["core-chain", "core-private-source"] as const) {
-      expect(THIS_BUILD[part].map((row) => row.id), part).toEqual(["001"]);
-    }
+  it("core-chain and core-ledger-state each declare one migration, 001, and core-ledger-state a later 002", () => {
+    expect(THIS_BUILD["core-chain"].map((row) => row.id)).toEqual(["001"]);
     // 002 adds a zswap output's evidence kind and ciphertext to core_ledger_state.events; 001 is the folded one.
     expect(THIS_BUILD["core-ledger-state"].map((row) => row.id)).toEqual(["001", "002"]);
   });

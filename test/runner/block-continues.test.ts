@@ -325,7 +325,6 @@ function quietModule(id: string): ModuleDeclaration {
   return {
     id,
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [{ name: `${id}-rows`, lifetimes: ["table"], table: { schema: id, tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

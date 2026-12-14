@@ -15,7 +15,6 @@ export const SEEN: string[] = [];
 export const TASK_ROWS: ModuleDeclaration = {
   id: "task-rows",
   version: "1.0.0",
-  side: "public",
   requires: ["block-parsed"],
   provides: [{ name: "task-thread", lifetimes: ["block"] }],
   startsMidChain: true,

@@ -22,10 +22,9 @@ import { TEST_CONFIGURATION } from "./browser-harness.js";
  * the build by name, the rewrite of the vendored ledger packages' Node.js entries, and the check of every vendored
  * package file the build bundles against its recorded SHA-256.
  *
- * The socket carriers (the private link's server and client, the module API's Node.js handlers and listener) are in
- * the bundles only as their stubs, the private link's and the module API's session logic bundled whole; `node:http`,
- * `node:https` and `ws` have no browser replacement, so a build that carried a carrier itself would fail, naming it
- * (the negative control below).
+ * The socket carrier (the module API's Node.js handlers and listener) is in the bundles only as its stub, the module
+ * API's session logic bundled whole; `node:http`, `node:https` and `ws` have no browser replacement, so a build that
+ * carried the carrier itself would fail, naming it (the negative control below).
  */
 
 const directories: string[] = [];
@@ -103,13 +102,12 @@ function importedFrom(target: string, bundled: readonly string[]): Map<string, s
 }
 
 describe("the browser build", () => {
-  it("writes the page, the core, private and ledger workers, PGlite's and pglite-tools' files and the ledger packages' WebAssembly", () => {
+  it("writes the page, the core and ledger workers, PGlite's and pglite-tools' files and the ledger packages' WebAssembly", () => {
     for (const build of [defaultBuild, testBuild]) {
       for (const file of [
         "index.html",
         "page.js",
         "core-worker.js",
-        "private-worker.js",
         "ledger-worker.js",
         "pglite.wasm",
         "pglite.data",
@@ -121,11 +119,11 @@ describe("the browser build", () => {
         expect(build.files, file).toContain(file);
       }
       // Each bundle imports nothing: everything it runs is in it (PGlite's Node.js paths stay dynamic, never reached).
-      expect(build.staticImports).toEqual({ "page.js": [], "core-worker.js": [], "private-worker.js": [], "ledger-worker.js": [] });
+      expect(build.staticImports).toEqual({ "page.js": [], "core-worker.js": [], "ledger-worker.js": [] });
     }
   });
 
-  it("bundles UmbraDB's own runner, database API, ledger worker and process transport, and none of the replaced modules", () => {
+  it("bundles UmbraDB's own runner, database API and ledger worker, and none of the replaced modules", () => {
     for (const shared of [
       "src/runner/process.ts",
       "src/runner/loop.ts",
@@ -137,16 +135,11 @@ describe("the browser build", () => {
       "src/ledger/worker/host.ts",
       "src/ledger/worker/entry.ts",
       "src/ledger/load.ts",
-      "src/private/core-transport.ts",
-      "src/private/private-transport.ts",
-      // The private link over channels and the module API's session logic: the demo's carriers.
-      "src/private/core-channels.ts",
-      "src/private/private-channels.ts",
+      // The module API's session logic: the demo's carrier.
       "src/library/channels.ts",
       "src/runner/api-session.ts",
       "src/runner/api-server.ts",
       "src/runner/api-answers.ts",
-      "browser/src/link.ts",
       "src/admin/process-admin.ts",
       "src/cli/build-modules.ts",
       // The page's backup and restore: the same backup text and restore as the commands', and pglite-tools.
@@ -166,17 +159,16 @@ describe("the browser build", () => {
     for (const left of ["src/admin/serve.ts", "src/admin/worker.ts", "src/config/load.ts", "src/library/start-umbradb.ts"]) {
       expect(testBuild.inputs, left).not.toContain(left);
     }
-    // The socket carriers are their stubs only; no shim of a socket is left.
-    for (const carrier of ["src/private/core-socket.ts", "src/private/private-socket.ts", "src/runner/api-socket.ts"]) {
-      expect(testBuild.inputs, carrier).not.toContain(carrier);
-      expect(testBuild.inputs, carrier).toContain(`umbradb-unavailable:${join(REPOSITORY, carrier)}`);
-    }
+    // The socket carrier is its stub only; no shim of a socket is left.
+    const carrier = "src/runner/api-socket.ts";
+    expect(testBuild.inputs, carrier).not.toContain(carrier);
+    expect(testBuild.inputs, carrier).toContain(`umbradb-unavailable:${join(REPOSITORY, carrier)}`);
     expect(testBuild.inputs.filter((input) => input.startsWith("browser/src/net/") || input.startsWith("browser/src/runner/"))).toEqual([]);
     expect(testBuild.inputs.some((input) => input.includes("node_modules/postgres/"))).toBe(false);
     expect(testBuild.inputs.some((input) => /node_modules\/ws\//.test(input))).toBe(false);
   });
 
-  it("fails, naming the importer, on node:http, node:https or ws outside a stubbed carrier; without the stubs, on the carriers' own", async () => {
+  it("fails, naming the importer, on node:http, node:https or ws outside a stubbed carrier; without the stub, on the carrier's own", async () => {
     const directory = temporary("umbradb-build-");
     for (const imported of ["node:http", "node:https", "ws"]) {
       const configuration = join(directory, `configuration-${imported.replace(":", "-")}.ts`);
@@ -185,11 +177,9 @@ describe("the browser build", () => {
         new RegExp(`${imported}, imported by .*configuration-.*\\.ts, has no browser replacement`),
       );
     }
-    // The negative control: the carriers carried themselves fail the build, by their own imports.
+    // The negative control: the carrier carried itself fails the build, by its own imports.
     const failed = buildBrowser({ outdir: join(directory, "out2"), configuration: TEST_CONFIGURATION, unavailable: ["src/backup/backup.ts"] });
-    await expect(failed).rejects.toThrow(/(node:http|node:https|ws), imported by src\/private\/core-socket\.ts, has no browser replacement/);
     await expect(failed).rejects.toThrow(/(node:http|ws), imported by src\/runner\/api-socket\.ts, has no browser replacement/);
-    await expect(failed).rejects.toThrow(/ws, imported by src\/private\/private-socket\.ts, has no browser replacement/);
   }, 300_000);
 
   it("gives, in each replacement, every value the bundled files of src/ import from the module it replaces", () => {
@@ -208,7 +198,7 @@ describe("the browser build", () => {
   });
 
   it("bundles a module the browser does not carry as one whose exports fail when used, so its importers still build", async () => {
-    expect(UNAVAILABLE).toEqual(["src/backup/backup.ts", "src/private/core-socket.ts", "src/private/private-socket.ts", "src/runner/api-socket.ts"]);
+    expect(UNAVAILABLE).toEqual(["src/backup/backup.ts", "src/runner/api-socket.ts"]);
     const stub = unavailableModule(
       [
         'import { x } from "./x.js";',

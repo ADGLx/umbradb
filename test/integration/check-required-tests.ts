@@ -96,10 +96,10 @@ export function statusesFromReport(report: JsonReport): Map<string, string[]> {
 /** The pinned count of `required` tests. Structurally PINS the manifest so silently deleting (or
  *  adding) a required entry fails the gate: {@link loadManifest} rejects a manifest whose `required`
  *  length drifts from this constant. Bump it deliberately when a required test is genuinely
- *  added/removed. It is 22: the crash harness's smoke ids 1-4 (`crash-harness.smoke.*`; ids 5-25 were
- *  retired) and the 18 acceptance-criteria ids whose tests exist. The crash runs after 0.10.0 bring the
- *  other four (26). */
-export const EXPECTED_REQUIRED_COUNT = 22;
+ *  added/removed. It is 21: the crash harness's smoke ids 1-4 (`crash-harness.smoke.*`; ids 5-25 were
+ *  retired) and the 17 acceptance-criteria ids whose tests exist. The crash runs after 0.10.0 bring the
+ *  other four (25). */
+export const EXPECTED_REQUIRED_COUNT = 21;
 
 /** The pinned count of `deferred` (WHERE-gated optional-feature) tests. Structurally PINS
  *  the deferred exemption set so deleting the sole deferred entry (a green "0 deferred" gate) fails the

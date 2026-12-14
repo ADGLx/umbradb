@@ -134,13 +134,8 @@ export interface PostgresOptions {
   /** The core entry's `fullPageWritesOffAllowed`: the durability probe's override; default false. */
   readonly fullPageWritesOffAllowed?: boolean;
   /**
-   * Called each time the read pool drops a session it lost (before a read takes another or opens a new one). A private
-   * process uses it to read its public database again at a reconnection. None unless given.
-   */
-  readonly onReadSessionLost?: () => void;
-  /**
    * Whether sessions prepare the statements they repeat; default true. False for a pool on a database another process
-   * migrates, and for one that runs SQL others send (see `SchemaChanges`).
+   * migrates, or that runs SQL whose texts vary (see `SchemaChanges`).
    */
   readonly preparedStatements?: boolean;
   /** The negative control's mapping of the parts to the driver's options; {@link driverConnectionOptions} unless given. */
@@ -266,9 +261,8 @@ const PREPARED_TEXTS = 256;
  * DDL is counted is never prepared again on that session, since the driver would reuse its stale entry: it runs
  * unprepared, as without preparing. A text the session never prepared before the DDL (one it ran only unnamed) has no
  * statement to go stale, and may be prepared after it. A writer's `ROLLBACK` counts too, since the DDL it undoes
- * changes the columns back. Schema changes come from the writer's migrations at startup, under the writer lock. A
- * private process's pool on its public database, which the public process migrates unseen, prepares nothing, nor does
- * the transport's pool, which runs the SQL private clients send (`preparedStatements: false`).
+ * changes the columns back. Schema changes come from the writer's migrations at startup, under the writer lock. A pool
+ * opened with `preparedStatements: false` prepares nothing.
  */
 interface SchemaChanges {
   count: number;
@@ -355,8 +349,7 @@ class Session {
    * Whether `text` runs as a named prepared statement: one prepared since the last schema change, or a new one while
    * this session has prepared fewer than {@link PREPARED_TEXTS} in its life. The driver keeps each without limit for
    * the session's life (it keys them by text, every parameter typed alike). A caller sending ever new texts, such as a
-   * private client's reads or a module's built SQL, so costs the server at most that many; the rest run as now,
-   * described first.
+   * module's built SQL, so costs the server at most that many; the rest run as now, described first.
    */
   private prepares(text: string): boolean {
     if (this.seenSchemaChanges !== this.schemaChanges.count) {
@@ -648,7 +641,6 @@ class ReadPool {
   constructor(
     private readonly size: number,
     private readonly open: () => Session,
-    private readonly lost: () => void = () => undefined,
   ) {}
 
   async acquire(): Promise<Session> {
@@ -688,8 +680,6 @@ class ReadPool {
 
   private drop(session: Session): void {
     this.all.delete(session);
-    // A session dropped while the pool is open was lost (an ended one is the pool's own close).
-    if (!this.closed) this.lost();
     void session.end();
   }
 }
@@ -832,7 +822,7 @@ export function openPostgres(options: PostgresOptions): Database {
   const session = (role: Role) => () =>
     new Session(connection, role, options.connectTimeoutSeconds, schemaChanges, preparedLimit);
   const writer = new Writer(session("writer"), options.fullPageWritesOffAllowed ?? false);
-  const pool = new ReadPool(readConnections, session("reader"), options.onReadSessionLost);
+  const pool = new ReadPool(readConnections, session("reader"));
   let closed = false;
 
   const database: Database = {

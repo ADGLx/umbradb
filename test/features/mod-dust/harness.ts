@@ -54,7 +54,6 @@ export function parametersProvider(change?: ParameterChange): ModuleDeclaration 
   return defineModule({
     id: "test-ledger-parameters",
     version: "1.0.0",
-    side: "public",
     requires: ["blocks"],
     provides: [{ name: "ledger-parameters", lifetimes: ["process"] }],
     startsMidChain: true,
@@ -73,7 +72,6 @@ export function submoduleModule(sub: DustSubmodule): ModuleDeclaration {
   return defineModule({
     id: sub.options.id,
     version: "1.0.0",
-    side: "public",
     requires: ["mod-dust-registry"],
     provides: [],
     startsMidChain: true,

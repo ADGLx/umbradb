@@ -15,11 +15,6 @@
  *   `umbradb run` reads it): its genesis hash, its finalized block at the backup's height and, with `core-ledger-state`
  *   in the history, its ledger state root there. The node client retries an unreachable node as a process does, each
  *   retry on stderr; Ctrl-C ends the command.
- * - **A private process's configuration** (its `core` entry has no `node`): its chain is its public database, read as
- *   the private process reads it (`openPublicSide` of `core-private-source`). A PostgreSQL `publicDatabase` is read
- *   directly, with reads only; otherwise the chain is read through the core's transport at `privateLink`, whose
- *   `hello` gives an empty private database's position, S − 1 with no hash. The transport's lines go to stderr. The
- *   restore checks the backup's binding and block against it (`src/backup/restore.ts`).
  * - **Refusals** (exit 1, nothing committed, the target left as it was): the restore's own refusal codes, the
  *   configuration's own and the database's failures. A wrong argument prints the usage (exit 2). Every text passes
  *   through the redaction of the file's secrets (the database and node URLs among them) and of any URL's credentials.
@@ -29,7 +24,6 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { nodeSourceOf } from "../backbone/core-block-fetch/node-source.js";
 import { nodeOptionsOf } from "../backbone/core-chain/core-chain.js";
-import { openPublicSide, type PublicDatabase } from "../backbone/core-private-source/public-database.js";
 import { firstLine } from "../backup/backup.js";
 import { readManifestLine } from "../backup/manifest.js";
 import { type RestoreChain, type RestoreSeams, restoreBackup } from "../backup/restore.js";
@@ -38,7 +32,6 @@ import type { PlainObject } from "../config/plain-data.js";
 import { redactor } from "../config/redact.js";
 import { UmbraError } from "../db/errors.js";
 import { NodeClient } from "../node/client.js";
-import type { TransportTls } from "../private/core-transport.js";
 import type { BlockSource } from "../runner/block-source.js";
 import { type CommandConfig, commandTarget, openRestoreTarget, readCommandConfig } from "./configured.js";
 import { manifestHistory, writeHistoryFile } from "./history.js";
@@ -91,11 +84,6 @@ export function restoreArguments(
 export interface RestoreCommandSeams {
   /** The chain the checks read, in place of the configuration's node (an in-memory chain, a negative control's). */
   readonly source?: (config: CommandConfig) => BlockSource;
-  /**
-   * A private process's public database, in place of the one its configuration names (the tests' direct reads of a
-   * PGlite core's database).
-   */
-  readonly publicDatabase?: (config: CommandConfig) => PublicDatabase;
   /** The restore's own seams (`RestoreSeams`). */
   readonly restore?: RestoreSeams;
 }
@@ -126,36 +114,12 @@ interface Chain {
 
 /**
  * The restore's chain (see the module comment): the configuration's node — one node client, `core-block-fetch`'s node
- * source over it —, or, for a private process's configuration, which has no `node`, its public database.
+ * source over it.
  */
 function chainOf(config: CommandConfig, seams: RestoreCommandSeams, log: (line: string) => void): Chain {
   const options = nodeOptionsOf(config.core.settings as PlainObject);
-  if (options === null) {
-    if (seams.publicDatabase !== undefined) {
-      return { chain: { publicDatabase: seams.publicDatabase(config) }, close: async () => undefined };
-    }
-    // The target is empty: its position is a private database's before its first commit. Its link is the address the
-    // revision writes as privateLink, with its tls, as the command's process connects.
-    const start = BigInt(config.checked.start);
-    const address = config.surfaces.privateLink;
-    const tls = (config.core.settings as PlainObject).tls as unknown as TransportTls | undefined;
-    const side = openPublicSide(config.core, {
-      link: address === null ? null : { address, tls },
-      position: () => ({ height: start - 1n, hash: null }),
-      log,
-    });
-    return {
-      chain: { publicDatabase: side.publicDatabase },
-      async close() {
-        try {
-          await side.publicDatabase.close();
-        } finally {
-          await side.transport?.close();
-        }
-      },
-    };
-  }
   if (seams.source !== undefined) return { chain: { source: seams.source(config) }, close: async () => undefined };
+  if (options === null) throw new Error("umbradb restore: the configuration's core entry has no node");
   const client = new NodeClient({
     ...options,
     onRetry: (retry) => log(`node retries in ${retry.delayMs} ms (${retry.operation}, attempt ${retry.attempt})`),

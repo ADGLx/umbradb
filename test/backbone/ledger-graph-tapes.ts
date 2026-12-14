@@ -187,7 +187,6 @@ export function sweepWatcher(seen: Seen, record?: WorkerRecord): ModuleDeclarati
   return {
     id: "sweep-watch",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header", "ledger-state"],
     provides: [{ name: "sweep-watch-rows", lifetimes: ["table"], table: { schema: "sweep_watch", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

@@ -9,11 +9,10 @@
  * - the cursor, the finalized head and the lag, with heights as decimal text;
  * - for `refused` and `halted`, the reason as a sanitized error: its code, height, module and point, a message built
  *   from those alone, and allowlisted details, never a raw exception message;
- * - the instance's role;
  * - the last commit's wall-clock time as RFC 3339 UTC text;
  * - the node as the core sees it;
  * - every part of the database with its tables' digest rows;
- * - the ledger, the private instances and the public side;
+ * - the ledger;
  * - `uptimeMs`: the milliseconds since the process started, by the monotonic clock every thread reads alike
  *   (`process.hrtime.bigint()`), computed here at each request rather than published every second.
  *

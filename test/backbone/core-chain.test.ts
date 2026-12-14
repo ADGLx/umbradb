@@ -93,7 +93,6 @@ describe("core-chain's declaration", () => {
     expect(CORE_CHAIN_ID).toBe("core-chain");
     expect(BACKBONE_ORDER[0]).toBe(CORE_CHAIN_ID);
     expect(CORE_CHAIN.version).toBe(UMBRADB_VERSION);
-    expect(CORE_CHAIN.side).toBe("public");
     expect(CORE_CHAIN.requires).toEqual([]);
     expect(CORE_CHAIN.startsMidChain).toBe(true);
     expect(typeof (CORE_CHAIN as { entry?: unknown }).entry).toBe("function");
@@ -120,8 +119,8 @@ describe("core-chain's declaration", () => {
     expect(CORE_CHAIN.migrations).toEqual(CORE_CHAIN_MIGRATIONS.map(({ id, sql }) => ({ id, sql })));
     expect(CORE_CHAIN_MIGRATIONS.map(({ id }) => id)).toEqual(["001"]);
     const sha = (sql: string) => createHash("sha256").update(sql, "utf8").digest("hex");
-    // 001 is the two migrations of the builds before one migration per part, the configuration history's (with the
-    // column `provides` for private processes) and the identity's, in one; those builds' databases recorded another
+    // 001 is the two migrations of the builds before one migration per part, the configuration history's (with its
+    // column `provides`) and the identity's, in one; those builds' databases recorded another
     // 001 and are refused. From now on a database that applied it keeps its checksum.
     expect(sha(CORE_CHAIN_MIGRATION.sql)).toBe(CORE_CHAIN_MIGRATION_SHA256);
     expect(CORE_CHAIN_MIGRATION.sql).toContain("  provides text[] NOT NULL,\n");
@@ -137,12 +136,12 @@ describe("core-chain's declaration", () => {
     // nodeBatchBlocks: room for each block's calls (hash, block, events, root) in one batch; 1 sends none.
     expect(nodeOptionsOf({ node: NODE, backoffCeilingMs: 5_000, nodeBatchBlocks: 8 })).toEqual({ url: NODE, backoffCeilingMs: 5_000, batchSize: 32 });
     expect(nodeOptionsOf({ node: NODE, backoffCeilingMs: 5_000, nodeBatchBlocks: 1 })?.batchSize).toBe(1);
-    // A private process has no node: it publishes no node client.
-    expect(nodeOptionsOf({ instanceId: "p", backoffCeilingMs: 30_000 })).toBeNull();
+    // Settings without a node (an in-memory source's process): no node client.
+    expect(nodeOptionsOf({ backoffCeilingMs: 30_000 })).toBeNull();
   });
 });
 
-/** The pinned SHA-256 of migration 001: `core_chain.config` (with the private processes' `provides`) and `core_chain.identity`. */
+/** The pinned SHA-256 of migration 001: `core_chain.config` (with its `provides`) and `core_chain.identity`. */
 const CORE_CHAIN_MIGRATION_SHA256 = "b8656c45d3574634d6622d017d06fc97a0aa9eeea5827ba0c31eb69e26048ef3";
 
 describe("the startup checks and the wait for the node", () => {
@@ -479,7 +478,7 @@ const LEDGER_TABLE: LedgerTable = ledgerTableOf("preprod", undefined);
 /** The configuration of the chain's tests: a `core` entry from each of `starts` (S is the lowest). */
 function configOf(declarations: DeclarationSet<ModuleDeclaration>, starts: readonly bigint[] = [S]): CheckedConfig {
   const entries = starts.map((start) => core({ kind: "pglite", memory: true }, Number(start)));
-  return validateConfig({ config: { data: plainData({ entries }) }, declarations, side: "public" });
+  return validateConfig({ config: { data: plainData({ entries }) }, declarations });
 }
 
 /**
@@ -698,7 +697,7 @@ describe.each(BACKENDS)("core-chain bound to a process on $name", (backend: Test
     expect(await rejectionOf((items.get("node-client") as NodeClient).finalizedHead())).toMatchObject({ code: "handle-closed" });
   }, 120_000);
 
-  it("publishes no node client for a process without a node (a private process)", async () => {
+  it("publishes no node client for a process without a node", async () => {
     const { db } = await backend.database("SELECT 1", cursorHeight);
     // A backbone of core-chain alone: no core-block-fetch, which would require the node client (process-item-missing).
     const started = await startChain(db, { node: false, backbone: [CORE_CHAIN] });
@@ -731,7 +730,7 @@ describe("core-chain outside a process", () => {
 
 describe("the table items a revision's row records (core_chain.config.provides)", () => {
   it("records a module's table items from its declaration and the core's from the backbone, each once, by UTF-8 bytes", () => {
-    const build = resolveDeclarations({ userModules: [], side: "public" });
+    const build = resolveDeclarations({ userModules: [] });
     expect(tableItemsOf(build, "core")).toEqual(["blocks", "chain-identity", "digest-checkpoints", "digest-tables"]);
     expect(tableItemsOf(build, "core-ledger-state")).toEqual(["ledger-events", "ledger-state", "segment-results"]);
     // Both providers of the shared contract-logs record it.
@@ -753,18 +752,7 @@ describe("the table items a revision's row records (core_chain.config.provides)"
     expect(tableItemsOf({ backbone: [], core: [], user: [m] }, "m")).toEqual(["Zz", "aa", "zz", "é", "\uFF5E", "\u{1F600}"]);
   });
 
-  it("records a private process's core from its own backbone (core-private-source, core-digest)", () => {
-    // core-private-source's accepted-config-hash beside its private-cursor.
-    expect(tableItemsOf(resolveDeclarations({ userModules: [], side: "private" }), "core")).toEqual([
-      "accepted-config-hash",
-      "chain-identity",
-      "digest-checkpoints",
-      "digest-tables",
-      "private-cursor",
-    ]);
-  });
-
   it("throws for an id the build has no declaration of: the configuration refuses such an entry first", () => {
-    expect(() => tableItemsOf(resolveDeclarations({ userModules: [], side: "public" }), "nobody")).toThrow(/tableItemsOf: the build has no module nobody/);
+    expect(() => tableItemsOf(resolveDeclarations({ userModules: [] }), "nobody")).toThrow(/tableItemsOf: the build has no module nobody/);
   });
 });

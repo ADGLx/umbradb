@@ -28,7 +28,7 @@ adheres to [Semantic Versioning](https://semver.org/).
   module's emit does not change, and the list form of `topics` keeps its meaning (module guide §7, A.5).
 - `tableIndexes` in a module declaration: indexes on tables of items the module requires, which UmbraDB builds at
   startup as the table's owner, shares between modules declaring the same one, and drops once none does (module guide
-  §15).
+  §14).
 - Confidential holdings, a hub with pluggable sources and frontends: `confidential-holdings` (`CONFIDENTIAL_HOLDINGS`)
   holds sessions in memory, opened with a credential per source and open until closed, dropping only each account's
   cache when it is idle; `holdings-oz-cft` (`HOLDINGS_OZ_CFT`) reads
@@ -269,7 +269,7 @@ adheres to [Semantic Versioning](https://semver.org/).
   tables in memory. Its names come from submodules, which require its `process` item
   `mod-shielded-registry` and register with it; with none it publishes a manifest with no name. It needs the IPIR+SP
   add-on (startup is refused without it), `core-ledger-parameters`, and a database synced from height 0. It logs the
-  add-on's report of its answer backends once at start and each of the add-on's warnings. Module guide §19, operator
+  add-on's report of its answer backends once at start and each of the add-on's warnings. Module guide §18, operator
   guide "Private shielded sync".
 - `mod-shielded-commitments` (`MOD_SHIELDED_COMMITMENTS`), a submodule of `mod-shielded`: the commitments file,
   `GET /mod-shielded/file/commitments`, one 36-byte entry per shielded output in tree order (the point of its
@@ -323,7 +323,7 @@ adheres to [Semantic Versioning](https://semver.org/).
   `core-ledger-parameters`, not `mod-shielded`. It logs the add-on's report of its answer backends once at start and
   each of the add-on's warnings, as `mod-shielded` does. The client documents `docs/private-sync/dust/era.md`,
   `manifest-fields.md` and `generations-topic.md`, with the vector `test/private-sync/vectors/dust-generations/era.json`.
-  Module guide §19, operator guide "Private Dust sync".
+  Module guide §18, operator guide "Private Dust sync".
 - `mod-dust-spends` (`MOD_DUST_SPENDS`), a submodule of `mod-dust`: the Dust spend file, `GET /mod-dust/file/spends`,
   every Dust spend of the ledger era as an entry of about 9 bytes (the nullifier's first 4 bytes, the declared time,
   the fee, the new coin's position) in chunks of 4,096 (`PSSDUST1`), the full chunks never rewritten and the chunk
@@ -500,8 +500,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 - The network `undeployed`, Midnight's local standalone node, beside `mainnet`, `preprod`, `preview` and `stagenet`.
   Each local chain has its own block 0, so the build records no genesis hash for it: a new database takes its node's
   and records it, and every later start is held to the recorded one (`genesis-mismatch` for a node restarted from a
-  new genesis). Its ledger table is the official networks'. A private process of `undeployed` takes its public
-  database's genesis. `token-metadata`'s latest start on it is 0.
+  new genesis). Its ledger table is the official networks'. `token-metadata`'s latest start on it is 0.
 - Node call counts: the node client counts, per method, the calls made, the tries sent, the frames they went in and
   the calls that failed, by code. `/status` shows them as `node.calls` and the batches as `node.batches`
   (`{ frames, refused }`); the block trace (`UMBRADB_TRACE`) adds a `node` key to each height's line.

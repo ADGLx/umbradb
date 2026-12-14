@@ -1,5 +1,5 @@
 /**
- * The `token-metadata-api` module: `token-metadata`'s tokens over HTTP. A public module, not one of the core's: a
+ * The `token-metadata-api` module: `token-metadata`'s tokens over HTTP. A module, not one of the core's: a
  * configuration enables it with `TOKEN_METADATA_API.entry(...)`, beside `TOKEN_METADATA`'s entry.
  *
  * - **One route**, under the module's namespace: `GET /token-metadata-api/v1/tokens`, whose query parameters select tokens
@@ -30,7 +30,6 @@ export const TOKEN_METADATA_API_ID = "token-metadata-api";
 export const TOKEN_METADATA_API = defineModule({
   id: TOKEN_METADATA_API_ID,
   version: UMBRADB_VERSION,
-  side: "public",
   requires: [TOKEN_METADATA_STATE_ITEM],
   provides: [],
   startsMidChain: true,

@@ -30,7 +30,6 @@ export function workModule(options: WorkOptions): ModuleDeclaration {
   return {
     id: "w",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [{ name: "w-rows", lifetimes: ["table"], table: { schema: "w", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

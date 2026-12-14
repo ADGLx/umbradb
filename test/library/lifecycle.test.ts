@@ -23,7 +23,7 @@ import { portFree } from "./network-refusals.js";
  * criterion names it, its listeners.
  *
  * - starting: mounted `/health/live` 200 `{ live: true, heartbeatAgeMs, livenessTimeoutMs, thread: "host" }`,
- *   `/health/ready` 503, `/status` 200 with `instance.role` null until the side is known, `/config` 200 with every
+ *   `/health/ready` 503, `/status` 200 `starting`, `/config` 200 with every
  *   field but `build` null before the configuration is validated; the module API 503 with the lifecycle's body
  *   (`starting`, no reason).
  * - serving: `syncing`, then `following`; with a readiness lag, mounted and listening `/health/ready` 503 while
@@ -35,11 +35,11 @@ import { portFree } from "./network-refusals.js";
  * - `halted`: live 200, ready 503, `/status` with the reason; reads at the cursor until `stop()`.
  * - a class-A refusal (`library-setting-refused`): mounted live 200, ready 503, `/status` 200 `refused` with the
  *   reason; the module API's 503 carries the same reason; `started` rejects with that code; `closed` resolves; nothing
- *   opened though the module API, admin and the link were each asked to listen at a port of their own — no `listen()`
+ *   opened though the module API and admin were each asked to listen at a port of their own — no `listen()`
  *   at any time (the `net.server.listen` tracing channel), no thread, each port still free, no database; no rejection
  *   unhandled though no handler was attached to `started`.
  * - `[NEG]` class-B refusals: a failing `on-start-db` (`callback-error`, the module and point, `cause` the
- *   thrown value), the module API's port and the link's port in use (`listen-failed`); a listening admin answers
+ *   thrown value), the module API's port in use (`listen-failed`); a listening admin answers
  *   (`/health/live` 200, `/status` 200 `refused`) until `stop()`, and `closed` waits for it. The committed control is a
  *   process that ends at every refusal, which fails the oracle.
  */
@@ -57,8 +57,7 @@ async function listeningObservation(origin: string): Promise<Observation> {
 }
 
 /** `/status`'s body of an observation. */
-const statusOf = (seen: Observation): StatusBody & { readonly instance: { readonly role: string | null } } =>
-  seen.status.json as StatusBody & { readonly instance: { readonly role: string | null } };
+const statusOf = (seen: Observation): StatusBody => seen.status.json as StatusBody;
 
 /** `handle`'s listening admin as an origin. */
 function adminOf(handle: UmbraDBHandle): string {
@@ -84,7 +83,7 @@ async function heldPort(): Promise<{ readonly port: number; release(): Promise<v
 }
 
 describe("starting, before the configuration is loaded (a held { file } import)", () => {
-  it("mounted live 200 on the host's thread, ready 503, /status role null, /config the build only; the module API 503 starting", async () => {
+  it("mounted live 200 on the host's thread, ready 503, /status starting, /config the build only; the module API 503 starting", async () => {
     const hold = openHold("held-start");
     const handle = startUmbraDB({
       config: { file: new URL("./fixtures/held-start.config.ts", import.meta.url) },
@@ -101,7 +100,7 @@ describe("starting, before the configuration is loaded (a held { file } import)"
       expect(typeof live.heartbeatAgeMs === "number" && live.heartbeatAgeMs >= 0).toBe(true);
       expect(seen.ready.status).toBe(503);
       expect(seen.status.status).toBe(200);
-      expect(statusOf(seen)).toMatchObject({ state: "starting", cursor: null, reason: null, instance: { role: null, id: null } });
+      expect(statusOf(seen)).toMatchObject({ state: "starting", cursor: null, reason: null });
       expect(seen.config.status).toBe(200);
       expect(seen.config.json).toEqual({
         core: null,
@@ -122,8 +121,8 @@ describe("starting, before the configuration is loaded (a held { file } import)"
       await handle.started;
       await cursorReaches(handle, 1n);
       const after = await mountedObservation(host);
-      expect(statusOf(after)).toMatchObject({ state: "following", instance: { role: "core" } });
-      expect((after.config.json as { network: unknown }).network).toEqual({ api: "mounted", admin: "mounted", privateLink: "none" });
+      expect(statusOf(after)).toMatchObject({ state: "following" });
+      expect((after.config.json as { network: unknown }).network).toEqual({ api: "mounted", admin: "mounted" });
     } finally {
       hold.release();
       await handle.stop();
@@ -147,11 +146,10 @@ describe.each(PROCESS_BACKENDS)("the library's service lifecycle on $name", (bac
       const seen = await mountedObservation(host);
       expect(stateProblems(seen, { state: "starting", ready: false, reason: null })).toEqual([]);
       expect((seen.live.json as { thread?: string }).thread).toBe("host");
-      expect(statusOf(seen).instance.role).toBe("core");
       const config = seen.config.json as { core: unknown; database: { backend: string } | null; network: unknown };
       expect(config.core).not.toBeNull();
       expect(config.database?.backend).toBe(backend.kind);
-      expect(config.network).toEqual({ api: "mounted", admin: "mounted", privateLink: "none" });
+      expect(config.network).toEqual({ api: "mounted", admin: "mounted" });
       expect(await apiLifecycle(host)).toMatchObject({ status: 503, code: "not-serving", state: "starting", reason: null });
     } finally {
       hooks.startDb?.open();
@@ -253,7 +251,7 @@ describe.each(PROCESS_BACKENDS)("the library's service lifecycle on $name", (bac
       expect(await client.closed).toBe(1001);
       expect(await apiLifecycle(host)).toMatchObject({ status: 503, code: "not-serving", state: "stopping" });
       expect((await ask(listener, "/rows")).error).toBe("ECONNREFUSED");
-      expect(handle.status().listening).toEqual({ api: null, admin: null, privateLink: null });
+      expect(handle.status().listening).toEqual({ api: null, admin: null });
       // Mounted admin answers after closed.
       const seen = await mountedObservation(host);
       expect(stateProblems(seen, { state: "stopping", ready: false })).toEqual([]);
@@ -295,14 +293,11 @@ describe.each(PROCESS_BACKENDS)("the library's service lifecycle on $name", (bac
     const onUnhandled = (reason: unknown) => unhandled.push(reason);
     process.on("unhandledRejection", onUnhandled);
     const m = mapiModule({});
-    // Every surface asked to listen, at ports of its own, so that "nothing opened" can fail: none may bind. On
-    // PostgreSQL the link's reader login is written (never contacted), so the plan takes the request.
-    const ports = { api: await freePort(), admin: await freePort(), privateLink: await freePort() };
-    const reader = backend.kind === "postgres" ? { transportReader: { user: "l29_reader", password: "never-used" } } : {};
+    // Every surface asked to listen, at ports of its own, so that "nothing opened" can fail: none may bind.
+    const ports = { api: await freePort(), admin: await freePort() };
     const network = {
       api: { host: "127.0.0.1", port: ports.api },
       admin: { host: "127.0.0.1", port: ports.admin },
-      privateLink: { publicSide: { host: "127.0.0.1", port: ports.privateLink } },
     };
     // Every server that begins to listen meanwhile; the host's own two (its mounted handlers') are told apart at the end.
     const servers: { address(): unknown }[] = [];
@@ -316,7 +311,7 @@ describe.each(PROCESS_BACKENDS)("the library's service lifecycle on $name", (bac
     subscribe("tracing:net.server.listen:asyncStart", listened);
     subscribe("worker_threads", threaded);
     const handle = startUmbraDB({
-      config: { data: libraryData(db.setting, [m], { backupAtStop: "at-stop.backup", ...reader }) },
+      config: { data: libraryData(db.setting, [m], { backupAtStop: "at-stop.backup" }) },
       modules: [m],
       source: new InMemoryBlockSource({ head: 2n }),
       network,
@@ -340,7 +335,7 @@ describe.each(PROCESS_BACKENDS)("the library's service lifecycle on $name", (bac
       expect(error).toBeInstanceOf(UmbraError);
       expect((error as UmbraError).code).toBe("library-setting-refused");
       expect(handle.status().reason?.code).toBe("library-setting-refused");
-      expect(handle.status().listening).toEqual({ api: null, admin: null, privateLink: null });
+      expect(handle.status().listening).toEqual({ api: null, admin: null });
       // Nothing opened: no PGlite directory, no schema on PostgreSQL.
       if (db.directory !== undefined) {
         const { existsSync } = await import("node:fs");
@@ -401,20 +396,12 @@ describe.each(PROCESS_BACKENDS)("the library's service lifecycle on $name", (bac
     return problems;
   }
 
-  /** The cases on this backend: a failing on-start-db, the module API's port in use, the link's port in use. */
+  /** The cases on this backend: a failing on-start-db, the module API's port in use. */
   async function classBCases(): Promise<readonly { readonly what: string; readonly options: UmbraDBOptions; readonly code: string; readonly check?: (error: UmbraError) => string[]; release?(): Promise<void> }[]> {
     const thrown = new Error("x");
     const failing = mapiModule({ startDbFailure: thrown });
     const plain = mapiModule({});
     const apiPort = await heldPort();
-    const linkPort = await heldPort();
-    const linkDb = await backend.database();
-    let reader: Record<string, unknown> = {};
-    if (linkDb.admin !== undefined) {
-      const login = `l30_reader_${process.pid}_${Math.floor(Math.random() * 1e9)}`;
-      await linkDb.admin.unsafe(`CREATE ROLE ${login} LOGIN PASSWORD '${login}'; GRANT pg_read_all_data TO ${login}`);
-      reader = { transportReader: { user: login, password: login } };
-    }
     const callbackDb = await backend.database();
     const apiDb = await backend.database();
     return [
@@ -435,18 +422,6 @@ describe.each(PROCESS_BACKENDS)("the library's service lifecycle on $name", (bac
         code: "listen-failed",
         check: (error) => ((error.cause as NodeJS.ErrnoException | undefined)?.code === "EADDRINUSE" ? [] : [`the cause is ${String(error.cause)}`]),
         release: apiPort.release,
-      },
-      {
-        what: "the link's port in use",
-        options: {
-          config: { data: libraryData(linkDb.setting, [plain], reader) },
-          modules: [plain],
-          source: new InMemoryBlockSource({ head: 2n }),
-          network: { admin: { port: 0 }, privateLink: { publicSide: { host: "127.0.0.1", port: linkPort.port } } },
-        },
-        code: "listen-failed",
-        check: (error) => ((error.cause as NodeJS.ErrnoException | undefined)?.code === "EADDRINUSE" ? [] : [`the cause is ${String(error.cause)}`]),
-        release: linkPort.release,
       },
     ];
   }

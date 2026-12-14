@@ -21,8 +21,6 @@ import {
   call,
   contentsHashOf,
   eventWhen,
-  linksOf,
-  logOf,
   type PageBench,
   pageBench,
   pageUrl,
@@ -56,9 +54,8 @@ import {
  * A machine without Chrome fails these tests, naming `UMBRADB_CHROME`; none is skipped. The committed negative controls
  * are `./browser.negative-control.test.ts`.
  *
- * The page runs each process on the engine (`browser/src/process-worker.ts`): nothing listens; the private link runs
- * over a `MessageChannel` the page makes for each (re)connection, the module API and admin through the process's
- * fetch-style handlers, the subscriptions on a channel of their own.
+ * The page runs the core on the engine (`browser/src/process-worker.ts`): nothing listens; the module API and admin run
+ * through the process's fetch-style handlers, the subscriptions on a channel of their own.
  */
 
 const chain = browserChain();
@@ -102,18 +99,17 @@ afterAll(async () => {
 
 describe("the browser build in headless Chrome", () => {
   it(
-    "in memory: the core, the ledger worker and a lockstep private instance run in workers on PGlite under " +
+    "in memory: the core and the ledger worker run in workers on PGlite under " +
       "the development opt-in; the page's requests go to its own files and the node only",
     async () => {
       const node = await tapeNode([...headSession(chain, 3n), ...syncSession(chain, 3n, 9n)]);
       const browser = await chrome();
-      const tab = await browser.open(pageUrl(bench.server.origin, params({ node: node.url, private: "1", lockstep: "1" })));
+      const tab = await browser.open(pageUrl(bench.server.origin, params({ node: node.url })));
       const core = await statusWhen(tab, "core", (s) => s.cursor === "9" && s.state === "following", "following at 9");
-      const p1 = await statusWhen(tab, "p1", (s) => s.cursor === "9" && s.state === "following", "following at 9");
-      expect([...syncedProblems("the core", core, 9n), ...syncedProblems("p1", p1, 9n)]).toEqual([]);
+      expect(syncedProblems("the core", core, 9n)).toEqual([]);
 
-      // Three workers besides the page: the core's, the private instance's and the ledger worker.
-      expect(tab.workers.map((url) => new URL(url).pathname).sort()).toEqual(["/core-worker.js", "/ledger-worker.js", "/private-worker.js"]);
+      // Two workers besides the page: the core's and the ledger worker.
+      expect(tab.workers.map((url) => new URL(url).pathname).sort()).toEqual(["/core-worker.js", "/ledger-worker.js"]);
       // The ledger worker parsed every transaction of the blocks it was given (heights 4 and 6).
       const parsed = await readOf(tab, "core", "SELECT height, count(*)::int AS n FROM core_block_parsed.transactions GROUP BY height ORDER BY height");
       expect(parsed.rows).toEqual([
@@ -122,40 +118,23 @@ describe("the browser build in headless Chrome", () => {
       ]);
       const results = await readOf(tab, "core", "SELECT count(*)::int AS n FROM core_tx_results.results WHERE outcome = 'success'");
       expect(results.rows).toEqual([{ n: 5 }]);
-      // The admin endpoints, as calls on each worker's channel: live while the worker's heartbeat ticks, ready.
-      for (const who of ["core", "p1"]) {
-        const live = await call<{ status: number; body: { live: boolean; heartbeatAgeMs: number } }>(tab, who, "admin", "/health/live");
-        expect(live).toMatchObject({ status: 200, body: { live: true, livenessTimeoutMs: 30_000 } });
-        // The worker's own heartbeat (`performance.now()`), ticking every second.
-        expect(live?.body.heartbeatAgeMs).toBeGreaterThanOrEqual(0);
-        expect(live?.body.heartbeatAgeMs).toBeLessThan(10_000);
-        expect(await call(tab, who, "admin", "/health/ready")).toMatchObject({ status: 200, body: { ready: true } });
-        expect(await call(tab, who, "admin", "/metrics")).toMatchObject({ status: 404 });
-      }
+      // The admin endpoints, as calls on the worker's channel: live while the worker's heartbeat ticks, ready.
+      const live = await call<{ status: number; body: { live: boolean; heartbeatAgeMs: number } }>(tab, "core", "admin", "/health/live");
+      expect(live).toMatchObject({ status: 200, body: { live: true, livenessTimeoutMs: 30_000 } });
+      // The worker's own heartbeat (`performance.now()`), ticking every second.
+      expect(live?.body.heartbeatAgeMs).toBeGreaterThanOrEqual(0);
+      expect(live?.body.heartbeatAgeMs).toBeLessThan(10_000);
+      expect(await call(tab, "core", "admin", "/health/ready")).toMatchObject({ status: 200, body: { ready: true } });
+      expect(await call(tab, "core", "admin", "/metrics")).toMatchObject({ status: 404 });
       // PGlite under the development opt-in, which the browser build sets (the configuration does not).
-      for (const who of ["core", "p1"]) {
-        const config = (await tab.evaluate<{ body: { core: { settings: Record<string, unknown> } } }>(
-          `window.umbradb.${who === "core" ? "core" : "instances.p1"}.call("admin", "/config")`,
-        )).body;
-        expect(config.core.settings.developmentOptIn).toBe(true);
-        // The database setting's parts are shown; PGlite in memory has no password.
-        expect(config.core.settings.database).toEqual({ kind: "pglite", memory: true });
-        const version = await readOf(tab, who, "SELECT version() AS v");
-        expect(String(version.rows[0]?.v)).toMatch(/^PostgreSQL 18\.\d+ .*emscripten/i);
-      }
-      // The lockstep instance read each public block through the core's link and stored its hash.
-      expect(p1.public).toMatchObject({ cursor: "9", lockstep: true });
-      const shadow = await readOf(tab, "p1", "SELECT height, public_hash FROM shadow.rows ORDER BY height");
-      expect(shadow.rows).toEqual(chain.blocks.slice(3, 10).map((block) => ({ height: `${block.height}`, public_hash: block.hex })));
-
-      // Nothing listens: the link over the page's channels (one, made when p1 connected), the module API and admin
-      // through the handlers.
-      for (const [who, link] of [["core", "channels"], ["p1", "connect"]] as const) {
-        const config = (await call<{ body: { network: unknown } }>(tab, who, "admin", "/config"))?.body;
-        expect(config?.network, who).toEqual({ api: "mounted", admin: "mounted", privateLink: link });
-      }
-      expect(await logOf(tab, "core")).toContain("private link: accepting channels");
-      expect(await linksOf(tab)).toEqual([{ link: 1, instance: "p1", dropped: false }]);
+      const config = (await call<{ body: { core: { settings: Record<string, unknown> }; network: unknown } }>(tab, "core", "admin", "/config"))?.body;
+      expect(config?.core.settings.developmentOptIn).toBe(true);
+      // The database setting's parts are shown; PGlite in memory has no password.
+      expect(config?.core.settings.database).toEqual({ kind: "pglite", memory: true });
+      const version = await readOf(tab, "core", "SELECT version() AS v");
+      expect(String(version.rows[0]?.v)).toMatch(/^PostgreSQL 18\.\d+ .*emscripten/i);
+      // Nothing listens: the module API and admin run through the handlers.
+      expect(config?.network).toEqual({ api: "mounted", admin: "mounted" });
       // The module API's fetch-style handler: the handler's answer written as the module API writes JSON (a bigint as
       // its decimal text), the jsonb integers beyond 2^53 kept exactly, with the core's headers.
       const answer = await call<{ status: number; headers: Record<string, string>; body: string }>(tab, "core", "api", { method: "GET", path: "/probe/5" });
@@ -184,42 +163,32 @@ describe("the browser build in headless Chrome", () => {
     async () => {
       const node = await tapeNode([...headSession(chain, 3n), ...syncSession(chain, 3n, 6n), ...KEPT_OPEN, ...resumeSession(chain, 6n)]);
       const browser = await chrome();
-      const url = pageUrl(bench.server.origin, params({ node: node.url, storage: "a129", private: "1", lockstep: "1" }));
+      const url = pageUrl(bench.server.origin, params({ node: node.url, storage: "a129" }));
       const tab = await browser.open(url);
       const core = await statusWhen(tab, "core", (s) => s.cursor === "6" && s.state === "following", "following at 6");
-      const p1 = await statusWhen(tab, "p1", (s) => s.cursor === "6" && s.state === "following", "following at 6");
-      expect([...syncedProblems("the core", core, 6n), ...syncedProblems("p1", p1, 6n)]).toEqual([]);
+      expect(syncedProblems("the core", core, 6n)).toEqual([]);
       const held = await tab.evaluate<{ held: { name: string; mode: string }[] }>("navigator.locks.query()");
-      expect(held.held.map((lock) => `${lock.name} ${lock.mode}`).sort()).toEqual([
-        "umbradb-database:a129 exclusive",
-        "umbradb-database:a129-p1 exclusive",
-      ]);
-      const before = { core: await contentsHashOf(tab, "core"), p1: await contentsHashOf(tab, "p1") };
+      expect(held.held.map((lock) => `${lock.name} ${lock.mode}`)).toEqual(["umbradb-database:a129 exclusive"]);
+      const before = await contentsHashOf(tab, "core");
 
-      // A second tab on the same databases: refused, the first tab's untouched.
+      // A second tab on the same database: refused, the first tab's untouched.
       const second = await browser.open(url);
       const refused = await eventWhen(second, "core", "refused");
       const secondStatus = await statusWhen(second, "core", (s) => s.state === "refused", "refused");
-      const p1Refused = await eventWhen(second, "p1", "refused");
-      expect(p1Refused.error?.code).toBe("writer-lock-held");
       const firstHash = await contentsHashOf(tab, "core");
       expect(
         secondTabProblems(
           { status: secondStatus, refused },
-          { status: await statusOf(tab, "core"), cursor: core.cursor, hashBefore: before.core.hash, hashAfter: firstHash.hash },
+          { status: await statusOf(tab, "core"), cursor: core.cursor, hashBefore: before.hash, hashAfter: firstHash.hash },
         ),
       ).toEqual([]);
       await second.close();
 
-      // A reload: the workers end, the page starts new ones on the same databases, which resume from their cursors.
+      // A reload: the workers end, the page starts new ones on the same database, which resumes from its cursor.
       await tab.reload();
       const coreAfter = await statusWhen(tab, "core", (s) => s.state === "following", "following after the reload");
-      const p1After = await statusWhen(tab, "p1", (s) => s.state === "following", "following after the reload");
-      const after = { core: await contentsHashOf(tab, "core"), p1: await contentsHashOf(tab, "p1") };
-      expect([
-        ...resumeProblems("the core", { cursor: core.cursor, hash: before.core.hash }, { status: coreAfter, ...after.core }),
-        ...resumeProblems("p1", { cursor: p1.cursor, hash: before.p1.hash }, { status: p1After, ...after.p1 }),
-      ]).toEqual([]);
+      const after = await contentsHashOf(tab, "core");
+      expect(resumeProblems("the core", { cursor: core.cursor, hash: before.hash }, { status: coreAfter, ...after })).toEqual([]);
     },
     BROWSER_TEST_TIMEOUT_MS,
   );
@@ -247,54 +216,27 @@ describe("the browser build in headless Chrome", () => {
   );
 
   it(
-    "the demo on the engine: the lockstep private worker connects again over a new MessageChannel and " +
-      "goes on in lockstep; the module API's subscriptions run through api.connect; the page reaches its files and the node only",
+    "the demo on the engine: the module API's subscriptions run through api.connect; " +
+      "the same contents hash as Node.js; the page reaches its files and the node only",
     async () => {
-      // The core is held before height 6 (its first node call of 6 unanswered until the hold is released): with p1
-      // listed as lockstep, both wait at 5 while the page drops p1's link and p1 connects again; then 6 to 9 go over
-      // the new channel.
+      // The core is held before height 6 (its first node call of 6 unanswered until the hold is released): the
+      // subscription opens at 5, then 6 to 9 commit.
       const hold = heldClock();
       const node = await tapeNode([...headSession(chain, 3n), ...heldBefore(chain, syncSession(chain, 3n, 9n), 6n)], hold.clock);
       const browser = await chrome();
-      const tab = await browser.open(pageUrl(bench.server.origin, params({ node: node.url, private: "1", lockstep: "1" })));
+      const tab = await browser.open(pageUrl(bench.server.origin, params({ node: node.url })));
       await statusWhen(tab, "core", (s) => s.cursor === "5", "the core at 5, held before 6");
-      await statusWhen(tab, "p1", (s) => s.cursor === "5", "p1 at 5");
       const subscriptions = await apiChannel(tab, "core", "l58");
       await subscriptions.send({ type: "subscribe", topics: ["probe.heights"] });
       expect(await subscriptions.until(1, "the subscription's acknowledgement")).toEqual([
         { type: "subscribed", topics: ["probe.heights"], height: "5" },
       ]);
-      expect(await linksOf(tab)).toEqual([{ link: 1, instance: "p1", dropped: false }]);
-
-      // The page drops the link, as a lost connection: p1 asks for a new channel, and the core takes it.
-      expect(await tab.evaluate<number | null>('window.umbradb.dropLink("p1")')).toBe(1);
-      const reconnected = async (): Promise<boolean> => {
-        const links = await linksOf(tab);
-        const core = await statusOf(tab, "core");
-        const instance = (core as { privateInstances?: { id: string; connected: boolean }[] } | null)?.privateInstances?.find((one) => one.id === "p1");
-        return links.length === 2 && instance?.connected === true;
-      };
-      const deadline = Date.now() + 120_000;
-      while (!(await reconnected())) {
-        if (Date.now() > deadline) throw new Error(`p1 did not connect again: links ${JSON.stringify(await linksOf(tab))}, core ${JSON.stringify(await statusOf(tab, "core"))}`);
-        await new Promise((resolve) => setTimeout(resolve, 200));
-      }
-      expect(await linksOf(tab)).toEqual([
-        { link: 1, instance: "p1", dropped: true },
-        { link: 2, instance: "p1", dropped: false },
-      ]);
       // Still held: nothing has moved past 5.
-      expect([(await statusOf(tab, "core"))?.cursor, (await statusOf(tab, "p1"))?.cursor]).toEqual(["5", "5"]);
+      expect((await statusOf(tab, "core"))?.cursor).toBe("5");
 
       hold.release();
       const core = await statusWhen(tab, "core", (s) => s.cursor === "9" && s.state === "following", "following at 9");
-      const p1 = await statusWhen(tab, "p1", (s) => s.cursor === "9" && s.state === "following", "following at 9");
-      expect([...syncedProblems("the core", core, 9n), ...syncedProblems("p1", p1, 9n)]).toEqual([]);
-      expect(p1.public).toMatchObject({ cursor: "9", lockstep: true });
-      // p1 read 6 to 9 through the core over the new channel, each public block's hash as the core committed it.
-      const shadow = await readOf(tab, "p1", "SELECT height, public_hash FROM shadow.rows ORDER BY height");
-      expect(shadow.rows).toEqual(chain.blocks.slice(3, 10).map((block) => ({ height: `${block.height}`, public_hash: block.hex })));
-      expect(await linksOf(tab)).toHaveLength(2);
+      expect(syncedProblems("the core", core, 9n)).toEqual([]);
       // The subscription got a frame for each height the core committed after it opened, in order, with its hash.
       const values = await subscriptions.until(5, "the frames of 6 to 9");
       expect(values.slice(1)).toEqual(

@@ -8,8 +8,6 @@
  * `pg_dump` function: `./tools.ts`'s `loadPgliteDump` in Node.js, the page's bundled `pglite-tools` in the browser.
  *
  * **In this order:**
- * - A private process's backup is refused without the development opt-in (`private-backup-refused`): by its side,
- *   before anything is read, and by its database (`core_private_source.cursor`) inside the job.
  * - The facts (`./facts.ts`) are read in the job.
  * - The engine is dumped. The tool adds `--inserts`, and `--no-owner` and `--no-privileges` are given. Its
  *   `DEALLOCATE ALL`, and everything it set on the one session, end with the job.
@@ -18,11 +16,10 @@
 
 import type { PGlite } from "@electric-sql/pglite";
 import { UMBRADB_VERSION } from "../config/build.js";
-import type { ProcessSide } from "../config/core-settings.js";
 import type { Database } from "../db/api.js";
 import { UmbraError } from "../db/errors.js";
 import { exclusiveJob } from "../db/pglite.js";
-import { type BackupFacts, isPrivateDatabase, readBackupFacts } from "./facts.js";
+import { type BackupFacts, readBackupFacts } from "./facts.js";
 import { BACKUP_FORMAT, type Manifest, type ManifestTool } from "./manifest.js";
 
 /** The PostgreSQL major version both backends run, and so the one `pg_dump` must have. */
@@ -42,10 +39,6 @@ export type PgliteDump = (options: { readonly pg: PGlite; readonly args?: string
 export interface DumpInput {
   /** The database, opened through the database API. */
   readonly db: Database;
-  /** The process's side: a private process's backup needs the development opt-in. */
-  readonly side?: ProcessSide;
-  /** The development opt-in of the process's `core` revision. */
-  readonly developmentOptIn: boolean;
 }
 
 /** What the negative controls replace. */
@@ -58,26 +51,9 @@ export interface SnapshotSeams {
   readonly outsideSnapshot?: { between(): Promise<void> };
 }
 
-/** `private-backup-refused`. */
-export function privateRefused(): UmbraError {
-  return new UmbraError(
-    "private-backup-refused",
-    "UmbraDB does not back up a private process's database unless the development opt-in is set: a private " +
-      "database holds what its modules computed from their private inputs; no file was written. PostgreSQL's own " +
-      "tools can still copy it, outside this rule",
-    { feature: "private-backup" },
-  );
-}
-
 /** The manifest of `facts`, written by `tool`. */
 export function manifestOf(facts: BackupFacts, tool: ManifestTool): Manifest {
   return Object.freeze({ format: BACKUP_FORMAT, ...facts.manifest, umbradb: UMBRADB_VERSION, tool });
-}
-
-/** The facts of the database `read` sees, a private database refused without the opt-in. */
-export async function factsOf(read: Parameters<typeof readBackupFacts>[0], input: DumpInput): Promise<BackupFacts> {
-  if (!input.developmentOptIn && (await isPrivateDatabase(read))) throw privateRefused();
-  return readBackupFacts(read);
 }
 
 /** The dump's own header line naming its `pg_dump`'s version, and that version. */
@@ -95,13 +71,13 @@ async function factsAndDump(
   const run = (engine: PGlite) => dump({ pg: engine, args: ["--no-owner", "--no-privileges"] });
   let result: { readonly facts: BackupFacts; readonly text: string } | null;
   if (seams.outsideSnapshot !== undefined) {
-    const facts = await input.db.read((read) => factsOf(read, input));
+    const facts = await input.db.read((read) => readBackupFacts(read));
     await seams.outsideSnapshot.between();
     const job = exclusiveJob(input.db, async ({ engine }) => (await run(engine)).text());
     result = job === null ? null : { facts, text: await job };
   } else {
     result = await exclusiveJob(input.db, async ({ read, engine }) => {
-      const facts = await read((handle) => factsOf(handle, input));
+      const facts = await read((handle) => readBackupFacts(handle));
       return { facts, text: await (await run(engine)).text() };
     });
   }
@@ -111,7 +87,7 @@ async function factsAndDump(
 
 /**
  * A backup of the PGlite database `input.db` (see the module comment): its manifest and the dump's text, which follows
- * the manifest's line (`manifestLine`) in the file. Rejects with `private-backup-refused`, `backup-tools-missing`,
+ * the manifest's line (`manifestLine`) in the file. Rejects with `backup-tools-missing`,
  * `no-committed-height`, or the database's and the tool's failures.
  */
 export async function pgliteBackupText(
@@ -119,7 +95,6 @@ export async function pgliteBackupText(
   dump: PgliteDump,
   seams: SnapshotSeams = {},
 ): Promise<{ readonly manifest: Manifest; readonly text: string }> {
-  if (input.side === "private" && !input.developmentOptIn) throw privateRefused();
   const { facts, text } = await factsAndDump(input, dump, seams);
   const version = dumpedBy(text);
   const major = version === null ? null : pgDumpVersion(`(PostgreSQL) ${version}`)?.major;

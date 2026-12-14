@@ -7,52 +7,33 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { startAdminServer } from "../../src/admin/server.js";
 import { runProcess } from "../../src/cli/run.js";
-import type { DatabaseParts } from "../../src/config/database-parts.js";
-import { coreEntry } from "../../src/config/entries.js";
 import { startUmbraDB, type UmbraDBHandle, type UmbraDBOptions } from "../../src/library/start-umbradb.js";
 import type { ModuleDeclaration } from "../../src/modules/declaration.js";
 import { InMemoryBlockSource } from "../../src/runner/in-memory-source.js";
 import type { ProcessHandle } from "../../src/runner/process.js";
 import { ask } from "../admin/admin-harness.js";
 import { schemaFile, validatorOf } from "../admin/json-schema.js";
-import { PRIVATE_BACKENDS, type PrivateBackend, START_TIMEOUT_MS, type TestDatabase } from "../private/backends.js";
-import { privateCoreEntry, type PublicCore, startPublicCore } from "../private/builds.js";
-import { makeCertificates, type TestCertificates } from "../private/certificates.js";
-import { freePort } from "../runner/process-harness.js";
-import { coreSettings, startProcess, startWithoutAdmin } from "../runner/process-build.js";
-import { channelCore, channelPrivate, linkTo } from "./channel-processes.js";
-import { cursorReaches, libraryData, rowsModule } from "./library-fixtures.js";
+import { PROCESS_BACKENDS, type ProcessBackend, type ProcessDatabase } from "../runner/process-backends.js";
+import { startProcess } from "../runner/process-build.js";
+import { libraryData, rowsModule } from "./library-fixtures.js";
 import { mountHandlers } from "./mounted-fixtures.js";
 
 /**
- * Where a library process listens and connects, from its network plan `[CI]`, on PostgreSQL 18 (Docker) and PGlite
- * 0.5.10:
- * - A library private process connects over TCP to a library public process listening at
- *   `publicSide: { host: "127.0.0.1", port: 0 }` (the address read from `status().listening`), and over mutual TLS with
- *   `publicSide: true` / `privateSide: true` and the addresses and `tls` written in the configurations; in both the
- *   private process follows, in lockstep (the core waits at S for the instance it lists until it connects).
- * - With `port: 0` on the module API, admin and the link, each bound address is in `status().listening` as it
- *   binds: admin's and the link's in the very call that logs their bind, admin's before the database opens (while
- *   `on-start-db` is held), the link's before the module API's (while `on-start-api` is held), the module API's at
- *   `started`'s first reaction; after a class-B refusal admin's stays and answers, the link's (closed) is null, the
- *   module API's (never bound) null; after `closed`, all are null.
- * - `/config` of a library process shows its revision's `listen` and `privateLink` as the plan's addresses as
- *   bound, absent where nothing listens or connects at an address — admin mounted, the module API mounted, a link over
- *   channels or `connect` — and `network` naming each surface's mode (`mounted`, `listening`, `channels`, `connect`,
- *   `none`); the command's keeps its `listen` as written and gains `network`, through the engine's `"configured"` mode
- *   and through `umbradb run` itself. Each body validates against the schema.
- * - A private configuration that writes `listen.privateLink` (no surface of a private process): `umbradb run`
- *   starts as today, listens nowhere for it and refuses nothing; `startUmbraDB` on the same configuration likewise.
+ * Where a library process listens, from its network plan `[CI]`, on PostgreSQL 18 (Docker) and PGlite:
+ * - With `port: 0` on the module API and admin, each bound address is in `status().listening` as it binds: admin's in
+ *   the very call that logs its bind, before the database opens (while `on-start-db` is held), the module API's at
+ *   `started`'s first reaction, not yet at `on-start-api`; after a class-B refusal admin's stays and answers, the module
+ *   API's (never bound) is null; after `closed`, both are null.
+ * - `/config` of a library process shows its revision's `listen` as the plan's addresses as bound, absent where nothing
+ *   listens at an address (admin mounted, the module API mounted), and `network` naming each surface's mode
+ *   (`mounted`, `listening`, `none`); the command's keeps its `listen` as written and gains `network`, through the
+ *   engine's `"configured"` mode and through `umbradb run` itself. Each body validates against the schema.
  */
 
 const CONFIG_SCHEMA = validatorOf(schemaFile(new URL("../backbone/core-config/config.schema.json", import.meta.url)));
 
-/** How long a process may take to follow on a loaded machine. */
-const FOLLOWS_MS = 300_000;
-
-/** The listening sockets of this process (each is a `TCPServerWrap`). */
-const listeningSockets = (): number =>
-  process.getActiveResourcesInfo().filter((resource) => resource === "TCPServerWrap").length;
+/** How long a backend may take to start or stop. */
+const BACKEND_MS = 180_000;
 
 /** Whether `port` on 127.0.0.1 is free: nothing listens there. */
 function portFree(port: number): Promise<boolean> {
@@ -106,134 +87,24 @@ function adminOrigin(handle: UmbraDBHandle): string {
   return `http://127.0.0.1:${admin.port}`;
 }
 
-/** The `core` settings a public library process on `db` adds for its link: the reader login on PostgreSQL. */
-const readerOf = (db: TestDatabase): Readonly<Record<string, unknown>> =>
-  db.transportReader === undefined ? {} : { transportReader: db.transportReader };
-
-/** A private library process's configuration data on `database`: the tests' network, no `node`, `extra` settings. */
-function privateData(database: DatabaseParts, extra: Readonly<Record<string, unknown>>) {
-  const { node: _node, ...settings } = coreSettings(database);
-  return { entries: [coreEntry({ start: 1, config: { ...settings, ...extra } as never })] };
-}
-
-/** On PostgreSQL a private process reads its public database directly (`publicDatabase`); on PGlite, over the link. */
-const publicDatabaseOf = (publicDb: TestDatabase): Readonly<Record<string, unknown>> =>
-  publicDb.readerSetting === undefined ? {} : { publicDatabase: publicDb.readerSetting };
-
-/** A library public process with an in-memory chain of `head` blocks, the core settings `extra`, and `rest`. */
-function libraryCore(db: TestDatabase, head: bigint, extra: Readonly<Record<string, unknown>>, rest: Partial<UmbraDBOptions>): UmbraDBHandle {
+/** A library process with an in-memory chain of `head` blocks, the core settings `extra`, and `rest`. */
+function libraryCore(db: ProcessDatabase, head: bigint, extra: Readonly<Record<string, unknown>>, rest: Partial<UmbraDBOptions>): UmbraDBHandle {
   const modules = (rest.modules ?? []) as readonly ModuleDeclaration[];
   return startUmbraDB({
-    config: { data: libraryData(db.setting, modules, { ...readerOf(db), ...extra }) },
+    config: { data: libraryData(db.setting, modules, extra) },
     source: new InMemoryBlockSource({ head }),
     ...rest,
   });
 }
 
-/** Waits until the core waits at S for its lockstep instance: its lockstep is real, not a pass-through. */
-async function waitsForLockstep(core: UmbraDBHandle): Promise<void> {
-  await until(() => core.status().conditions.some((condition) => condition.code === "waiting-for-lockstep"), "waiting-for-lockstep");
-  expect(core.status().cursor).toBeNull();
-}
+describe.each(PROCESS_BACKENDS)("listeners at port 0 and what /config shows of them, on $name", (backend: ProcessBackend) => {
+  beforeAll(() => backend.start(), BACKEND_MS);
+  afterAll(() => backend.stop(), BACKEND_MS);
 
-describe.each(PRIVATE_BACKENDS)("library private processes over the private link, on $name", (backend: PrivateBackend) => {
-  let certs: TestCertificates;
-  beforeAll(async () => {
-    certs = makeCertificates();
-    await backend.start();
-  }, START_TIMEOUT_MS);
-  afterAll(async () => {
-    certs?.remove();
-    await backend.stop();
-  }, START_TIMEOUT_MS);
-
-  it("privateSide: { host, port } connects to publicSide: { host: 127.0.0.1, port: 0 }; it follows in lockstep; /config shows the link connecting", async () => {
-    const publicDb = await backend.database("public");
-    const privateDb = await backend.database("private");
-    const core = libraryCore(publicDb, 4n, { lockstepInstances: ["lib-tcp"] }, {
-      network: { privateLink: { publicSide: { host: "127.0.0.1", port: 0 } } },
-    });
-    try {
-      await core.started;
-      const link = core.status().listening.privateLink;
-      expect(link).toEqual({ host: "127.0.0.1", port: expect.any(Number) });
-      expect(link?.port).toBeGreaterThan(0);
-      await waitsForLockstep(core);
-      const instance = startUmbraDB({
-        config: { data: privateData(privateDb.setting, { instanceId: "lib-tcp", ...publicDatabaseOf(publicDb) }) },
-        network: { admin: { port: 0 }, privateLink: { privateSide: { host: "127.0.0.1", port: link?.port as number } } },
-      });
-      try {
-        await instance.started;
-        await cursorReaches(core, 4n, FOLLOWS_MS);
-        await cursorReaches(instance, 4n, FOLLOWS_MS);
-        // A private process connects; it listens for nothing of its link.
-        expect(instance.status().listening.privateLink).toBeNull();
-        // Its revision's privateLink is the address it connects to, its listen only admin's, as bound.
-        const admin = instance.status().listening.admin;
-        const config = await configWhen(adminOrigin(instance), (shown) => shown.network !== null);
-        expect(config.network).toEqual({ api: "mounted", admin: "listening", privateLink: "connecting" });
-        expect(config.core.settings.privateLink).toBe(`127.0.0.1:${link?.port}`);
-        expect(config.core.settings.listen).toEqual({ admin: `127.0.0.1:${admin?.port}` });
-      } finally {
-        await instance.stop();
-      }
-    } finally {
-      await core.stop();
-    }
-  }, FOLLOWS_MS * 2);
-
-  it("publicSide: true and privateSide: true with the addresses and mutual tls written connect over TLS; it follows in lockstep", async () => {
-    const publicDb = await backend.database("public");
-    const privateDb = await backend.database("private");
-    const lines: string[] = [];
-    const core = libraryCore(
-      publicDb,
-      4n,
-      {
-        listen: { privateLink: "127.0.0.1:0" },
-        tls: { certificate: certs.server.certificate, key: certs.server.key, trustedRoots: [certs.ca] },
-        lockstepInstances: ["lib-tls"],
-      },
-      { network: { privateLink: { publicSide: true } }, log: (line) => lines.push(line) },
-    );
-    try {
-      await core.started;
-      const port = core.status().listening.privateLink?.port as number;
-      expect(lines).toContain(`transport listening on 127.0.0.1:${port} (mutual TLS)`);
-      await waitsForLockstep(core);
-      const instance = startUmbraDB({
-        config: {
-          data: privateData(privateDb.setting, {
-            instanceId: "lib-tls",
-            privateLink: `127.0.0.1:${port}`,
-            tls: { certificate: certs.client.certificate, key: certs.client.key, trustedRoots: [certs.ca] },
-            ...publicDatabaseOf(publicDb),
-          }),
-        },
-        network: { privateLink: { privateSide: true } },
-      });
-      try {
-        await instance.started;
-        await cursorReaches(core, 4n, FOLLOWS_MS);
-        await cursorReaches(instance, 4n, FOLLOWS_MS);
-      } finally {
-        await instance.stop();
-      }
-    } finally {
-      await core.stop();
-    }
-  }, FOLLOWS_MS * 2);
-});
-
-describe.each(PRIVATE_BACKENDS)("listeners at port 0 and what /config shows of them, on $name", (backend: PrivateBackend) => {
-  beforeAll(() => backend.start(), START_TIMEOUT_MS);
-  afterAll(() => backend.stop(), START_TIMEOUT_MS);
-
-  const everywhere = { api: { port: 0 }, admin: { port: 0 }, privateLink: { publicSide: { port: 0 } } } as const;
+  const everywhere = { api: { port: 0 }, admin: { port: 0 } } as const;
 
   it("each address in status().listening as it binds, /config's listen as bound; after closed all are null", async () => {
-    const db = await backend.database("public");
+    const db = await backend.database();
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -259,11 +130,11 @@ describe.each(PRIVATE_BACKENDS)("listeners at port 0 and what /config shows of t
         },
       },
     });
-    // Admin and the link each log their address once bound: status().listening is read in that same line's call.
+    // Admin logs its address once bound: status().listening is read in that same line's call.
     const bound: { readonly line: string; readonly listening: unknown }[] = [];
     let handle: UmbraDBHandle | undefined;
     const log = (line: string): void => {
-      if (line.startsWith("admin endpoints listening on ") || line.startsWith("transport listening on ")) {
+      if (line.startsWith("admin endpoints listening on ")) {
         bound.push({ line, listening: handle?.status().listening ?? null });
       }
     };
@@ -273,47 +144,39 @@ describe.each(PRIVATE_BACKENDS)("listeners at port 0 and what /config shows of t
     try {
       await until(() => reached, "the held on-start-db");
       // Admin listens once the configuration and the plan are validated, before the database's migrations end; the
-      // link and the module API bind later.
+      // module API binds later.
       const during = handle.status().listening;
       expect(during.admin).toEqual({ host: "127.0.0.1", port: expect.any(Number) });
-      expect(during.privateLink).toBeNull();
       expect(during.api).toBeNull();
       expect((await ask(adminOrigin(handle), "/health/live")).status).toBe(200);
       release();
-      // At on-start-api the link has bound and the module API not yet.
+      // At on-start-api the module API has not bound yet.
       await until(() => reachedApi, "the held on-start-api");
-      const linked = handle.status().listening;
-      expect(linked.privateLink).toEqual({ host: "127.0.0.1", port: expect.any(Number) });
-      expect(linked.api).toBeNull();
+      expect(handle.status().listening.api).toBeNull();
       releaseApi();
       await handle.started;
       const up = handle.status().listening;
       expect(await atStarted).toEqual(up);
-      // Each address was there when its bind was logged, the line naming it.
-      expect(bound.map((one) => one.line)).toEqual([
-        `admin endpoints listening on 127.0.0.1:${up.admin?.port}`,
-        `transport listening on 127.0.0.1:${up.privateLink?.port}`,
-      ]);
-      expect(bound[0]?.listening).toEqual({ api: null, admin: up.admin, privateLink: null });
-      expect(bound[1]?.listening).toEqual({ api: null, admin: up.admin, privateLink: up.privateLink });
+      // Admin's address was there when its bind was logged, the line naming it.
+      expect(bound.map((one) => one.line)).toEqual([`admin endpoints listening on 127.0.0.1:${up.admin?.port}`]);
+      expect(bound[0]?.listening).toEqual({ api: null, admin: up.admin });
       for (const [surface, address] of Object.entries(up)) {
         expect(address, surface).toEqual({ host: "127.0.0.1", port: expect.any(Number) });
         expect(address?.port, surface).toBeGreaterThan(0);
         expect(await connects(address?.port as number), surface).toBe(true);
       }
-      expect(new Set([up.api?.port, up.admin?.port, up.privateLink?.port]).size).toBe(3);
+      expect(up.api?.port).not.toBe(up.admin?.port);
       const config = await configWhen(adminOrigin(handle), (shown) => shown.core?.settings?.listen?.api !== undefined);
       expect(config.core.settings.listen).toEqual({
         api: `127.0.0.1:${up.api?.port}`,
         admin: `127.0.0.1:${up.admin?.port}`,
-        privateLink: `127.0.0.1:${up.privateLink?.port}`,
       });
-      expect(config.network).toEqual({ api: "listening", admin: "listening", privateLink: "listening" });
+      expect(config.network).toEqual({ api: "listening", admin: "listening" });
       // The entries in effect show the revision as validated: it writes no listen address.
       expect(config.entries[0].settings.listen).toEqual({ admin: "0.0.0.0:8081" });
       await handle.stop();
       await handle.closed;
-      expect(handle.status().listening).toEqual({ api: null, admin: null, privateLink: null });
+      expect(handle.status().listening).toEqual({ api: null, admin: null });
       for (const address of Object.values(up)) expect(await portFree(address?.port as number)).toBe(true);
     } finally {
       release();
@@ -322,9 +185,8 @@ describe.each(PRIVATE_BACKENDS)("listeners at port 0 and what /config shows of t
     }
   }, 240_000);
 
-  it("after a class-B refusal admin's address stays and answers, the closed link's and the unbound module API's are null", async () => {
-    const db = await backend.database("public");
-    const lines: string[] = [];
+  it("after a class-B refusal admin's address stays and answers, the unbound module API's is null", async () => {
+    const db = await backend.database();
     const failing = rowsModule("failing", undefined, {
       points: {
         async "on-start-api"() {
@@ -335,94 +197,62 @@ describe.each(PRIVATE_BACKENDS)("listeners at port 0 and what /config shows of t
         },
       },
     });
-    const handle = libraryCore(db, 3n, {}, { modules: [failing], network: everywhere, log: (line) => lines.push(line) });
+    const handle = libraryCore(db, 3n, {}, { modules: [failing], network: everywhere });
     try {
       await expect(handle.started).rejects.toMatchObject({ code: "callback-error", details: { module: "failing", point: "on-start-api" } });
-      // The link had bound before the module API's on-start-api failed.
-      const linked = lines.find((line) => line.startsWith("transport listening on 127.0.0.1:"));
-      expect(linked).toBeDefined();
-      const linkPort = Number(/:(\d+)$/.exec(linked as string)?.[1]);
       const after = handle.status().listening;
       expect(after.admin).toEqual({ host: "127.0.0.1", port: expect.any(Number) });
-      expect(after.privateLink).toBeNull();
       expect(after.api).toBeNull();
-      expect(await portFree(linkPort)).toBe(true);
       const origin = adminOrigin(handle);
       expect((await ask(origin, "/health/live")).status).toBe(200);
       const status = await ask(origin, "/status");
       expect(status.status).toBe(200);
       expect(status.json).toMatchObject({ state: "refused", reason: { code: "callback-error", module: "failing" } });
       // /config: no address where nothing listens any more.
-      const config = await configWhen(origin, (shown) => shown.network !== null && shown.core.settings.listen.privateLink === undefined);
+      const config = await configWhen(origin, (shown) => shown.network !== null);
       expect(config.core.settings.listen).toEqual({ admin: `127.0.0.1:${after.admin?.port}` });
       expect(await Promise.race([handle.closed.then(() => true), sleep(1_500, false)])).toBe(false);
     } finally {
       await handle.stop();
     }
     await handle.closed;
-    expect(handle.status().listening).toEqual({ api: null, admin: null, privateLink: null });
+    expect(handle.status().listening).toEqual({ api: null, admin: null });
   }, 240_000);
 
-  it("mounted module API, listening admin, the link over channels: /config's listen holds admin's only", async () => {
-    const db = await backend.database("public");
-    const handle = libraryCore(db, 3n, {}, { network: { admin: { port: 0 }, privateLink: { publicSide: { channels: true } } } });
+  it("mounted module API, listening admin: /config's listen holds admin's only", async () => {
+    const db = await backend.database();
+    const handle = libraryCore(db, 3n, {}, { network: { admin: { port: 0 } } });
     try {
       await handle.started;
-      expect(handle.status().listening).toMatchObject({ api: null, privateLink: null });
+      expect(handle.status().listening.api).toBeNull();
       const admin = handle.status().listening.admin;
       const config = await configWhen(adminOrigin(handle), (shown) => shown.network !== null);
-      expect(config.network).toEqual({ api: "mounted", admin: "listening", privateLink: "channels" });
+      expect(config.network).toEqual({ api: "mounted", admin: "listening" });
       expect(config.core.settings.listen).toEqual({ admin: `127.0.0.1:${admin?.port}` });
-      expect(Object.hasOwn(config.core.settings, "privateLink")).toBe(false);
     } finally {
       await handle.stop();
     }
   }, 240_000);
 
-  it("mounted admin and module API, no link: /config's listen holds no address, network names each mounted", async () => {
-    const db = await backend.database("public");
+  it("mounted admin and module API: /config's listen holds no address, network names each mounted", async () => {
+    const db = await backend.database();
     const handle = libraryCore(db, 3n, {}, {});
     const host = await mountHandlers(handle);
     try {
       await handle.started;
-      expect(handle.status().listening).toEqual({ api: null, admin: null, privateLink: null });
+      expect(handle.status().listening).toEqual({ api: null, admin: null });
       const config = await configWhen(host.admin, (shown) => shown.network !== null);
-      expect(config.network).toEqual({ api: "mounted", admin: "mounted", privateLink: "none" });
+      expect(config.network).toEqual({ api: "mounted", admin: "mounted" });
       // Admin mounted listens nowhere: its address, written as the default or not, is absent.
       expect(config.core.settings.listen).toEqual({});
-      expect(Object.hasOwn(config.core.settings, "privateLink")).toBe(false);
     } finally {
       await handle.stop();
       await host.close();
     }
   }, 240_000);
 
-  it("a private process over { connect }: /config names the link's mode connect, with no address", async () => {
-    const publicDb = await backend.database("public");
-    const privateDb = await backend.database("private");
-    const core = channelCore(publicDb, { head: 3n });
-    try {
-      await core.handle.started;
-      const instance = channelPrivate(privateDb, publicDb, { instanceId: "l22-connect", connect: linkTo(core.handle).connect });
-      const host = await mountHandlers(instance.handle);
-      try {
-        await cursorReaches(instance.handle, 3n, FOLLOWS_MS);
-        const config = await configWhen(host.admin, (shown) => shown.network !== null);
-        expect(config.network).toEqual({ api: "mounted", admin: "mounted", privateLink: "connect" });
-        // The link connects through the host's connect(), at no address: privateLink is absent, and listen holds none.
-        expect(Object.hasOwn(config.core.settings, "privateLink")).toBe(false);
-        expect(config.core.settings.listen ?? {}).toEqual({});
-      } finally {
-        await instance.handle.stop();
-        await host.close();
-      }
-    } finally {
-      await core.handle.stop();
-    }
-  }, 300_000);
-
   it("the command's /config keeps its listen as written and gains network", async () => {
-    const db = await backend.database("public");
+    const db = await backend.database();
     const listen = { api: "127.0.0.1:0", admin: "127.0.0.1:0" };
     const handle: ProcessHandle = startProcess({
       config: { data: libraryData(db.setting, [], { listen }) },
@@ -436,7 +266,7 @@ describe.each(PRIVATE_BACKENDS)("listeners at port 0 and what /config shows of t
       const admin = handle.listening().admin;
       const config = await configWhen(`http://127.0.0.1:${admin?.port}`, (shown) => shown.network !== null);
       expect(config.core.settings.listen).toEqual(listen);
-      expect(config.network).toEqual({ api: "listening", admin: "listening", privateLink: "none" });
+      expect(config.network).toEqual({ api: "listening", admin: "listening" });
     } finally {
       await handle.stop();
     }
@@ -445,7 +275,7 @@ describe.each(PRIVATE_BACKENDS)("listeners at port 0 and what /config shows of t
     const signals = new EventEmitter();
     let command: ProcessHandle | undefined;
     try {
-      const other = await backend.database("public");
+      const other = await backend.database();
       writeFileSync(join(dir, "umbradb.config.ts"), `export default ${JSON.stringify(libraryData(other.setting, [], { listen }))};\n`);
       const run = runProcess({ cwd: dir, log: () => undefined }, { signals, backupSignals: new EventEmitter(), started: (started) => (command = started) });
       try {
@@ -453,7 +283,7 @@ describe.each(PRIVATE_BACKENDS)("listeners at port 0 and what /config shows of t
         const admin = command?.listening().admin;
         const config = await configWhen(`http://127.0.0.1:${admin?.port}`, (shown) => shown.network !== null);
         expect(config.core.settings.listen).toEqual(listen);
-        expect(config.network).toEqual({ api: "listening", admin: "listening", privateLink: "none" });
+        expect(config.network).toEqual({ api: "listening", admin: "listening" });
       } finally {
         signals.emit("SIGTERM");
         await run;
@@ -462,81 +292,4 @@ describe.each(PRIVATE_BACKENDS)("listeners at port 0 and what /config shows of t
       rmSync(dir, { recursive: true, force: true });
     }
   }, 240_000);
-});
-
-describe.each(PRIVATE_BACKENDS)("a private configuration that writes listen.privateLink, on $name", (backend: PrivateBackend) => {
-  let directory: string;
-  let core: PublicCore | undefined;
-  let publicDb: TestDatabase;
-  beforeAll(async () => {
-    await backend.start();
-    directory = mkdtempSync(join(tmpdir(), "umbradb-l64-"));
-    writeFileSync(join(directory, "package.json"), '{ "type": "module" }\n');
-    publicDb = await backend.database("public");
-    core = await startPublicCore({ database: publicDb.setting, head: 3n, extra: { listen: { privateLink: "127.0.0.1:0" } } });
-  }, START_TIMEOUT_MS);
-  afterAll(async () => {
-    await core?.stop();
-    rmSync(directory, { recursive: true, force: true });
-    await backend.stop();
-  }, START_TIMEOUT_MS);
-
-  /** The private configuration's data: its privateLink the core's, and a listen.privateLink at `ignored`. */
-  const privateConfig = async (instanceId: string, ignored: number) => {
-    const privateDb = await backend.database("private");
-    return {
-      entries: [
-        privateCoreEntry({
-          database: privateDb.setting,
-          instanceId,
-          privateLink: (core as PublicCore).transport(),
-          extra: { listen: { privateLink: `127.0.0.1:${ignored}` } },
-        }),
-      ],
-    };
-  };
-
-  it("umbradb run starts as today, opens no listener for it and refuses nothing", async () => {
-    const ignored = await freePort();
-    writeFileSync(join(directory, "private.config.ts"), `export default ${JSON.stringify(await privateConfig("l64-command", ignored))};\n`);
-    const signals = new EventEmitter();
-    let handle: ProcessHandle | undefined;
-    const sockets = listeningSockets();
-    const running = runProcess(
-      { file: "private.config.ts", cwd: directory, log: () => undefined },
-      { signals, start: startWithoutAdmin, started: (started) => (handle = started) },
-    );
-    try {
-      await until(() => handle !== undefined, "the command's start");
-      await (handle as ProcessHandle).started;
-      await until(() => (handle as ProcessHandle).status().cursor === 3n, "the private cursor at 3", FOLLOWS_MS);
-      expect((handle as ProcessHandle).status().state).not.toBe("refused");
-      expect((handle as ProcessHandle).listening()).toEqual({ api: null, admin: null, privateLink: null });
-      // No listener was added (an earlier test's may still be closing).
-      expect(listeningSockets()).toBeLessThanOrEqual(sockets);
-      expect(await portFree(ignored)).toBe(true);
-    } finally {
-      signals.emit("SIGTERM");
-    }
-    expect((await running)?.kind).toBe("signal");
-  }, FOLLOWS_MS * 2);
-
-  it("startUmbraDB on the same configuration does the same", async () => {
-    const ignored = await freePort();
-    const sockets = listeningSockets();
-    const handle = startUmbraDB({
-      config: { data: await privateConfig("l64-library", ignored) },
-      network: { privateLink: { privateSide: true } },
-    });
-    try {
-      await handle.started;
-      await cursorReaches(handle, 3n, FOLLOWS_MS);
-      expect(handle.status().listening).toEqual({ api: null, admin: null, privateLink: null });
-      // No listener was added (an earlier test's may still be closing).
-      expect(listeningSockets()).toBeLessThanOrEqual(sockets);
-      expect(await portFree(ignored)).toBe(true);
-    } finally {
-      await handle.stop();
-    }
-  }, FOLLOWS_MS * 2);
 });

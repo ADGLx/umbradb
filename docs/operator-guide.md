@@ -74,50 +74,6 @@ runs beside the process that writes the database; on PGlite it needs the file's 
 directory's lock, so it cannot run while a process has the directory open. A PGlite database in memory cannot be read
 from outside its process, and the check says so.
 
-### The transport reader
-
-A core on PostgreSQL that listens for private processes (`listen.privateLink`) runs their reads on a login of its own,
-`transportReader`. The setting is required there, and refused on PGlite, whose database has one
-session. A host program that carries the link itself — over channels, or at an address it gives in code
-(`startUmbraDB`'s `network`, [module guide](module-guide.md) §18) — needs it too, else startup refuses
-`private-link-misconfigured` (`reader-missing`), and the reads run on it as below. A listening core's settings:
-
-```ts
-database: { kind: "postgres", host: "db.internal", user: "umbradb", password: "…", name: "indexer" },
-listen: { privateLink: "0.0.0.0:7000" },
-transportReader: { user: "umbradb_transport", password: "…" },
-```
-
-The login uses `database`'s host, port, name and `ssl`; only its `user` and `password` are its own, and its
-`password` is secret like `database`'s. The core opens a separate pool of read connections with it, and every `read`
-a private process sends runs there, so a statement that tries to write is refused by PostgreSQL itself, whatever its
-text. Before the transport listens, the core checks the login and refuses to start with `transport-reader-can-write`,
-naming the login and what it found, if the login:
-
-- is a superuser;
-- holds `CREATEROLE`, `CREATEDB` or `BYPASSRLS`;
-- is a member of `database`'s login (or is that login);
-- holds anything beyond reading on the database's own schemas: `CREATE` on the database or on a schema; `INSERT`,
-  `UPDATE`, `DELETE`, `TRUNCATE`, `REFERENCES`, `TRIGGER` or `MAINTAIN` on a table or view; `USAGE` or `UPDATE` on a
-  sequence (`nextval`). Grants to `PUBLIC` and through other roles count.
-
-Create the login once, as a superuser or a role that may grant `pg_read_all_data`:
-
-```sql
-CREATE ROLE umbradb_transport LOGIN PASSWORD '…';
-GRANT pg_read_all_data TO umbradb_transport;
-```
-
-`pg_read_all_data` gives `SELECT` on every table and `USAGE` on every schema, including tables a module creates later,
-and nothing else. Allow the login in `pg_hba.conf` for the database. Grant it nothing that writes, and do not make it a
-member of the indexer's login: the check refuses such a login at every start. A table that a later
-migration creates is checked at the next start.
-
-The core's own rules for a `read` still apply in front of this login: one statement, `SELECT`, `WITH`, `VALUES` or
-`TABLE` only, no `pg_` functions and none of a list of others (`docs/THREAT_MODEL.md`). Together they keep a private
-process's reads to reads: the rules stop what any login may still do (advisory locks, session settings), and the login
-stops a write the rules miss.
-
 ## The node on `/status`
 
 On the core, `/status` (the admin endpoints on `listen.admin`) shows in `node` what the process knows of its node
@@ -171,8 +127,7 @@ blocks of a version are decoded with its cached metadata. A block whose extrinsi
 metadata is checked against the node in full before the error is reported, so a block that was not built by the runtime
 its header names still halts with `metadata-mismatch`.
 
-A private process has no node: its `node` is null. The process publishes what `/status` shows at least once a second,
-and at once when the connection's state changes.
+The process publishes what `/status` shows at least once a second, and at once when the connection's state changes.
 
 ### Batches
 
@@ -223,7 +178,7 @@ process does not rewind them: restore a backup taken at or below `lastMatchedHei
 (`backupOnSignal`, `backupAtStop`) at least as often as the interval.
 
 `/status`'s `ledger` shows `{ "lastRootMatch": "<height>" }`, the last height whose root matched in this process; it is
-null before the first check passes, without `core-ledger-state`, and on a private process.
+null before the first check passes, and without `core-ledger-state`.
 
 ## A paused loop on `/status`
 
@@ -243,13 +198,8 @@ The condition is gone as soon as the loop may run again, and is published at onc
 not change readiness itself: `/health/ready` answers as for an unpaused process with the same lag. A paused loop
 processes nothing, but on the core `head` is the node's finalized head as the process holds it, so while the chain
 moves on the lag grows: with `readinessLag` set, a long pause takes the core out of traffic once the lag exceeds it;
-without it, the core stays ready on data that grows stale. A private process's `head` is the highest public cursor its
-source has read. If its loop paused while it was waiting for the public process to commit its next height, that wait
-goes on and reads the public cursor once the public process has committed that height, so `head` can still rise while
-the cursor stays: the lag grows and, with `readinessLag` set, can take the private process out of traffic. Nothing else
-raises a private process's `head` during a pause: one paused while it was not waiting, or once that wait has ended,
-keeps its `head` and `lag` until the loop runs again. Watch for `paused` with an old `since` if a host program pauses
-the loop for long.
+without it, the core stays ready on data that grows stale. Watch for `paused` with an old `since` if a host program
+pauses the loop for long.
 
 ## Token metadata (MIP-0018): `token-metadata` and `token-metadata-api`
 
@@ -1117,7 +1067,7 @@ umbradb backup --out indexer-1774000.backup [--config umbradb.config.ts]
 ```
 
 The command reads the configuration file — `--config`, or `umbradb.config.ts` in the working directory, as `umbradb
-run` does — for the database, the side (core or private) and the development opt-in, and writes the file once the
+run` does — for the database and the development opt-in, and writes the file once the
 backup is complete: a failed or interrupted backup leaves no file at that path, and an earlier file there is kept. It
 prints the file, the height and the tool, and exits 0; it exits 1 when refused, and 2 on a wrong
 argument.
@@ -1135,8 +1085,6 @@ argument.
   process at a time: while the indexer runs on it the command refuses with `writer-lock-held`. Back a running PGlite
   indexer up through the process itself — set `backupOnSignal` and send it SIGUSR2, or set `backupAtStop`, both
   below, or, from a host program, call its handle's `backup(file)`, which runs between two blocks.
-- **A private process's database** is not backed up by UmbraDB unless the development opt-in is set:
-  `private-backup-refused`. PostgreSQL's own tools can still copy it; that rule governs only what UmbraDB writes.
 
 ### A backup at the core's stop
 
@@ -1158,8 +1106,8 @@ on PostgreSQL. At startup the process logs `SIGUSR2 writes a backup to <path> at
 - `backup on signal: <path> holds a backup of height <h> already, so none was written` — nothing committed since that
   backup;
 - `backup on signal failed (<code>): …` — the file at the path is not an UmbraDB backup and is left as it is
-  (`backup-format-unknown`), the tool is missing (`backup-tools-missing`), nothing is committed yet
-  (`no-committed-height`), or a private process's backup without the development opt-in (`private-backup-refused`).
+  (`backup-format-unknown`), the tool is missing (`backup-tools-missing`), or nothing is committed yet
+  (`no-committed-height`).
 
 The file is written as `umbradb backup` writes one: under a temporary name, renamed only once complete. A SIGUSR2
 while a backup is pending or being written adds none; one after the process stopped at the core's stop height writes
@@ -1183,16 +1131,15 @@ declared `deterministic: false` with their rows and their sequences' positions. 
 taken beside a running indexer on PostgreSQL, its position in the file can be ahead of its table's rows (never behind
 them), so values a restored indexer gives such a column may skip some numbers.
 
-A backup holds every row of the database — a private process's too, when written under the development opt-in — so
-every backup file UmbraDB writes (`umbradb backup`, at the core's stop, on SIGUSR2, a handle's `backup(file)`) is
-created with mode `0600`, whatever the process's umask: its owner, the user the indexer runs as, can read and write it;
-no one else can. Its temporary file has that mode from its creation, before its first byte, and keeps it when it is
-renamed to the path; a file it replaces there does not pass its own mode on. Where file modes do not apply — on
-Windows, where Node.js's file modes set only whether a file can be written, and on file systems mounted without POSIX
-permissions — the folder's or the mount's permissions decide who can read a backup; a file system that refuses to set
-the mode fails the backup, and no file is written. UmbraDB neither encrypts nor signs a backup: storing, moving and
-encrypting backups, and knowing where each one came from, are the operator's (the threat model's
-[Backups and restore](THREAT_MODEL.md#backups-and-restore)).
+A backup holds every row of the database, so every backup file UmbraDB writes (`umbradb backup`, at the core's stop, on
+SIGUSR2, a handle's `backup(file)`) is created with mode `0600`, whatever the process's umask: its owner, the user the
+indexer runs as, can read and write it; no one else can. Its temporary file has that mode from its creation, before its
+first byte, and keeps it when it is renamed to the path; a file it replaces there does not pass its own mode on. Where
+file modes do not apply — on Windows, where Node.js's file modes set only whether a file can be written, and on file
+systems mounted without POSIX permissions — the folder's or the mount's permissions decide who can read a backup; a file
+system that refuses to set the mode fails the backup, and no file is written. UmbraDB neither encrypts nor signs a
+backup: storing, moving and encrypting backups, and knowing where each one came from, are the operator's (the threat
+model's [Backups and restore](THREAT_MODEL.md#backups-and-restore)).
 
 ### Restoring a backup
 
@@ -1230,38 +1177,6 @@ which then rolls back. A restore interrupted halfway — a crash, a kill — lea
 The restored database gets UmbraDB's module roles (created on the server if missing: the login needs `CREATEROLE`, as
 for a first start) and the owners and grants a database built by migrations has. Start the indexer on it with the same
 configuration: it keeps the backup's S and resumes from the backup's height + 1.
-
-A private process's backup (written under the development opt-in) is restored the same way, with the private
-process's configuration: the command checks it against the configured public database instead of a node — read as the
-private process reads it, a PostgreSQL `publicDatabase` directly or else through the core's transport at
-`privateLink`, so a PGlite public database needs its core running —: the public database's genesis hash and S must
-be the ones the backup's database is bound to, else `private-binding-mismatch` names which (`public-not-started`,
-`network` and `private-start-below` before loading; `genesis` and `start`, read from the backup's own binding, after
-loading, inside the restore's transaction), and the public database's committed block at the backup's height must be
-the backup's (`backup-block-not-finalized`). The restored private process continues from its public database at the
-backup's height + 1.
-
-## A private process and a changed public configuration
-
-A private process keeps the public configuration hash it accepted: `X-Umbra-Config-Hash`, which every answer of the
-core's module API carries, a hash of the core's recorded configuration that leaves out secrets and operational
-settings. Its first start records the hash it finds. When the core restarts with another configuration
-— a data field, a revision, the table items a module provides —, a running private process halts with
-`public-config-changed`, and each later start stops with the same code, its log line naming the new hash and the flag
-that accepts it. Check that the core's new configuration still provides what the private modules read, then start the
-private process with that hash:
-
-```sh
-umbradb run --update-hash=0x<64 hex digits> [--config umbradb.config.ts]
-```
-
-That start runs every check of the public side — the binding, the public table items its modules require — and records
-the hash once they pass; later starts need no flag. A host program that runs the private process with `startUmbraDB`
-gives the hash as its `acceptPublicConfigHash` option. A hash given that is not the one found accepts nothing, and the
-start stops as before; a value that is not `0x` and 64 lowercase hex digits prints the usage (exit 2). A start can also
-stop when the core's configuration changes during it, or when `privateLink` and `publicDatabase` are not one core's:
-start it again once both give one hash. A restored private backup holds the hash its process had accepted, so the
-restored process's first start compares it the same way.
 
 ## Measuring a sync: the block trace
 

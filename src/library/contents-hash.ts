@@ -5,7 +5,7 @@
  * (`optedOut`), since they are its modules'.
  */
 
-import { CORE_MODULES, PUBLIC_BACKBONE } from "../cli/build-modules.js";
+import { CORE_MODULES, BACKBONE } from "../cli/build-modules.js";
 import {
   contentsHash as hashOf,
   type ContentDefinedTables,
@@ -31,4 +31,4 @@ export function contentsHashOf(declarations: readonly ModuleDeclaration[]): Cont
  * its own backbone parts and core modules. The tables `options.optedOut` names (declared `deterministic: false`) are
  * recorded by name only.
  */
-export const contentsHash: ContentsHash = contentsHashOf([...PUBLIC_BACKBONE, ...CORE_MODULES]);
+export const contentsHash: ContentsHash = contentsHashOf([...BACKBONE, ...CORE_MODULES]);

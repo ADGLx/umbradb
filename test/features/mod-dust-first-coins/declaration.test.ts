@@ -8,7 +8,7 @@ import { MOD_DUST_REGISTRY_ITEM } from "../../../src/features/mod-dust/mod-dust.
 import { SubmoduleRegistry } from "../../../src/private-sync/tables/module/index.js";
 
 /**
- * `mod-dust-first-coins`' declaration: a public module with no table, migration, route, topic or option of its own,
+ * `mod-dust-first-coins`' declaration: a module with no table, migration, route, topic or option of its own,
  * requiring `mod-dust`'s registry and the two core items it reads; at `on-start-api` it registers the three parts of
  * its two names. Its files import nothing of `mod-shielded`, and no route of it takes a key or an index.
  */
@@ -16,8 +16,8 @@ import { SubmoduleRegistry } from "../../../src/private-sync/tables/module/index
 const FOLDER = fileURLToPath(new URL("../../../src/features/mod-dust-first-coins/", import.meta.url));
 
 describe("mod-dust-first-coins' declaration", () => {
-  it("is a public module that requires the registry, dust-generations and ledger-state, with nothing of its own", () => {
-    expect(MOD_DUST_FIRST_COINS).toMatchObject({ id: "mod-dust-first-coins", side: "public", startsMidChain: true, migrations: [], provides: [] });
+  it("is a module that requires the registry, dust-generations and ledger-state, with nothing of its own", () => {
+    expect(MOD_DUST_FIRST_COINS).toMatchObject({ id: "mod-dust-first-coins", startsMidChain: true, migrations: [], provides: [] });
     expect(MOD_DUST_FIRST_COINS.requires).toEqual([MOD_DUST_REGISTRY_ITEM, "dust-generations", "ledger-state"]);
     expect(MOD_DUST_FIRST_COINS.topics ?? []).toEqual([]);
     expect(Object.keys(MOD_DUST_FIRST_COINS.points)).toEqual(["on-start-api"]);

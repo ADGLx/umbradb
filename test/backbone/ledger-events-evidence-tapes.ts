@@ -44,7 +44,6 @@ function keeping(kept: Map<bigint, KeptBlock>): ModuleDeclaration {
   return {
     id: "evidence-tape-watch",
     version: "1.0.0",
-    side: "public",
     requires: ["block-parsed", "ledger-events"],
     provides: [],
     startsMidChain: true,

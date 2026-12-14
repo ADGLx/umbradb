@@ -6,7 +6,6 @@ import { z } from "zod";
 export default {
   id: "fetch-stats",
   version: "1.0.0",
-  side: "public",
   requires: ["block-header"],
   provides: [
     { name: "fetch-stats-rows", lifetimes: ["block", "table"], table: { schema: "fetch_stats", tables: ["rows"], kind: "append-only" } },

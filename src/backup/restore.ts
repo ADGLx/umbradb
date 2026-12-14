@@ -33,51 +33,17 @@
  *
  * Any failure rolls all of it back, so the target is as it was (empty). Only then does it commit.
  *
- * **A private process's backup** is restored with a private process's configuration ({@link RestoreInput}'s
- * `publicDatabase`). A private process never talks to the node, so its chain is its configured public database, and
- * the checks against the node are made against that database, as a private start makes them.
- *
- * After step 3, one read of the public database ({@link PublicSide}) replaces step 5. It reads:
- * - its chain identity: with none, the restore refuses `private-binding-mismatch` (`public-not-started`);
- * - its genesis hash, checked against the configured network's (`network`);
- * - the public S, which the backup's S (the configuration's, step 3) must not be below (`private-start-below`);
- * - the public core's `table` items, which the requirement graph counts.
- *
- * These checks come before the graph, so a wrong public database is refused by its binding, not by the graph's view of
- * its items. Then step 4 runs, then step 6 against the public database's committed head and its block at the
- * manifest's height (`backup-block-not-finalized`).
- *
- * After loading, the binding that the backup's own `core_private_source.cursor` row records (the
- * public genesis hash and S it was bound to) is compared with the public database's identity
- * (`private-binding-mismatch`: `genesis`, `start`). So a backup taken against another public database rolls back. The
- * reasons are the private startup's own (`bindingRefusal`, `networkRefusal`, `publicNotStarted` of
- * `core-private-source`), in the order a private start checks them.
- *
  * **The file** is read by its path, or as the text given (`./text.ts`). The browser page restores the file the user
  * picked, a `Blob`, with this same function (`browser/src/process-worker.ts`).
  *
  * A restore runs the file's SQL with the writer's rights, so the operator guide (`docs/operator-guide.md`) says to
  * restore only backups from a trusted source. The restored database keeps the backup's S and cursor. Its first startup
- * checks it like any other database (for a private one, its binding too), and resumes from the height + 1.
+ * checks it like any other database, and resumes from the height + 1.
  */
 
 import { createReadStream } from "node:fs";
 import { isBlockLedgerSource } from "../backbone/core-block-fetch/ledger-source.js";
-import { configuredGenesisOf } from "../backbone/core-chain/core-chain.js";
 import { CORE_LEDGER_STATE_ID } from "../backbone/core-ledger-state/core-ledger-state.js";
-import {
-  bindingRefusal,
-  networkRefusal,
-  publicNotStarted,
-} from "../backbone/core-private-source/core-private-source.js";
-import { readPrivateBinding } from "../backbone/core-private-source/sql.js";
-import {
-  type PublicDatabase,
-  type PublicIdentity,
-  readPublicCursor,
-  readPublicIdentity,
-} from "../backbone/core-private-source/public-database.js";
-import { readPublicBlock, readPublicItems } from "../backbone/core-private-source/sql.js";
 import { checkHistory, graphInputOf, type HistoryRow } from "../config/history.js";
 import type { PlainObject } from "../config/plain-data.js";
 import type { CheckedConfig, CheckedEntry } from "../config/validate.js";
@@ -89,9 +55,9 @@ import { restoreOwnership, type SchemaPlan } from "../db/roles.js";
 import { startWriter } from "../db/writer-lock.js";
 import { schemaPlan } from "../modules/adapters.js";
 import type { ModuleDeclaration } from "../modules/declaration.js";
-import { type PublicItem, resolveGraph } from "../modules/graph.js";
+import { resolveGraph } from "../modules/graph.js";
 import type { DeclarationSet } from "../modules/validation.js";
-import type { BlockRef, BlockSource } from "../runner/block-source.js";
+import type { BlockSource } from "../runner/block-source.js";
 import { hex } from "./facts.js";
 import { type Manifest, readManifestLine } from "./manifest.js";
 import { checkStatements, statementsOf } from "./statements.js";
@@ -118,19 +84,18 @@ interface RestoreBase {
   readonly declarations: DeclarationSet<ModuleDeclaration>;
   /**
    * The process's `core` revision (the resolver's `core`, `src/runner/resolve.ts`), whose development opt-in the
-   * history's check reads and whose network a private backup's public database is checked against.
+   * history's check reads.
    */
   readonly core: CheckedEntry;
 }
 
 /**
- * The chain a restore checks against. A public process's backup is checked against the node (`source`, its block
- * source: genesis, finalized blocks, the ledger state root). A private process's backup is checked against its
- * configured public database (`publicDatabase`), as the private process reads it.
+ * The chain a restore checks against: the node (`source`, its block source: genesis, finalized blocks, the ledger
+ * state root).
  */
-export type RestoreChain =
-  | { readonly source: BlockSource; readonly publicDatabase?: undefined }
-  | { readonly publicDatabase: PublicDatabase; readonly source?: undefined };
+export interface RestoreChain {
+  readonly source: BlockSource;
+}
 
 /** What {@link restoreBackup} restores, into what, and against which chain. */
 export type RestoreInput = RestoreBase & RestoreChain;
@@ -140,10 +105,9 @@ export interface RestoreSeams {
   /** Called after each statement of the file ran, with how many ran: where the kill test kills a restore. */
   readonly statementRan?: (count: number) => Promise<void> | void;
   /**
-   * The committed negative controls only: skip the state root's check, or the comparison of a private backup's
-   * recorded binding with its public database.
+   * The committed negative controls only: skip the state root's check.
    */
-  readonly skip?: { readonly stateRoot?: boolean; readonly binding?: boolean };
+  readonly skip?: { readonly stateRoot?: boolean };
   /**
    * For the kill test's negative control only: each statement in a transaction of its own, so a kill leaves what ran.
    */
@@ -238,79 +202,12 @@ function historyRefusal(error: unknown, manifest: Manifest): unknown {
   return error;
 }
 
-/**
- * What the checks before loading found: the plan of the backup's modules, the chain's root at its height and, for a
- * private process's backup, its public database's identity.
- */
+/** What the checks before loading found: the plan of the backup's modules and the chain's root at its height. */
 interface Checked {
   readonly manifest: Manifest;
   readonly plan: SchemaPlan;
   /** The chain's ledger state root at the backup's height, when `core-ledger-state` is in the history. */
   readonly nodeRoot: Uint8Array | null;
-  /** A private process's backup: the public database's identity, which the restored binding must be. */
-  readonly publicIdentity: PublicIdentity | null;
-}
-
-/** What a private process's backup's checks read of its public database, in one read (see the module comment). */
-export interface PublicSide {
-  readonly identity: PublicIdentity;
-  /** The public core's `table` items with their heights. */
-  readonly items: readonly PublicItem[];
-  /** The public cursor: its core's last committed block, or null before its first. */
-  readonly head: BlockRef | null;
-  /** Its committed block at the backup's height, or null. */
-  readonly block: BlockRef | null;
-}
-
-/**
- * The public database of a private process's backup, read once, and its binding as far as the manifest gives it (see
- * the module comment): `private-binding-mismatch` with `public-not-started`, `network` or `private-start-below`.
- */
-async function checkPublicSide(
-  publicDatabase: PublicDatabase,
-  core: CheckedEntry,
-  manifest: Manifest,
-): Promise<PublicSide> {
-  const height = BigInt(manifest.height);
-  const side = await publicDatabase.read(async (read): Promise<PublicSide | null> => {
-    const identity = await readPublicIdentity(read);
-    if (identity === null) return null;
-    const items = await readPublicItems(read);
-    return { identity, items, head: await readPublicCursor(read), block: await readPublicBlock(read, height) };
-  });
-  if (side === null) throw publicNotStarted();
-  const network = networkRefusal(configuredGenesisOf(core.settings as PlainObject), side.identity);
-  if (network !== null) throw network;
-  // The backup's binding itself is in its rows, compared once loaded: here only its S against the public S.
-  const below = bindingRefusal(null, side.identity, BigInt(manifest.start));
-  if (below !== null) throw below;
-  return side;
-}
-
-/**
- * Step 6 against a private process's public database (see the module comment): `backup-block-not-finalized`. Exported
- * for its tests.
- */
-export function checkPublicBlock(side: PublicSide, manifest: Manifest): void {
-  const height = BigInt(manifest.height);
-  const head = side.head?.height ?? null;
-  if (head === null || head < height) {
-    throw new UmbraError(
-      "backup-block-not-finalized",
-      `the public database's committed head is ${head ?? "none"}, below the backup's height ${height}: its core has ` +
-        "not committed the backup's block there yet; restore once it has",
-      { height: manifest.height, head: head === null ? null : String(head) },
-    );
-  }
-  const found = side.block === null ? null : hex(side.block.hash);
-  if (found !== manifest.blockHash) {
-    throw new UmbraError(
-      "backup-block-not-finalized",
-      `the public database's committed block at ${height} has the hash ${found ?? "none"}, and the backup's ` +
-        `${manifest.blockHash}: its core committed another block there`,
-      { height: manifest.height, public: found, backup: manifest.blockHash },
-    );
-  }
 }
 
 /** The restore's checks 2 to 6 before loading (see the module comment). */
@@ -328,7 +225,6 @@ async function checkBeforeLoading(input: RestoreInput): Promise<Checked> {
     );
   }
   let plan: SchemaPlan;
-  let side: PublicSide | null = null;
   try {
     const check = checkHistory({
       config: input.config,
@@ -337,12 +233,7 @@ async function checkBeforeLoading(input: RestoreInput): Promise<Checked> {
       history: historyRows(manifest),
       process: input.core,
     });
-    // A private process's backup: its public database's binding before the graph, which counts its items.
-    if (input.publicDatabase !== undefined) side = await checkPublicSide(input.publicDatabase, input.core, manifest);
-    const graph = resolveGraph({
-      ...graphInputOf(check, input.declarations),
-      ...(side === null ? {} : { publicItems: side.items }),
-    });
+    const graph = resolveGraph(graphInputOf(check, input.declarations));
     plan = schemaPlan(graph.modules);
     checkRecordedMigrations(
       plan,
@@ -371,11 +262,7 @@ async function checkBeforeLoading(input: RestoreInput): Promise<Checked> {
     }
     throw historyRefusal(error, manifest);
   }
-  if (side !== null) {
-    checkPublicBlock(side, manifest);
-    return { manifest, plan, nodeRoot: null, publicIdentity: side.identity };
-  }
-  const source = input.source as BlockSource;
+  const source = input.source;
   const genesis = (await source.block(0n)).hash;
   if (hex(genesis) !== manifest.genesisHash) {
     throw new UmbraError(
@@ -411,7 +298,7 @@ async function checkBeforeLoading(input: RestoreInput): Promise<Checked> {
     }
     nodeRoot = await source.ledgerStateRoot(block);
   }
-  return { manifest, plan, nodeRoot, publicIdentity: null };
+  return { manifest, plan, nodeRoot };
 }
 
 const STORED_ROOT_SQL = `SELECT CASE WHEN to_regclass('core_ledger_state.states') IS NULL THEN NULL
@@ -452,11 +339,6 @@ async function load(tx: Transaction, input: RestoreInput, checked: Checked, seam
   await restoreOwnership(tx, checked.plan);
   await restoreGrants(tx, checked.plan);
   const { manifest } = checked;
-  if (checked.publicIdentity !== null && seams.skip?.binding !== true) {
-    // The binding the backup's own row records.
-    const refusal = bindingRefusal(await readPrivateBinding(tx), checked.publicIdentity, BigInt(manifest.start));
-    if (refusal !== null) throw refusal;
-  }
   if (checked.nodeRoot !== null && seams.skip?.stateRoot !== true) {
     const [row] = await tx.query(STORED_ROOT_SQL, [manifest.height]);
     const stored = row?.root === null || row?.root === undefined ? null : hex(row.root as Uint8Array);

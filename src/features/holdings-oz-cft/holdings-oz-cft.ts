@@ -127,7 +127,6 @@ export function ozCftSource(settings: z.output<typeof settingsSchema>, reader?: 
 export const HOLDINGS_OZ_CFT = defineModule({
   id: HOLDINGS_OZ_CFT_ID,
   version: UMBRADB_VERSION,
-  side: "public",
   requires: [CONFIDENTIAL_HOLDINGS_ITEM, CONTRACT_STATES_ITEM, LEDGER_STATE_ITEM, "blocks"],
   provides: [],
   startsMidChain: true,

@@ -11,8 +11,6 @@ import {
   a167Run,
   CEILING_MS,
   PATIENCE_MS,
-  privateProblems,
-  privateRun,
   STOP_LIMIT_MS,
   type StopBy,
 } from "./startup-stop-harness.js";
@@ -26,8 +24,7 @@ import {
  *
  * On PostgreSQL 18.6 and PGlite 0.5.10, each a new database that startup opened before it asked the node for block 0
  * (`core-chain`'s `checkChain`): in this process (`startup-stop-harness.ts`), and through the bundled command in a
- * child process with a real SIGTERM. Also a private process whose startup waits for its public side (a core transport
- * that never answers) ends at its stop. The committed negative control is `startup-stop.negative-control.test.ts`.
+ * child process with a real SIGTERM. The committed negative control is `startup-stop.negative-control.test.ts`.
  */
 
 /** No problem on either backend. */
@@ -78,18 +75,6 @@ describe("a stop during startup with the node unreachable ends the process", () 
         const observed = await a167Run(backend, await backend.database(), by, undefined, "library");
         const clients = observed.clients === 1 ? [] : [`the process made ${observed.clients} node clients, not 1`];
         found[backend.name] = [...a167Problems(observed), ...clients];
-      }
-      expect(found).toEqual(NONE);
-    },
-    2 * RUN_TIMEOUT_MS,
-  );
-
-  it(
-    "a private process whose startup waits for a core transport that never answers ends at its stop within 5 s, on PostgreSQL and on PGlite",
-    async () => {
-      const found: Record<string, string[]> = {};
-      for (const backend of PROCESS_BACKENDS) {
-        found[backend.name] = privateProblems(await privateRun(backend, await backend.database()));
       }
       expect(found).toEqual(NONE);
     },

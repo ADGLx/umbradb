@@ -13,7 +13,6 @@ import { openPostgres } from "../../src/db/postgres.js";
 import { inMemoryBlock } from "../../src/runner/in-memory-source.js";
 import { type CliProject, cliProject } from "../cli/cli-fixtures.js";
 import { TEST_GENESIS } from "../runner/process-build.js";
-import { genesisHex, startPrivate, startPublicCore, TEST_LEDGER_TABLE } from "../private/builds.js";
 import {
   BACKUP_BACKENDS,
   type BackupBackend,
@@ -27,7 +26,7 @@ import {
   writeTickerConfig,
 } from "./backup-fixtures.js";
 
-import type { DatabaseParts, PostgresParts } from "../../src/config/database-parts.js";
+import type { PostgresParts } from "../../src/config/database-parts.js";
 
 /**
  * On PostgreSQL 18.6 and PGlite 0.5.10: a backup written while blocks commit — by the running process
@@ -35,8 +34,7 @@ import type { DatabaseParts, PostgresParts } from "../../src/config/database-par
  * manifest's height, and loaded into a new database its contents hash equals that of an instance stopped at that
  * height; `backupAtStop` writes one backup for the core's stop, and none at a restart at the stop while
  * one of that height is there; without the tool the command fails with `backup-tools-missing`, naming what to install,
- * and writes no file; a private database is refused with `private-backup-refused` without the development opt-in, and
- * backed up with it.
+ * and writes no file.
  *
  * The chain, the build, the tools and the loading: `./backup-fixtures.ts`. The committed negative control (a dump
  * outside the manifest's snapshot) is `./backup.negative-control.test.ts`.
@@ -425,7 +423,6 @@ describe("pg_dump's command line and failures", () => {
         db: opened,
         target: { backend: "postgres", connection: plain },
         out: output("no-password"),
-        developmentOptIn: true,
         env: {
           PATH: String(process.env.PATH),
           UMBRADB_PG_DUMP: fake,
@@ -441,100 +438,4 @@ describe("pg_dump's command line and failures", () => {
     expect(readFileSync(`${log}.password`, "utf8")).toBe("");
     expect(readFileSync(`${log}.env`, "utf8")).toBe(`${parts.host}\n${parts.port}\n${parts.user}\n${parts.name}\ndisable\n`);
   }, TEST_TIMEOUT_MS);
-});
-
-/** A private process's configuration file for the command: its `core` entry only, with or without the opt-in. */
-function privateConfig(database: DatabaseParts, developmentOptIn: boolean): string {
-  const core = JSON.stringify({
-    network: "custom",
-    genesisHash: genesisHex(0xa1),
-    ledgerTable: TEST_LEDGER_TABLE,
-    database,
-    instanceId: "instance-1",
-    developmentOptIn,
-  });
-  outputs += 1;
-  return project.write(
-    `private-${outputs}.config.ts`,
-    [
-      `import { coreEntry, defineConfig } from ${JSON.stringify(project.builders)};`,
-      `export default defineConfig({ entries: [coreEntry({ start: 1, config: ${core} })] });`,
-      "",
-    ].join("\n"),
-  );
-}
-
-describe("a private database is not backed up by UmbraDB without the development opt-in", () => {
-  it(
-    "umbradb backup of a private database refuses with private-backup-refused without the development " +
-      "opt-in, and writes no file",
-    async () => {
-      const publicDb = await POSTGRES.database();
-      const privateDb = await POSTGRES.database();
-      const core = await startPublicCore({ database: publicDb.setting, head: 5n });
-      let privateProcess;
-      const out = output("private");
-      try {
-        privateProcess = await startPrivate({ database: privateDb.setting, direct: () => core.db() });
-        await privateProcess.reach(5n);
-        const env = POSTGRES.env();
-
-        // The file is a private process's, without the opt-in: refused before anything is opened.
-        const bySide = await backupRun(["backup", "--out", out, "--config", privateConfig(privateDb.setting, false)], env);
-        expect(bySide.code).toBe(EXIT.failed);
-        expect(bySide.stderr).toMatch(/^umbradb backup: private-backup-refused: /);
-        expect(bySide.stderr).toContain("nothing was opened");
-        expect(existsSync(out)).toBe(false);
-
-        // A public process's file on that database: the database's own private cursor tells, and it is refused.
-        const publicFile = writeTickerConfig(project, { database: privateDb.setting, extra: { developmentOptIn: false } });
-        const byDatabase = await backupRun(["backup", "--out", out, "--config", publicFile], env);
-        expect(byDatabase.code).toBe(EXIT.failed);
-        expect(byDatabase.stderr).toMatch(/^umbradb backup: private-backup-refused: /);
-        expect(existsSync(out)).toBe(false);
-
-        // A host program's backup of it, without the opt-in, alike.
-        const { kind: _private, ...privateConnection } = privateDb.setting as PostgresParts;
-        const db = openPostgres({ connection: privateConnection, committedHeight: commandCommittedHeight, readConnections: 1 });
-        try {
-          const target = { backend: "postgres" as const, connection: privateConnection };
-          for (const side of ["private", "public"] as const) {
-            const error = await writeBackup({ db, target, out, side, developmentOptIn: false, env }).then(
-              () => null,
-              (caught: unknown) => caught,
-            );
-            expect(error).toMatchObject({ code: "private-backup-refused" });
-          }
-        } finally {
-          await db.close();
-        }
-        // A private process's own side refuses on any database, before it is read: here the public one.
-        const { kind: _public, ...publicConnection } = publicDb.setting as PostgresParts;
-        const publicTarget = { backend: "postgres" as const, connection: publicConnection };
-        const publicOpened = openPostgres({ connection: publicConnection, committedHeight: commandCommittedHeight });
-        try {
-          await expect(
-            writeBackup({ db: publicOpened, target: publicTarget, out, side: "private", developmentOptIn: false, env }),
-          ).rejects.toMatchObject({ code: "private-backup-refused" });
-        } finally {
-          await publicOpened.close();
-        }
-        expect(existsSync(out)).toBe(false);
-        noPartialFiles();
-
-        // With the opt-in it is backed up: by the command, and by the private process itself (its revision has it).
-        const allowed = await backupRun(["backup", "--out", out, "--config", privateConfig(privateDb.setting, true)], env);
-        expect(allowed.code).toBe(EXIT.ok);
-        expect(manifestOf(out)).toMatchObject({ height: "5", start: "1" });
-        const own = output("private-own");
-        const { manifest } = await privateProcess.handle.backup(own);
-        expect(manifest.height).toBe("5");
-        expect(manifest).toMatchObject({ blockHash: manifestOf(out).blockHash, history: manifestOf(out).history });
-      } finally {
-        await privateProcess?.stop();
-        await core.stop();
-      }
-    },
-    TEST_TIMEOUT_MS,
-  );
 });

@@ -5,14 +5,13 @@
  * **Per new head** the loop calls `on-finalized` once, before the head's heights, each callback with its own read handle
  * at the cursor. **Per height h**, it runs these steps through the point dispatch (`./dispatch.ts`), in the order of the
  * range of the resolved graph holding h:
- * 1. `on-fetch` and `on-parse`: the block context and an item sink, no database handle. On a private process each
- *    `on-fetch` callback also gets its own read of public data (the block source's `fetchRead`).
+ * 1. `on-fetch` and `on-parse`: the block context and an item sink, no database handle.
  * 2. `on-compute`: the block context, a read handle at h − 1 and an item sink. Each callback runs inside its own read
  *    (`Database.read`), so on PGlite a `db.read` from inside it fails with `nested-call` rather than waiting, and a
  *    callback's failing statement aborts no other callback's read.
  * 3. The block transaction: one `BEGIN … COMMIT` holding every `on-db-write` callback of h, each with its block write
  *    handle (`src/db/write-handles.ts`), in the point's fixed callback order. `core-block-commit` runs first and writes
- *    the cursor row (on a private process, `core-private-source` does). Then every `on-settle` callback, in the same
+ *    the cursor row. Then every `on-settle` callback, in the same
  *    order, each with the run of heights it settles and its block write handle. In this version a run is always one
  *    block, `{ first: h, last: h }`. Before the `COMMIT`, the loop checks that the block source's cursor is h with the
  *    block's hash. Nothing else of the loop writes.
@@ -25,13 +24,6 @@
  *
  * After `on-after-db-write`, `on-stop-height` runs for the entries stopping at h: the modules one of whose segments ends
  * at h, in reverse order, then the core's parts when h is the core's stop. Each gets a read at h.
- *
- * **The lockstep wait.** Given {@link LoopInput.lockstep} (the core's bookkeeping of the private instances its `core`
- * entry lists in `lockstepInstances`, `src/private/lockstep.ts`), the loop awaits it for each height h after h's
- * `on-compute` and before h's block transaction, once every read of h has ended. Nothing is open while it waits, so a
- * private instance's reads through the core (on PGlite, its one queue) are served meanwhile. It resolves true once every
- * listed instance has committed h − 1, and the loop goes on to `BEGIN`. It resolves false when the loop's signal stopped
- * it first; h's transaction never began, and the loop ends with its signal, h not committed.
  *
  * **The pause between heights.** Given {@link LoopInput.pause}, the loop stops at each point between two heights while
  * a hold is kept (`./pause.ts`). These points are:
@@ -78,7 +70,7 @@
  * `on-db-write` and `on-settle` callbacks, and the cursor check accepted the cursor), `committed` wherever the loop
  * knows h committed (the `COMMIT`'s answer, the cursor read after a lost one, the re-delivery of the cursor's block at a
  * run's start), and `rolledBack` once for a transaction that did not commit (a failure before the `COMMIT`, or of a
- * `COMMIT` that answered with an error; the lockstep wait stopping the loop; the cursor read after a lost `COMMIT`
+ * `COMMIT` that answered with an error; the cursor read after a lost `COMMIT`
  * finding the cursor before h), also for a height whose `on-fetch` or `on-parse` failed in a source's queue, told when
  * the loop takes that height. After a `COMMIT` whose answer was lost it is told nothing until that cursor read, and
  * nothing then either when the cursor is unexpected (neither h nor the one before it: processing halts without knowing
@@ -144,8 +136,8 @@
  * has been open longer than {@link LoopInput.slowBlockMs} (a timer of the main thread, so not while a callback blocks
  * it), {@link FinalizedLoop.slowBlock} gives the height, its point and the first module running in the point's order,
  * and the observer is told ({@link LoopObserver.slow}). The
- * window closes when the height commits, or when its run fails or stops (a halt, a retry, whose run opens a window of
- * its own, or a stop at the lockstep wait), and the observer is told again.
+ * window closes when the height commits, or when its run fails or stops (a halt, or a retry, whose run opens a window of
+ * its own), and the observer is told again.
  *
  * **The callbacks the loop awaits outside a height's processing** are timed alike, each in a window of its own
  * ({@link SlowWindow}): opened when the loop starts them, timed against `slowBlockMs`, closed when they end or fail.
@@ -227,8 +219,6 @@ export interface LoopInput {
    * processing or a callback the loop awaits outside it (see the module comment). Absent or null: none is.
    */
   readonly slowBlockMs?: number | null;
-  /** The lockstep wait before each block's transaction (see the module comment); none unless given. */
-  readonly lockstep?: LockstepWait;
   /** The pause between heights (see the module comment); none unless given. */
   readonly pause?: LoopPause;
   /**
@@ -238,12 +228,6 @@ export interface LoopInput {
   readonly follower?: TransactionFollower;
   /** Where `on-db-write` emits to topics; the process also makes it a follower, to send each height on its commit. */
   readonly topics?: TopicBus;
-}
-
-/** The lockstep wait (`src/private/lockstep.ts`'s `Lockstep`): before `BEGIN` of `height`. */
-export interface LockstepWait {
-  /** Resolves true once the loop may open `height`'s block transaction, false when `signal` aborted first. */
-  wait(height: bigint, signal: AbortSignal): Promise<boolean>;
 }
 
 /** What the loop tells as it runs (the process's state, `./process.ts`): none may throw. */
@@ -680,10 +664,7 @@ export class FinalizedLoop {
         // Between heights: before this one, after on-finalized or the height before's points.
         await this.pauseBetween();
         if (this.#signal.aborted) return SIGNALLED;
-        const done = await this.#process(height, cursor);
-        // Stopped at the lockstep wait: the height's transaction never began.
-        if (done === null) return SIGNALLED;
-        cursor = done;
+        cursor = await this.#process(height, cursor);
         if (height === last) return this.#stopped(height);
       }
     }
@@ -752,16 +733,6 @@ export class FinalizedLoop {
     }
   }
 
-  /**
-   * The lockstep wait for `run`'s height, before its block transaction (see the module comment): true to go on to
-   * `BEGIN`, false when the loop's signal stopped it; true at once without {@link LoopInput.lockstep}. A negative
-   * control's seam.
-   */
-  protected lockstepWait(run: HeightRun): Promise<boolean> {
-    const { lockstep } = this.input;
-    return lockstep === undefined ? Promise.resolve(true) : lockstep.wait(run.height, this.#signal);
-  }
-
   /** The `block` items of `height`. */
   protected itemsAt(height: bigint): BlockItems {
     return new BlockItems(height, (error, module, point) => this.#misused({ error, module, point }));
@@ -821,19 +792,8 @@ export class FinalizedLoop {
     return stopHeightSchedule(range, stopping);
   }
 
-  /**
-   * `on-fetch` or `on-parse`: each callback with its block context and an item sink; at `on-fetch` on a private process
-   * also with its own read of public data, inside which it runs (the block source's `fetchRead`).
-   */
+  /** `on-fetch` or `on-parse`: each callback with its block context and an item sink. */
   protected async blockPoint(run: HeightRun, point: "on-fetch" | "on-parse"): Promise<void> {
-    const open = this.input.source.fetchRead;
-    if (point === "on-fetch" && open !== undefined) {
-      await this.#dispatch(run.range, "on-fetch", (part, call) => {
-        const context = this.#context(run, part, run.items.visible(), false);
-        return open((read) => run.items.collect(part, "on-fetch", (sink) => call(context, sink, read)), run.height);
-      });
-      return;
-    }
     await this.#dispatch(run.range, point, (part, call) => {
       const context = this.#context(run, part, run.items.visible(), false);
       return run.items.collect(part, point, (sink) => call(context, sink));
@@ -903,8 +863,7 @@ export class FinalizedLoop {
             : `height ${cursor.height}`;
       throw new UnexpectedCursor(
         `the block transaction of height ${run.height} left the cursor at ${left}, not at height ${run.height} with ` +
-          `the block's hash: core-block-commit writes the block's row of ${BLOCKS_TABLE} first in every block, ` +
-          "and core-private-source the private cursor on a private process",
+          `the block's hash: core-block-commit writes the block's row of ${BLOCKS_TABLE} first in every block`,
       );
     }
     this.#tell("written", run.block);
@@ -997,9 +956,9 @@ export class FinalizedLoop {
 
   /**
    * Processes `height` above the cursor `previous` — a held height again from where it resumes —; resolves with the new
-   * cursor, or null when the loop's signal stopped it at the lockstep wait, before its transaction.
+   * cursor.
    */
-  async #process(height: bigint, previous: BlockRef | null): Promise<BlockRef | null> {
+  async #process(height: bigint, previous: BlockRef | null): Promise<BlockRef> {
     let committed = false;
     const resume = this.#resume?.run.height === height ? this.#resume : undefined;
     this.#resume = undefined;
@@ -1021,13 +980,6 @@ export class FinalizedLoop {
       traceAdd("beginMs", prepareFrom - beginFrom);
       await this.prepare(run);
       traceAdd("prepareMs", performance.now() - prepareFrom);
-      if (!(await this.lockstepWait(run))) {
-        // Stopped at the lockstep wait: the height's run, and its window, end here.
-        this.#unwatch(watch, false);
-        traceDropBlock();
-        this.#tell("rolledBack", run.block);
-        return null;
-      }
       // For slow-height reports the block transaction is on-db-write's: its BEGIN, its callbacks, the cursor check, the
       // COMMIT; only the callbacks of the on-settle point inside it are reported as theirs.
       this.#enter("on-db-write");

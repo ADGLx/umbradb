@@ -23,8 +23,8 @@ describe("mod-dust's files", () => {
     }
   });
 
-  it("declare a public module with its registry item, its topic and no migration", () => {
-    expect(MOD_DUST).toMatchObject({ id: "mod-dust", side: "public", startsMidChain: true, migrations: [] });
+  it("declare a module with its registry item, its topic and no migration", () => {
+    expect(MOD_DUST).toMatchObject({ id: "mod-dust", startsMidChain: true, migrations: [] });
     expect(MOD_DUST.provides).toEqual([{ name: MOD_DUST_REGISTRY_ITEM, lifetimes: ["process"] }]);
     expect(MOD_DUST.requires).toEqual(["blocks", "chain-identity", "ledger-version", "ledger-parameters", "db"]);
     expect(MOD_DUST.topics?.map((t) => t.name)).toEqual(["generations"]);

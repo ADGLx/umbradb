@@ -3,7 +3,7 @@
  *
  * - **No 0.9.5 part named** ({@link retiredPartProblems}): none of {@link RETIRED_PARTS} (the checkpoint store, the
  *   chunk pool, the wallet envelope, TemporalKV) appears in it, in any spelling the patterns allow.
- * - **The draft's ten boundaries and the owner's three areas** ({@link headingProblems}): a `### N. <boundary>`
+ * - **The draft's boundaries and the owner's areas** ({@link headingProblems}): a `### N. <boundary>`
  *   heading for each of {@link BOUNDARIES} and a `## <area>` heading for each of {@link OWNER_AREAS}, each once.
  * - **The known gaps** ({@link knownGapProblems}): it has a "Known gaps" section.
  * - **Every `path:line` it cites** ({@link citations}, {@link citationProblems}) names a file of the tree with at least
@@ -38,25 +38,23 @@ export const RETIRED_PARTS: readonly { readonly part: string; readonly pattern: 
   { part: "TemporalKV", pattern: /temporal[\s_-]?kv/i },
 ];
 
-/** The ten boundaries of the Codex draft (`~/todo/Umbra/experiments/00028-threat-model-draft.md`), in its order. */
+/** The nine boundaries, in the model's order. */
 export const BOUNDARIES: readonly string[] = [
   "Operator files and module code → process",
-  "Midnight node → public process",
+  "Midnight node → process",
   "Runner and modules → PostgreSQL 18 or PGlite",
   "Main thread ↔ ledger worker",
   "Module API readers → process",
   "Admin callers → admin worker",
-  "Public process/database ↔ private process",
   "Database ↔ backup file → restore target",
   "Browser origin → page, workers and storage",
   "Dependency producers and build pipeline → installed code",
 ];
 
-/** The owner's three areas (review of 2026-10-28), each a section of its own. */
+/** The owner's two areas (review of 2026-10-28), each a section of its own. */
 export const OWNER_AREAS: readonly string[] = [
   "Backups and restore",
   "The Midnight node",
-  "Private reads of public data",
 ];
 
 /** The heading of the gap list. */
@@ -156,8 +154,8 @@ function headings(text: string): { readonly level: number; readonly title: strin
 }
 
 /**
- * The problems with the model's headings: each of the ten {@link BOUNDARIES} a `### N. <boundary>` heading (N its
- * place, 1 to 10), each of the {@link OWNER_AREAS} and {@link KNOWN_GAPS} a `## <title>` heading, each exactly once.
+ * The problems with the model's headings: each of the nine {@link BOUNDARIES} a `### N. <boundary>` heading (N its
+ * place, 1 to 9), each of the {@link OWNER_AREAS} and {@link KNOWN_GAPS} a `## <title>` heading, each exactly once.
  */
 export function headingProblems(text: string): string[] {
   const found = headings(text);

@@ -22,7 +22,7 @@
  * passed through to be rejected there, while the identity and version always come from the build.
  */
 
-import type { DatabasePartsInput, TransportReader } from "./database-parts.js";
+import type { DatabasePartsInput } from "./database-parts.js";
 import type { z } from "zod";
 import type { ModuleDeclaration } from "../modules/declaration.js";
 import { buildCoreVersion, type CoreVersion, type LedgerName } from "./build.js";
@@ -51,20 +51,15 @@ export type LedgerTable = { readonly rows?: readonly LedgerTableRow[]; readonly 
 export type LedgerSources = { readonly [ledger in LedgerName]?: "vendored" | "released" };
 
 /** The process's listeners, each a `host:port` address. */
-export type Listen = { readonly api?: string; readonly admin?: string; readonly privateLink?: string };
-
-/** Opt-in mutual TLS: this process's certificate and key, and the roots it trusts, as PEM text. */
-export type TlsSettings = {
-  readonly certificate: string;
-  readonly key: string;
-  readonly trustedRoots: readonly string[];
-};
+export type Listen = { readonly api?: string; readonly admin?: string };
 
 /**
- * The `core` entry's fields that every process has. Each field's kind, default and validation come from the schemas
- * (`./core-settings.ts`); `test/config/core-settings.test.ts` checks that their input types equal these.
+ * The `core` entry's `config`. Each field's kind, default and validation come from the schema (`./core-settings.ts`);
+ * `test/config/core-settings.test.ts` checks that its input type equals this.
  */
-export type CoreSettingsBase = {
+export type CoreSettings = {
+  /** The node's WebSocket URL. */
+  readonly node: string;
   readonly network: Network;
   readonly genesisHash?: string;
   readonly ledgerTable?: LedgerTable;
@@ -93,7 +88,6 @@ export type CoreSettingsBase = {
   readonly backupAtStop?: string;
   /** A file path: SIGUSR2 writes a backup there at the loop's next pause. */
   readonly backupOnSignal?: string;
-  readonly tls?: TlsSettings;
   readonly livenessTimeoutMs?: number;
   /** A whole number from 1 to 2,147,483,647 (`./core-settings.ts`). */
   readonly apiReadTimeoutMs?: number;
@@ -120,34 +114,6 @@ export type CoreSettingsBase = {
    */
   readonly reclamationCache?: { readonly keys?: number; readonly verify?: boolean };
 };
-
-/** The public (core) process's `core` entry: `node` and `lockstepInstances`, none of a private one's fields. */
-export type PublicCoreSettings = CoreSettingsBase & {
-  /** The node's WebSocket URL. */
-  readonly node: string;
-  /** Instance ids. */
-  readonly lockstepInstances?: readonly string[];
-  /** The login the transport reads with; required with a PostgreSQL database and `listen.privateLink`. */
-  readonly transportReader?: TransportReader;
-  readonly instanceId?: never;
-  readonly publicDatabase?: never;
-  readonly privateLink?: never;
-};
-
-/** A private process's `core` entry: instead of `node` and `lockstepInstances`, its own three fields. */
-export type PrivateCoreSettings = CoreSettingsBase & {
-  readonly instanceId: string;
-  /** The public database's parts: a login that may only read. */
-  readonly publicDatabase?: DatabasePartsInput;
-  /** The core's transport address. */
-  readonly privateLink?: string;
-  readonly node?: never;
-  readonly lockstepInstances?: never;
-  readonly transportReader?: never;
-};
-
-/** The `core` entry's `config`. */
-export type CoreSettings = PublicCoreSettings | PrivateCoreSettings;
 
 /** Any entry's `config`, as the configuration holds it. */
 export type EntryConfig = { readonly [field: string]: unknown };

@@ -34,19 +34,16 @@ describe("the codes reasons keep", () => {
       "durability-full-page-writes-off", "durability-pooler", "field-no-kind", "genesis-mismatch", "graph-cycle",
       "invalid-configuration", "invalid-declaration", "item-no-lifetime", "item-no-provider", "item-not-available",
       "ledger-tasks-need-modules-from", "library-setting-refused", "listen-failed", "migration-checksum-changed",
-      "migration-failed", "migration-missing", "missing-entry", "modules-given-twice", "needs-lockstep-not-listed",
-      "network-address-conflict", "no-primary-key", "no-requirement", "non-deterministic-column",
-      "non-deterministic-table", "not-plain-data", "package-hash-mismatch", "private-binding-mismatch",
-      "private-link-misconfigured", "process-item-missing", "providers-overlap", "public-config-changed",
-      "requires-resync", "reserved-prefix", "schema-collision", "shared-item-migrations-differ", "source-refused",
-      "table-item-no-kind", "transport-reader-can-write", "unknown-point", "unsupported-column-type",
-      "unsupported-key-type", "upgrade-required", "writer-lock-held",
+      "migration-failed", "migration-missing", "missing-entry", "modules-given-twice", "network-address-conflict",
+      "no-primary-key", "no-requirement", "non-deterministic-column", "non-deterministic-table", "not-plain-data",
+      "package-hash-mismatch", "process-item-missing", "providers-overlap", "requires-resync", "reserved-prefix",
+      "schema-collision", "shared-item-migrations-differ", "source-refused", "table-item-no-kind", "unknown-point",
+      "unsupported-column-type", "unsupported-key-type", "upgrade-required", "writer-lock-held",
     ]);
     expect([...HALT_CODES].sort()).toEqual([
-      "bad-version-digest", "callback-error", "database-error", "duplicate-block-hash",
-      "finality-conflict", "ledger-refcount-invalid", "lockstep-behind", "metadata-mismatch", "node-requirement",
-      "parent-mismatch", "pin-mismatch", "public-config-changed", "report-hash-mismatch", "root-mismatch",
-      "truncate-not-allowed", "unknown-runtime", "writer-lock-lost",
+      "bad-version-digest", "callback-error", "database-error", "duplicate-block-hash", "finality-conflict",
+      "ledger-refcount-invalid", "metadata-mismatch", "node-requirement", "parent-mismatch", "pin-mismatch",
+      "root-mismatch", "truncate-not-allowed", "unknown-runtime", "writer-lock-lost",
     ]);
     // Each is an UmbraError code; the one halt no UmbraError carries, the loop's own cursor check, is not listed.
     for (const code of [...REFUSAL_CODES, ...HALT_CODES]) expect(ERROR_CODES).toContain(code);

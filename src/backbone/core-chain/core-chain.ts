@@ -44,7 +44,6 @@ import { readOnlyDatabase } from "../../db/read-only.js";
 import { type BuiltInNetwork, builtInNetwork, isLocalNetwork } from "../../ledger/networks.js";
 import type { LedgerTable } from "../../ledger/version-table.js";
 import { type BlockContext, defineModule, type ModuleDeclaration, type ProcessContext } from "../../modules/declaration.js";
-import type { PublicItem } from "../../modules/graph.js";
 import type { DeclarationSet } from "../../modules/validation.js";
 import type { NodeClient, NodeClientOptions } from "../../node/client.js";
 import type { BlockRef, BlockSource } from "../../runner/block-source.js";
@@ -54,7 +53,7 @@ import { type ChainIdentity, CORE_CHAIN_MIGRATIONS, IDENTITY_TABLE, recordAnchor
 /** The part's id: the first in the fixed backbone order (`BACKBONE_ORDER`). */
 export const CORE_CHAIN_ID = "core-chain";
 
-/** A hash as `0x`-prefixed lowercase hex, as the process transport writes hashes. */
+/** A hash as `0x`-prefixed lowercase hex. */
 function hex(bytes: Uint8Array): string {
   return `0x${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
@@ -161,12 +160,6 @@ export interface ChainCheckInput {
 export interface ChainCheck {
   /** The node's genesis hash: the hash of its block 0. */
   readonly genesisHash: Uint8Array;
-  /**
-   * Set only by a private process's source (`PrivateBlockSource.checkChain`): the public core's `table` items with
-   * their heights, read from its public database's configuration history, which the runner gives the graph
-   * (`GraphInput.publicItems`). Absent from `core-chain`'s own check, since a public process has none.
-   */
-  readonly publicItems?: readonly PublicItem[];
 }
 
 /**
@@ -237,9 +230,8 @@ export async function checkChain(input: ChainCheckInput): Promise<ChainCheck> {
 }
 
 /**
- * The node client's options from the process's `core` settings: its `node`, `backoffCeilingMs` and batch size. Null for
- * a process without a node (a private process, whose `core` entry has none). The process makes its one node client from
- * them (`src/runner/process.ts`).
+ * The node client's options from the process's `core` settings: its `node`, `backoffCeilingMs` and batch size; null
+ * when the settings have no `node`. The process makes its one node client from them (`src/runner/process.ts`).
  */
 export function nodeOptionsOf(settings: Readonly<Record<string, unknown>>): NodeClientOptions | null {
   if (typeof settings.node !== "string") return null;
@@ -374,7 +366,6 @@ export async function coreChainDbWrite(p: ProcessContext, b: BlockContext, w: Bl
 export const CORE_CHAIN = defineModule({
   id: CORE_CHAIN_ID,
   version: UMBRADB_VERSION,
-  side: "public",
   requires: [],
   provides: [
     { name: "config", lifetimes: ["process"] },

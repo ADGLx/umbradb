@@ -220,7 +220,6 @@ export function coreLedgerParameters(): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: CORE_LEDGER_PARAMETERS_ID,
     version: UMBRADB_VERSION,
-    side: "public",
     requires: [LEDGER_STATE_ITEM],
     provides: [
       {

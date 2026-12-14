@@ -73,7 +73,6 @@ export function recorderModule(builders: string): string {
     "export const recorder = defineModule({",
     '  id: "recorder",',
     '  version: "1.0.0",',
-    '  side: "public",',
     '  requires: ["block-header"],',
     '  provides: [{ name: "recorder-rows", lifetimes: ["table"], table: { schema: "recorder", tables: ["rows"], kind: "append-only" } }],',
     "  startsMidChain: true,",

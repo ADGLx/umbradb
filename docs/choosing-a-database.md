@@ -8,7 +8,7 @@ UmbraDB writes to PostgreSQL 18 or to PGlite, PostgreSQL compiled to WebAssembly
 | For | Production: a server, a shared public database | Development, tests, demos, the browser |
 | Setup | A database; a superuser, or a login with `CREATEROLE` and `CREATE` | A directory, or memory |
 | Opt-in | None | `developmentOptIn: true` (it runs without `fsync`); otherwise `development-opt-in-required` |
-| Processes | One writer, other readers (a private process, a backup) | One per directory (`writer-lock-held`) |
+| Processes | One writer, other readers (a backup) | One per directory (`writer-lock-held`) |
 | Reads | Beside the writer, bounded by `apiReadTimeoutMs` | One queue with the writes: each waits for the other |
 | Backup | `pg_dump` 18, while the indexer runs | `pglite-tools`: the indexer stopped, on SIGUSR2, or at its stop |
 

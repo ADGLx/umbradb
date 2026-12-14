@@ -1,7 +1,6 @@
 /**
  * The cursor-table helper, refactored from 0.9.5's Watermarks (`src/postgres/watermarks.ts`): a table with one row per
- * key, `key text` → `value jsonb`, where the last write of a key wins. A private module's per-key cursors are one
- * example.
+ * key, `key text` → `value jsonb`, where the last write of a key wins.
  *
  * **A library, not a module.** {@link cursorTable} names a table in the calling module's own schema. It gives the
  * table's migration, which the module puts in its own `migrations` list, and the functions that read and write the

@@ -7,8 +7,7 @@
  * and the engine passes that object to a handle's `query` where it would pass the text. The PostgreSQL backend prepares
  * a statement without parameters only when it is handed such an object; a string runs as a string always did, also one
  * equal to a marked text. Every handle built on another passes the object on, or takes its text with
- * {@link statementText}: the PGlite backend, which prepares nothing, and a handle that sends the text elsewhere (the
- * private process's transport). A handle that passes on the text alone loses the mark, and the statement runs unnamed.
+ * {@link statementText}: the PGlite backend, which prepares nothing, and a handle that sends the text elsewhere. A handle that passes on the text alone loses the mark, and the statement runs unnamed.
  * A marked statement given parameters is prepared as any text with parameters is.
  *
  * The class is not part of the package's exports, so only UmbraDB's own code makes one.

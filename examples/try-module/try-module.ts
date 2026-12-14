@@ -37,7 +37,6 @@ const getLatest = defineRoute({
 const blockRuntimes = defineModule({
   id: "block-runtimes",
   version: "1.0.0",
-  side: "public",
   requires: ["block-body"],
   provides: [
     {

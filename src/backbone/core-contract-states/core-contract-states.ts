@@ -87,7 +87,6 @@ export function coreContractStates(options: CoreContractStatesOptions = {}): Def
   return defineModule({
     id: CORE_CONTRACT_STATES_ID,
     version: UMBRADB_VERSION,
-    side: "public",
     requires: [LEDGER_STATE_ITEM],
     provides: [
       {

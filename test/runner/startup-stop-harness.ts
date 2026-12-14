@@ -1,19 +1,17 @@
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
-import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import { NodeBlockSource, nodeSourceOf } from "../../src/backbone/core-block-fetch/node-source.js";
 import { type ChainCheck, type ChainCheckInput, checkChain } from "../../src/backbone/core-chain/index.js";
-import { coreEntry } from "../../src/config/entries.js";
 import { NodeClient, type NodeClientOptions } from "../../src/node/client.js";
 import type { ConnectSocket } from "../../src/node/socket.js";
 import { connectWebSocket } from "../../src/node/ws-socket.js";
 import { engineInputOf, handleOf, type UmbraDBHandle, type UmbraDBOptions } from "../../src/library/start-umbradb.js";
 import { type EngineInput, type EngineOptions, type ProcessHandle, terminationSignal } from "../../src/runner/process.js";
 import type { ProcessBackend, ProcessDatabase } from "./process-backends.js";
-import { core, coreSettings, startProcess, testBuild } from "./process-build.js";
+import { core, startProcess, testBuild } from "./process-build.js";
 import { freePort } from "./process-harness.js";
 
 /**
@@ -31,9 +29,6 @@ import { freePort } from "./process-harness.js";
  * startup makes — connect through a connector that counts each attempt and those made once the test stopped the
  * process, and note whether they were closed ({@link NodeWatch}). After the bound the test closes whatever the process
  * left open, so that a process that did not stop (the defect, a negative control) still ends and closes its database.
- *
- * Also a private process, which never talks to the node (its view of the chain is its public side): one whose
- * startup waits for a core transport that accepts the connection and never answers ({@link privateRun}).
  */
 
 /** The bound: the process ends within 5 s of its stop. */
@@ -320,110 +315,3 @@ export const ignoringWait: CheckOf =
   (watch, options) =>
   (input: ChainCheckInput): Promise<ChainCheck> =>
     checkChain({ ...input, source: new NodeBlockSource({ client: watch.client(options()), prefetchWindow: 64, tipCap: 600 }) });
-
-/** A core transport that accepts every connection and never answers (a WebSocket handshake that never completes). */
-export interface SilentCore {
-  readonly address: string;
-  /** Connections accepted, and those accepted once {@link stopped} was set. */
-  readonly accepted: () => number;
-  readonly late: () => number;
-  stopped: boolean;
-  close(): Promise<void>;
-}
-
-/** Starts a {@link SilentCore} on a free port of 127.0.0.1. */
-export async function silentCore(): Promise<SilentCore> {
-  const sockets: Socket[] = [];
-  let accepted = 0;
-  let late = 0;
-  const core: { stopped: boolean } = { stopped: false };
-  const server: Server = createServer((socket) => {
-    accepted += 1;
-    if (core.stopped) late += 1;
-    sockets.push(socket);
-    socket.on("error", () => undefined);
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => resolve());
-  });
-  const { port } = server.address() as { readonly port: number };
-  return Object.assign(core, {
-    address: `127.0.0.1:${port}`,
-    accepted: () => accepted,
-    late: () => late,
-    async close() {
-      for (const socket of sockets) socket.destroy();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
-  });
-}
-
-/** What a private process's run showed (see {@link privateRun}). */
-export interface PrivateObservation {
-  readonly before: string;
-  readonly accepted: number;
-  readonly atStop: string;
-  readonly closedMs: number | null;
-  readonly ended: string | null;
-  readonly late: number;
-  readonly unclean: string | null;
-}
-
-/** The private run's oracle: every problem, none when its wait for its public side ended at the stop. */
-export function privateProblems(observed: PrivateObservation): string[] {
-  const problems: string[] = [];
-  if (observed.before !== "starting" || observed.accepted < 1) {
-    problems.push(`before the stop the process was ${observed.before} with ${observed.accepted} connections to the core`);
-  }
-  if (observed.atStop !== "stopping") problems.push(`the stop left the process ${observed.atStop}, not stopping`);
-  if (observed.closedMs === null) problems.push(`the process did not close within ${STOP_LIMIT_MS} ms of its stop`);
-  if (observed.ended !== "signal") {
-    problems.push(`processing ended ${observed.ended ?? "not at all"} within ${STOP_LIMIT_MS} ms of the stop, not by the signal`);
-  }
-  if (observed.late > 0) problems.push(`connections to the core after the stop: ${observed.late}`);
-  if (observed.unclean !== null) problems.push(`the database was not closed: ${observed.unclean}`);
-  return problems;
-}
-
-/**
- * A private process on `db` whose startup waits for its public side — its core transport at a {@link SilentCore}, its
- * public database read through it —, stopped by `ProcessHandle.stop()` once the core accepted its connection.
- */
-export async function privateRun(backend: ProcessBackend, db: ProcessDatabase): Promise<PrivateObservation> {
-  const silent = await silentCore();
-  const settings = coreSettings(db.setting, {
-    backoffCeilingMs: CEILING_MS,
-    instanceId: "a167-private",
-    privateLink: silent.address,
-  });
-  delete settings.node;
-  // The engine's own private build and source: the resolver takes the side from the configuration.
-  const handle = startProcess({
-    userModules: { modules: [] },
-    config: { data: { entries: [coreEntry({ start: 1, config: settings as never })] } },
-    log: () => undefined,
-  });
-  let observed: Omit<PrivateObservation, "unclean">;
-  try {
-    const deadline = Date.now() + PATIENCE_MS;
-    while (silent.accepted() < 1 && handle.status().state === "starting" && Date.now() < deadline) await sleep(20);
-    // The transport's handshake waits now; a little longer shows that it keeps waiting.
-    await sleep(500);
-    const before = handle.status().state;
-    const accepted = silent.accepted();
-    silent.stopped = true;
-    const from = performance.now();
-    void handle.stop();
-    const atStop = handle.status().state;
-    const closedMs = await closedWithin(handle, from);
-    const ended = handle.status().ended?.kind ?? null;
-    await sleep(WATCH_MS);
-    observed = { before, accepted, atStop, closedMs, ended, late: silent.late() };
-  } finally {
-    // A process that did not stop: the core's side closed, so that its transport's handshake fails and it closes.
-    await silent.close();
-    await handle.stop();
-  }
-  return { ...observed, unclean: await databaseLeftOpen(backend.kind, db) };
-}

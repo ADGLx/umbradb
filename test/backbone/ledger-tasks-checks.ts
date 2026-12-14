@@ -105,7 +105,6 @@ export function plainWatchModule(seen: TaskSeen, requires: readonly string[]): M
   return {
     id: "plain-watch",
     version: "1.0.0",
-    side: "public",
     requires: [...requires],
     provides: [],
     startsMidChain: true,

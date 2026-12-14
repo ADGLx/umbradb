@@ -153,14 +153,14 @@ function withHiddenProperty(): unknown {
 function withArrayProperty(): unknown {
   const instances = ["a", "b"];
   Object.assign(instances, { primary: "a" });
-  return { entries: [{ id: "core", config: { lockstepInstances: instances } }] };
+  return { entries: [{ id: "core", config: { apiCorsOrigins: instances } }] };
 }
 
 /** An array with a property named like an element that is not one: not canonical (`"01"`), or not an integer. */
 function withElementLikeProperty(key: string): unknown {
   const instances = ["a", "b"];
   Object.assign(instances, { [key]: "c" });
-  return { entries: [{ id: "core", config: { lockstepInstances: instances } }] };
+  return { entries: [{ id: "core", config: { apiCorsOrigins: instances } }] };
 }
 
 /** An object that contains itself. */
@@ -237,9 +237,9 @@ const OTHERS: readonly Row[] = [
   {
     name: "an instance of a subclass of Array",
     rule: "class-instance",
-    path: "entries[0].config.lockstepInstances",
+    path: "entries[0].config.apiCorsOrigins",
     found: "an instance of Instances",
-    build: () => ({ entries: [{ id: "core", config: { lockstepInstances: new (class Instances extends Array {})() } }] }),
+    build: () => ({ entries: [{ id: "core", config: { apiCorsOrigins: new (class Instances extends Array {})() } }] }),
   },
   {
     name: "an empty array slot",
@@ -251,21 +251,21 @@ const OTHERS: readonly Row[] = [
   {
     name: "a property of an array besides its elements",
     rule: "array-property",
-    path: "entries[0].config.lockstepInstances.primary",
+    path: "entries[0].config.apiCorsOrigins.primary",
     found: "a property of an array besides its elements",
     build: withArrayProperty,
   },
   {
     name: 'a property of an array named like an element, "01"',
     rule: "array-property",
-    path: 'entries[0].config.lockstepInstances["01"]',
+    path: 'entries[0].config.apiCorsOrigins["01"]',
     found: "a property of an array besides its elements",
     build: () => withElementLikeProperty("01"),
   },
   {
     name: 'a property of an array named like an element, "1.5"',
     rule: "array-property",
-    path: 'entries[0].config.lockstepInstances["1.5"]',
+    path: 'entries[0].config.apiCorsOrigins["1.5"]',
     found: "a property of an array besides its elements",
     build: () => withElementLikeProperty("1.5"),
   },

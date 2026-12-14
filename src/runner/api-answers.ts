@@ -21,7 +21,7 @@
 import type { IncomingMessage, OutgoingHttpHeader, OutgoingHttpHeaders, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { UMBRADB_VERSION } from "../config/build.js";
-import type { PrivateLinkChannel } from "../library/channels.js";
+import type { ApiChannel } from "../library/channels.js";
 import type { ProcessReason } from "./failures.js";
 import type { ProcessState } from "./process.js";
 
@@ -154,7 +154,7 @@ export function notServingResponse(status: LifecycleStatus, configHash: string |
  * Sends a channel offered for the module API's subscriptions the lifecycle's body for `status` as its one message, then
  * closes it; a channel that throws is left, as far as UmbraDB goes, ended.
  */
-export function refuseChannelNotServing(channel: PrivateLinkChannel, status: LifecycleStatus): void {
+export function refuseChannelNotServing(channel: ApiChannel, status: LifecycleStatus): void {
   try {
     channel.send(lifecycleBody(status));
   } catch {

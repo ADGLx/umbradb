@@ -111,7 +111,6 @@ describe("core-dust-spends' rows", () => {
   it("is a public core module that requires ledger-events and ledger-version, provides dust-spends and cannot start mid-chain", () => {
     expect(CORE_DUST_SPENDS).toMatchObject({
       id: "core-dust-spends",
-      side: "public",
       requires: ["ledger-events", "ledger-version"],
       provides: [{ name: "dust-spends", lifetimes: ["block", "table"], table: { schema: "core_dust_spends", tables: ["spends"], kind: "append-only" } }],
       startsMidChain: false,

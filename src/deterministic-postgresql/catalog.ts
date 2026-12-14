@@ -168,7 +168,7 @@ function schemaFilter(options: CatalogOptions): [string, unknown[] | undefined] 
  * The module schemas (the schemas the contents hash covers), as a condition on `n`, a relation's schema. Every schema
  * counts except PostgreSQL's own (`pg_*`), `information_schema`, the reserved `public`, and change capture's scratch
  * schema `core_digest_shadow`. Its shadow tables are empty at rest and their layout is UmbraDB's, so a release that
- * changes it keeps contents hashes comparable. This holds for the core's database and a private process's alike.
+ * changes it keeps contents hashes comparable.
  *
  * `core_chain` and `core_digest` are module schemas here: the hash covers the digests. Both catalog reads take their
  * schemas from this condition, so the tables and the relations the rules see come from the same schemas.

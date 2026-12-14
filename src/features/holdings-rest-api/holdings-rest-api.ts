@@ -87,7 +87,6 @@ function routes(hub: HoldingsHub): AnyRoute[] {
 export const HOLDINGS_REST_API = defineModule({
   id: HOLDINGS_REST_API_ID,
   version: UMBRADB_VERSION,
-  side: "public",
   requires: [CONFIDENTIAL_HOLDINGS_ITEM],
   provides: [],
   startsMidChain: true,

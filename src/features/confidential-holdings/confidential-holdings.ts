@@ -43,7 +43,6 @@ export function holdingsHubOf(p: ProcessContext): HoldingsHub {
 export const CONFIDENTIAL_HOLDINGS = defineModule({
   id: CONFIDENTIAL_HOLDINGS_ID,
   version: UMBRADB_VERSION,
-  side: "public",
   // Sessions are read at committed blocks; a module must require an item.
   requires: ["blocks"],
   provides: [{ name: CONFIDENTIAL_HOLDINGS_ITEM, lifetimes: ["process"] }],

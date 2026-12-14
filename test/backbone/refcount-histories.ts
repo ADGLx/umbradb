@@ -160,7 +160,6 @@ export function historyWatcher(
   return {
     id: "history-watch",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header", "ledger-state"],
     provides: [{ name: "history-watch-rows", lifetimes: ["table"], table: { schema: "history_watch", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

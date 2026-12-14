@@ -58,7 +58,6 @@ function preparedWatcher(seen: Map<bigint, PreparedStatement[]>): ModuleDeclarat
   return {
     id: "prepared-watch",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [
       {

@@ -20,7 +20,6 @@ export const REPOSITORY = join(dirname(fileURLToPath(import.meta.url)), "..", ".
 export const stats = defineModule({
   id: "stats",
   version: "1.2.0",
-  side: "public",
   requires: ["block-header"],
   provides: [
     { name: "stats-rows", lifetimes: ["block", "table"], table: { schema: "stats", tables: ["rows"], kind: "append-only" } },
@@ -39,7 +38,6 @@ export const stats = defineModule({
 export const prices = defineModule({
   id: "prices",
   version: "0.3.1",
-  side: "public",
   requires: ["block-header"],
   provides: [{ name: "price-feed", lifetimes: ["block"] }],
   startsMidChain: false,
@@ -51,7 +49,7 @@ export const prices = defineModule({
   points: {},
 });
 
-/** A public process's `core` settings with the required fields only. */
+/** A process's `core` settings with the required fields only. */
 export const CORE_SETTINGS = {
   network: "preprod",
   database: { kind: "pglite", memory: true },

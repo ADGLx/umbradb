@@ -78,7 +78,6 @@ export function coreContractLogsFull(options: CoreContractLogsFullOptions = {}):
   return defineModule({
     id: CORE_CONTRACT_LOGS_FULL_ID,
     version: UMBRADB_VERSION,
-    side: "public",
     requires: [VM_LOGS_ITEM],
     provides: [contractLogsItem()],
     startsMidChain: false,

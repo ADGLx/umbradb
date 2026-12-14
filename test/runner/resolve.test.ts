@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { describe, expect, it } from "vitest";
-import { commandBuild, CORE_MODULES, PUBLIC_BACKBONE } from "../../src/cli/build-modules.js";
-import { privateIntake } from "../../src/backbone/core-private-source/index.js";
+import { commandBuild, CORE_MODULES, BACKBONE } from "../../src/cli/build-modules.js";
 import { buildCoreVersion } from "../../src/config/build.js";
 import { coreEntry, versionEntry } from "../../src/config/entries.js";
 import { plainData } from "../../src/config/plain-data.js";
@@ -11,15 +10,7 @@ import { configSecrets, validateConfig } from "../../src/config/validate.js";
 import { UmbraError } from "../../src/db/errors.js";
 import { defineModule, type ModuleDeclaration } from "../../src/modules/declaration.js";
 import { validateDeclarations } from "../../src/modules/validation.js";
-import {
-  inferSide,
-  knownSecrets,
-  refusalSecrets,
-  resolve,
-  resolveConfig,
-  resolveDeclarations,
-  resolveSide,
-} from "../../src/runner/resolve.js";
+import { knownSecrets, refusalSecrets, resolve, resolveConfig, resolveDeclarations } from "../../src/runner/resolve.js";
 import { coreSettings } from "./process-build.js";
 
 /**
@@ -33,17 +24,14 @@ import { coreSettings } from "./process-build.js";
  */
 
 const MEMORY = { kind: "pglite", memory: true } as const;
-/** A node URL with credentials, and a TLS key: the core entry's secrets the refusals must be redactable of. */
+/** A node URL with credentials: the core entry's secret the refusals must be redactable of. */
 const NODE = "ws://reader:pw-RESOLVE-node@127.0.0.1:9/node";
-const KEY = "-----BEGIN PRIVATE KEY-----pw-RESOLVE-key-----END PRIVATE KEY-----";
-const TLS = { certificate: "cert-RESOLVE", key: KEY, trustedRoots: ["root-RESOLVE"] };
 
 /** A user module `id` with one operational setting. */
 const userModule = (id: string): ModuleDeclaration =>
   defineModule({
     id,
     version: "1.2.0",
-    side: "public",
     requires: ["block-header"],
     provides: [],
     startsMidChain: true,
@@ -52,15 +40,9 @@ const userModule = (id: string): ModuleDeclaration =>
     configSchema: z.object({ pollMs: z.number().int().default(1).meta({ kind: "operational" }) }),
   });
 
-/** A public configuration on PGlite in memory, with `extra` `core` settings and further entries. */
+/** A configuration on PGlite in memory, with `extra` `core` settings and further entries. */
 function publicData(extra: Readonly<Record<string, unknown>> = {}, entries: readonly unknown[] = []) {
-  return { entries: [coreEntry({ start: 1, config: coreSettings(MEMORY, { node: NODE, tls: TLS, ...extra }) as never }), ...entries] };
-}
-
-/** A private configuration on PGlite in memory, with `extra` `core` settings. */
-function privateData(extra: Readonly<Record<string, unknown>> = {}) {
-  const settings = { network: "preprod", database: MEMORY, instanceId: "instance-1", developmentOptIn: true, tls: TLS, ...extra };
-  return { entries: [coreEntry({ start: 1, config: settings as never })] };
+  return { entries: [coreEntry({ start: 1, config: coreSettings(MEMORY, { node: NODE, ...extra }) as never }), ...entries] };
 }
 
 /** What `body` throws. */
@@ -75,50 +57,21 @@ function thrown(body: () => unknown): unknown {
 
 const ids = (parts: readonly { readonly id: string }[]) => parts.map((part) => part.id);
 
-describe("the side (inferSide, resolveSide)", () => {
-  it("private when a core entry has instanceId and none has node; public otherwise", () => {
-    const entry = (config: Record<string, unknown>) => ({ id: "core", start: 0, config });
-    expect(inferSide({ entries: [entry({ instanceId: "a" })] })).toBe("private");
-    expect(inferSide({ entries: [entry({ instanceId: "a" }), entry({ node: "ws://n" })] })).toBe("public");
-    expect(inferSide({ entries: [entry({ node: "ws://n" })] })).toBe("public");
-    expect(inferSide({ entries: [entry({})] })).toBe("public");
-    expect(inferSide({ entries: [{ id: "m", start: 0, config: { instanceId: "a" } }] })).toBe("public");
-    expect(inferSide({ entries: "none" })).toBe("public");
-    expect(inferSide(null)).toBe("public");
-    expect(inferSide({ entries: [null, { id: "core", config: null }, entry({ instanceId: "a" })] })).toBe("private");
-  });
-
-  it("resolveSide keeps a side given, and infers it from the data otherwise", () => {
-    expect(resolveSide(privateData())).toBe("private");
-    expect(resolveSide(privateData(), "public")).toBe("public");
-    expect(resolveSide(publicData(), "private")).toBe("private");
-    expect(resolveSide(publicData())).toBe("public");
-  });
-});
-
-describe("resolveDeclarations: the command's build for a side, validated", () => {
-  it("a public build: UmbraDB's backbone and core modules, then the user modules in their order, the same objects", () => {
+describe("resolveDeclarations: the command's build, validated", () => {
+  it("UmbraDB's backbone and core modules, then the user modules in their order, the same objects", () => {
     const stats = userModule("stats");
     const prices = userModule("prices");
-    const build = resolveDeclarations({ userModules: [prices, stats], side: "public" });
-    expect(build.backbone).toEqual(PUBLIC_BACKBONE);
+    const build = resolveDeclarations({ userModules: [prices, stats] });
+    expect(build.backbone).toEqual(BACKBONE);
     expect(build.core).toEqual(CORE_MODULES);
     expect(build.user).toEqual([prices, stats]);
     expect(build.user[1]).toBe(stats);
     expect(build).toEqual(validateDeclarations(commandBuild([prices, stats])));
   });
 
-  it("a private build: core-chain, the private backbone of the intake given, the admin parts, no core module", () => {
-    const intake = privateIntake();
-    const build = resolveDeclarations({ userModules: [], side: "private", intake });
-    expect(ids(build.backbone)).toEqual(["core-chain", "core-private-source", "core-digest", "core-health", "core-status", "core-config"]);
-    expect(build.backbone[1]).toBe(intake.part);
-    expect(build.core).toEqual([]);
-  });
-
   it("throws validateDeclarations' refusal unchanged: a user module listed twice, at its second place", () => {
     const stats = userModule("stats");
-    const error = thrown(() => resolveDeclarations({ userModules: [stats, stats], side: "public" }));
+    const error = thrown(() => resolveDeclarations({ userModules: [stats, stats] }));
     const expected = thrown(() => validateDeclarations(commandBuild([stats, stats])));
     expect(error).toBeInstanceOf(UmbraError);
     expect(error).toMatchObject({ code: "duplicate-id" });
@@ -128,21 +81,20 @@ describe("resolveDeclarations: the command's build for a side, validated", () =>
 
   it("validates a test's build given in place of the command's", () => {
     const stats = userModule("stats");
-    const build = resolveDeclarations({ userModules: [], side: "public", build: { backbone: [...PUBLIC_BACKBONE], core: [], user: [stats] } });
+    const build = resolveDeclarations({ userModules: [], build: { backbone: [...BACKBONE], core: [], user: [stats] } });
     expect(build.core).toEqual([]);
     expect(build.user).toEqual([stats]);
   });
 });
 
 describe("resolveConfig: plain data, validation, the process's core revision and its written addresses", () => {
-  const declarations = resolveDeclarations({ userModules: [], side: "public" });
+  const declarations = resolveDeclarations({ userModules: [] });
 
-  it("gives what validateConfig and processCoreEntry give, with the side inferred from the data", () => {
+  it("gives what validateConfig and processCoreEntry give", () => {
     const data = publicData({ listen: { api: "127.0.0.1:7001" } });
     const resolved = resolveConfig({ data, file: "/a/umbradb.config.ts", declarations });
-    const checked = validateConfig({ config: { file: "/a/umbradb.config.ts", data: plainData(data) }, declarations, side: "public" });
+    const checked = validateConfig({ config: { file: "/a/umbradb.config.ts", data: plainData(data) }, declarations });
     expect(resolved.checked).toEqual(checked);
-    expect(resolved.side).toBe("public");
     expect(resolved.core).toEqual(processCoreEntry(checked));
     expect(resolved.checked.file).toBe("/a/umbradb.config.ts");
   });
@@ -150,13 +102,13 @@ describe("resolveConfig: plain data, validation, the process's core revision and
   it("the written addresses, before the schema's defaults: admin null when not written, though the settings have 0.0.0.0:8081", () => {
     const silent = resolveConfig({ data: publicData(), file: null, declarations });
     expect((silent.core.settings?.listen as { admin: string }).admin).toBe("0.0.0.0:8081");
-    expect(silent.surfaces).toEqual({ api: null, admin: null, privateLink: null });
+    expect(silent.surfaces).toEqual({ api: null, admin: null });
     const written = resolveConfig({
-      data: publicData({ listen: { api: "127.0.0.1:7001", admin: "127.0.0.1:7002", privateLink: "127.0.0.1:7003" } }),
+      data: publicData({ listen: { api: "127.0.0.1:7001", admin: "127.0.0.1:7002" } }),
       file: null,
       declarations,
     });
-    expect(written.surfaces).toEqual({ api: "127.0.0.1:7001", admin: "127.0.0.1:7002", privateLink: "127.0.0.1:7003" });
+    expect(written.surfaces).toEqual({ api: "127.0.0.1:7001", admin: "127.0.0.1:7002" });
   });
 
   it("the addresses of the process's own core revision: the latest of the build's version, not an earlier one", () => {
@@ -167,41 +119,30 @@ describe("resolveConfig: plain data, validation, the process's core revision and
     expect(resolved.surfaces.api).toBe("127.0.0.1:7050");
   });
 
-  it("a private process connects at privateLink; a listen.privateLink written there is no surface of it", () => {
-    const build = resolveDeclarations({ userModules: [], side: "private" });
-    const resolved = resolveConfig({
-      data: privateData({ privateLink: "127.0.0.1:7004", listen: { privateLink: "127.0.0.1:7005", api: "127.0.0.1:7006" } }),
-      file: null,
-      declarations: build,
-    });
-    expect(resolved.side).toBe("private");
-    expect(resolved.surfaces).toEqual({ api: "127.0.0.1:7006", admin: null, privateLink: "127.0.0.1:7004" });
-  });
-
   it("throws validateConfig's refusal unchanged, carrying the configuration's secrets (configSecrets) for the redaction", () => {
     const data = publicData({}, [{ id: "stats", start: 1, version: "1.2.0", config: { pollMs: 5 } }]);
     const error = thrown(() => resolveConfig({ data, file: "/a/umbradb.config.ts", declarations }));
     const plain = plainData(data);
-    const expected = thrown(() => validateConfig({ config: { file: "/a/umbradb.config.ts", data: plain }, declarations, side: "public" }));
+    const expected = thrown(() => validateConfig({ config: { file: "/a/umbradb.config.ts", data: plain }, declarations }));
     expect(error).toBeInstanceOf(UmbraError);
     expect((error as UmbraError).code).toBe("invalid-configuration");
     expect((error as UmbraError).message).toBe((expected as UmbraError).message);
     expect((error as UmbraError).details).toEqual((expected as UmbraError).details);
     const secrets = refusalSecrets(error);
-    expect(secrets).toEqual(configSecrets({ config: { file: "/a/umbradb.config.ts", data: plain }, declarations, side: "public" }));
-    expect(secrets).toEqual(expect.arrayContaining([NODE, KEY]));
-    expect(redactor(secrets).text(`a text naming ${NODE} and ${KEY}`)).not.toMatch(/pw-RESOLVE/);
+    expect(secrets).toEqual(configSecrets({ config: { file: "/a/umbradb.config.ts", data: plain }, declarations }));
+    expect(secrets).toEqual(expect.arrayContaining([NODE]));
+    expect(redactor(secrets).text(`a text naming ${NODE}`)).not.toMatch(/pw-RESOLVE/);
   });
 
   it("throws processCoreEntry's refusal unchanged (no core revision of the build's version), carrying the secrets", () => {
     const version = { ...buildCoreVersion(), umbradb: "0.0.1" } as never;
     const data = { entries: [versionEntry({ id: "core", start: 1, version, config: { node: NODE } as never })] };
     const error = thrown(() => resolveConfig({ data, file: "/a/versions.config.ts", declarations }));
-    const checked = validateConfig({ config: { file: "/a/versions.config.ts", data }, declarations, side: "public" });
+    const checked = validateConfig({ config: { file: "/a/versions.config.ts", data }, declarations });
     const expected = thrown(() => processCoreEntry(checked));
     expect(error).toMatchObject({ code: "invalid-configuration", details: { reason: "no-build-core-revision" } });
     expect((error as UmbraError).message).toBe((expected as UmbraError).message);
-    expect(refusalSecrets(error)).toEqual(configSecrets({ config: { file: "/a/versions.config.ts", data }, declarations, side: "public" }));
+    expect(refusalSecrets(error)).toEqual(configSecrets({ config: { file: "/a/versions.config.ts", data }, declarations }));
   });
 
   it("the negative controls' choice of the core revision is used when given, and its refusal carries the secrets", () => {
@@ -218,7 +159,7 @@ describe("resolveConfig: plain data, validation, the process's core revision and
       }),
     );
     expect(error).toBe(refusal);
-    expect(refusalSecrets(error)).toEqual(expect.arrayContaining([NODE, KEY]));
+    expect(refusalSecrets(error)).toEqual(expect.arrayContaining([NODE]));
   });
 
   it("holds the data to the plain-data rules first: a function refuses not-plain-data at its path, with no secrets read", () => {
@@ -234,35 +175,15 @@ describe("resolveConfig: plain data, validation, the process's core revision and
   });
 });
 
-describe("resolve: the declarations, then the configuration, and how the engine reads the chain", () => {
-  it("a public build: its declarations, the checked configuration, no private intake, the node as its source", () => {
+describe("resolve: the declarations, then the configuration", () => {
+  it("its declarations and the checked configuration", () => {
     const stats = userModule("stats");
     const data = publicData({}, [{ id: "stats", start: 1, version: "1.2.0", config: { pollMs: 5 } }]);
     const resolved = resolve({ data, file: null, userModules: [stats] });
     expect(resolved.declarations.user).toEqual([stats]);
-    expect(ids(resolved.declarations.backbone)).toEqual(ids(PUBLIC_BACKBONE));
-    expect(resolved.side).toBe("public");
-    expect(resolved.privateIntake).toBeNull();
-    expect(resolved.sourceKind).toBe("node");
+    expect(ids(resolved.declarations.backbone)).toEqual(ids(BACKBONE));
     expect(resolved.checked.entries.map((entry) => entry.id)).toEqual(["core", "stats"]);
     expect(resolved.core.id).toBe("core");
-  });
-
-  it("a private build: a new intake, its part in the backbone, the intake as its source", () => {
-    const resolved = resolve({ data: privateData(), file: null, userModules: [] });
-    expect(resolved.side).toBe("private");
-    expect(resolved.sourceKind).toBe("private");
-    expect(resolved.privateIntake).not.toBeNull();
-    expect(resolved.declarations.backbone[1]).toBe(resolved.privateIntake?.part);
-    const given = privateIntake();
-    expect(resolve({ data: privateData(), file: null, userModules: [], intake: given }).privateIntake).toBe(given);
-  });
-
-  it("a test's build in place of the command's: no intake is made for it", () => {
-    const build = { backbone: commandBuild([], { side: "private", intake: privateIntake() }).backbone, core: [], user: [] };
-    const resolved = resolve({ data: privateData(), file: null, userModules: [], declarations: build });
-    expect(resolved.privateIntake).toBeNull();
-    expect(resolved.sourceKind).toBe("private");
   });
 
   it("stops at the declarations: their refusal unchanged, before the configuration is validated, with no secrets", () => {
@@ -275,13 +196,7 @@ describe("resolve: the declarations, then the configuration, and how the engine 
     const data = publicData({}, [{ id: "stats", start: 1, version: "1.2.0", config: {} }]);
     const error = thrown(() => resolve({ data, file: null, userModules: [] }));
     expect(error).toMatchObject({ code: "invalid-configuration", details: { reason: "invalid-entries" } });
-    expect(refusalSecrets(error)).toEqual(expect.arrayContaining([NODE, KEY]));
-  });
-
-  it("a side given wins over the data's (config check's --side): a private field in a public core entry is named as such", () => {
-    const error = thrown(() => resolve({ data: privateData(), file: null, userModules: [], side: "public" }));
-    expect(error).toMatchObject({ code: "invalid-configuration" });
-    expect(JSON.stringify((error as UmbraError).details)).toContain("instanceId");
+    expect(refusalSecrets(error)).toEqual(expect.arrayContaining([NODE]));
   });
 });
 
@@ -299,17 +214,17 @@ describe("knownSecrets: the data's secrets before the validation", () => {
 
   it("with the user modules known: each entry's by its module's kinds, as the validation reads them", () => {
     const secrets = knownSecrets(data, [secretModule]);
-    expect(secrets).toEqual(expect.arrayContaining([NODE, KEY, "pw-KNOWN-key"]));
+    expect(secrets).toEqual(expect.arrayContaining([NODE, "pw-KNOWN-key"]));
     expect(secrets).not.toContain("plain-KNOWN-table");
     // The validation's own reading of them, once the build is validated, is the same.
-    const declarations = resolveDeclarations({ userModules: [secretModule], side: "public" });
-    expect([...secrets].sort()).toEqual([...configSecrets({ config: { data: plainData(data) }, declarations, side: "public" })].sort());
+    const declarations = resolveDeclarations({ userModules: [secretModule] });
+    expect([...secrets].sort()).toEqual([...configSecrets({ config: { data: plainData(data) }, declarations })].sort());
   });
 
   it("with the user modules not known yet, or not readable as declarations: every string of an entry of no module the build holds", () => {
     for (const modules of [null, [null]]) {
       const secrets = knownSecrets(data, modules);
-      expect(secrets).toEqual(expect.arrayContaining([NODE, KEY, "pw-KNOWN-key", "plain-KNOWN-table"]));
+      expect(secrets).toEqual(expect.arrayContaining([NODE, "pw-KNOWN-key", "plain-KNOWN-table"]));
     }
   });
 

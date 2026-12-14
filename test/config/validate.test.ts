@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { buildCoreVersion, type CoreVersion } from "../../src/config/build.js";
-import type { ProcessSide } from "../../src/config/core-settings.js";
 import { coreEntry, versionEntry } from "../../src/config/entries.js";
 import { loadConfig } from "../../src/config/load.js";
 import {
@@ -34,7 +33,6 @@ import {
   input,
   leaky,
   pair,
-  PRIVATE_SETTINGS,
   renamed,
   STATS,
   thrower,
@@ -53,7 +51,7 @@ import {
  * schema. Each violation refuses with `invalid-configuration`, naming the entry (its position, id and start) and the
  * field.
  *
- * The validation is a pure function of the loaded data, the validated declarations and the process's side:
+ * The validation is a pure function of the loaded data and the validated declarations:
  * - what needs the cursor (a scheduled `versionEntry` carrying a `config`, an earlier one without its recorded
  *   `config`) is `entriesAtCursor`, called once the database is open;
  * - what needs the recorded history (equal to its recorded row, recorded, re-recorded) is the history check's.
@@ -100,7 +98,6 @@ interface Row {
   readonly name: string;
   readonly rule: string;
   readonly config: () => unknown;
-  readonly side?: ProcessSide;
   readonly user?: readonly ModuleDeclaration[];
   readonly findings: readonly Expected[];
 }
@@ -108,11 +105,6 @@ interface Row {
 /** A configuration of the public `core` entry with `settings` and `stats`'s revision. */
 const withCore = (settings: Record<string, unknown>) => ({
   entries: [coreEntry({ start: 0, config: settings as never }), STATS],
-});
-
-/** A configuration of the private `core` entry with `settings`. */
-const withPrivateCore = (settings: Record<string, unknown>) => ({
-  entries: [coreEntry({ start: 0, config: settings as never })],
 });
 
 /** A configuration of the public `core` entry and one more entry. */
@@ -138,9 +130,6 @@ const earlierCore = (sha256: string): CoreVersion => ({
 
 const core0 = at(0, "core", 0);
 const stats1 = at(1, "stats", 0);
-
-/** A private module. */
-const WALLET = defineModule({ ...declaration("wallet", { side: "private" }) });
 
 const A28: readonly Row[] = [
   // ── the top level ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -206,20 +195,6 @@ const A28: readonly Row[] = [
         entry: at(1, "core-chain", 0),
         field: "id",
         says: ["core-chain is a backbone part", "runs with the core entry"],
-      },
-    ],
-  },
-  {
-    name: "a public module's entry in a private process's configuration",
-    rule: "entry-side",
-    side: "private",
-    config: () => ({ entries: [...withPrivateCore(PRIVATE_SETTINGS).entries, STATS] }),
-    findings: [
-      {
-        path: "entries[1].id",
-        entry: stats1,
-        field: "id",
-        says: ["stats is a public module", "a private process's, which runs private modules only"],
       },
     ],
   },
@@ -356,90 +331,6 @@ const A28: readonly Row[] = [
   },
   // ── the settings of a revision of the build's version ──────────────────────────────────────────────────────────
   {
-    name: "the renamed listen.transport, on a public process",
-    rule: "renamed-setting",
-    config: () => withCore({ ...CORE_SETTINGS, listen: { transport: "127.0.0.1:7000" } }),
-    findings: [
-      {
-        path: "entries[0].config.listen.transport",
-        entry: core0,
-        field: "listen",
-        says: [
-          "the setting listen.transport is renamed listen.privateLink",
-          "write the same address as listen.privateLink",
-        ],
-      },
-    ],
-  },
-  {
-    name: "the renamed listen.transport, on a private process",
-    rule: "renamed-setting",
-    side: "private",
-    config: () => withPrivateCore({ ...PRIVATE_SETTINGS, listen: { transport: "127.0.0.1:7000" } }),
-    findings: [
-      {
-        path: "entries[0].config.listen.transport",
-        entry: core0,
-        field: "listen",
-        says: ["the setting listen.transport is renamed listen.privateLink"],
-      },
-    ],
-  },
-  {
-    name: "the renamed coreTransport, on a private process",
-    rule: "renamed-setting",
-    side: "private",
-    config: () => withPrivateCore({ ...PRIVATE_SETTINGS, coreTransport: "127.0.0.1:7000" }),
-    findings: [
-      {
-        path: "entries[0].config.coreTransport",
-        entry: core0,
-        field: "coreTransport",
-        says: ["the setting coreTransport is renamed privateLink", "write the same address as privateLink"],
-      },
-    ],
-  },
-  {
-    name: "the renamed coreTransport, on a public process",
-    rule: "renamed-setting",
-    config: () => withCore({ ...CORE_SETTINGS, coreTransport: "127.0.0.1:7000" }),
-    findings: [
-      {
-        path: "entries[0].config.coreTransport",
-        entry: core0,
-        field: "coreTransport",
-        says: [
-          "the setting coreTransport is renamed privateLink, which is a private process's setting",
-          "this process is public; remove it",
-        ],
-      },
-    ],
-  },
-  {
-    name: "the renamed listen.transport in a core revision of another version",
-    rule: "renamed-setting",
-    config: () => ({
-      entries: [
-        versionEntry({
-          id: "core",
-          start: 0,
-          stop: 99,
-          version: earlierCore(HASH),
-          config: { network: "preprod", listen: { transport: "127.0.0.1:7000" } },
-        }),
-        coreEntry({ start: 100, config: { ...CORE_SETTINGS } }),
-      ],
-    }),
-    findings: [
-      {
-        path: "entries[0].config.listen.transport",
-        entry: core0,
-        field: "listen",
-        says: ["the setting listen.transport is renamed listen.privateLink"],
-      },
-    ],
-  },
-  {
     name: "a misspelled core setting",
     rule: "settings-unknown",
     config: () => withCore({ ...CORE_SETTINGS, databse: "postgres://indexer:pw@db/umbradb" }),
@@ -475,33 +366,6 @@ const A28: readonly Row[] = [
         entry: stats1,
         field: "constructor",
         says: ["module stats 1.2.0 has no setting constructor: its settings are limit, pollMs, token"],
-      },
-    ],
-  },
-  {
-    name: "a private process's field in a public core entry",
-    rule: "settings-unknown",
-    config: () => withCore({ ...CORE_SETTINGS, instanceId: "wallet-1" }),
-    findings: [
-      {
-        path: "entries[0].config.instanceId",
-        entry: core0,
-        field: "instanceId",
-        says: ["instanceId is a private process's setting", "this process is public"],
-      },
-    ],
-  },
-  {
-    name: "a public process's field in a private core entry",
-    rule: "settings-unknown",
-    side: "private",
-    config: () => withPrivateCore({ ...PRIVATE_SETTINGS, node: "ws://127.0.0.1:9944" }),
-    findings: [
-      {
-        path: "entries[0].config.node",
-        entry: core0,
-        field: "node",
-        says: ["node is a public process's setting", "this process is private"],
       },
     ],
   },
@@ -646,37 +510,6 @@ const A28: readonly Row[] = [
     findings: [{ path: "entries[0].config.node", entry: core0, field: "node", says: ["received undefined"] }],
   },
   {
-    name: "no instanceId in a private core entry",
-    rule: "settings-schema",
-    side: "private",
-    config: () => withPrivateCore({ network: "preprod", database: { kind: "pglite", memory: true } }),
-    findings: [{ path: "entries[0].config.instanceId", entry: core0, field: "instanceId", says: ["received undefined"] }],
-  },
-  {
-    name: "an instanceId with a line break",
-    rule: "settings-schema",
-    side: "private",
-    config: () =>
-      withPrivateCore({ network: "preprod", database: { kind: "pglite", memory: true }, instanceId: "wallet-1\nforged" }),
-    findings: [{ path: "entries[0].config.instanceId", entry: core0, field: "instanceId", says: ["1 to 128"] }],
-  },
-  {
-    name: "an instanceId of 129 characters",
-    rule: "settings-schema",
-    side: "private",
-    config: () =>
-      withPrivateCore({ network: "preprod", database: { kind: "pglite", memory: true }, instanceId: "a".repeat(129) }),
-    findings: [{ path: "entries[0].config.instanceId", entry: core0, field: "instanceId", says: ["1 to 128"] }],
-  },
-  {
-    name: "a lockstep instance with a line break",
-    rule: "settings-schema",
-    config: () => withCore({ ...CORE_SETTINGS, lockstepInstances: ["wallet-1", "wallet-2\nforged"] }),
-    findings: [
-      { path: "entries[0].config.lockstepInstances[1]", entry: core0, field: "lockstepInstances", says: ["1 to 128"] },
-    ],
-  },
-  {
     name: "a module schema that throws",
     rule: "settings-schema",
     config: () => withEntry(thrower.entry({ start: 0, config: { apiKey: "key-123" } })),
@@ -781,7 +614,7 @@ const A28: readonly Row[] = [
 ];
 
 /** The validation's input for a row. */
-const rowInput = (row: Row) => input(row.config(), row.side ?? "public", row.user);
+const rowInput = (row: Row) => input(row.config(), row.user);
 
 /** A finding as the table checks it. */
 function matches(finding: Finding, expected: Expected, rule: string): void {
@@ -808,12 +641,6 @@ describe("entry-shape and schema violations each refuse, naming the entry and th
       expect(error.message).not.toMatch(/\b(?!UTF-)(?:[A-Z]{2,5}-\d+|Q\d+)\b/);
     });
   }
-
-  it("an instance id refused for its characters is not echoed in the refusal", () => {
-    const privateRow = A28.find((row) => row.name === "an instanceId with a line break") as Row;
-    const publicRow = A28.find((row) => row.name === "a lockstep instance with a line break") as Row;
-    for (const row of [privateRow, publicRow]) expect(refusal(() => validateConfig(rowInput(row))).message).not.toContain("forged");
-  });
 
   it("names each finding with its path, its entry and its words", () => {
     const error = refusal(() => validateConfig(input(withCore({ ...CORE_SETTINGS, livenessTimeoutMs: "30000" }))));
@@ -888,7 +715,7 @@ describe("an unknown setting's message suggests the setting it is likely a missp
       configSchema: z.object({ sizes: z.number().int().meta({ kind: "data" }), size: z.number().int().meta({ kind: "data" }) }),
     });
     const config = withEntry(sizes.entry({ start: 0, config: { sizes: 1, size: 1, sise: 1 } as never }));
-    expect(findingsOf(refusal(() => validateConfig(input(config, "public", [sizes]))))[0]?.message).toContain(
+    expect(findingsOf(refusal(() => validateConfig(input(config, [sizes]))))[0]?.message).toContain(
       "has no setting sise (did you mean size?)",
     );
   });
@@ -971,58 +798,6 @@ describe("negative control: the validation without one rule loses exactly that r
   });
 });
 
-describe("a renamed key of the core entry is one finding, renamed-setting, naming the new key", () => {
-  /** The rule and path of each finding of `config` for a process of `side`. */
-  const found = (config: unknown, side: ProcessSide = "public") =>
-    configFindings(input(config, side)).map(({ rule, path }) => [rule, path]);
-
-  it("each renamed key is refused once, by renamed-setting alone, also beside the key that replaced it", () => {
-    const both = { listen: { transport: "127.0.0.1:7000", privateLink: "127.0.0.1:7000" }, coreTransport: "core:1" };
-    expect(found(withPrivateCore({ ...PRIVATE_SETTINGS, ...both, privateLink: "core:1" }), "private")).toEqual([
-      ["renamed-setting", "entries[0].config.listen.transport"],
-      ["renamed-setting", "entries[0].config.coreTransport"],
-    ]);
-    expect(found(withCore({ ...CORE_SETTINGS, ...both }))).toEqual([
-      ["renamed-setting", "entries[0].config.listen.transport"],
-      ["renamed-setting", "entries[0].config.coreTransport"],
-    ]);
-  });
-
-  it("the key that replaced it is validated as any setting: a malformed address beside the old key is its own finding", () => {
-    expect(found(withCore({ ...CORE_SETTINGS, listen: { transport: "127.0.0.1:7000", privateLink: "no address" } }))).toEqual([
-      ["renamed-setting", "entries[0].config.listen.transport"],
-      ["settings-schema", "entries[0].config.listen.privateLink"],
-    ]);
-  });
-
-  it("the new keys pass, and a listen that is not an object is the schema's finding, not a renamed key", () => {
-    expect(found(withCore({ ...CORE_SETTINGS, listen: { privateLink: "127.0.0.1:7000" } }))).toEqual([]);
-    expect(found(withPrivateCore({ ...PRIVATE_SETTINGS, privateLink: "core:1" }), "private")).toEqual([]);
-    expect(found(withCore({ ...CORE_SETTINGS, listen: "127.0.0.1:7000" }))).toEqual([
-      ["settings-schema", "entries[0].config.listen"],
-    ]);
-  });
-
-  it("a module's own settings are its own: a module setting named coreTransport, or listen.transport, is no renamed key", () => {
-    const linked = defineModule({
-      ...declaration("linked"),
-      configSchema: z.object({
-        coreTransport: z.string().meta({ kind: "operational" }),
-        listen: z.object({ transport: z.string() }).meta({ kind: "operational" }),
-      }),
-    });
-    const config = withEntry(linked.entry({ start: 0, config: { coreTransport: "a:1", listen: { transport: "b:2" } } }));
-    expect(configFindings(input(config, "public", [linked]))).toEqual([]);
-  });
-
-  it("negative control (committed): without renamed-setting, the old keys are refused by no rule and silently dropped", () => {
-    const lenient = CONFIG_RULES.filter((rule) => rule.name !== "renamed-setting");
-    const config = withPrivateCore({ ...PRIVATE_SETTINGS, listen: { transport: "127.0.0.1:7000" }, coreTransport: "core:1" });
-    expect(configFindings(input(config, "private"), lenient)).toEqual([]);
-    expect(found(config, "private").map(([rule]) => rule)).toEqual(["renamed-setting", "renamed-setting"]);
-  });
-});
-
 describe("absent fields take their declared defaults", () => {
   it("a public core entry with the required fields only", () => {
     const checked = validateConfig(input({ entries: [CORE] }));
@@ -1040,7 +815,6 @@ describe("absent fields take their declared defaults", () => {
       ledgerRootInterval: 600,
       nodeBatchBlocks: 8,
       backoffCeilingMs: 30_000,
-      lockstepInstances: [],
       livenessTimeoutMs: 30_000,
       apiReadTimeoutMs: 30_000,
       apiDocs: "off",
@@ -1049,33 +823,6 @@ describe("absent fields take their declared defaults", () => {
       fullPageWritesOffAllowed: false,
       developmentOptIn: false,
       reclamationCache: { keys: 100_000, verify: false },
-    });
-  });
-
-  it("a private core entry with the required fields only", () => {
-    const checked = validateConfig(input(withPrivateCore({ ...PRIVATE_SETTINGS }), "private"));
-    expect(checked.entries[0]?.settings).toEqual({
-      network: "preprod",
-      ledgerTable: builtInLedgerTable("preprod"),
-      ledgerSources: { v8: "vendored", "v9-rc3": "vendored", "v9-rc5": "vendored", v9: "vendored", v10: "vendored" },
-      sweep: "on",
-      retainStates: 0,
-      database: { kind: "pglite", memory: true },
-      listen: { admin: "0.0.0.0:8081" },
-      tipCap: 600,
-      prefetchWindow: 64,
-      ledgerRootInterval: 600,
-      nodeBatchBlocks: 8,
-      backoffCeilingMs: 30_000,
-      livenessTimeoutMs: 30_000,
-      apiReadTimeoutMs: 30_000,
-      apiDocs: "off",
-      slowBlockMs: 60_000,
-      followingThreshold: 3,
-      fullPageWritesOffAllowed: false,
-      developmentOptIn: false,
-      reclamationCache: { keys: 100_000, verify: false },
-      instanceId: "wallet-1",
     });
   });
 
@@ -1154,8 +901,8 @@ describe("the validated configuration", () => {
     // `validateConfig` takes plain data (the loader's, or `plainData`'s in the browser); a caller that skips the check
     // still gets heights refused here.
     const data = { entries: [CORE, { ...STATS, start: -1 }, { ...STATS, start: 5, stop: 7.5 }] } as unknown as PlainData;
-    const { declarations, side } = input({ entries: [] });
-    const findings = configFindings({ config: { data }, declarations, side });
+    const { declarations } = input({ entries: [] });
+    const findings = configFindings({ config: { data }, declarations });
     expect(findings.map(({ rule, path }) => [rule, path])).toEqual([
       ["entry-start", "entries[1].start"],
       ["entry-stop", "entries[2].stop"],
@@ -1169,13 +916,13 @@ describe("the validated configuration", () => {
 
   it("takes an entry of a core module (UmbraDB's own) as of a user module", () => {
     const own = { ...stats, id: "core-stats" };
-    const { config, side } = input({ entries: [CORE, { ...STATS, id: "core-stats" }] });
+    const { config } = input({ entries: [CORE, { ...STATS, id: "core-stats" }] });
     const declarations = validateDeclarations({ backbone: [], core: [own], user: [] });
-    const checked = validateConfig({ config, declarations, side });
+    const checked = validateConfig({ config, declarations });
     expect(checked.entries[1]).toMatchObject({ id: "core-stats", buildVersion: true, settings: { limit: 10, pollMs: 1000 } });
   });
 
-  it("names the file, the side and S, the first core entry's start, and keeps the entries in the file's order", () => {
+  it("names the file and S, the first core entry's start, and keeps the entries in the file's order", () => {
     const checked = validateConfig(
       input({
         entries: [
@@ -1186,7 +933,6 @@ describe("the validated configuration", () => {
       }),
     );
     expect(checked.file).toBe(FILE);
-    expect(checked.side).toBe("public");
     expect(checked.start).toBe(10);
     expect(checked.entries.map((entry) => [entry.index, entry.id, entry.start])).toEqual([
       [0, "stats", 20],
@@ -1205,31 +951,6 @@ describe("the validated configuration", () => {
     expect(Object.isFrozen((entry?.settings as { listen: object }).listen)).toBe(true);
     expect(Object.isFrozen(entry?.kinds)).toBe(true);
     expect(Object.isFrozen(entry?.data)).toBe(true);
-  });
-
-  it("takes the core entry of a private process with every private field", () => {
-    const checked = validateConfig(
-      input(
-        {
-          entries: [
-            ...withPrivateCore({
-              ...PRIVATE_SETTINGS,
-              publicDatabase: { kind: "postgres", host: "db", user: "reader", name: "umbradb" },
-              privateLink: "core.internal:8082",
-            }).entries,
-            WALLET.entry({ start: 0, config: { pollMs: 1000 } }),
-          ],
-        },
-        "private",
-        [WALLET],
-      ),
-    );
-    expect(checked.side).toBe("private");
-    expect(checked.entries[0]?.kinds).toMatchObject({
-      instanceId: "operational",
-      publicDatabase: "operational",
-      privateLink: "operational",
-    });
   });
 
   it("does not validate a revision whose version is not the build's against this build's schema", () => {
@@ -1531,7 +1252,7 @@ describe("through the loader: a configuration file refused by the validation nam
     );
     const loaded = await loadConfig({ cwd: directory });
     const { declarations } = input({ entries: [] });
-    const error = refusal(() => validateConfig({ config: loaded, declarations, side: "public" }));
+    const error = refusal(() => validateConfig({ config: loaded, declarations }));
     expect(error.details.file).toBe(file);
     expect(findingsOf(error).map(({ path, entry }) => ({ path, entry }))).toEqual([
       { path: "entries[1].stop", entry: at(1, "stats", 10) },

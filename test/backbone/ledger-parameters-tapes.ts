@@ -50,7 +50,6 @@ function keeping(kept: Map<bigint, Kept>): ModuleDeclaration {
   return {
     id: "parameters-tape-watch",
     version: "1.0.0",
-    side: "public",
     requires: [LEDGER_STATE_ITEM, LEDGER_EVENTS_ITEM, LEDGER_PARAMETERS_ITEM],
     provides: [],
     startsMidChain: true,

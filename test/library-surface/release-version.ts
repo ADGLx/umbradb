@@ -7,10 +7,10 @@
  *   newest dated heading). No other file of `src/` writes that version as a string ({@link versionLiteralProblems}).
  * - **Every backbone part and core module declares the build's version**: the `version` of each declaration in `src/`
  *   is the binding `UMBRADB_VERSION` imported from `src/config/build.ts` — never a literal, another name, or a local
- *   constant of that name ({@link declarationProblems}). A declaration is an object literal with its own `side:
- *   "public"` or `side: "private"` (a declaration states its side as written; the admin snapshots copy `part.side`) and
- *   an `id` or a spread (a process's options also name a side literally: `src/cli/run.ts`); one that spreads another
- *   declaration and has no `version` of its own keeps that declaration's (`PRIVATE_CORE_DIGEST`).
+ *   constant of that name ({@link declarationProblems}). A declaration is the object literal given to `defineModule`,
+ *   or one with its own `id` and `startsMidChain` (the admin snapshots copy `part.id` and `part.version`, and have no
+ *   `startsMidChain` of their own written beside a literal id); one that spreads another declaration and has no
+ *   `version` of its own keeps that declaration's.
  *   The scan must find a declaration for every id of the command's build, so a part written in a form it does not read
  *   fails here rather than going unchecked.
  * - **The notice**: `CHANGELOG.md`'s `0.10.0` section opens with
@@ -123,16 +123,24 @@ export function stringConstants(sources: readonly SourceText[]): Map<string, str
 }
 
 /**
- * Whether an object literal is a module declaration: its own `side` written as `"public"` or `"private"`, and an `id`
- * of its own or a spread of another declaration.
+ * Whether an object literal is a module declaration: the first argument of a call to `defineModule`, or an object with
+ * its own `id` (a string, or a name) and its own `startsMidChain`.
  */
 function isDeclaration(object: ts.ObjectLiteralExpression): boolean {
-  if (property(object, "id") === undefined && !object.properties.some(ts.isSpreadAssignment)) return false;
-  const side = property(object, "side");
-  if (side === undefined || !ts.isPropertyAssignment(side)) return false;
-  const value = side.initializer;
-  const literal = ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value);
-  return literal && ["public", "private"].includes(value.text);
+  const call = object.parent;
+  if (
+    ts.isCallExpression(call) &&
+    call.arguments[0] === object &&
+    ts.isIdentifier(call.expression) &&
+    call.expression.text === "defineModule"
+  ) {
+    return true;
+  }
+  const id = property(object, "id");
+  if (id === undefined || !ts.isPropertyAssignment(id)) return false;
+  const value = id.initializer;
+  const named = ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value) || ts.isIdentifier(value);
+  return named && property(object, "startsMidChain") !== undefined;
 }
 
 /** The declaration's id as the scan reads it: a string, or a string constant by name; null otherwise. */

@@ -213,14 +213,12 @@ describe("the browser build's database, lock and configuration", () => {
     expect(pgliteLockFile("memory://")).toBeUndefined();
     expect(pgliteLockFile("")).toBeUndefined();
     expect(pgliteLockFile("opfs-ahp://a129")).toBe(`${WEB_LOCK_PREFIX}a129`);
-    expect(pgliteLockFile("opfs-ahp://a129-p1")).toBe(`${WEB_LOCK_PREFIX}a129-p1`);
+    expect(pgliteLockFile("opfs-ahp://a129-1")).toBe(`${WEB_LOCK_PREFIX}a129-1`);
     for (const refused of ["/tmp/db", "file:///tmp/db", "idb://x", "opfs-ahp://", "opfs-ahp://a/b", "opfs-ahp://.x"]) {
       expect(() => pgliteLockFile(refused), refused).toThrow(expect.objectContaining({ code: "invalid-configuration" }));
     }
-    expect(databaseOf("memory", "core")).toEqual({ kind: "pglite", memory: true });
-    expect(databaseOf("memory", "p1")).toEqual({ kind: "pglite", memory: true });
-    expect(databaseOf("a129", "core")).toEqual({ kind: "pglite", path: "a129" });
-    expect(databaseOf("a129", "p1")).toEqual({ kind: "pglite", path: "a129-p1" });
+    expect(databaseOf("memory")).toEqual({ kind: "pglite", memory: true });
+    expect(databaseOf("a129")).toEqual({ kind: "pglite", path: "a129" });
   });
 
   it("sets the development opt-in on every core entry and nothing else", () => {

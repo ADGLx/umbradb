@@ -9,7 +9,7 @@
  *   per block per loop: the same loop run again after a retry re-delivers the cursor's block without telling it again,
  *   while a new loop (a restart) tells it at its re-delivery;
  * - `rolledBack` once per transaction that did not commit: a failure before its `COMMIT` (or a `COMMIT` that answered
- *   with an error), the lockstep wait stopping the loop before it, or the cursor read after a lost answer finding the
+ *   with an error), or the cursor read after a lost answer finding the
  *   block before it as the cursor; and for a block whose `on-fetch` or `on-parse` failed in a source's queue, once the
  *   loop takes its height.
  *
@@ -41,7 +41,7 @@ export interface TransactionFollower {
   committed(block: FollowedBlock): void;
   /**
    * The block will not be committed by the transaction it was processed for: that transaction ended without committing,
-   * or the block's run ended before it was written (a failure, the lockstep wait stopping the loop).
+   * or the block's run ended before it was written (a failure).
    */
   rolledBack(block: FollowedBlock): void;
 }

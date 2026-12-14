@@ -28,7 +28,7 @@ beforeAll(async () => {
 
 afterAll(() => project?.remove());
 
-/** A public process's file with one core entry from 0, `before` written above the default export. */
+/** A process's file with one core entry from 0, `before` written above the default export. */
 /** A PostgreSQL database no check opens: nothing listens on port 1. */
 const UNREACHED: DatabaseParts = { kind: "postgres", host: "127.0.0.1", port: 1, user: "indexer", name: "indexer", ssl: "disable" };
 

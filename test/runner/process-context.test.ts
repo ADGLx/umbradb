@@ -408,12 +408,6 @@ describe("process contexts, without a database", () => {
     expect(new ProcessContexts({ graph: graphOf([publisher(), reader]), absent: ["client"] }).of("reader").provided("client")).toBe(false);
   });
 
-  it("counts a private process's public items as provided", () => {
-    const reader = declaration("reader", { mayUse: ["client"], provides: [], migrations: [] });
-    const range = { range: { from: 0n, to: null }, order: [reader], writeOrder: [reader], providerOf: new Map(), publicItems: new Set(["client"]) };
-    expect(new ProcessContexts({ graph: { modules: [reader], ranges: [range] } as never }).of("reader").provided("client")).toBe(true);
-  });
-
   it("answers provided for any item, required or not", () => {
     const contexts = new ProcessContexts({ graph: graphOf([publisher(), consumer({})]) });
     expect(contexts.of("consumer").provided("client")).toBe(true);

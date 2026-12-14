@@ -11,10 +11,10 @@
  * - **The mounted handler** ({@link ProcessAdmin.answer}, written by `./mounted.ts`) answers from the engine's start
  *   on, on the host's thread: the snapshot built at the request from what the process holds in memory, never a database
  *   read; `/health/live` the host thread's (`core-health`'s mounted endpoint: 200, `thread: "host"`). Until the
- *   configuration is validated `/config` holds the build only and `/status`'s `instance.role` is null; after the
+ *   configuration is validated `/config` holds the build only and `/status`'s `node` is null; after the
  *   process has closed it answers from its last snapshot.
  * - **The configuration**, once validated ({@link ProcessAdmin.validated}): the process revision's liveness timeout,
- *   readiness lag, redaction and side. A refusal before that is shown redacted by the configuration's secrets as loaded
+ *   readiness lag and redaction. A refusal before that is shown redacted by the configuration's secrets as loaded
  *   ({@link ProcessAdmin.refusedWith}).
  * - **The listener** starts as soon as the plan gives its address. {@link ProcessAdmin.serve} runs once the
  *   process's `core` revision and its network plan are known and before the database opens. It listens where the plan
@@ -25,9 +25,7 @@
  *   the process with no listener, and the refusal appears in its log only. An earlier design, which listened on an
  *   address read before validation, was dropped for this.
  * - **What `/status` shows besides `status()`**:
- *   - the process's side and `instanceId`, and its revision's `tipCap`;
- *   - its private side as the process gives it at each snapshot ({@link ProcessAdminOptions.privateSide}: the core's
- *     private instances, or a private process's lockstep flag);
+ *   - its revision's `tipCap`;
  *   - the core's node as the process reports it at each snapshot ({@link ProcessAdminOptions.node}: the best head
  *     announced last, the connection's state, the queue's depth);
  *   - the wall-clock time of the last commit ({@link ProcessAdmin.committed}, which the loop's commit observer calls);
@@ -41,7 +39,6 @@
  *   alive; the mounted handler goes on answering from the snapshot taken then.
  */
 
-import type { ProcessSide } from "../config/core-settings.js";
 import { configRedactor, type Redactor } from "../config/redact.js";
 import type { CheckedConfig, CheckedEntry } from "../config/validate.js";
 import type { Database, ReadHandle } from "../db/api.js";
@@ -62,7 +59,6 @@ import {
   type DigestRow,
   type ModuleFacts,
   type NodeFacts,
-  type PrivateInstanceFacts,
   snapshotOf,
   tableKey,
 } from "./snapshot.js";
@@ -81,16 +77,6 @@ export interface ProcessAdminOptions {
    * or `"inherit"` for `umbradb run`.
    */
   readonly output?: WorkerOutput;
-  /**
-   * The process's side, the instance role `/status` shows until {@link ProcessAdmin.validated} takes it from the
-   * validated configuration: none (null) unless given.
-   */
-  readonly side?: ProcessSide;
-  /**
-   * The process's private side now, asked at each snapshot: on the core its private instances, on a private process
-   * whether it runs in lockstep; none unless given.
-   */
-  readonly privateSide?: () => PrivateSideFacts;
   /**
    * The process's node besides `status()`, asked at each snapshot: the best head the node announced last, its
    * connection's state, the best-block queue's length; the three null unless given.
@@ -126,14 +112,6 @@ export interface AdminSeams {
   readonly heartbeatKeepsAlive?: true;
   /** The negative control's mounted answers, in place of the mounted route table's. */
   readonly mountedAnswer?: (method: string, url: string, view: AdminView) => AdminAnswer;
-}
-
-/** What `/status` shows of the private side (see {@link ProcessAdminOptions.privateSide}). */
-export interface PrivateSideFacts {
-  /** On the core: its private instances (`src/private/instances.ts`). */
-  readonly instances: readonly PrivateInstanceFacts[];
-  /** On a private process: whether it runs in lockstep, null while startup does not know. */
-  readonly lockstep: boolean | null;
 }
 
 /** What startup has resolved once the database is migrated ({@link ProcessAdmin.opened}). */
@@ -195,7 +173,6 @@ export function moduleFacts(facts: Pick<OpenedFacts, "declarations" | "modules" 
     return Object.freeze({
       id: part.id,
       version: part.version,
-      side: part.side,
       origin: originOf(part.id),
       start: revisions[0]?.start ?? null,
       stop: revisions.at(-1)?.stop ?? null,
@@ -216,16 +193,14 @@ export class ProcessAdmin {
   readonly #output: WorkerOutput | undefined;
   readonly #heartbeat: Heartbeat;
   readonly #seams: AdminSeams;
-  /** The process's side once known; null before. */
-  #side: ProcessSide | null;
-  readonly #privateSide: (() => PrivateSideFacts) | undefined;
+  /** Whether the configuration is validated. */
+  #configured = false;
   readonly #node: (() => NodeFacts) | undefined;
   readonly #network: (() => NetworkShown | null) | undefined;
   readonly #startedNs = process.hrtime.bigint();
   #redactor: Redactor = earlyRedactor(undefined);
   #liveness = DEFAULT_LIVENESS_TIMEOUT_MS;
   #readinessLag: number | null = null;
-  #instanceId: string | null = null;
   #tipCap = DEFAULT_TIP_CAP;
   #lastCommitMs: number | null = null;
   #modules: readonly ModuleFacts[] | null = null;
@@ -256,8 +231,6 @@ export class ProcessAdmin {
     this.#log = options.log;
     this.#start = options.start ?? startAdminServer;
     this.#output = options.output;
-    this.#side = options.side ?? null;
-    this.#privateSide = options.privateSide;
     this.#node = options.node;
     this.#network = options.network;
     this.#seams = options.seams ?? {};
@@ -266,17 +239,16 @@ export class ProcessAdmin {
 
   /**
    * The configuration is validated and the process's `core` revision chosen (`core` of `checked`): takes the revision's
-   * liveness timeout, its readiness lag, the configuration's redaction and its side; `/config` shows the configuration
+   * liveness timeout, its readiness lag and the configuration's redaction; `/config` shows the configuration
    * from now on. Once only.
    */
   validated(checked: CheckedConfig, core: CheckedEntry): void {
     if (this.#configFacts !== undefined) return;
     const settings = core.settings as Readonly<Record<string, unknown>>;
-    this.#side = checked.side;
+    this.#configured = true;
     this.#redactor = configRedactor(checked);
     this.#liveness = settings.livenessTimeoutMs as number;
     this.#readinessLag = (settings.readinessLag as number | undefined) ?? null;
-    this.#instanceId = (settings.instanceId as string | undefined) ?? null;
     this.#tipCap = settings.tipCap as number;
     this.#configFacts = { redactor: this.#redactor, checked, core };
     this.#config = configOf({ ...this.#configFacts, opened: null }, false);
@@ -426,18 +398,15 @@ export class ProcessAdmin {
         ? this.#config
         : Object.freeze({ ...this.#config, database: Object.freeze({ ...database, writerLock }) });
     const config = withNetwork(locked, this.#network?.() ?? null);
-    const privateSide = this.#privateSide?.();
     const node = this.#node?.();
     return snapshotOf(status, {
-      ...(privateSide === undefined ? {} : { privateInstances: privateSide.instances, publicLockstep: privateSide.lockstep }),
       ...(node === undefined ? {} : { node }),
       livenessTimeoutMs: this.#liveness,
       readinessLag: this.#readinessLag,
       redactor: this.#redactor,
       config,
       startedNs: this.#startedNs,
-      side: this.#side,
-      instanceId: this.#instanceId,
+      configured: this.#configured,
       tipCap: this.#tipCap,
       lastCommitMs: this.#lastCommitMs,
       modules: this.#modules,

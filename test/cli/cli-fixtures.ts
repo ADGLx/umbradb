@@ -191,7 +191,7 @@ export function inChild(
   });
 }
 
-/** The `core` settings of a public process that every check accepts, with `database` as given. */
+/** The `core` settings of a process that every check accepts, with `database` as given. */
 export function coreSettings(database: DatabaseParts, extra: Readonly<Record<string, unknown>> = {}): string {
   const fields = { network: "preprod", node: "ws://127.0.0.1:9944", database, ...extra };
   return JSON.stringify(fields);

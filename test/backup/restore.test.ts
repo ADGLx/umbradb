@@ -185,7 +185,6 @@ const LATE_MODULE = [
   "export const late = defineModule({",
   '  id: "late",',
   '  version: "1.0.0",',
-  '  side: "public",',
   '  requires: ["block-header"],',
   '  provides: [{ name: "late-rows", lifetimes: ["table"], table: { schema: "late", tables: ["rows"], kind: "append-only" } }],',
   "  startsMidChain: true,",

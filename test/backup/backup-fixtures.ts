@@ -65,7 +65,6 @@ export function tickerModule(
     "export const ticker = defineModule({",
     '  id: "ticker",',
     `  version: ${JSON.stringify(variant.version ?? "1.0.0")},`,
-    '  side: "public",',
     '  requires: ["block-header"],',
     "  provides: [",
     '    { name: "ticker-rows", lifetimes: ["table"], table: { schema: "ticker", tables: ["rows", "tally"], kind: "mutable" } },',

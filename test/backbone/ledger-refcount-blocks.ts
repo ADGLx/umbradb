@@ -42,7 +42,6 @@ function touchWatcher(seen: Map<bigint, Touches>): ModuleDeclaration {
   return {
     id: "touch-watch",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header", "ledger-state"],
     provides: [{ name: "touch-watch-rows", lifetimes: ["table"], table: { schema: "touch_watch", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

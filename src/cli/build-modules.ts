@@ -13,16 +13,13 @@
  *
  * The command never drops or merges a listed module: what the file lists is what runs.
  *
- * **The backbone by side.**
- * - A public (core) process's backbone: `core-chain`, `core-block-fetch` (the node source and the block items),
- *   `core-block-commit`, `core-digest`, and the admin parts `core-health`, `core-status`, `core-config`.
- * - A public process's core modules, each off unless a configuration enables it, in the fixed order of the core
- *   modules: `core-chain-events`, `core-block-parsed`, `core-tx-results`, `core-ledger-state`, `core-contract-states`,
+ * **The backbone and the core modules.**
+ * - The backbone: `core-chain`, `core-block-fetch` (the node source and the block items), `core-block-commit`,
+ *   `core-digest`, and the admin parts `core-health`, `core-status`, `core-config`.
+ * - The core modules, each off unless a configuration enables it, in the fixed order of the core modules:
+ *   `core-chain-events`, `core-block-parsed`, `core-tx-results`, `core-ledger-state`, `core-contract-states`,
  *   `core-contract-logs-full`, the development-only `core-contract-logs-fast`, `core-dust-generations`,
  *   `core-dust-spends` and `core-ledger-parameters`.
- * - A private process's backbone: `core-chain`, then the private backbone of one private start
- *   (`src/backbone/private.ts`: `core-private-source` from its intake, `core-digest`), then the admin parts. It has no
- *   core module, since those are public.
  */
 
 import { CORE_BLOCK_COMMIT } from "../backbone/core-block-commit/core-block-commit.js";
@@ -40,24 +37,20 @@ import { CORE_DUST_SPENDS } from "../backbone/core-dust-spends/core-dust-spends.
 import { CORE_HEALTH } from "../backbone/core-health/core-health.js";
 import { CORE_LEDGER_PARAMETERS } from "../backbone/core-ledger-parameters/core-ledger-parameters.js";
 import { CORE_LEDGER_STATE } from "../backbone/core-ledger-state/core-ledger-state.js";
-import { type PrivateIntake, privateIntake } from "../backbone/core-private-source/index.js";
-import { privateBackbone } from "../backbone/private.js";
 import { CORE_STATUS } from "../backbone/core-status/core-status.js";
 import { CORE_TX_RESULTS } from "../backbone/core-tx-results/core-tx-results.js";
-import type { ProcessSide } from "../config/core-settings.js";
 import type { ModuleDeclaration } from "../modules/declaration.js";
 import type { DeclarationSet } from "../modules/validation.js";
 
-/** The admin endpoints' parts, on either side. */
-const ADMIN_PARTS: readonly ModuleDeclaration[] = Object.freeze([CORE_HEALTH, CORE_STATUS, CORE_CONFIG]);
-
-/** A public (core) process's backbone parts (see the module comment). */
-export const PUBLIC_BACKBONE: readonly ModuleDeclaration[] = Object.freeze([
+/** The backbone parts (see the module comment). */
+export const BACKBONE: readonly ModuleDeclaration[] = Object.freeze([
   CORE_CHAIN,
   CORE_BLOCK_FETCH,
   CORE_BLOCK_COMMIT,
   CORE_DIGEST,
-  ...ADMIN_PARTS,
+  CORE_HEALTH,
+  CORE_STATUS,
+  CORE_CONFIG,
 ]);
 
 /** The core modules the command's build ships, each off unless a configuration enables it. */
@@ -74,23 +67,11 @@ export const CORE_MODULES: readonly ModuleDeclaration[] = Object.freeze([
   CORE_LEDGER_PARAMETERS,
 ]);
 
-/** What {@link commandBuild} takes besides the user modules. */
-export interface CommandBuildOptions {
-  /** The process's side; public unless given. */
-  readonly side?: ProcessSide;
-  /** A private process's intake (its `core-private-source`); a new one unless given. */
-  readonly intake?: PrivateIntake;
-}
-
 /**
- * The command's build for a process of `options.side`, with `user` — the configuration file's `modules` — as its user
- * modules, not validated: the resolver validates it (`resolveDeclarations`, `src/runner/resolve.ts`), the only caller
- * outside the tests; see the module comment.
+ * The command's build, with `user` — the configuration file's `modules` — as its user modules, not validated: the
+ * resolver validates it (`resolveDeclarations`, `src/runner/resolve.ts`), the only caller outside the tests; see the
+ * module comment.
  */
-export function commandBuild(user: readonly unknown[] = [], options: CommandBuildOptions = {}): DeclarationSet {
-  if (options.side === "private") {
-    const intake = options.intake ?? privateIntake();
-    return { backbone: [CORE_CHAIN, ...privateBackbone(intake), ...ADMIN_PARTS], core: [], user: [...user] };
-  }
-  return { backbone: [...PUBLIC_BACKBONE], core: [...CORE_MODULES], user: [...user] };
+export function commandBuild(user: readonly unknown[] = []): DeclarationSet {
+  return { backbone: [...BACKBONE], core: [...CORE_MODULES], user: [...user] };
 }

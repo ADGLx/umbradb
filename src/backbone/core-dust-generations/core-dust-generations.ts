@@ -144,7 +144,6 @@ export function coreDustGenerations(options: CoreDustGenerationsOptions = {}): D
   return defineModule({
     id: CORE_DUST_GENERATIONS_ID,
     version: UMBRADB_VERSION,
-    side: "public",
     requires: [LEDGER_EVENTS_ITEM, "ledger-version"],
     provides: [
       {

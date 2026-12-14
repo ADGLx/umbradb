@@ -53,7 +53,6 @@ export function logsProvider(
   return defineModule({
     id: TEST_LOGS_ID,
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [contractLogsItem()],
     startsMidChain: true,

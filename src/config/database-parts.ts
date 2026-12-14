@@ -1,6 +1,6 @@
 /**
- * The `database` setting given as parts. The `core` entry's `database`, a private process's `publicDatabase` and a
- * public process's `transportReader` are objects of parts, never a connection string.
+ * The `database` setting given as parts: the `core` entry's `database` is an object of parts, never a connection
+ * string.
  *
  * - PostgreSQL: `{ kind: "postgres", host, port, user, password, name, ssl }`.
  *   - `port` is 5432 unless given.
@@ -66,15 +66,6 @@ export type PostgresPartsInput = Omit<PostgresParts, "port" | "ssl"> & {
 
 /** The `database` setting as written in a configuration. */
 export type DatabasePartsInput = PostgresPartsInput | PglitePathParts | PgliteMemoryParts;
-
-/**
- * `core.transportReader`: the login the transport's reads use. Its other parts are those of `database`.
- */
-export interface TransportReader {
-  readonly user: string;
-  /** Secret. */
-  readonly password?: string;
-}
 
 /** The default `ssl` for `host`: `disable` on a loopback host or a socket directory, else `require`. */
 export function defaultSsl(host: string): SslMode {

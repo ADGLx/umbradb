@@ -44,9 +44,9 @@ function testChain(rows: StandInRows): TestChain {
 }
 
 describe("mod-shielded-paths: the declaration", () => {
-  it("is a public module of no table, route or setting, requiring mod-shielded's registry and the ledger's states and events", () => {
+  it("is a module of no table, route or setting, requiring mod-shielded's registry and the ledger's states and events", () => {
     expect(MOD_SHIELDED_PATHS.id).toBe(MOD_SHIELDED_PATHS_ID);
-    expect(MOD_SHIELDED_PATHS).toMatchObject({ side: "public", provides: [], migrations: [], startsMidChain: true });
+    expect(MOD_SHIELDED_PATHS).toMatchObject({ provides: [], migrations: [], startsMidChain: true });
     expect(MOD_SHIELDED_PATHS.requires).toEqual([MOD_SHIELDED_REGISTRY_ITEM, LEDGER_STATE_ITEM, LEDGER_EVENTS_ITEM]);
     expect(Object.keys(MOD_SHIELDED_PATHS.points)).toEqual(["on-start-api"]);
     expect(MOD_SHIELDED_PATHS.configSchema.parse({})).toEqual({});

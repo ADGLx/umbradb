@@ -51,13 +51,11 @@ type Outcome = "success" | "partial" | "failure";
 export const statsModule = defineModule({
   id: "stats-module", // its schema is stats_module
   version: "1.0.0",
-  // "public": it stores only public chain data, no private information (no keys), so its database can be shared.
-  side: "public",
   // The items it needs from other modules, all from UmbraDB's core: `blocks`, the core's blocks table (read for each
   // block's time); `block-parsed`, the block's parsed transactions; `tx-results`, each transaction's outcome.
   requires: ["blocks", "block-parsed", "tx-results"],
   // The items it offers other modules: its table, which another module may read by requiring
-  // `stats-module-blocks`. "append-only": rows are only added, never changed, so private modules may read it too.
+  // `stats-module-blocks`. "append-only": rows are only added, never changed.
   provides: [
     {
       name: "stats-module-blocks",
@@ -113,7 +111,7 @@ export const migrations: Migration[] = [
 ```
 
 Each migration runs once, in order. Write every name with its schema: UmbraDB sets no `search_path`. `002` shows how a
-table changes later: a new migration at the end, never an edit of `001`, whose checksum is recorded (§15). Every table
+table changes later: a new migration at the end, never an edit of `001`, whose checksum is recorded (§14). Every table
 has a primary key and uses the types of §4.
 
 ### 2.3 Writing each block
@@ -335,7 +333,7 @@ the subscribers whose filter they pass.
 ← {"type":"height","height":"1235","hash":"0x…","messages":[]}
 ```
 
-Next: types §4, chain data §6 and §9, routes §7, settings §8, ready-made tables §10, private data §14, changes §15–16.
+Next: types §4, chain data §6 and §9, routes §7, settings §8, ready-made tables §10, changes §14–15.
 
 ## 3. Callbacks and points
 
@@ -344,7 +342,7 @@ Next: types §4, chain data §6 and §9, routes §7, settings §8, ready-made ta
 | `on-start-db` | each start, after your migrations | schema write handle | in series |
 | `on-start-api` | each start | the API registry | in series |
 | `on-best-block` | the node announced a new best block | its header | in series |
-| `on-fetch` | a block is read | item sink (private module: also a read of public data) | in waves |
+| `on-fetch` | a block is read | item sink | in waves |
 | `on-parse` | after the items it requires are put | item sink | in waves |
 | `on-rollback` | queued best blocks were dropped | their headers | in series |
 | `on-finalized` | a new finalized head, before its heights | read at the cursor | in series |
@@ -479,7 +477,7 @@ counts and queue (after a restart, for one).
   contents hash takes `nodes` by the nodes it holds (the keys of its rows and of every node embedded in them) and checks
   the other two against it, and no block digests them.
 - **Copy nothing of them.** Store nothing taken from these tables — a child list, a count of their rows, a count — and
-  compute nothing deterministic from them, in a public or a private module: your rows would then depend on more than
+  compute nothing deterministic from them: your rows would then depend on more than
   the chain, as rows taken from a `deterministic: false` table (§4.3) would. Read ledger state through ledger tasks
   (the declaration's `ledgerTasks`: functions the ledger worker runs on each block's parsed transactions, given the
   state before the block when one declares `needsState`) and through `core-ledger-state`'s items (§9). Your role can
@@ -758,8 +756,7 @@ counts and queue (after a restart, for one).
   messages for the height, empty when there are none. A subscription with no topics follows the heights alone; an
   unsubscribe that leaves a connection no topic stops its frames. Nothing is kept for a subscriber that missed heights (one
   disconnected for being more than 1 MiB behind, or a client that reconnects): it reads your routes up to the height the
-  acknowledgement gave, then follows the frames. A private module's topics are served by its private process's own
-  module API.
+  acknowledgement gave, then follows the frames.
 - **Topic filters**, so a subscriber receives only the messages it selects. A topic declares the top-level fields of
   its message a subscriber may filter by, and you write no filtering code: the emit is the same call.
 
@@ -1010,7 +1007,7 @@ const then = await metadata.read(read, "token-1", block.height - 10n);  // as of
 - **`block` items.** Declare the item with the `block` lifetime and put it once per block with `out.put(item, value)`,
   from `on-fetch`, `on-parse` or `on-compute`; the modules that require it run after you and read `block.items`.
 - **`table` items** list your tables (`schema`, `tables`, `kind`: `append-only` if rows are only added, else
-  `mutable`). Others require the item to read them; private modules read only append-only ones (§14).
+  `mutable`). Others require the item to read them.
 - **`process` items.** Declare the item with the `process` lifetime and publish it once, from your `on-start-db`:
   `p.publish(item, value)`. Modules that require it read `p.items.get(item)` from `on-start-api` on; startup refuses
   with `process-item-missing` an item a running module requires that no one published. UmbraDB's own are `config`,
@@ -1020,46 +1017,14 @@ const then = await metadata.read(read, "token-1", block.height - 10n);  // as of
   mid-chain start is refused as for a required item. Where none does, startup accepts the module and the item is
   absent: `p.items.get(item)` is undefined, and the provider's tables may not exist. `p.provided(item)` says which.
   Prefer a process item where you can: a reader its provider publishes keeps the provider's tables its own. An
-  index you declare on such an item (`tableIndexes`, §15) is built only while a module provides it.
+  index you declare on such an item (`tableIndexes`, §14) is built only while a module provides it.
 - **Shared items and provider functions** (rarely needed). Several modules may provide one item if at most one runs at
   each height, as the two contract-log providers do; a shared `table` item's schema is the item's name, and every
   provider declares the same migrations. To let others change your tables, create a `SECURITY DEFINER` function in a
   migration, with `SET search_path = pg_catalog, my_module, pg_temp`: UmbraDB grants `EXECUTE` on it to the modules
   that require your item.
 
-## 14. Private modules
-
-- **What a private process is.** A module declared `side: "private"` runs in a private process: another `umbradb
-  run`, whose `core` entry has an `instanceId` and no `node`, and reaches the public data through `publicDatabase` (a
-  PostgreSQL database's parts) or the public process's link (`privateLink`, the public `listen.privateLink`). It
-  keeps its own database; §4 applies to it, so two private processes with the same configuration, bound to the same
-  public database, hold the same private rows.
-- **Reading public data in `on-fetch`.** `on-fetch(processContext, block, out, read)` gets a fourth argument, a read of
-  the public database at its committed height, which may be above `block.height`. Read public tables by height (`WHERE
-  height = $1`), and only append-only ones: their rows for a height never change. Through `privateLink` each statement
-  must be one read — its first word `SELECT`, `WITH`, `VALUES` or `TABLE`, naming no `pg_` function and none of the
-  others the [threat model](THREAT_MODEL.md) lists —, else it fails with `read-refused` and the core runs nothing of it.
-- **Which public items you may require.** Public `table` items (`blocks`, `ledger-events`, a public module's tables):
-  require each one you read, and startup checks that the public process provides it at every height you run. Public
-  `block` and `process` items (`block-header`, `node-client`) are not available; a private process has its own
-  `config`, `db` and `ledger-table`.
-- **Mutable public tables need lockstep.** Declare `needsLockstep: true` and run the module on an instance the public
-  `core` entry lists in `lockstepInstances`, with `privateLink` set (`needs-lockstep-not-listed` otherwise). The
-  public process then waits for the instance at each height, so your read sees exactly `block.height`. An instance that
-  falls behind halts with `lockstep-behind`; one listed late needs a new private database starting above the public
-  cursor.
-- **Binding and public changes.** A private database is bound to the public database it first started against
-  (`private-binding-mismatch` for another). It keeps the public configuration hash it accepted: when the public process
-  restarts with other configuration data, the private process halts with `public-config-changed`, and each later start
-  stops the same way, naming the new hash, until the operator starts it with `umbradb run --update-hash=<hash>`, which
-  checks the public items again before it records the hash.
-- **Private inputs are the module's.** UmbraDB takes no keys for you: take them through `secret` settings or your own
-  API on the private process, keep them in your private tables, and never put them in an error message or an API
-  answer. Your reads of public data are seen — by the public database's operator and logs and, through
-  `privateLink`, by the core —: read public rows by height and filter them in your module, so that values derived
-  from private data stay out of the queries.
-
-## 15. Migrations
+## 14. Migrations
 
 - **How they run.** At every start, before any block, UmbraDB applies the migrations the database has not applied, in
   list order, each in its own transaction under your module's role, with its record (its id and the SHA-256 of its
@@ -1082,10 +1047,9 @@ const then = await metadata.read(read, "token-1", block.height - 10n);  // as of
   it is dropped at the first start where no module declares it, so a database pays for it only while a module needs
   it. `where` uses built-in functions, operators and types only; `$1`, `$2`, … take `params` (strings, numbers,
   bigints, booleans, `Uint8Array`s or nulls), written in as literals. A failure is `migration-failed`
-  (`reason: "table-index"`). The first build on a large table holds startup while it runs. A private process only
-  reads the public database, so a private module cannot index a public item (`invalid-declaration`).
+  (`reason: "table-index"`). The first build on a large table holds startup while it runs.
 
-## 16. Upgrades
+## 15. Upgrades
 
 - **A new version from a future height.** It runs as a new revision from a height above the cursor:
   `statsModule.entry({ start, config })` in the build that carries it, the earlier revision kept as `versionEntry({ id,
@@ -1098,9 +1062,9 @@ const then = await metadata.read(read, "token-1", block.height - 10n);  // as of
 - **`requiresResync: true`** marks a version that must change stored values: only a database no other version of the
   module wrote accepts it; any other refuses at startup with `requires-resync`.
 
-## 17. Trying a module
+## 16. Trying a module
 
-**In a test.** `startUmbraDB` runs UmbraDB inside the test's own process (§18). On an in-memory chain
+**In a test.** `startUmbraDB` runs UmbraDB inside the test's own process (§17). On an in-memory chain
 (`InMemoryBlockSource`) and PGlite in memory it needs no node, no database server and no file, and it listens on no
 port: the test's own server calls the module API's handler. This is
 [`examples/try-module/try-module.ts`](../examples/try-module/try-module.ts); `node --test try-module.ts` runs it in a
@@ -1146,7 +1110,6 @@ const getLatest = defineRoute({
 const blockRuntimes = defineModule({
   id: "block-runtimes",
   version: "1.0.0",
-  side: "public",
   requires: ["block-body"],
   provides: [
     {
@@ -1249,10 +1212,10 @@ stores no event for it.
   database (`start` above 0 in every entry), and reach `following` within a minute instead of syncing from genesis.
   `stats-module` keeps a running total from 0, so it cannot.
 
-## 18. Running UmbraDB in your own program
+## 17. Running UmbraDB in your own program
 
 `umbradb run` is one way to run a process; `startUmbraDB(options)` is the other, inside a program of yours (a host): a
-server that mounts the module API in its own routes, a test (§17), a tool. It runs the indexer in the host's process —
+server that mounts the module API in its own routes, a test (§16), a tool. It runs the indexer in the host's process —
 no child process, no binary, no shell — and returns its handle at once; whatever is wrong with the options or the
 configuration rejects `started`, it never throws. The command and a host start through the same engine, so a
 configuration file runs the same way in both, except for what the command does to its program (below).
@@ -1288,13 +1251,12 @@ admin.close();
   (their declarations) or `modulesFrom` (the `URL` of a module file whose `modules` export lists them, as a
   configuration file's does); a module that declares ledger tasks must come through `modulesFrom`, which the ledger
   worker imports too (`ledger-tasks-need-modules-from` otherwise), and modules given twice are refused
-  (`modules-given-twice`). `source` is an in-memory chain, exactly an `InMemoryBlockSource`, on a public process
-  (`source-refused` otherwise). `signal` stops the process when it aborts, as `stop()` does; `log` gets every log line
-  and the worker threads' output; `acceptPublicConfigHash` is a private process's `--update-hash` (§14); `network` is
-  below. A malformed option is refused `invalid-configuration` (`invalid-option`), naming its path.
+  (`modules-given-twice`). `source` is an in-memory chain, exactly an `InMemoryBlockSource` (`source-refused`
+  otherwise). `signal` stops the process when it aborts, as `stop()` does; `log` gets every log line
+  and the worker threads' output; `network` is below. A malformed option is refused `invalid-configuration` (`invalid-option`), naming its path.
 - **The handle.** `status()`: the state, conditions, cursor, head, lag, reason and how processing ended, as `/status`
-  shows them, and `listening`, each surface's bound address or null. `started` resolves `{ api, side, start }` (the
-  module API's bound address or null, the side, the database's first height S); it rejects with an `UmbraError` whose
+  shows them, and `listening`, each surface's bound address or null. `started` resolves `{ api, start }` (the
+  module API's bound address or null, the database's first height S); it rejects with an `UmbraError` whose
   code is the one `status().reason` shows, its `cause` the original failure when that was not an `UmbraError`, and
   with the abort reason when `stop()` or `signal` ended startup (an `AbortError` for `stop()`). It is marked handled,
   so leaving it unawaited is no unhandled rejection. `ended` resolves how processing ended and never rejects; `closed`
@@ -1318,24 +1280,19 @@ admin.close();
   start S for a new database: `node-unreachable` after `timeoutMs` (30 s unless given), the signal's reason when it
   aborts.
 
-**The network request.** Nothing listens and no link opens unless `network` asks:
+**The network request.** Nothing listens unless `network` asks:
 
-| Value | `api`, `admin` | `privateLink.publicSide` | `privateLink.privateSide` |
-|---|---|---|---|
-| absent or `false` | no listener: call the handle's handlers | no link | no link |
-| `true` | listen at the address the core's revision writes (`listen.api`, `listen.admin`) | listen at its `listen.privateLink`, with its `tls` | connect to its `privateLink`, with its `tls` |
-| `{ host?, port }` | listen there (`host` `127.0.0.1` unless given; port 0: a free one, in `status().listening`) | listen there, with the revision's `tls` | connect there, with the revision's `tls` |
-| `{ channels: true }` | — | no socket: pass each channel to `privateLink.accept` | — |
-| `{ connect }` | — | — | no socket: `connect(signal)` gives each channel |
+| Value | `api`, `admin` |
+|---|---|
+| absent or `false` | no listener: call the handle's handlers |
+| `true` | listen at the address the core's revision writes (`listen.api`, `listen.admin`) |
+| `{ host?, port }` | listen there (`host` `127.0.0.1` unless given; port 0: a free one, in `status().listening`) |
 
 Before anything opens, startup refuses an address both written and given in code, or `true` with none written
-(`network-address-conflict`, `both`, `no-address`); an address written for a surface of the process's side that the
-request does not use as an address (`network-address-conflict`, `unused`: a configuration that `umbradb run` also runs,
-with `listen.admin` written, needs `admin: true` here); the other side's `privateLink` sub-key
-(`private-link-misconfigured`, `wrong-side`); and on PostgreSQL a public link given in code without `transportReader`
-(`private-link-misconfigured`, `reader-missing`). A `listen.privateLink` written on a private process is ignored, as the
-command ignores it. `/config` shows the addresses as bound and, in `network`, each surface's mode: `listening`,
-`connecting`, `mounted`, `channels`, `connect` or `none`.
+(`network-address-conflict`, `both`, `no-address`), and an address written that the request does not use as an address
+(`network-address-conflict`, `unused`: a configuration that `umbradb run` also runs, with `listen.admin` written, needs
+`admin: true` here). `/config` shows the addresses as bound and, in `network`, each surface's mode: `listening`,
+`mounted` or `none`.
 
 - **Mounted handlers.** `api.http(request, response)` and `api.upgrade(request, socket, head)` are the module API's,
   with its listener's rules: the 1 MiB body limit (413), the read timeout on PostgreSQL (504), the 64 KiB message limit,
@@ -1348,23 +1305,10 @@ command ignores it. `/config` shows the addresses as bound and, in `network`, ea
   `"thread": "host"`, so it cannot see that thread blocked: for that probe, ask admin to listen (`admin: true` or `{
   port }`), which answers from a thread of its own. TLS, authentication, Origin checks, cross-origin (CORS) answers
   (`apiCorsOrigins` is the listener's), connection and rate limits are your server's, and so are its own error answers.
-- **The private link over channels** (§14), when the host carries it — a `MessageChannel`, a TEE's own carrier. The
-  public process asks `privateLink: { publicSide: { channels: true } }` and gets each channel through
-  `privateLink.accept(channel)`, from `startUmbraDB`'s return on: channels accepted before the link starts (after the
-  migrations) wait, at most 64 (more are closed `try-again`). A private process asks `privateLink: { privateSide: {
-  connect } }`: UmbraDB calls `connect(signal)` at each connection and reconnection, and a rejection is a lost
-  connection, retried with back-off; `stop()` aborts the signal. A channel (`PrivateLinkChannel`) is `send(text)`,
-  `onMessage(listener)`, `onClose(listener)` (each returning its disposer), `close()`, and optionally `terminate()` and
-  `bufferedAmount()`. Your carrier delivers whole messages, in order, with no loss and no duplication until the channel
-  ends, and keeps a message sent before `onMessage` is registered; one without `bufferedAmount` bounds its own queue.
-  UmbraDB wraps the link's messages in an envelope of its own (both ends are UmbraDB processes), pings every 15 seconds
-  and ends a channel that answers no ping within two (`no-pong`), and keeps the link's checks of a socket: messages up
-  to 64 MiB, the reads confined, one channel per instance id. `messagePortChannel(port)` adapts a browser or
-  `worker_threads` `MessagePort`.
 
-## 19. Modules UmbraDB ships: `token-metadata`, `token-metadata-api`, `mod-shielded`, `mod-dust` and the confidential holdings modules
+## 18. Modules UmbraDB ships: `token-metadata`, `token-metadata-api`, `mod-shielded`, `mod-dust` and the confidential holdings modules
 
-UmbraDB's package carries two public modules that are not core modules, for the token metadata of
+UmbraDB's package carries two modules that are not core modules, for the token metadata of
 [MIP-0018](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/eb94bc182221cd937a84ed66a5f903b060f165ab/mips/mip-0018-on-chain-token-metadata.md):
 
 - `token-metadata` reads the `contract-logs` item (§9) and keeps each token's current metadata fields in its tables,
@@ -1587,7 +1531,7 @@ whose commitment `core_ledger_state.events` has as an output to the account and 
 by color and exact, as the asset `shielded:0x<color>`. Its unshielded holdings are the account's `unshielded_balances`,
 a lower bound, as `unshielded:0x<color>`: the ledger's shielded and unshielded tokens of one color are different
 tokens. It declares the
-index `(contract_address, height) WHERE contract_address IS NOT NULL` on `ledger-events` (§15). Setting (operational):
+index `(contract_address, height) WHERE contract_address IS NOT NULL` on `ledger-events` (§14). Setting (operational):
 `maxInboxEntries`, past which an account is refused, as anyone can append an entry. Each account is its own contract, so
 its decoded state and opened entries live in the session's cache, which the hub bounds, not in a cache per contract.
 
@@ -1612,25 +1556,24 @@ read-only. Settings (operational): `chainId`, `chainName`, `nativeCurrency` and 
 
 ## Appendix A. Reference
 
-- **A.1 The declaration's fields.** Required: `id`, `version`, `side`, `requires` (at least one item), `provides`,
-  `startsMidChain`, `configSchema`, `migrations`, `points`. Optional: `mayUse` (§13), `needsLockstep` (§14), `developmentOnly` (needs
-  the core entry's `developmentOptIn`), `requiresResync` (§16), `latestStarts` (§11), `tableIndexes` (§15). Ids and item names are lowercase words joined by
+- **A.1 The declaration's fields.** Required: `id`, `version`, `requires` (at least one item), `provides`,
+  `startsMidChain`, `configSchema`, `migrations`, `points`. Optional: `mayUse` (§13), `developmentOnly` (needs
+  the core entry's `developmentOptIn`), `requiresResync` (§15), `latestStarts` (§11), `tableIndexes` (§14). Ids and item names are lowercase words joined by
   hyphens, at most 40 bytes; a user module's id may not be `core` or start with `core-` or `on-`.
 - **A.2 Codes a module author meets.**
   - Startup, the declaration: `invalid-declaration`, `unknown-point`, `field-no-kind`, `reserved-prefix`,
     `duplicate-id`.
   - Startup, requirements: `item-no-provider`, `item-not-available`, `graph-cycle`, `providers-overlap`,
-    `cannot-start-mid-chain`, `development-opt-in-required`, `process-item-missing`, `duplicate-api-route`,
-    `needs-lockstep-not-listed`.
+    `cannot-start-mid-chain`, `development-opt-in-required`, `process-item-missing`, `duplicate-api-route`.
   - Startup, migrations and tables: `migration-failed`, `migration-checksum-changed`, `migration-missing`,
     `requires-resync`, `no-primary-key`, `unsupported-column-type`, `unsupported-key-type`,
     `non-deterministic-column`, `non-deterministic-table`, `shared-item-migrations-differ`.
   - Processing halts: `callback-error`, `handle-closed`, `truncate-not-allowed`, `database-error`, `root-mismatch`,
-    `ledger-refcount-invalid`, `lockstep-behind`, `public-config-changed`.
-  - A call your code may catch: `query-timeout`, `no-committed-height`, `state-not-retained`, `read-refused`.
-  - A host's start (§18): `invalid-configuration` (`invalid-option`, `renamed-setting`), `modules-given-twice`,
+    `ledger-refcount-invalid`.
+  - A call your code may catch: `query-timeout`, `no-committed-height`, `state-not-retained`.
+  - A host's start (§17): `invalid-configuration` (`invalid-option`), `modules-given-twice`,
     `ledger-tasks-need-modules-from`, `source-refused`, `library-setting-refused`, `network-address-conflict`,
-    `private-link-misconfigured`, `listen-failed`, `writer-lock-held`.
+    `listen-failed`, `writer-lock-held`.
 - **A.3 Refused column types, and why.** `real`, `double precision`: approximate, so one value computed two ways can
   differ in its last bits. `numeric(p,s)` with s > 0: every value prints with s decimals, and stored numbers must be
   integers. `timestamp`, `date`: no time zone, so one value is a different instant in each zone. `time`, `timetz`: a

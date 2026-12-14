@@ -20,7 +20,6 @@ export const CORE_STATUS = Object.freeze(
   defineModule({
     id: "core-status",
     version: UMBRADB_VERSION,
-    side: "public",
     requires: [],
     provides: [],
     // Every backbone part starts at S, which is a mid-chain start when S is above genesis.

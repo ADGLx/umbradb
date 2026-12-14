@@ -2,7 +2,6 @@ import { z } from "zod";
 import { coreEntry } from "../../src/config/entries.js";
 import { plainData } from "../../src/config/plain-data.js";
 import type { ConfigInput } from "../../src/config/validate.js";
-import type { ProcessSide } from "../../src/config/core-settings.js";
 import { defineModule, type ModuleDeclaration } from "../../src/modules/declaration.js";
 import { validateDeclarations } from "../../src/modules/validation.js";
 import { declaration } from "../modules/declarations.js";
@@ -11,7 +10,7 @@ import { CORE_SETTINGS, prices, stats } from "./config-fixtures.js";
 /**
  * Modules, declarations and inputs for the tests of the schema validation. The validation takes the loaded
  * configuration's plain data, the build's validated declarations (from `validateDeclarations`, which the runner calls
- * first) and the process's side. The cursor comes later (`entriesAtCursor`), once the database is open.
+ * first). The cursor comes later (`entriesAtCursor`), once the database is open.
  */
 
 /** The file the inputs name, as `loadConfig` would give it. */
@@ -93,19 +92,12 @@ export function declarations(user: readonly ModuleDeclaration[] = MODULES) {
 }
 
 /** The validation's input for a configuration written as a file default-exports it (checked to be plain data). */
-export function input(config: unknown, side: ProcessSide = "public", user?: readonly ModuleDeclaration[]): ConfigInput {
-  return { config: { file: FILE, data: plainData(config) }, declarations: declarations(user), side };
+export function input(config: unknown, user?: readonly ModuleDeclaration[]): ConfigInput {
+  return { config: { file: FILE, data: plainData(config) }, declarations: declarations(user) };
 }
 
-/** The public `core` entry every check accepts. */
+/** The `core` entry every check accepts. */
 export const CORE = coreEntry({ start: 0, config: { ...CORE_SETTINGS } });
-
-/** A private process's `core` settings with the required fields only. */
-export const PRIVATE_SETTINGS = {
-  network: "preprod",
-  database: { kind: "pglite", memory: true },
-  instanceId: "wallet-1",
-} as const;
 
 /** `stats`'s revision from 0 every check accepts. */
 export const STATS = stats.entry({ start: 0, config: { pollMs: 1000 } });

@@ -1,6 +1,5 @@
 /**
- * `node:worker_threads` for the thread that starts workers — the core worker and the private worker of the browser
- * build: its `Worker` over a dedicated Web Worker (a module worker), so that the ledger worker's host
+ * `node:worker_threads` for the thread that starts workers — the core worker of the browser build: its `Worker` over a dedicated Web Worker (a module worker), so that the ledger worker's host
  * (`src/ledger/worker/host.ts`) runs unchanged in the browser. The worker's `workerData` goes as the first message,
  * which `./worker-threads-worker.ts` reads before the entry runs. Its `SharedArrayBuffer` (the node-store bridge) stays
  * shared, as the page is cross-origin isolated.

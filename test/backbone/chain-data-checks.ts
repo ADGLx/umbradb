@@ -36,7 +36,6 @@ export function itemsWatcher(seen: ItemsSeen, items: readonly ("chain-events" | 
   return {
     id: "items-watch",
     version: "1.0.0",
-    side: "public",
     requires: [...items],
     provides: [{ name: "items-rows", lifetimes: ["table"], table: { schema: "items_watch", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

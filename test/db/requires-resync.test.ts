@@ -136,7 +136,7 @@ describe("the module guide", () => {
   };
 
   it("states the additive-only rule for upgrade migrations, and when a version declares requiresResync", () => {
-    const upgrades = section("16. Upgrades");
+    const upgrades = section("15. Upgrades");
     for (const allowed of ["tables", "nullable columns", "columns with defaults", "indexes", "constraints", "functions"]) {
       expect(upgrades, allowed).toContain(allowed);
     }
@@ -148,7 +148,7 @@ describe("the module guide", () => {
   });
 
   it("states how migrations run: in order, once, each with its record, never edited, under the module's role", () => {
-    const migrationsSection = section("15. Migrations");
+    const migrationsSection = section("14. Migrations");
     const facts = ["migration-checksum-changed", "migration-missing", "migration-failed", "SHA-256", "on-start-db", "schema"];
     for (const text of facts) {
       expect(migrationsSection, text).toContain(text);

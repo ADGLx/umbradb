@@ -140,10 +140,10 @@ describe("how the file's modules join the build", () => {
       file: write({ modules: "[prices, stats]", before: ['import { prices } from "./prices.ts";'] }),
       cwd: project.dir,
     });
-    const build = resolveDeclarations({ userModules: loaded.modules, side: "public" });
+    const build = resolveDeclarations({ userModules: loaded.modules });
     expect(build.user.map((module) => module.id)).toEqual(["prices", "stats"]);
-    expect(build.backbone).toEqual(resolveDeclarations({ userModules: [], side: "public" }).backbone);
-    expect(build.core).toEqual(resolveDeclarations({ userModules: [], side: "public" }).core);
+    expect(build.backbone).toEqual(resolveDeclarations({ userModules: [] }).backbone);
+    expect(build.core).toEqual(resolveDeclarations({ userModules: [] }).core);
     // The declarations themselves, not copies: the callbacks are the file's; the list a frozen copy of the file's.
     expect(build.user[1]).toBe(loaded.modules[1]);
     expect(Object.isFrozen(loaded.modules)).toBe(true);
@@ -179,43 +179,6 @@ describe("how the file's modules join the build", () => {
     expect(report.steps[1]?.findings[0]?.message).toContain("export const modules = [stats]");
   });
 
-  it("a private process's build: core-chain, the private backbone, the admin parts, no core module, the file's modules", () => {
-    const secret = { id: "secret" };
-    const build = commandBuild([secret], { side: "private" });
-    expect(build.backbone.map((part) => (part as { id: string }).id)).toEqual([
-      "core-chain",
-      "core-private-source",
-      "core-digest",
-      "core-health",
-      "core-status",
-      "core-config",
-    ]);
-    expect(build.core).toEqual([]);
-    expect(build.user).toEqual([secret]);
-    expect(commandBuild([secret]).backbone.map((part) => (part as { id: string }).id)).toEqual(
-      resolveDeclarations({ userModules: [], side: "public" }).backbone.map((part) => part.id),
-    );
-  });
-
-  it("a private file is checked against the private build: an entry of a private backbone part is named as one", async () => {
-    files += 1;
-    const settings = { network: "preprod", database: DATABASE, instanceId: "instance-1" };
-    const file = project.write(
-      `modules-${files}-private.config.ts`,
-      [
-        `import { coreEntry, defineConfig } from ${JSON.stringify(project.builders)};`,
-        "export default defineConfig({ entries: [",
-        `  coreEntry({ start: 1, config: ${JSON.stringify(settings)} }),`,
-        '  { id: "core-private-source", start: 1, version: "1.0.0", config: {} },',
-        "] });",
-        "",
-      ].join("\n"),
-    );
-    const report = await configCheck({ file, cwd: project.dir });
-    expect(codesOf(report, "configuration")).toEqual(["invalid-configuration entry-id entries[1].id"]);
-    expect(report.steps[1]?.findings[0]?.message).toContain("core-private-source is a backbone part");
-  });
-
   it("a file without the export has no user modules; the command's build is UmbraDB's own", async () => {
     const loaded = await loadConfig({ file: write({ modules: null }), cwd: project.dir });
     expect(loaded.modules).toEqual([]);
@@ -224,7 +187,7 @@ describe("how the file's modules join the build", () => {
   });
 
   it("a host program's own declarations are used as given: the file's modules are then not taken", async () => {
-    const build = resolveDeclarations({ userModules: [], side: "public" });
+    const build = resolveDeclarations({ userModules: [] });
     const declarations = validateDeclarations({ backbone: build.backbone, core: build.core, user: [] });
     const report = await configCheck({ file: write(), cwd: project.dir, declarations });
     expect(codesOf(report, "configuration")).toEqual(["invalid-configuration entry-id entries[1].id"]);

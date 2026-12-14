@@ -2,8 +2,7 @@
  * What `umbradb backup` and `umbradb restore` read from the configuration file.
  *
  * As `umbradb run` does, the command loads the file (`--config`, or `umbradb.config.ts` in the working directory). It
- * resolves it through the resolver every caller shares (`src/runner/resolve.ts`): the side the file describes, the
- * command's build with the user modules the file exports (`resolveDeclarations`), and the configuration validated with
+ * resolves it through the resolver every caller shares (`src/runner/resolve.ts`): the command's build with the user modules the file exports (`resolveDeclarations`), and the configuration validated with
  * that build, with the process's `core` revision (`resolveConfig`): its `database` is the database the command works
  * on, and its `developmentOptIn` the opt-in. A refusal of the loading or of the configuration is the configuration's
  * own, with every finding; a fault of the build's declarations is thrown as it is.
@@ -21,8 +20,6 @@
 
 import { join, resolve } from "node:path";
 import { readCursor } from "../backbone/core-block-commit/sql.js";
-import { readPrivateCursor } from "../backbone/core-private-source/sql.js";
-import type { ProcessSide } from "../config/core-settings.js";
 import { databaseTarget } from "../config/database.js";
 import type { DatabaseParts, PglitePathParts } from "../config/database-parts.js";
 import { findingText, refusalFindings } from "../config/findings.js";
@@ -38,8 +35,7 @@ import { createdDirectoryLine, createPgliteDirectory } from "../db/pglite-lock.j
 import { openPostgres, type PostgresConnection } from "../db/postgres.js";
 import type { ModuleDeclaration } from "../modules/declaration.js";
 import type { DeclarationSet } from "../modules/validation.js";
-import { isPrivateDatabase } from "../backup/facts.js";
-import { type ResolvedConfig, resolveConfig, resolveDeclarations, resolveSide, type Surfaces } from "../runner/resolve.js";
+import { type ResolvedConfig, resolveConfig, resolveDeclarations } from "../runner/resolve.js";
 import { isRegularFile } from "./type-check.js";
 
 /** The configuration a backup or restore command runs with. */
@@ -48,11 +44,8 @@ export interface CommandConfig {
   readonly file: string;
   readonly checked: CheckedConfig;
   readonly declarations: DeclarationSet<ModuleDeclaration>;
-  readonly side: ProcessSide;
   /** The process's `core` revision. */
   readonly core: CheckedEntry;
-  /** The addresses that revision writes, before defaults (a private restore's link is its `privateLink`). */
-  readonly surfaces: Surfaces;
   /** Its `database` setting's parts. */
   readonly database: DatabaseParts;
   readonly developmentOptIn: boolean;
@@ -91,25 +84,22 @@ export async function readCommandConfig(options: {
   } catch (error) {
     throw configurationRefused(error, file);
   }
-  const side = resolveSide(loaded.data);
-  const declarations = resolveDeclarations({ userModules: loaded.modules, side });
-  const redact = redactor(configSecrets({ config: loaded, declarations, side }));
+  const declarations = resolveDeclarations({ userModules: loaded.modules });
+  const redact = redactor(configSecrets({ config: loaded, declarations }));
   let resolved: ResolvedConfig;
   try {
     const history = loaded.historyFile === null ? null : (options.history ?? loaded.history);
-    resolved = resolveConfig({ data: loaded.data, file: loaded.file, declarations, side, history });
+    resolved = resolveConfig({ data: loaded.data, file: loaded.file, declarations, history });
   } catch (error) {
     throw configurationRefused(error, loaded.file);
   }
-  const { checked, core, surfaces } = resolved;
+  const { checked, core } = resolved;
   const settings = core.settings as PlainObject;
   return Object.freeze({
     file: loaded.file,
     checked,
     declarations,
-    side,
     core,
-    surfaces,
     database: settings.database as unknown as DatabaseParts,
     developmentOptIn: settings.developmentOptIn === true,
     redact,
@@ -118,11 +108,8 @@ export async function readCommandConfig(options: {
   });
 }
 
-/** The committed height of a public or a private process's database: its cursor's. */
-export const commandCommittedHeight: CommittedHeight = async (read) => {
-  const cursor = (await isPrivateDatabase(read)) ? await readPrivateCursor(read) : await readCursor(read);
-  return cursor?.height ?? null;
-};
+/** The committed height of a process's database: its cursor's. */
+export const commandCommittedHeight: CommittedHeight = async (read) => (await readCursor(read))?.height ?? null;
 
 /** The file whose presence tells that a PGlite directory holds a database (PGlite's own test before its `initdb`). */
 export const PGLITE_DATABASE_MARK = "PG_VERSION";

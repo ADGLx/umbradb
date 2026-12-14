@@ -35,16 +35,6 @@ export interface SanitizedError {
 }
 
 /**
- * Which process this is (its instance role): the core, or a private process with its `instanceId`; null until the
- * process's side is known (a handler mounted in a library host answers from the process's start on).
- */
-export interface InstanceStatus {
-  readonly role: "core" | "private" | null;
-  /** A private process's `instanceId`; null on the core. */
-  readonly id: string | null;
-}
-
-/**
  * The node as the core sees it: what the runner knows of it (the loop's finalized head and conditions, the node
  * client's connection, the block source's best head and queue), `null` where nothing reports a value yet.
  */
@@ -100,7 +90,6 @@ export interface ModuleStatus {
   readonly id: string;
   /** The version the build carries. */
   readonly version: string;
-  readonly side: "public" | "private";
   /** Whether it is a backbone part, a core module or a user module. */
   readonly origin: "backbone" | "core" | "user";
   /** Its first revision's start (decimal text); null for a part without a revision. */
@@ -111,32 +100,6 @@ export interface ModuleStatus {
   readonly stopped: boolean;
   /** Its table items' tables, each with its digest row. */
   readonly tables: readonly ModuleTableStatus[];
-}
-
-/** A private process's view of the public side. */
-export interface PublicStatus {
-  /** The public cursor: the public database's last committed height, as the private source last read it. */
-  readonly cursor: string | null;
-  /**
-   * Whether the private process runs in lockstep: its core's `hello-ack` listed it (a flag kept for the whole run once
-   * startup has seen it). False without a transport; null until startup's chain check knows.
-   */
-  readonly lockstep: boolean | null;
-}
-
-/**
- * One private instance as the core shows it, and nothing else of it:
- * - its id;
- * - whether it is connected;
- * - whether the core lists it in `lockstepInstances`;
- * - its committed height as the core last learned it: from its `hello`, then, for a lockstep instance, from its checked
- *   reports. Decimal text; null when not seen since the core started.
- */
-export interface PrivateInstanceStatus {
-  readonly id: string;
-  readonly connected: boolean;
-  readonly lockstep: boolean;
-  readonly height: string | null;
 }
 
 /** What `/status` shows of the ledger (see {@link StatusSnapshot.ledger}). */
@@ -162,25 +125,17 @@ export interface StatusSnapshot {
   readonly lag: string | null;
   /** Why the process is refused or halted (kept once it is stopping); null before either. */
   readonly reason: SanitizedError | null;
-  readonly instance: InstanceStatus;
   /** When the last height committed, by the wall clock, as RFC 3339 UTC text; null before any commit. */
   readonly lastCommitAt: string | null;
-  /** The node, on the core; null on a private process (it never talks to the node), and until the side is known. */
+  /** The node; null until the configuration is validated. */
   readonly node: NodeStatus | null;
   /** Every part of the database, in startup order; null until startup resolved them. */
   readonly modules: readonly ModuleStatus[] | null;
   /**
    * The ledger's last root check: the last height whose ledger state root `core-ledger-state` compared with the node's
-   * and found matching in this process; null before any, without `core-ledger-state`, and on a private process.
+   * and found matching in this process; null before any, and without `core-ledger-state`.
    */
   readonly ledger: LedgerStatus | null;
-  /**
-   * On the core, its private instances: every listed instance, connected or not, and every other connected one. Null
-   * on a private process, and on the core until startup has opened its database.
-   */
-  readonly privateInstances: readonly PrivateInstanceStatus[] | null;
-  /** On a private process, the public side; null on the core, and until the side is known. */
-  readonly public: PublicStatus | null;
 }
 
 /** One revision of the configuration in effect, as `/config` shows it. */
@@ -234,7 +189,6 @@ export interface ItemView {
 export interface DeclarationView {
   readonly id: string;
   readonly version: string;
-  readonly side: "public" | "private";
   readonly origin: "backbone" | "core" | "user";
   readonly requires: readonly string[];
   /** Items it reads only when provided; empty when none. */
@@ -243,7 +197,6 @@ export interface DeclarationView {
   readonly startsMidChain: boolean;
   readonly developmentOnly: boolean;
   readonly requiresResync: boolean;
-  readonly needsLockstep: boolean;
   /** Each setting with its kind. */
   readonly settings: Readonly<Record<string, string>>;
   /** Each migration by its id and checksum (SHA-256 of its SQL, lowercase hex). */
@@ -285,10 +238,10 @@ export interface ConfigSnapshot {
   /** The build: UmbraDB's version; no commit. */
   readonly build: { readonly umbradb: string };
   /**
-   * How each surface runs, as the process's network plan has it (`listening`, `connecting`, `mounted`, `channels`,
-   * `connect` or `none`); null before the configuration is validated.
+   * How each surface runs, as the process's network plan has it (`listening`, `mounted` or `none`); null before the
+   * configuration is validated.
    */
-  readonly network: { readonly api: string; readonly admin: string; readonly privateLink: string } | null;
+  readonly network: { readonly api: string; readonly admin: string } | null;
 }
 
 /** What the runner publishes to the admin worker (see the module comment). */

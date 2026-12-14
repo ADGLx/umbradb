@@ -74,7 +74,6 @@ describe("configurationRefusalLines", () => {
         }),
       },
       declarations: NO_MODULES,
-      side: "public",
     };
     const error = thrown(() => validateConfig(input));
     const lines = configurationRefusalLines(error, earlyRedactor(input).text);
@@ -126,7 +125,6 @@ describe("configurationRefusalLines", () => {
     const checked = validateConfig({
       config: { file: "/x/umbradb.config.ts", data: plainData({ entries: [versionEntry({ id: "core", start: 1, version: version as never })] }) },
       declarations: NO_MODULES,
-      side: "public",
     });
     const error = thrown(() => processCoreEntry(checked));
     expect(configurationRefusalLines(error, redactor([]).text)).toEqual([
@@ -142,7 +140,6 @@ describe("configurationRefusalLines", () => {
     const checked = validateConfig({
       config: { data: plainData({ entries: [versionEntry({ id: "core", start: 1, version: version as never })] }) },
       declarations: NO_MODULES,
-      side: "public",
     });
     const error = thrown(() => processCoreEntry(checked));
     expect(configurationRefusalLines(error, redactor([]).text)).toEqual([
@@ -263,14 +260,14 @@ describe("shownRefusal: the refusal a host is given", () => {
   });
 
   it("its own words are kept whatever a secret's text — the reason, the findings' rules and paths, the names it writes — and every other string redacted", () => {
-    const own = redactor(["load-failed", "settings-schema", "entries[0].config.x", "backupAtStop", "wrong-side", "m"]).text;
+    const own = redactor(["load-failed", "settings-schema", "entries[0].config.x", "backupAtStop", "both", "m"]).text;
     const refusal = new UmbraError("invalid-configuration", "the store refused load-failed", {
       reason: "load-failed",
       file: "/srv/m/load-failed.ts",
       module: "m",
       findings: [{ rule: "settings-schema", path: "entries[0].config.x", entry: 0, field: "x", message: "entries[0].config.x: settings-schema" }],
       settings: ["backupAtStop"],
-      problems: [{ code: "private-link-misconfigured", reason: "wrong-side", surface: "privateLink", request: "network.privateLink.privateSide", setting: null }],
+      problems: [{ code: "network-address-conflict", reason: "both", surface: "api", request: "network.api", setting: "listen.api" }],
     });
     const shown = shownRefusal(refusal, own) as UmbraError;
     expect(shown.message).toBe(`the store refused ${REDACTED}`);
@@ -280,7 +277,7 @@ describe("shownRefusal: the refusal a host is given", () => {
       module: REDACTED,
       findings: [{ rule: "settings-schema", path: "entries[0].config.x", entry: 0, field: "x", message: `${REDACTED}: ${REDACTED}` }],
       settings: ["backupAtStop"],
-      problems: [{ code: "private-link-misconfigured", reason: "wrong-side", surface: "privateLink", request: "network.privateLink.privateSide", setting: null }],
+      problems: [{ code: "network-address-conflict", reason: "both", surface: "api", request: "network.api", setting: "listen.api" }],
     });
     expect([...OWN_WORDS].sort()).toEqual(
       ["code", "expected", "field", "found", "given", "kind", "members", "option", "origin", "path", "point", "reason", "request", "rule", "setting", "settings", "surface"],

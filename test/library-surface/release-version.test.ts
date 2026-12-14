@@ -32,18 +32,17 @@ function sources(): SourceText[] {
     .map((file) => ({ file, text: read(file) }));
 }
 
-/** The command's build on both sides: its backbone parts and core modules (`src/cli/build-modules.ts`). */
+/** The command's build: its backbone parts and core modules (`src/cli/build-modules.ts`). */
 function buildDeclarations(): { readonly id: string; readonly version: string }[] {
-  const publicSide = commandBuild();
-  const privateSide = commandBuild([], { side: "private" });
-  return [...publicSide.backbone, ...publicSide.core, ...privateSide.backbone, ...privateSide.core].map((d) => {
+  const build = commandBuild();
+  return [...build.backbone, ...build.core].map((d) => {
     const { id, version } = d as { id: string; version: string };
     return { id, version };
   });
 }
 
 const BUILD_IDS = [
-  "core-chain", "core-block-fetch", "core-block-commit", "core-private-source", "core-digest", "core-health",
+  "core-chain", "core-block-fetch", "core-block-commit", "core-digest", "core-health",
   "core-status", "core-config", "core-chain-events", "core-block-parsed", "core-tx-results", "core-ledger-state",
   "core-contract-states", "core-contract-logs-full", "core-contract-logs-fast", "core-dust-generations",
   "core-dust-spends", "core-ledger-parameters",
@@ -176,7 +175,7 @@ describe("Task 17.4: every backbone part and core module declares the build's ve
     expect(versionLiteralProblems(sources(), pkg.version)).toEqual([]);
   });
 
-  it("at run time, every declaration of the command's build on either side carries UMBRADB_VERSION", () => {
+  it("at run time, every declaration of the command's build carries UMBRADB_VERSION", () => {
     expect(runtimeVersionProblems(buildDeclarations(), UMBRADB_VERSION)).toEqual([]);
   });
 
@@ -205,7 +204,6 @@ describe("Task 17.4: every backbone part and core module declares the build's ve
         "export const CORE_DIGEST = defineModule({",
         '  id: "core-digest",',
         '  version: "0.10.0",',
-        '  side: "public",',
         '  requires: ["blocks"],',
         "  provides: [],",
         "  startsMidChain: true,",
@@ -226,7 +224,7 @@ describe("Task 17.4: every backbone part and core module declares the build's ve
 
     it("fails on a template literal, another name, a shorthand, a string key, and no version at all", () => {
       const declared = (version: string, head = "") =>
-        `${IMPORT}\n${DEFINE}\n${head}export const X = defineModule({ id: "core-x", ${version} side: "private" });`;
+        `${IMPORT}\n${DEFINE}\n${head}export const X = defineModule({ id: "core-x", ${version} startsMidChain: true });`;
       expect(scan(declared("version: `0.10.0`,"))).toEqual([`${FILE}:3: core-x declares version \`0.10.0\`, ${rule}`]);
       expect(scan(declared("version: VERSION,", "const VERSION = UMBRADB_VERSION;\n"))).toEqual([
         `${FILE}:4: core-x declares version VERSION, ${rule}`,
@@ -242,7 +240,7 @@ describe("Task 17.4: every backbone part and core module declares the build's ve
     });
 
     it("fails on an UMBRADB_VERSION not build.ts's: local, imported from elsewhere, as a type, hidden", () => {
-      const body = 'export const X = defineModule({ id: "core-x", version: UMBRADB_VERSION, side: "public" });';
+      const body = 'export const X = defineModule({ id: "core-x", version: UMBRADB_VERSION });';
       expect(scan(`${DEFINE}\nconst UMBRADB_VERSION = "0.10.0";\n${body}`)).toEqual([
         `${FILE}:3: core-x declares version UMBRADB_VERSION, ${rule}`,
       ]);
@@ -261,20 +259,20 @@ describe("Task 17.4: every backbone part and core module declares the build's ve
       expect(scan(hidden)).toEqual([`${FILE}:4: declares its own UMBRADB_VERSION, hiding the build's version`]);
     });
 
-    it("fails on a spread declaration setting its own version; passes one keeping the spread's, and an alias", () => {
+    it("fails on a declaration spread into defineModule setting its own version; passes one keeping the spread's, and an alias", () => {
       const spread = (own: string) =>
-        `${IMPORT}\nimport { CORE_DIGEST } from "./core-digest.js";\n` +
-        `export const P = Object.freeze({ ...CORE_DIGEST, ${own}side: "private", requires: ["private-cursor"] });`;
-      expect(scan(spread(""), "src/backbone/private.ts")).toEqual([]);
-      expect(scan(spread('version: "0.10.0", '), "src/backbone/private.ts")).toEqual([
-        `src/backbone/private.ts:3: a module declaration declares version "0.10.0", ${rule}`,
+        `${IMPORT}\n${DEFINE}\nimport { CORE_DIGEST } from "./core-digest.js";\n` +
+        `export const P = defineModule({ ...CORE_DIGEST, ${own}requires: ["blocks"] });`;
+      expect(scan(spread(""), "src/backbone/other.ts")).toEqual([]);
+      expect(scan(spread('version: "0.10.0", '), "src/backbone/other.ts")).toEqual([
+        `src/backbone/other.ts:4: a module declaration declares version "0.10.0", ${rule}`,
       ]);
       const alias = `import { UMBRADB_VERSION as BUILD } from "../../config/build.js";\n${DEFINE}\n` +
-        'export const X = defineModule({ id: "core-x", version: BUILD, side: "public" });';
+        'export const X = defineModule({ id: "core-x", version: BUILD });';
       expect(scan(alias)).toEqual([]);
-      // An object that copies a part's side is no declaration (the admin snapshots), nor a process's options.
-      expect(scan('export const s = (part) => ({ id: part.id, version: part.version, side: part.side });')).toEqual([]);
-      expect(scan('export const o = { config: {}, version: "0.10.0", side: "private" };')).toEqual([]);
+      // An object that copies a part's fields is no declaration (the admin snapshots), nor a process's options.
+      expect(scan('export const s = (part) => ({ id: part.id, version: part.version, startsMidChain: part.startsMidChain });')).toEqual([]);
+      expect(scan('export const o = { config: {}, version: "0.10.0" };')).toEqual([]);
     });
 
     it("fails when the scan finds no declaration of a part of the build, whatever its form", () => {

@@ -144,8 +144,6 @@ function moduleWaves(range: ResolvedRange, point: PointName): ModuleDeclaration[
     const optional = part.mayUse ?? [];
     const firsts = requirementsOf(part).map((item) => {
       const provider = range.providerOf.get(item);
-      // A private process's public item: the public core committed it, so there is nothing here to wait for.
-      if (provider === undefined && range.publicItems?.has(item) === true) return 0;
       // An optional item no part provides here: nothing to wait for.
       if (provider === undefined && optional.includes(item)) return 0;
       if (provider === undefined) {

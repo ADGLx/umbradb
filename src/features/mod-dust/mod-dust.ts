@@ -1,5 +1,5 @@
 /**
- * The `mod-dust` module: private Dust sync. A public module, off by default: a configuration enables it with
+ * The `mod-dust` module: private Dust sync. A module, off by default: a configuration enables it with
  * `MOD_DUST.entry(...)` beside `core-ledger-state` and `core-ledger-parameters`, and its submodules (`mod-dust-spends`,
  * `mod-dust-first-coins`, `mod-dust-paths`, `mod-dust-generation-paths`, with the Dust core modules they read) each with
  * an entry of their own. It imports nothing of `mod-shielded`, and runs without it.
@@ -150,7 +150,6 @@ export function modDust(engine: (options: EngineOptions) => TableEngine, options
   return defineModule({
     id: MOD_DUST_ID,
     version: UMBRADB_VERSION,
-    side: "public",
     requires: ["blocks", "chain-identity", "ledger-version", LEDGER_PARAMETERS_ITEM, "db"],
     provides: [{ name: MOD_DUST_REGISTRY_ITEM, lifetimes: ["process"] }],
     startsMidChain: true,

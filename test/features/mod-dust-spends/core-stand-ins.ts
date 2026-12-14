@@ -17,7 +17,6 @@ export function ledgerStateStandIn(chain: StoredDust): ModuleDeclaration {
   return {
     id: "core-ledger-state",
     version: UMBRADB_VERSION,
-    side: "public",
     requires: ["block-header"],
     provides: [
       { name: LEDGER_EVENTS_ITEM, lifetimes: ["block"] },

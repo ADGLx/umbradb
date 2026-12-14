@@ -82,14 +82,14 @@ describe("PGlite refuses without developmentOptIn, through a configuration file"
     const coreOf = (optIn: string) =>
       `coreEntry({ start: 0, config: { ...settings, database: ${JSON.stringify({ kind: "pglite", path: dataDir })}${optIn} } })`;
     const declarations = build([]);
-    const without = processCoreEntry(validateConfig({ config: await load(coreOf("")), declarations, side: "public" }));
+    const without = processCoreEntry(validateConfig({ config: await load(coreOf("")), declarations }));
     const error = await refusal(() => openConfiguredDatabase(without, { committedHeight: noHeight, cwd: globalThis.process.cwd() }));
     expect(error.code).toBe("development-opt-in-required");
     expect(error.details).toEqual({ feature: "pglite" });
     for (const words of ["PGlite", "developmentOptIn: true"]) expect(error.message).toContain(words);
     expect(existsSync(dataDir)).toBe(false);
     const withOptIn = processCoreEntry(
-      validateConfig({ config: await load(coreOf(", developmentOptIn: true")), declarations, side: "public" }),
+      validateConfig({ config: await load(coreOf(", developmentOptIn: true")), declarations }),
     );
     const db = await openConfiguredDatabase(withOptIn, { committedHeight: noHeight, cwd: globalThis.process.cwd() });
     try {
@@ -103,7 +103,7 @@ describe("PGlite refuses without developmentOptIn, through a configuration file"
   it("refuses PGlite in memory, and takes the opt-in of the latest core revision (option A)", async () => {
     const declarations = build([]);
     const process = async (entries: string) =>
-      processCoreEntry(validateConfig({ config: await load(entries), declarations, side: "public" }));
+      processCoreEntry(validateConfig({ config: await load(entries), declarations }));
     const earlierOnly = await process(
       'coreEntry({ start: 0, config: { ...settings, database: { kind: "pglite", memory: true }, developmentOptIn: true } }), ' +
         'coreEntry({ start: 10, config: { ...settings, database: { kind: "pglite", memory: true } } })',
@@ -130,7 +130,7 @@ describe("PGlite refuses without developmentOptIn, through a configuration file"
   it("passes the revision's developmentOptIn to PGlite and its fullPageWritesOffAllowed to PostgreSQL", async () => {
     const declarations = build([]);
     const process = async (config: string) =>
-      processCoreEntry(validateConfig({ config: await load(`coreEntry({ start: 0, config: { ...settings, ${config} } })`), declarations, side: "public" }));
+      processCoreEntry(validateConfig({ config: await load(`coreEntry({ start: 0, config: { ...settings, ${config} } })`), declarations }));
     const options = { committedHeight: noHeight, cwd: globalThis.process.cwd() };
     expect(databaseOptions(await process('database: { kind: "pglite", memory: true }'), options)).toEqual({
       backend: "pglite",
@@ -162,7 +162,6 @@ describe("PGlite refuses without developmentOptIn, through a configuration file"
             'user: "u", name: "none" } } })',
         ),
         declarations,
-        side: "public",
       }),
     );
     // No connection is made until one is needed (`openPostgres`): opening succeeds, and closing it is harmless.
@@ -175,7 +174,7 @@ describe("a development-only module refuses without developmentOptIn, through a 
   /** Loads `entries`, validates them and resolves the graph on a new database, as startup does. */
   async function resolve(entries: string) {
     const declarations = build([DEVTOOL]);
-    const config = validateConfig({ config: await load(entries), declarations, side: "public" });
+    const config = validateConfig({ config: await load(entries), declarations });
     const check = checkHistory({ config, cursor: null, declarations, history: [], process: processCoreEntry(config) });
     return resolveGraph(graphInputOf(check, declarations));
   }
@@ -208,7 +207,6 @@ describe("sweep: off refuses without developmentOptIn, through a configuration f
       const config = validateConfig({
         config: await load(`coreEntry({ start: 0, config: { ...settings, database: { kind: "pglite", memory: true }, sweep: "off"${optIn} } })`),
         declarations,
-        side: "public",
       });
       return checkHistory({ config, cursor: null, declarations, history: [], process: processCoreEntry(config) });
     };
