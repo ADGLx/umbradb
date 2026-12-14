@@ -11,6 +11,7 @@
  * The table is append-only.
  */
 
+import { checkedPosition, checkedPositions } from "../positions.js";
 import type { BlockWriteHandle } from "../../db/api.js";
 import type { ChainEvent } from "./events.js";
 import { canonicalJson } from "./scale-value.js";
@@ -24,7 +25,7 @@ export const CORE_CHAIN_EVENTS_MIGRATIONS: readonly { readonly id: string; reado
     id: "001",
     sql: `CREATE TABLE ${EVENTS_TABLE} (
   height bigint NOT NULL CHECK (height >= 0),
-  event_index bigint NOT NULL CHECK (event_index >= 0),
+  event_index integer NOT NULL CHECK (event_index >= 0),
   phase text NOT NULL CHECK (phase IN ('initialization', 'apply-extrinsic', 'finalization')),
   extrinsic_index integer CHECK (extrinsic_index >= 0),
   pallet text NOT NULL CHECK (pallet <> ''),
@@ -39,7 +40,7 @@ export const CORE_CHAIN_EVENTS_MIGRATIONS: readonly { readonly id: string; reado
 
 const INSERT_SQL = `INSERT INTO ${EVENTS_TABLE} (height, event_index, phase, extrinsic_index, pallet, name, bytes, fields)
   SELECT $1::bigint, e.event_index, e.phase, e.extrinsic_index, e.pallet, e.name, e.bytes, e.fields
-  FROM unnest($2::bigint[], $3::text[], $4::integer[], $5::text[], $6::text[], $7::bytea[], $8::jsonb[])
+  FROM unnest($2::integer[], $3::text[], $4::integer[], $5::text[], $6::text[], $7::bytea[], $8::jsonb[])
     AS e (event_index, phase, extrinsic_index, pallet, name, bytes, fields)`;
 
 /** Inserts `events`, block `height`'s, as rows of the events table, in one statement. */
@@ -50,9 +51,9 @@ export async function insertEventRows(
 ): Promise<void> {
   await w.execute(INSERT_SQL, [
     height,
-    events.map((event) => BigInt(event.index)),
+    checkedPositions(`${EVENTS_TABLE}.event_index`, events.map((event) => event.index)),
     events.map((event) => event.phase),
-    events.map((event) => event.extrinsicIndex),
+    events.map((event) => (event.extrinsicIndex === null ? null : checkedPosition(`${EVENTS_TABLE}.extrinsic_index`, event.extrinsicIndex))),
     events.map((event) => event.pallet),
     events.map((event) => event.name),
     events.map((event) => event.bytes),

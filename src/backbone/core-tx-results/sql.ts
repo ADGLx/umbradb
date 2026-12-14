@@ -6,6 +6,7 @@
  * of `success`, `partial` and `failure` (a `CHECK`). It is append-only.
  */
 
+import { checkedPositions } from "../positions.js";
 import type { BlockWriteHandle } from "../../db/api.js";
 import type { ChainOutcome } from "../../ledger/types.js";
 
@@ -18,7 +19,7 @@ export const CORE_TX_RESULTS_MIGRATIONS: readonly { readonly id: string; readonl
     id: "001",
     sql: `CREATE TABLE ${RESULTS_TABLE} (
   height bigint NOT NULL CHECK (height >= 0),
-  tx_index bigint NOT NULL CHECK (tx_index >= 0),
+  tx_index integer NOT NULL CHECK (tx_index >= 0),
   outcome text NOT NULL CHECK (outcome IN ('success', 'partial', 'failure')),
   PRIMARY KEY (height, tx_index)
 );`,
@@ -26,7 +27,7 @@ export const CORE_TX_RESULTS_MIGRATIONS: readonly { readonly id: string; readonl
 ]);
 
 const INSERT_SQL = `INSERT INTO ${RESULTS_TABLE} (height, tx_index, outcome)
-  SELECT $1::bigint, r.tx_index, r.outcome FROM unnest($2::bigint[], $3::text[]) AS r (tx_index, outcome)`;
+  SELECT $1::bigint, r.tx_index, r.outcome FROM unnest($2::integer[], $3::text[]) AS r (tx_index, outcome)`;
 
 /** Inserts `results`, block `height`'s in transaction order, in one statement: `results[i]` as `tx_index` i. */
 export async function insertResultRows(
@@ -34,5 +35,5 @@ export async function insertResultRows(
   height: bigint,
   results: readonly ChainOutcome[],
 ): Promise<void> {
-  await w.execute(INSERT_SQL, [height, results.map((_outcome, index) => BigInt(index)), [...results]]);
+  await w.execute(INSERT_SQL, [height, checkedPositions(`${RESULTS_TABLE}.tx_index`, results.keys()), [...results]]);
 }

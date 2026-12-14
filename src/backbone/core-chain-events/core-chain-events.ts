@@ -39,9 +39,6 @@ export const CORE_CHAIN_EVENTS_ID = "core-chain-events";
 /** The `block` (and `table`) item it provides. */
 export const CHAIN_EVENTS_ITEM = "chain-events";
 
-/** The largest extrinsic index the `integer` column holds: 2^31 − 1 (a phase's index is a `u32`). */
-const MAX_EXTRINSIC_INDEX = 2_147_483_647;
-
 const BOUND = new WeakMap<ProcessContext, BlockEventSource>();
 
 /**
@@ -133,14 +130,6 @@ export function chainEventsItemOf(b: BlockContext, module: string): readonly Cha
 export async function writeEventRows(w: Pick<BlockWriteHandle, "execute">, b: BlockContext): Promise<void> {
   const events = chainEventsItemOf(b, CORE_CHAIN_EVENTS_ID);
   if (events.length === 0) return;
-  for (const event of events) {
-    if (event.extrinsicIndex !== null && event.extrinsicIndex > MAX_EXTRINSIC_INDEX) {
-      throw new RangeError(
-        `event ${event.index} of block ${b.height} is under the extrinsic index ${event.extrinsicIndex}, above the ` +
-          `${MAX_EXTRINSIC_INDEX} the column extrinsic_index holds`,
-      );
-    }
-  }
   await insertEventRows(w, b.height, events);
 }
 

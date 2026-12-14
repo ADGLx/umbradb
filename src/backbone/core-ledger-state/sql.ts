@@ -19,6 +19,7 @@
  * (`migration-checksum-changed`); it is synced again from an empty database.
  */
 
+import { checkedPositions } from "../positions.js";
 import type { BlockWriteHandle, ReadHandle } from "../../db/api.js";
 import { type LedgerEvent, type LedgerName, type NodeBatch, type StateSummary, ZSWAP_CIPHERTEXT_BYTES } from "../../ledger/types.js";
 import { repeatedStatement } from "../../db/repeated-statements.js";
@@ -82,15 +83,15 @@ CREATE TABLE ${STATES_TABLE} (
 );
 CREATE TABLE ${SEGMENT_RESULTS_TABLE} (
   height bigint NOT NULL CHECK (height >= 0),
-  tx_index bigint NOT NULL CHECK (tx_index >= 0),
+  tx_index integer NOT NULL CHECK (tx_index >= 0),
   segment integer NOT NULL CHECK (segment >= 0),
   success boolean NOT NULL,
   PRIMARY KEY (height, tx_index, segment)
 );
 CREATE TABLE ${EVENTS_TABLE} (
   height bigint NOT NULL CHECK (height >= 0),
-  tx_index bigint NOT NULL CHECK (tx_index >= 0),
-  event_index bigint NOT NULL CHECK (event_index >= 0),
+  tx_index integer NOT NULL CHECK (tx_index >= 0),
+  event_index integer NOT NULL CHECK (event_index >= 0),
   kind text NOT NULL CHECK (kind IN (${kinds})),
   logical_segment integer NOT NULL CHECK (logical_segment >= 0),
   physical_segment integer NOT NULL CHECK (physical_segment >= 0),
@@ -147,13 +148,13 @@ const STATES_SQL = `INSERT INTO ${STATES_TABLE} (height, state_key, state_root, 
   dust_commitment_first_free, dust_commitment_root, dust_generation_first_free, dust_generation_root)
   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`;
 const SEGMENTS_SQL = `INSERT INTO ${SEGMENT_RESULTS_TABLE} (height, tx_index, segment, success)
-  SELECT $1::bigint, s.tx_index, s.segment, s.success FROM unnest($2::bigint[], $3::integer[], $4::boolean[])
+  SELECT $1::bigint, s.tx_index, s.segment, s.success FROM unnest($2::integer[], $3::integer[], $4::boolean[])
     AS s (tx_index, segment, success)`;
 const EVENTS_SQL = `INSERT INTO ${EVENTS_TABLE} (height, tx_index, event_index, kind, logical_segment, physical_segment, bytes,
   nullifier, commitment, tree_index, contract_address, evidence, ciphertext)
   SELECT $1::bigint, e.tx_index, e.event_index, e.kind, e.logical_segment, e.physical_segment, e.bytes, e.nullifier,
     e.commitment, e.tree_index, e.contract_address, e.evidence, e.ciphertext
-  FROM unnest($2::bigint[], $3::bigint[], $4::text[], $5::integer[], $6::integer[], $7::bytea[], $8::bytea[], $9::bytea[],
+  FROM unnest($2::integer[], $3::integer[], $4::text[], $5::integer[], $6::integer[], $7::bytea[], $8::bytea[], $9::bytea[],
     $10::bigint[], $11::bytea[], $12::text[], $13::bytea[])
     AS e (tx_index, event_index, kind, logical_segment, physical_segment, bytes, nullifier, commitment, tree_index,
       contract_address, evidence, ciphertext)`;
@@ -257,7 +258,7 @@ export async function insertSegmentResults(
 ): Promise<void> {
   await w.execute(SEGMENTS_SQL, [
     height,
-    segments.map((s) => BigInt(s.tx)),
+    checkedPositions(`${SEGMENT_RESULTS_TABLE}.tx_index`, segments.map((s) => s.tx)),
     segments.map((s) => s.segment),
     segments.map((s) => s.success),
   ]);
@@ -272,8 +273,8 @@ export async function insertEvents(
 ): Promise<void> {
   await w.execute(EVENTS_SQL, [
     height,
-    events.map((e) => BigInt(e.transaction)),
-    indexes,
+    checkedPositions(`${EVENTS_TABLE}.tx_index`, events.map((e) => e.transaction)),
+    checkedPositions(`${EVENTS_TABLE}.event_index`, indexes),
     events.map((e) => e.kind),
     events.map((e) => e.logicalSegment),
     events.map((e) => e.physicalSegment),

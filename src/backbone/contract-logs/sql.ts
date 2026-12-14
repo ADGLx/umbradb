@@ -12,6 +12,7 @@
  *   actions and the `log` op's place in the transcript's program.
  */
 
+import { checkedPositions } from "../positions.js";
 import type { BlockWriteHandle } from "../../db/api.js";
 import type { LogEventType } from "../../ledger/types.js";
 import type { ContractLog, UnresolvedLogSite } from "./contract-logs.js";
@@ -75,8 +76,8 @@ export const CONTRACT_LOGS_MIGRATIONS: readonly { readonly id: string; readonly 
     id: "001",
     sql: `CREATE TABLE ${LOGS_TABLE} (
   height bigint NOT NULL CHECK (height >= 0),
-  tx_index bigint NOT NULL CHECK (tx_index >= 0),
-  log_index bigint NOT NULL CHECK (log_index >= 0),
+  tx_index integer NOT NULL CHECK (tx_index >= 0),
+  log_index integer NOT NULL CHECK (log_index >= 0),
   contract_address bytea NOT NULL CHECK (octet_length(contract_address) = 32),
   entry_point bytea NOT NULL,
   logical_segment integer NOT NULL CHECK (logical_segment >= 0),
@@ -91,8 +92,8 @@ export const CONTRACT_LOGS_MIGRATIONS: readonly { readonly id: string; readonly 
     id: "002",
     sql: `CREATE TABLE ${UNRESOLVED_TABLE} (
   height bigint NOT NULL CHECK (height >= 0),
-  tx_index bigint NOT NULL CHECK (tx_index >= 0),
-  log_index bigint NOT NULL CHECK (log_index >= 0),
+  tx_index integer NOT NULL CHECK (tx_index >= 0),
+  log_index integer NOT NULL CHECK (log_index >= 0),
   contract_address bytea NOT NULL CHECK (octet_length(contract_address) = 32),
   entry_point bytea NOT NULL,
   reason text NOT NULL CHECK (reason IN (${reasons})),
@@ -109,7 +110,7 @@ const INSERT_SQL = `INSERT INTO ${LOGS_TABLE} (height, tx_index, log_index, cont
   log_version, event_type, data)
   SELECT $1::bigint, l.tx_index, l.log_index, l.contract_address, l.entry_point, l.logical_segment, l.log_version,
     l.event_type, l.data
-  FROM unnest($2::bigint[], $3::bigint[], $4::bytea[], $5::bytea[], $6::integer[], $7::bigint[], $8::text[], $9::bytea[])
+  FROM unnest($2::integer[], $3::integer[], $4::bytea[], $5::bytea[], $6::integer[], $7::bigint[], $8::text[], $9::bytea[])
     AS l (tx_index, log_index, contract_address, entry_point, logical_segment, log_version, event_type, data)`;
 
 /** Inserts `logs`, block `height`'s, as rows of the logs table, in one statement. */
@@ -120,8 +121,8 @@ export async function insertLogRows(
 ): Promise<void> {
   await w.execute(INSERT_SQL, [
     height,
-    logs.map((log) => BigInt(log.transaction)),
-    logs.map((log) => BigInt(log.index)),
+    checkedPositions(`${LOGS_TABLE}.tx_index`, logs.map((log) => log.transaction)),
+    checkedPositions(`${LOGS_TABLE}.log_index`, logs.map((log) => log.index)),
     logs.map((log) => log.address),
     logs.map((log) => log.entryPoint),
     logs.map((log) => log.logicalSegment),
@@ -136,7 +137,7 @@ const INSERT_UNRESOLVED_SQL = `INSERT INTO ${UNRESOLVED_TABLE} (height, tx_index
   reason, segment, fallible, call_index, op_index)
   SELECT $1::bigint, u.tx_index, u.log_index, u.contract_address, u.entry_point, u.reason, u.segment, u.fallible,
     u.call_index, u.op_index
-  FROM unnest($2::bigint[], $3::bigint[], $4::bytea[], $5::bytea[], $6::text[], $7::integer[], $8::boolean[],
+  FROM unnest($2::integer[], $3::integer[], $4::bytea[], $5::bytea[], $6::text[], $7::integer[], $8::boolean[],
     $9::bigint[], $10::bigint[])
     AS u (tx_index, log_index, contract_address, entry_point, reason, segment, fallible, call_index, op_index)`;
 
@@ -152,8 +153,8 @@ export async function insertUnresolvedRows(
 ): Promise<void> {
   await w.execute(INSERT_UNRESOLVED_SQL, [
     height,
-    sites.map((site) => BigInt(site.transaction)),
-    sites.map((site) => BigInt(site.index)),
+    checkedPositions(`${UNRESOLVED_TABLE}.tx_index`, sites.map((site) => site.transaction)),
+    checkedPositions(`${UNRESOLVED_TABLE}.log_index`, sites.map((site) => site.index)),
     sites.map((site) => site.address),
     sites.map((site) => site.entryPoint),
     sites.map((site) => site.reason),
