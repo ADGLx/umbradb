@@ -140,7 +140,7 @@ function twoIntentCall(first: Uint8Array, second: Uint8Array): Uint8Array {
 
 /** `block-parsed`'s transaction `index` of `bytes` (the fields `-fast` reads). */
 function parsedOf(adapter: LedgerPackage, bytes: Uint8Array, index: number, eventIndex: number | null = null): BlockTransaction {
-  return { ...adapter.parseTransaction(bytes, index), phase: "apply-extrinsic", extrinsicIndex: index + 1, eventIndex };
+  return { ...adapter.parseTransaction(bytes, index), phase: "apply-extrinsic", phaseIndex: index + 1, eventIndex };
 }
 
 /** The ledger's own logs as `contract-logs` rows. */
@@ -272,7 +272,7 @@ const tx = (index: number): BlockTransaction => ({
   bytes: Uint8Array.of(index),
   segments: [],
   phase: "apply-extrinsic",
-  extrinsicIndex: index + 1,
+  phaseIndex: index + 1,
   eventIndex: index,
 });
 /** A `block` item's logs and unresolved sites as `[transaction, index, data byte]` and `[transaction, index, reason, op]`. */

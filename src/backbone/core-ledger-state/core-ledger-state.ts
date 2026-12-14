@@ -1140,14 +1140,15 @@ export function retainedStatesOf(p: ProcessContext): RetainedStates {
 
 /**
  * `core-ledger-state` with `options`' rules (see the module comment): a core module that requires `block-header`,
- * `ledger-version` (`core-block-fetch`'s), `block-parsed`, `tx-results` and `config` (`core-chain`'s), provides its four
- * items (`ledger-state` also as a `process` item), and cannot start mid-chain.
+ * `ledger-version` (`core-block-fetch`'s), `chain-events` (for the contracts maintained), `block-parsed`, `tx-results`
+ * and `config` (`core-chain`'s), provides its four items (`ledger-state` also as a `process` item), and cannot start
+ * mid-chain.
  */
 export function coreLedgerState(options: CoreLedgerStateOptions = {}): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: CORE_LEDGER_STATE_ID,
     version: UMBRADB_VERSION,
-    requires: ["block-header", "ledger-version", "block-parsed", "tx-results", "config"],
+    requires: ["block-header", "ledger-version", "chain-events", "block-parsed", "tx-results", "config"],
     provides: [
       {
         name: LEDGER_STATE_ITEM,

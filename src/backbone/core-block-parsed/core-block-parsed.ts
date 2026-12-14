@@ -16,7 +16,7 @@
  *   ledger hash other than the chain's refuses the block;
  * - puts `block-parsed` ({@link BlockParsed}), frozen: the ledger version and, per transaction, the ledger's plain data
  *   (`ParsedTransaction`: its index, hash, kind, size, bytes and segments) with where the chain put it (its phase,
- *   extrinsic index and event index).
+ *   phase index and event index).
  *
  * A block without a transaction loads no ledger package.
  *
@@ -56,8 +56,11 @@ export const BLOCK_PARSED_ITEM = "block-parsed";
 export interface BlockTransaction extends ParsedTransaction {
   /** The phase its event was recorded under (block 0: `apply-extrinsic` of its extrinsic). */
   readonly phase: EventPhase;
-  /** Under `apply-extrinsic`, the extrinsic's index. */
-  readonly extrinsicIndex: number | null;
+  /**
+   * Under `apply-extrinsic`, the phase index its event was stamped with, as the chain gave it; block 0: its extrinsic's
+   * index in the body. Null under another phase.
+   */
+  readonly phaseIndex: number | null;
   /** The chain event that applied or failed it (an index into `chain-events`); null at block 0, which has none. */
   readonly eventIndex: number | null;
 }
@@ -173,7 +176,7 @@ export async function blockParsedOf(b: BlockContext, options: BlockParsedOptions
       ...plain,
       index,
       phase: transaction.phase,
-      extrinsicIndex: transaction.extrinsicIndex,
+      phaseIndex: transaction.phaseIndex,
       eventIndex: transaction.eventIndex,
     });
   });

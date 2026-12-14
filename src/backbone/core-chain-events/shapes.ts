@@ -43,6 +43,11 @@
  * `DispatchError` is taken as any variant (its name, or its name over its fields) and kept as canonical JSON, so a
  * variant a later runtime adds still gives the extrinsic its row.
  *
+ * **The modules that read fields** take the fields alone ({@link txOutcomeFieldsOf}, {@link systemTransactionFieldsOf},
+ * {@link contractActionFieldsOf}): pallet, name and fields as above, whatever the phase and topics, which those modules
+ * check by their own rules (a system transaction is placed under any phase). Null there means the module cannot do its
+ * work, and it stops; storage of the same event never stops.
+ *
  * Pure: no Node.js import.
  */
 
@@ -86,25 +91,33 @@ export interface ExtrinsicRow {
   readonly error: string | null;
 }
 
-/** `Midnight::ContractCall`, `ContractMaintain` or `ContractDeploy`: a row of `contract_actions`. */
-export interface ContractActionRow {
-  readonly eventIndex: number;
-  /** The event's `ApplyExtrinsic` index, as the chain stamped it. */
-  readonly phaseIndex: number;
+/** The fields of `Midnight::ContractCall`, `ContractMaintain` or `ContractDeploy`. */
+export interface ContractActionFields {
   readonly txHash: Uint8Array;
   readonly kind: "call" | "maintain" | "deploy";
   /** The address's 32 bytes, without {@link CONTRACT_ADDRESS_TAG}. */
   readonly contractAddress: Uint8Array;
 }
 
-/** `MidnightSystem::SystemTransactionApplied`: a row of `system_transactions`. */
-export interface SystemTransactionRow {
+/** `Midnight::ContractCall`, `ContractMaintain` or `ContractDeploy`: a row of `contract_actions`. */
+export interface ContractActionRow extends ContractActionFields {
   readonly eventIndex: number;
+  /** The event's `ApplyExtrinsic` index, as the chain stamped it. */
   readonly phaseIndex: number;
+}
+
+/** The fields of `MidnightSystem::SystemTransactionApplied`. */
+export interface SystemTransactionFields {
   /** The event's `hash`. */
   readonly txHash: Uint8Array;
   /** The event's `serialized_system_transaction`. */
   readonly body: Uint8Array;
+}
+
+/** `MidnightSystem::SystemTransactionApplied`: a row of `system_transactions`. */
+export interface SystemTransactionRow extends SystemTransactionFields {
+  readonly eventIndex: number;
+  readonly phaseIndex: number;
 }
 
 /** `CNightObservation::SystemTransactionApplied`: a row of `cnight_transactions`. */
@@ -155,13 +168,17 @@ export interface SessionRow {
   readonly sessionIndex: number;
 }
 
-/** `Midnight::TxApplied` or `TxPartialSuccess` of the protocol's shape: not stored as an event. */
-export interface TxOutcomeEvent {
-  readonly eventIndex: number;
-  readonly phaseIndex: number;
+/** The fields of `Midnight::TxApplied` or `TxPartialSuccess`, with the outcome its name gives. */
+export interface TxOutcomeFields {
   readonly txHash: Uint8Array;
   /** `success` for `TxApplied`, `partial` for `TxPartialSuccess`. */
   readonly outcome: "success" | "partial";
+}
+
+/** `Midnight::TxApplied` or `TxPartialSuccess` of the protocol's shape: not stored as an event. */
+export interface TxOutcomeEvent extends TxOutcomeFields {
+  readonly eventIndex: number;
+  readonly phaseIndex: number;
 }
 
 /** One `UtxoInfo` of `Midnight::UnshieldedTokens`. */
@@ -261,7 +278,7 @@ export function contractAddressOf(value: ScaleValue | undefined): Uint8Array | n
 function extrinsicPhase(event: ChainEvent): number | null {
   if (event.topics.length !== 0) return null;
   if (event.phase !== "apply-extrinsic") return null;
-  return event.extrinsicIndex;
+  return event.phaseIndex;
 }
 
 /** Whether `event` is in `phase` (initialization or finalization) and has no topics. */
@@ -329,18 +346,27 @@ const CONTRACT_KINDS: Readonly<Record<string, ContractActionRow["kind"]>> = Obje
   ContractDeploy: "deploy",
 });
 
-/** The row of `contract_actions` for `event`, or null when it is not of that table's shape. */
-export function contractActionRowOf(event: ChainEvent): ContractActionRow | null {
+/**
+ * The fields of a `Midnight` contract event when they are exactly the protocol's, a `[v2]` address included, whatever
+ * its phase and topics; else null.
+ */
+export function contractActionFieldsOf(event: ChainEvent): ContractActionFields | null {
   const kind = named(event, "Midnight", CONTRACT_KINDS);
   if (kind === undefined) return null;
-  const phaseIndex = extrinsicPhase(event);
-  if (phaseIndex === null) return null;
   const fields = exactFields(event.fields, ["tx_hash", "contract_address"]);
   if (fields === null) return null;
   const txHash = fixedBytes(fields.tx_hash, HASH_BYTES);
   const contractAddress = contractAddressOf(fields.contract_address);
   if (txHash === null || contractAddress === null) return null;
-  return Object.freeze({ eventIndex: event.index, phaseIndex, txHash, kind, contractAddress });
+  return Object.freeze({ txHash, kind, contractAddress });
+}
+
+/** The row of `contract_actions` for `event`, or null when it is not of that table's shape. */
+export function contractActionRowOf(event: ChainEvent): ContractActionRow | null {
+  const phaseIndex = extrinsicPhase(event);
+  if (phaseIndex === null) return null;
+  const fields = contractActionFieldsOf(event);
+  return fields === null ? null : Object.freeze({ eventIndex: event.index, phaseIndex, ...fields });
 }
 
 const SYSTEM_TRANSACTION_APPLIED = Object.freeze({ SystemTransactionApplied: true });
@@ -348,17 +374,26 @@ const NEW_AUTHORITIES = Object.freeze({ NewAuthorities: true });
 const NEW_SESSION = Object.freeze({ NewSession: true });
 const UNSHIELDED_TOKENS = Object.freeze({ UnshieldedTokens: true });
 
-/** The row of `system_transactions` for `event`, or null when it is not of that table's shape. */
-export function systemTransactionRowOf(event: ChainEvent): SystemTransactionRow | null {
+/**
+ * The fields of `MidnightSystem::SystemTransactionApplied` when they are exactly the protocol's, whatever its phase and
+ * topics; else null.
+ */
+export function systemTransactionFieldsOf(event: ChainEvent): SystemTransactionFields | null {
   if (named(event, "MidnightSystem", SYSTEM_TRANSACTION_APPLIED) === undefined) return null;
-  const phaseIndex = extrinsicPhase(event);
-  if (phaseIndex === null) return null;
   const fields = exactFields(event.fields, ["hash", "serialized_system_transaction"]);
   if (fields === null) return null;
   const txHash = fixedBytes(fields.hash, HASH_BYTES);
   const body = anyBytes(fields.serialized_system_transaction);
   if (txHash === null || body === null) return null;
-  return Object.freeze({ eventIndex: event.index, phaseIndex, txHash, body });
+  return Object.freeze({ txHash, body });
+}
+
+/** The row of `system_transactions` for `event`, or null when it is not of that table's shape. */
+export function systemTransactionRowOf(event: ChainEvent): SystemTransactionRow | null {
+  const phaseIndex = extrinsicPhase(event);
+  if (phaseIndex === null) return null;
+  const fields = systemTransactionFieldsOf(event);
+  return fields === null ? null : Object.freeze({ eventIndex: event.index, phaseIndex, ...fields });
 }
 
 /** The row of `cnight_transactions` for `event`, or null when it is not of that table's shape. */
@@ -483,16 +518,25 @@ const OUTCOMES: Readonly<Record<string, TxOutcomeEvent["outcome"]>> = Object.fre
   TxPartialSuccess: "partial",
 });
 
-/** `Midnight::TxApplied` or `TxPartialSuccess` of the protocol's shape, or null for any other event or shape. */
-export function txOutcomeOf(event: ChainEvent): TxOutcomeEvent | null {
+/**
+ * The fields of `Midnight::TxApplied` or `TxPartialSuccess` when they are exactly the protocol's, whatever its phase
+ * and topics, with the outcome the name gives; else null.
+ */
+export function txOutcomeFieldsOf(event: ChainEvent): TxOutcomeFields | null {
   const outcome = named(event, "Midnight", OUTCOMES);
   if (outcome === undefined) return null;
-  const phaseIndex = extrinsicPhase(event);
-  if (phaseIndex === null) return null;
   const fields = exactFields(event.fields, ["tx_hash"]);
   const txHash = fields === null ? null : fixedBytes(fields.tx_hash, HASH_BYTES);
   if (txHash === null) return null;
-  return Object.freeze({ eventIndex: event.index, phaseIndex, txHash, outcome });
+  return Object.freeze({ txHash, outcome });
+}
+
+/** `Midnight::TxApplied` or `TxPartialSuccess` of the protocol's shape, or null for any other event or shape. */
+export function txOutcomeOf(event: ChainEvent): TxOutcomeEvent | null {
+  const phaseIndex = extrinsicPhase(event);
+  if (phaseIndex === null) return null;
+  const fields = txOutcomeFieldsOf(event);
+  return fields === null ? null : Object.freeze({ eventIndex: event.index, phaseIndex, ...fields });
 }
 
 /** The `UtxoInfo` list `value`, or null when it or any item is not of that shape. */

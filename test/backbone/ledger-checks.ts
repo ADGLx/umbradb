@@ -225,7 +225,14 @@ export async function nodeProblems(db: ProcessDatabase): Promise<string[]> {
 /** The tables holding a row per height, with each one's height column. */
 const PER_HEIGHT = [
   "core_block_commit.blocks",
-  "core_chain_events.events",
+  "core_chain_events.extrinsics",
+  "core_chain_events.contract_actions",
+  "core_chain_events.system_transactions",
+  "core_chain_events.cnight_transactions",
+  "core_chain_events.cnight_observations",
+  "core_chain_events.authority_sets",
+  "core_chain_events.sessions",
+  "core_chain_events.other_events",
   "core_block_parsed.transactions",
   "core_tx_results.results",
   "core_ledger_state.states",

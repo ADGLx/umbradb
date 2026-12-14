@@ -441,7 +441,7 @@ export function encodeScaleValue(types: ReadonlyMap<number, MetadataType>, id: n
 export interface EventRecordSpec {
   readonly phase: EventPhase;
   /** Under `ApplyExtrinsic(i)`, `i`; null otherwise. */
-  readonly extrinsicIndex: number | null;
+  readonly phaseIndex: number | null;
   readonly pallet: string;
   readonly name: string;
   readonly fields: ScaleValue;
@@ -491,7 +491,7 @@ export function encodeChainEvents(metadata: RuntimeMetadataView, specs: readonly
         `${at}: the runtime has no ${phase === undefined ? `phase ${spec.phase}` : "such event"}`,
       );
     }
-    const extrinsic = spec.extrinsicIndex;
+    const extrinsic = spec.phaseIndex;
     if (
       (spec.phase === "apply-extrinsic") !== (extrinsic !== null) ||
       (extrinsic !== null && !(Number.isSafeInteger(extrinsic) && extrinsic >= 0 && extrinsic <= 0xffff_ffff))

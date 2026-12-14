@@ -41,20 +41,49 @@ const PAYS = ["Yes", "No"] as const;
 /** A JSON value as the database API reads a `jsonb` back. */
 export type Json = string | number | boolean | null | readonly Json[] | { readonly [key: string]: Json };
 
-/** An event a tape's block holds, with the row `core_chain_events.events` must hold for it. */
+/**
+ * Where `core-chain-events` stores an event: its table and its row's columns besides `height` and `event_index`, each
+ * as text the way `./chain-data-checks.ts` (`storedEvents`) reads it back; null for an event not stored as an event.
+ */
+export type StoredSpec = { readonly table: string; readonly row: { readonly [column: string]: Json } } | null;
+
+/** An event a tape's block holds, with where `core-chain-events` must store it. */
 export interface EventSpec {
   readonly record: readonly number[];
   readonly phase: "initialization" | "apply-extrinsic" | "finalization";
-  readonly extrinsicIndex: number | null;
+  readonly phaseIndex: number | null;
   readonly pallet: string;
   readonly name: string;
   readonly fields: Json;
+  readonly stored: StoredSpec;
 }
 
 const phaseOf = (phase: Phase) =>
   typeof phase === "number"
-    ? { phase: "apply-extrinsic" as const, extrinsicIndex: phase }
-    : { phase: phase as "initialization" | "finalization", extrinsicIndex: null };
+    ? { phase: "apply-extrinsic" as const, phaseIndex: phase }
+    : { phase: phase as "initialization" | "finalization", phaseIndex: null };
+
+/** The `other_events` row of an event of `phase` with `fields` and `topics`. */
+const other = (phase: Phase, pallet: string, name: string, fields: Json, topics: readonly Uint8Array[] = []): StoredSpec => {
+  const { phase: kind, phaseIndex } = phaseOf(phase);
+  return {
+    table: "other_events",
+    row: { phase: kind, phase_index: phaseIndex === null ? null : `${phaseIndex}`, pallet, name, fields, topics: topics.map((t) => hex(t)) },
+  };
+};
+
+/** The `extrinsics` row of an `ExtrinsicSuccess` or `ExtrinsicFailed` under extrinsic `i`. */
+const extrinsic = (i: number, ref: bigint, proof: bigint, c: number, pays: number, error: Json): StoredSpec => ({
+  table: "extrinsics",
+  row: {
+    extrinsic_index: `${i}`,
+    class: (DISPATCH_CLASSES[c] as string).toLowerCase(),
+    pays_fee: `${pays === 0}`,
+    ref_time: `${ref}`,
+    proof_size: `${proof}`,
+    error,
+  },
+});
 
 const sha = (bytes: Uint8Array): Uint8Array => new Uint8Array(createHash("sha256").update(bytes).digest());
 const fill = (byte: number, length = 32): Uint8Array => new Uint8Array(length).fill(byte);
@@ -66,47 +95,45 @@ const info = (ref = 0n, proof = 0n, dispatchClass = 0, pays = 0): Json => ({
 
 /** The test runtime's events with their expected rows. */
 export const E = Object.freeze({
-  success: (i: Phase, ref = 0n, proof = 0n, c = 0, pays = 0): EventSpec => ({
+  success: (i: number, ref = 0n, proof = 0n, c = 0, pays = 0): EventSpec => ({
     record: ev.success(i, dispatchInfo(ref, proof, c, pays)),
     ...phaseOf(i),
     pallet: "System",
     name: "ExtrinsicSuccess",
     fields: info(ref, proof, c, pays),
+    stored: extrinsic(i, ref, proof, c, pays, null),
   }),
-  badOrigin: (i: Phase): EventSpec => ({
+  badOrigin: (i: number): EventSpec => ({
     record: ev.failed(i, [2]),
     ...phaseOf(i),
     pallet: "System",
     name: "ExtrinsicFailed",
     fields: { dispatch_error: "BadOrigin", ...(info() as object) },
+    stored: extrinsic(i, 0n, 0n, 0, 0, "BadOrigin"),
   }),
-  moduleFailed: (i: Phase, index: number, error: number): EventSpec => ({
+  moduleFailed: (i: number, index: number, error: number): EventSpec => ({
     record: ev.failed(i, moduleError(index, [error, 0, 0, 0])),
     ...phaseOf(i),
     pallet: "System",
     name: "ExtrinsicFailed",
     fields: { dispatch_error: { Module: { error: hex([error, 0, 0, 0]), index } }, ...(info() as object) },
+    stored: extrinsic(i, 0n, 0n, 0, 0, { Module: { error: hex([error, 0, 0, 0]), index } }),
   }),
-  codeUpdated: (i: Phase, hash?: Uint8Array): EventSpec => ({
-    record: ev.codeUpdated(i, hash),
-    ...phaseOf(i),
-    pallet: "System",
-    name: "CodeUpdated",
-    fields: hash === undefined ? [] : { hash: hex(hash) },
-  }),
-  remarked: (i: Phase, sender: Uint8Array, hash: Uint8Array, topics: readonly Uint8Array[] = []): EventSpec => ({
-    record: ev.remarked(i, sender, hash, topics),
-    ...phaseOf(i),
-    pallet: "System",
-    name: "Remarked",
-    fields: { hash: hex(hash), sender: hex(sender) },
-  }),
+  codeUpdated: (i: Phase, hash?: Uint8Array): EventSpec => {
+    const fields = hash === undefined ? [] : { hash: hex(hash) };
+    return { record: ev.codeUpdated(i, hash), ...phaseOf(i), pallet: "System", name: "CodeUpdated", fields, stored: other(i, "System", "CodeUpdated", fields) };
+  },
+  remarked: (i: Phase, sender: Uint8Array, hash: Uint8Array, topics: readonly Uint8Array[] = []): EventSpec => {
+    const fields = { hash: hex(hash), sender: hex(sender) };
+    return { record: ev.remarked(i, sender, hash, topics), ...phaseOf(i), pallet: "System", name: "Remarked", fields, stored: other(i, "System", "Remarked", fields, topics) };
+  },
   txApplied: (i: Phase, transaction: Uint8Array): EventSpec => ({
     record: ev.txApplied(i, sha(transaction)),
     ...phaseOf(i),
     pallet: "Midnight",
     name: "TxApplied",
     fields: { tx_hash: hex(sha(transaction)) },
+    stored: null,
   }),
   txPartial: (i: Phase, transaction: Uint8Array): EventSpec => ({
     record: ev.txPartial(i, sha(transaction)),
@@ -114,34 +141,36 @@ export const E = Object.freeze({
     pallet: "Midnight",
     name: "TxPartialSuccess",
     fields: { tx_hash: hex(sha(transaction)) },
+    stored: null,
   }),
-  payout: (i: Phase, amount: bigint, receiver: Uint8Array): EventSpec => ({
-    record: ev.payout(i, amount, receiver),
-    ...phaseOf(i),
-    pallet: "Midnight",
-    name: "PayoutMinted",
-    fields: { amount: `${amount}`, receiver: hex(receiver) },
-  }),
-  systemApplied: (i: Phase, transaction: Uint8Array): EventSpec => ({
-    record: ev.systemApplied(i, sha(transaction), transaction),
-    ...phaseOf(i),
-    pallet: "MidnightSystem",
-    name: "SystemTransactionApplied",
-    fields: { hash: hex(sha(transaction)), serialized_system_transaction: hex(transaction) },
-  }),
-  newSession: (i: Phase, index: number): EventSpec => ({
+  payout: (i: Phase, amount: bigint, receiver: Uint8Array): EventSpec => {
+    const fields = { amount: `${amount}`, receiver: hex(receiver) };
+    return { record: ev.payout(i, amount, receiver), ...phaseOf(i), pallet: "Midnight", name: "PayoutMinted", fields, stored: other(i, "Midnight", "PayoutMinted", fields) };
+  },
+  /** Under an extrinsic, a `system_transactions` row; under initialization or finalization, an `other_events` row. */
+  systemApplied: (i: Phase, transaction: Uint8Array): EventSpec => {
+    const fields = { hash: hex(sha(transaction)), serialized_system_transaction: hex(transaction) };
+    const stored: StoredSpec =
+      typeof i === "number"
+        ? { table: "system_transactions", row: { phase_index: `${i}`, tx_hash: hex(sha(transaction)), body: hex(transaction) } }
+        : other(i, "MidnightSystem", "SystemTransactionApplied", fields);
+    return { record: ev.systemApplied(i, sha(transaction), transaction), ...phaseOf(i), pallet: "MidnightSystem", name: "SystemTransactionApplied", fields, stored };
+  },
+  newSession: (i: "initialization", index: number): EventSpec => ({
     record: ev.newSession(i, index),
     ...phaseOf(i),
     pallet: "Session",
     name: "NewSession",
     fields: { session_index: index },
+    stored: { table: "sessions", row: { session_index: `${index}` } },
   }),
-  newAuthorities: (i: Phase, set: readonly (readonly [Uint8Array, bigint])[]): EventSpec => ({
+  newAuthorities: (i: "finalization", set: readonly (readonly [Uint8Array, bigint])[]): EventSpec => ({
     record: ev.newAuthorities(i, set),
     ...phaseOf(i),
     pallet: "Grandpa",
     name: "NewAuthorities",
     fields: { authority_set: set.map(([key, weight]) => [hex(key), `${weight}`]) },
+    stored: { table: "authority_sets", row: { authorities: set.map(([key]) => hex(key)), weights: set.map(([, weight]) => `${weight}`) } },
   }),
 });
 

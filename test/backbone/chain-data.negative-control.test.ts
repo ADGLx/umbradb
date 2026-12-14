@@ -135,7 +135,7 @@ describe.each(PROCESS_BACKENDS)("chain data's negative controls on $name", (back
       reason: { code: "callback-error", height: U, module: "core-chain-events", point: "on-fetch" },
     });
     const problems = await a91Problems(db, scenario);
-    expect(problems).toContain(`height ${U}: 0 events stored, 3 on the chain`);
+    expect(problems).toContain(`height ${U}: 0 events stored, 3 expected`);
     // Below U the block's own state holds the runtime that wrote its events, so those heights are right.
     expect(problems.filter((problem) => /^height [12][: ]/.test(problem))).toEqual([]);
   }, PATIENCE_MS * 2);

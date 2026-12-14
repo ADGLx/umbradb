@@ -327,12 +327,12 @@ describe("events: encodeChainEvents is decodeChainEvents' inverse", () => {
       [{ pallet: "Nope" }, "event 0 (Nope::ExtrinsicSuccess): the runtime has no such event"],
       [{ name: "Nope" }, "event 0 (System::Nope): the runtime has no such event"],
       [{ pallet: "Timestamp" }, "the runtime has no such event"],
-      [{ extrinsicIndex: null }, "the phase apply-extrinsic with the index null"],
-      [{ extrinsicIndex: -1 }, "the phase apply-extrinsic with the index -1"],
-      [{ extrinsicIndex: 2 ** 32 }, "with the index 4294967296"],
-      [{ extrinsicIndex: 1.5 }, "with the index 1.5"],
+      [{ phaseIndex: null }, "the phase apply-extrinsic with the index null"],
+      [{ phaseIndex: -1 }, "the phase apply-extrinsic with the index -1"],
+      [{ phaseIndex: 2 ** 32 }, "with the index 4294967296"],
+      [{ phaseIndex: 1.5 }, "with the index 1.5"],
       [{ phase: "initialization" }, "the phase initialization with the index 0"],
-      [{ phase: "finalization", extrinsicIndex: 3 }, "the phase finalization with the index 3"],
+      [{ phase: "finalization", phaseIndex: 3 }, "the phase finalization with the index 3"],
       [{ fields: { dispatch_info: 1 } }, "the value at event 0 (System::ExtrinsicSuccess).fields.dispatch_info"],
       [{ topics: [fill(1, 31)] }, "has 31 items, where the array has 32"],
     ];
@@ -350,7 +350,7 @@ describe("events: encodeChainEvents is decodeChainEvents' inverse", () => {
     const noFinalization = readRuntimeMetadata(layoutMetadata().bytes);
     const record: EventRecordSpec = {
       phase: "finalization",
-      extrinsicIndex: null,
+      phaseIndex: null,
       pallet: "Test",
       name: "Paid",
       fields: { amount: 1n },
@@ -739,7 +739,7 @@ describe("the transform: editChainEvents", () => {
   const records = chainTape();
   const success = (index: number): EventRecordSpec => ({
     phase: "apply-extrinsic",
-    extrinsicIndex: index,
+    phaseIndex: index,
     pallet: "System",
     name: "ExtrinsicSuccess",
     fields: { dispatch_info: { weight: { ref_time: 0n, proof_size: 0n }, class: "Normal", pays_fee: "Yes" } },

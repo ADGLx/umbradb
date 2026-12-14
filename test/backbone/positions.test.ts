@@ -2,15 +2,18 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CONTRACT_LOGS_MIGRATIONS, insertLogRows, insertUnresolvedRows } from "../../src/backbone/contract-logs/sql.js";
 import { CORE_BLOCK_PARSED_MIGRATIONS, insertTransactionRows } from "../../src/backbone/core-block-parsed/sql.js";
 import { CORE_CHAIN_EVENTS } from "../../src/backbone/core-chain-events/core-chain-events.js";
-import { CORE_CHAIN_EVENTS_MIGRATIONS, insertEventRows } from "../../src/backbone/core-chain-events/sql.js";
+import { CORE_CHAIN_EVENTS_MIGRATIONS, insertChainEvents } from "../../src/backbone/core-chain-events/sql.js";
 import { DUST_GENERATIONS_MIGRATIONS, insertFirstCoinRows, insertUpdateRows } from "../../src/backbone/core-dust-generations/sql.js";
 import { DUST_SPENDS_MIGRATIONS, insertSpendRows } from "../../src/backbone/core-dust-spends/sql.js";
 import { CORE_LEDGER_STATE_MIGRATIONS, insertEvents, insertSegmentResults } from "../../src/backbone/core-ledger-state/sql.js";
 import { checkedPosition, checkedPositions, MAX_POSITION } from "../../src/backbone/positions.js";
+import type { ChainEvent } from "../../src/backbone/core-chain-events/events.js";
+import type { ScaleValue } from "../../src/backbone/core-chain-events/scale-value.js";
 import type { Database, Transaction } from "../../src/db/api.js";
 import { UmbraError } from "../../src/db/errors.js";
 import { BACKENDS } from "../db/backends.js";
 import { PROCESS_BACKENDS } from "../runner/process-backends.js";
+import { type Phase, UNDER, VALID } from "./chain-event-samples.js";
 import { ev, eventsValue, finalizedWithEvents, RUNTIME_2_0 } from "./events-fixtures.js";
 import { type ChainBlock, chainOf, opening } from "./fetch-fixtures.js";
 import { halted, ingest, PATIENCE_MS } from "./ingest-harness.js";
@@ -48,6 +51,8 @@ const SETUP = (
 interface PositionCase {
   readonly column: string;
   write(tx: Transaction, height: bigint, position: number): Promise<void>;
+  /** The values refused: 2^31 and −1 unless given (a field whose shape refuses −1 before the column sees it). */
+  readonly refused?: readonly number[];
 }
 
 const firstCoin = (transaction: number, eventIndex: number) => ({
@@ -101,18 +106,24 @@ const ledgerEvent = (transaction: number) => ({
   ciphertext: null,
   dust: null,
 });
-const chainEvent = (index: number, extrinsicIndex: number) => ({
-  index,
-  phase: "apply-extrinsic" as const,
-  extrinsicIndex,
-  pallet: "System",
-  palletIndex: 0,
-  name: "Remarked",
-  eventIndex: 5,
-  fields: [],
-  topics: [],
-  bytes: Uint8Array.of(0),
-});
+/** `sample` at `index`, under `phase` when given: a chain event its table takes, or `other_events` takes. */
+const chainEvent = (sample: ChainEvent, index: number, phase?: Phase): ChainEvent => ({ ...sample, ...phase, index });
+const REMARKED: ChainEvent = { ...VALID.success, pallet: "System", name: "Remarked", fields: [] };
+/** The chain event tables' position columns, each with the sample event that writes its row. */
+const CHAIN_EVENT_CASES: readonly [string, ChainEvent, "phase" | "none"][] = [
+  ["extrinsics", VALID.success, "phase"],
+  ["contract_actions", VALID.contractCall, "phase"],
+  ["system_transactions", VALID.systemApplied, "phase"],
+  ["cnight_transactions", VALID.cnightNew, "phase"],
+  ["cnight_observations", VALID.registration, "phase"],
+  ["authority_sets", VALID.authorities, "none"],
+  ["sessions", VALID.session, "none"],
+  ["other_events", REMARKED, "phase"],
+];
+const cnightWithOffset = (offset: number): ChainEvent => {
+  const fields = VALID.cnightNew.fields as { readonly header: object; readonly system_transaction_hash: Uint8Array };
+  return { ...VALID.cnightNew, fields: { ...fields, header: { ...fields.header, utxo_offset: offset } } as ScaleValue };
+};
 const log = (transaction: number, index: number) => ({
   transaction,
   index,
@@ -140,8 +151,26 @@ const CASES: readonly PositionCase[] = [
     column: "core_block_parsed.transactions.tx_index",
     write: (tx, h, p) => insertTransactionRows(tx, h, [{ index: p, hash: BYTES32, kind: "regular", size: 1, bytes: Uint8Array.of(1), segments: [] }]),
   },
-  { column: "core_chain_events.events.event_index", write: (tx, h, p) => insertEventRows(tx, h, [chainEvent(p, 0)]) },
-  { column: "core_chain_events.events.extrinsic_index", write: (tx, h, p) => insertEventRows(tx, h, [chainEvent(0, p)]) },
+  ...CHAIN_EVENT_CASES.flatMap(([table, sample, phase]): PositionCase[] => [
+    {
+      column: `core_chain_events.${table}.event_index`,
+      write: (tx, h, p) => insertChainEvents(tx, h, [chainEvent(sample, p)]),
+    },
+    ...(phase === "none"
+      ? []
+      : [
+          {
+            column: `core_chain_events.${table}.${table === "extrinsics" ? "extrinsic_index" : "phase_index"}`,
+            write: (tx: Transaction, h: bigint, p: number) => insertChainEvents(tx, h, [chainEvent(sample, 0, UNDER(p))]),
+          },
+        ]),
+  ]),
+  {
+    // A u32 the node gives, stored as integer: −1 is no u32, so its event is not of the table's shape at all.
+    column: "core_chain_events.cnight_transactions.utxo_offset",
+    write: (tx, h, p) => insertChainEvents(tx, h, [cnightWithOffset(p)]),
+    refused: [TOO_LARGE],
+  },
   {
     column: "core_ledger_state.segment_results.tx_index",
     write: (tx, h, p) => insertSegmentResults(tx, h, [{ tx: p, segment: 0, success: true }]),
@@ -226,14 +255,15 @@ describe.each(BACKENDS)("each core writer's positions on $name", (backend) => {
   afterAll(() => db?.close());
 
   CASES.forEach((c, index) => {
-    it(`${c.column}: stores 2^31 − 1, refuses 2^31 and −1 with position-out-of-range naming the column, storing nothing`, async () => {
+    const refusing = c.refused === undefined ? "2^31 and −1" : "2^31";
+    it(`${c.column}: stores 2^31 − 1, refuses ${refusing} with position-out-of-range naming the column, storing nothing`, async () => {
       const { table, name } = split(c.column);
       const stored = BigInt(3 * index + 1);
       await db.transaction((tx) => c.write(tx, stored, MAX_POSITION));
       expect(await db.read((read) => read.query(`SELECT ${name}::text AS v FROM ${table} WHERE height = $1`, [stored]))).toEqual([
         { v: String(MAX_POSITION) },
       ]);
-      for (const [offset, value] of [[2n, TOO_LARGE], [3n, -1]] as const) {
+      for (const [offset, value] of (c.refused ?? [TOO_LARGE, -1]).map((v, i) => [BigInt(i + 2), v] as const)) {
         const height = BigInt(3 * index) + offset;
         const error = await failureOf(db.transaction((tx) => c.write(tx, height, value)));
         expect(refusalProblems(error, c.column, value), `${c.column} = ${value}`).toEqual([]);
@@ -267,7 +297,7 @@ describe.each(PROCESS_BACKENDS)("a position out of range through the process on 
     } finally {
       await run.close();
     }
-    expect(await db.query("SELECT height::text AS h, event_index::text AS e, extrinsic_index::text AS x FROM core_chain_events.events ORDER BY height")).toEqual([
+    expect(await db.query("SELECT height::text AS h, event_index::text AS e, extrinsic_index::text AS x FROM core_chain_events.extrinsics ORDER BY height")).toEqual([
       { h: "1", e: "0", x: String(MAX_POSITION) },
     ]);
   }, PATIENCE_MS * 2);

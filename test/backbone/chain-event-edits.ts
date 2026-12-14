@@ -250,7 +250,7 @@ export const CHAIN_EVENT_EDITS: readonly ChainEventEditCase[] = Object.freeze([
       changedEvents(block, "CNightObservation::Registration", (event) => ({
         ...event,
         phase: "initialization",
-        extrinsicIndex: null,
+        phaseIndex: null,
       })),
     ),
   },

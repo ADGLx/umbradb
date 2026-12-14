@@ -24,7 +24,7 @@ import { CHAIN_EVENT_EDITS, type ChainEventEditCase, editedTape } from "./chain-
 const nameOf = (event: ChainEvent): string => `${event.pallet}::${event.name}`;
 /** An event as text: its index, phase, name, fields and topics. */
 const textOf = (event: ChainEvent): string =>
-  JSON.stringify([event.index, event.phase, event.extrinsicIndex, nameOf(event), canonicalJson(event.fields)]) +
+  JSON.stringify([event.index, event.phase, event.phaseIndex, nameOf(event), canonicalJson(event.fields)]) +
   canonicalJson(event.topics);
 const same = (a: TapeEventsBlock, b: TapeEventsBlock): boolean =>
   a.chainEvents.map(textOf).join("\n") === b.chainEvents.map(textOf).join("\n");
@@ -103,7 +103,7 @@ describe.runIf(MANIFEST.tapes.length > 0)(
         const topic = (await at("a Registration with a topic")).find((event) => event.name === "Registration");
         expect(topic?.topics).toEqual([new Uint8Array(32).fill(0x7a)]);
         const phase = (await at("a Registration in another phase")).find((event) => event.name === "Registration");
-        expect([phase?.phase, phase?.extrinsicIndex]).toEqual(["initialization", null]);
+        expect([phase?.phase, phase?.phaseIndex]).toEqual(["initialization", null]);
         const moved = (await at("an event name no typed table takes")).map((event) => event.name);
         expect(moved.slice(moved.indexOf("MappingAdded"), moved.indexOf("MappingAdded") + 2)).toEqual([
           "MappingAdded",

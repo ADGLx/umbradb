@@ -66,7 +66,7 @@ function block(height: bigint, extrinsics: readonly Uint8Array[], records: reado
 function placed(height: bigint, extrinsics: readonly Uint8Array[], records: readonly (readonly number[])[] | null): string[] {
   const { body, events } = block(height, extrinsics, records);
   return placeTransactions(height, body, events, () => VIEW).map((t: ChainTransaction) => {
-    const phase = t.phase === "apply-extrinsic" ? `${t.extrinsicIndex}` : t.phase;
+    const phase = t.phase === "apply-extrinsic" ? `${t.phaseIndex}` : t.phase;
     const event = t.eventIndex === null ? "-" : `${(events[t.eventIndex] as ChainEvent).pallet}.${(events[t.eventIndex] as ChainEvent).name}`;
     return `${t.index} ${t.kind === "regular" ? "R" : "S"}${t.bytes[0]} @${phase} ${event}`;
   });
@@ -162,7 +162,7 @@ describe("placing a block's transactions", () => {
     const records = [ev.success(0), ev.txApplied(1, fill(1)), ev.success(1), ev.failed(2), ev.txPartial(3, fill(3)), ev.success(3), ev.failed(4)];
     const { body, events } = block(3n, extrinsics, records);
     const all = placeTransactions(3n, body, events, () => VIEW);
-    expect(all.map((t) => [t.extrinsicIndex, t.eventIndex])).toEqual([[1, 1], [3, 4], [4, 6]]);
+    expect(all.map((t) => [t.phaseIndex, t.eventIndex])).toEqual([[1, 1], [3, 4], [4, 6]]);
   });
 
   it("reads the metadata only when an extrinsic carries a transaction", () => {
@@ -213,7 +213,7 @@ describe("placing a block's transactions", () => {
     const fake: ChainEvent = Object.freeze({
       index: 0,
       phase: "apply-extrinsic",
-      extrinsicIndex: 0,
+      phaseIndex: 0,
       pallet: "MidnightSystem",
       palletIndex: 6,
       name: "SystemTransactionApplied",
@@ -230,7 +230,7 @@ describe("placing a block's transactions", () => {
 
 describe("each transaction's chain outcome", () => {
   const transaction = (index: number, eventIndex: number | null): BlockTransaction =>
-    ({ index, eventIndex, phase: "apply-extrinsic", extrinsicIndex: 0, hash: fill(0), kind: "regular", size: 1, bytes: tx(0), segments: [] }) as BlockTransaction;
+    ({ index, eventIndex, phase: "apply-extrinsic", phaseIndex: 0, hash: fill(0), kind: "regular", size: 1, bytes: tx(0), segments: [] }) as BlockTransaction;
 
   it("gives TxApplied success, TxPartialSuccess partial, ExtrinsicFailed failure and SystemTransactionApplied success", () => {
     const { events } = block(2n, [], [ev.txApplied(1, fill(1)), ev.txPartial(2, fill(2)), ev.failed(3), ev.systemApplied(4, fill(4), tx(4))]);
@@ -382,7 +382,7 @@ describe("the remaining refusals of placement, core-block-parsed and core-tx-res
 
   it("refuses a SystemTransactionApplied whose fields are no record, and names every Midnight extrinsic without an outcome", () => {
     const fake = (fields: ScaleValue): ChainEvent =>
-      Object.freeze({ index: 0, phase: "finalization", extrinsicIndex: null, pallet: "MidnightSystem", palletIndex: 6, name: "SystemTransactionApplied", eventIndex: 0, fields, topics: [], bytes: new Uint8Array(0) });
+      Object.freeze({ index: 0, phase: "finalization", phaseIndex: null, pallet: "MidnightSystem", palletIndex: 6, name: "SystemTransactionApplied", eventIndex: 0, fields, topics: [], bytes: new Uint8Array(0) });
     expect(() => placeTransactions(3n, { specVersion: 1, extrinsics: [] }, [fake("x")], () => VIEW)).toThrow(/has no serialized_system_transaction bytes/);
     expect(() => placeTransactions(3n, { specVersion: 1, extrinsics: [] }, [fake({ serialized_system_transaction: "0x00" })], () => VIEW)).toThrow(
       /has no serialized_system_transaction bytes/,
