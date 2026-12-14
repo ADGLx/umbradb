@@ -9,6 +9,7 @@ import { BACKENDS, type TestDatabase } from "../../db/backends.js";
 import { tempFolder } from "../../private-sync/tables/module/harness.js";
 import { LEDGER_TABLES_SQL } from "../mod-shielded-commitments/stored-rows.js";
 import { countedReads, StoredOutputs } from "./stored-outputs.js";
+import { STORED_HEIGHT } from "../../backbone/ledger-state-rows.js";
 
 /**
  * The source of the table of `commitments` and the builder of `mod-shielded-outputs` over stored rows, on both
@@ -41,7 +42,7 @@ describe.each(BACKENDS)("mod-shielded-outputs' source and builder over stored ro
   const head = outputs.head;
   let database: TestDatabase;
   beforeAll(async () => {
-    database = await backend.database(LEDGER_TABLES_SQL);
+    database = await backend.database(LEDGER_TABLES_SQL, STORED_HEIGHT);
     await outputs.write(database.db);
   }, 120_000);
   afterAll(() => database?.db.close());
@@ -139,7 +140,7 @@ describe.each(BACKENDS)("mod-shielded-outputs' source and builder over stored ro
   });
 
   it("refuses a gap in the tree positions: in a range read and at the block that holds it", async () => {
-    const gapped = await backend.database(LEDGER_TABLES_SQL);
+    const gapped = await backend.database(LEDGER_TABLES_SQL, STORED_HEIGHT);
     try {
       const [first] = outputs.positions(6);
       await outputs.write(gapped.db, 0, head, { skip: first + 10 });

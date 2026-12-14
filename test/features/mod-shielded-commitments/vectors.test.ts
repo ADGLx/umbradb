@@ -18,6 +18,7 @@ import { encryptionSecretScalar, FIXTURE_HEAD, fixtureChain } from "../mod-shiel
 import { manifestAt, startChain, storedTablePart } from "./chain-harness.js";
 import { padZero, scan } from "./scan.js";
 import { LEDGER_TABLES_SQL, readsOf, type StoredOutputRow, writeBlock } from "./stored-rows.js";
+import { STORED_HEIGHT } from "../../backbone/ledger-state-rows.js";
 
 /**
  * The vectors of `docs/private-sync/shielded/commitments-file.md` and `scan.md`, from one run of the fixture chain
@@ -80,7 +81,7 @@ async function made(): Promise<{ fixture: FixtureVector; scanned: ScanVector }> 
       const { genesis } = await manifestAt(run, FIXTURE_HEAD);
       const served = (await run.get("/mod-shielded/file/commitments")).bytes;
       const rows = await db.query(
-        `SELECT height::int AS height, commitment, ciphertext FROM core_ledger_state.events WHERE kind = 'zswap-output' ORDER BY height, tx_index, event_index`,
+        `SELECT height::int AS height, commitment, ciphertext FROM core_ledger_state.zswap_outputs ORDER BY height, tx_index, event_index`,
       );
       const entry = (row: Record<string, unknown>): Uint8Array => (row.ciphertext === null ? new Uint8Array(36) : Uint8Array.from(row.ciphertext as Uint8Array).slice(0, 36));
       const file = Buffer.concat(rows.map(entry));
@@ -231,7 +232,7 @@ describe.each(BACKENDS)("the commitments file's vectors from the builder on $nam
     for (const o of blocks.flatMap((b) => b.outputs)) {
       expect(hex(commitmentEntry(o.ciphertext)), `position ${o.position}`).toBe(hex(last.subarray(36 * o.position, 36 * o.position + 36)));
     }
-    const database = await backend.database(LEDGER_TABLES_SQL);
+    const database = await backend.database(LEDGER_TABLES_SQL, STORED_HEIGHT);
     const dirs = [tempFolder(), tempFolder()];
     try {
       await database.db.transaction(async (tx) => {

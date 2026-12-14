@@ -296,15 +296,18 @@ export const nodeLayoutTests = () => describe("core-ledger-state's tables hold a
     expect(Object.fromEntries(migrations)).toEqual({
       nodes: ["node_key", "data", "children"],
       root_counts: ["node_key", "count"],
-      states: [
-        "height", "state_key", "state_root", "zswap_first_free", "zswap_root", "dust_commitment_first_free",
-        "dust_commitment_root", "dust_generation_first_free", "dust_generation_root",
-      ],
+      states: ["height", "state_key", "state_root"],
+      zswap_tree: ["height", "first_free", "root"],
+      dust_commitment_tree: ["height", "first_free", "root"],
+      dust_generation_tree: ["height", "first_free", "root"],
       segment_results: ["height", "tx_index", "segment", "success"],
-      events: [
-        "height", "tx_index", "event_index", "kind", "logical_segment", "physical_segment", "bytes", "nullifier",
-        "commitment", "tree_index", "contract_address", "evidence", "ciphertext",
+      zswap_inputs: ["height", "tx_index", "event_index", "logical_segment", "physical_segment", "nullifier", "contract_address"],
+      zswap_outputs: [
+        "height", "tx_index", "event_index", "logical_segment", "physical_segment", "commitment", "tree_index",
+        "contract_address", "evidence", "ciphertext",
       ],
+      contract_deploys: ["height", "tx_index", "event_index", "logical_segment", "physical_segment", "contract_address"],
+      other_events: ["height", "tx_index", "event_index", "logical_segment", "physical_segment", "kind"],
       ref_counts: ["node_key", "count"],
       unreferenced: ["node_key"],
     });

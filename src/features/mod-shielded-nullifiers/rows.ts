@@ -1,9 +1,9 @@
 /**
- * What `mod-shielded-nullifiers` reads of the stored chain: the `zswap-input` rows of `core_ledger_state.events`
+ * What `mod-shielded-nullifiers` reads of the stored chain: the rows of `core_ledger_state.zswap_inputs`
  * (`core-ledger-state`'s `ledger-events` item), each a shielded nullifier the ledger added to its set, in chain order
- * `(height, tx_index, event_index)`. A Dust spend is another kind and is never read. Rows are selected by height, so a
- * read at a later committed height gives the heights asked. The table has no index on its kind: every statement is
- * bounded by height, which its primary key starts with.
+ * `(height, tx_index, event_index)`. A Dust spend is in another table and is never read. Rows are selected by height, so
+ * a read at a later committed height gives the heights asked. Every statement is bounded by height, which the table's
+ * primary key starts with.
  *
  * Each orders by the table's columns, never by the text columns it returns. Three statements: the nullifiers of one height; the nullifiers from a row on, in chain order, a page at a time; the
  * count of nullifiers of each height of a range.
@@ -29,8 +29,8 @@ export type Query = RowRead["query"];
 
 /** The nullifiers of block `$1`, in chain order. */
 export const NULLIFIERS_OF_HEIGHT = `SELECT e.height::text AS height, e.tx_index::text AS tx_index, e.event_index::text AS event_index, e.nullifier
-  FROM core_ledger_state.events e
-  WHERE e.height = $1::bigint AND e.kind = 'zswap-input'
+  FROM core_ledger_state.zswap_inputs e
+  WHERE e.height = $1::bigint
   ORDER BY e.tx_index, e.event_index`;
 
 /**
@@ -38,16 +38,16 @@ export const NULLIFIERS_OF_HEIGHT = `SELECT e.height::text AS height, e.tx_index
  * order. `$3` and `$4` of −1 start at height `$1`'s first row.
  */
 export const NULLIFIERS_AFTER = `SELECT e.height::text AS height, e.tx_index::text AS tx_index, e.event_index::text AS event_index, e.nullifier
-  FROM core_ledger_state.events e
-  WHERE e.kind = 'zswap-input' AND e.height >= $1::bigint AND e.height <= $2::bigint
+  FROM core_ledger_state.zswap_inputs e
+  WHERE e.height >= $1::bigint AND e.height <= $2::bigint
     AND (e.height, e.tx_index, e.event_index) > ($1::bigint, $3::bigint, $4::bigint)
   ORDER BY e.height, e.tx_index, e.event_index
   LIMIT $5::integer`;
 
 /** The nullifiers of each height of [`$1`, `$2`) that has any, in height order. */
 export const NULLIFIER_COUNTS = `SELECT e.height::text AS height, count(*)::text AS count
-  FROM core_ledger_state.events e
-  WHERE e.kind = 'zswap-input' AND e.height >= $1::bigint AND e.height < $2::bigint
+  FROM core_ledger_state.zswap_inputs e
+  WHERE e.height >= $1::bigint AND e.height < $2::bigint
   GROUP BY e.height
   ORDER BY e.height`;
 
@@ -67,7 +67,7 @@ function rowOf(row: Record<string, unknown>): NullifierRow {
   const height = whole(row.height, "height");
   const bytes = row.nullifier;
   if (!(bytes instanceof Uint8Array) || bytes.length !== NULLIFIER_BYTES) {
-    throw new Error(`mod-shielded-nullifiers: a zswap-input row at height ${height} whose nullifier is not ${NULLIFIER_BYTES} bytes`);
+    throw new Error(`mod-shielded-nullifiers: a zswap_inputs row at height ${height} whose nullifier is not ${NULLIFIER_BYTES} bytes`);
   }
   return { height, transactionIndex: whole(row.tx_index, "transaction index"), eventIndex: whole(row.event_index, "event index"), nullifier: Uint8Array.from(bytes) };
 }

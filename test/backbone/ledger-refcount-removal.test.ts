@@ -74,11 +74,11 @@ describe("the runtime sweep removed", () => {
     expect(named).toEqual([]);
   });
 
-  it("the ledger-state item's tables are exactly nodes, root_counts, states, ref_counts, unreferenced", () => {
+  it("the ledger-state item's tables are exactly nodes, root_counts, states, ref_counts, unreferenced and the three trees", () => {
     const item = CORE_LEDGER_STATE.provides.find((provided) => provided.name === LEDGER_STATE_ITEM);
     expect(item?.table?.schema).toBe("core_ledger_state");
     expect([...(item?.table?.tables ?? [])].sort()).toEqual(
-      ["nodes", "ref_counts", "root_counts", "states", "unreferenced"],
+      ["dust_commitment_tree", "dust_generation_tree", "nodes", "ref_counts", "root_counts", "states", "unreferenced", "zswap_tree"],
     );
   });
 

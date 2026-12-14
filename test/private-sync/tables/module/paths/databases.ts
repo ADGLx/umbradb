@@ -6,7 +6,8 @@ import { type PostgresTestServer, startPostgresServer } from "../../../../db/pos
 /**
  * The two backends for a path submodule's tests, holding a chain's rows in the core's own tables (made by their
  * migrations): PGlite in memory, and PostgreSQL 18 on a Testcontainers server (a free port, removed at the end). The
- * submodule reads them through its own SQL, by reads as the core's `db` item gives them.
+ * submodule reads them through its own SQL, by reads as the core's `db` item gives them, each at the highest height
+ * written (the tree reads refuse a height above it).
  */
 
 /** A chain whose rows a database holds: the statements that make the tables, and those that write each height's rows. */
@@ -38,6 +39,16 @@ function insertsFrom(chain: StoredChain, from: number): readonly (readonly [stri
   return inserts.filter(([, params]) => (params[0] as number) >= from);
 }
 
+/** The highest height of `inserts`, or `current` when it is higher or none is written. */
+function highest(inserts: readonly (readonly [string, unknown[]])[], current: bigint | null): bigint | null {
+  let height = current;
+  for (const [, params] of inserts) {
+    const h = BigInt(params[0] as number | bigint);
+    if (height === null || h > height) height = h;
+  }
+  return height;
+}
+
 const pglite: RowsBackend = {
   name: "PGlite",
   start: async () => undefined,
@@ -45,13 +56,21 @@ const pglite: RowsBackend = {
   async database(chain) {
     const pg = new PGlite();
     await pg.exec(chain.storedRows().schema);
-    const read: RowRead = Object.freeze({ height: null, query: async (sql: string, params?: unknown[]) => (await pg.query<Record<string, unknown>>(sql, params ?? [])).rows });
+    let height: bigint | null = null;
+    const read: RowRead = Object.freeze({
+      get height() {
+        return height;
+      },
+      query: async (sql: string, params?: unknown[]) => (await pg.query<Record<string, unknown>>(sql, params ?? [])).rows,
+    });
     return {
       reads: { read: (body) => body(read) },
       async write(c, from = 0) {
+        const inserts = insertsFrom(c, from);
         await pg.transaction(async (tx) => {
-          for (const [sql, params] of insertsFrom(c, from)) await tx.query(sql, params);
+          for (const [sql, params] of inserts) await tx.query(sql, params);
         });
+        height = highest(inserts, height);
       },
       async run(sql, params = []) {
         await pg.query(sql, params);
@@ -77,16 +96,21 @@ function postgresBackend(): RowsBackend {
       const db = await server.createDatabase();
       await db.exec(chain.storedRows().schema);
       const param = (value: unknown): unknown => (value instanceof Uint8Array ? Buffer.from(value) : value);
+      let height: bigint | null = null;
       const read: RowRead = Object.freeze({
-        height: null,
+        get height() {
+          return height;
+        },
         query: async (sql: string, params?: unknown[]) => [...(await db.admin.unsafe(sql, (params ?? []).map(param) as never[]))] as Record<string, unknown>[],
       });
       return {
         reads: { read: (body) => body(read) },
         async write(c, from = 0) {
+          const inserts = insertsFrom(c, from);
           await db.admin.begin(async (tx) => {
-            for (const [sql, params] of insertsFrom(c, from)) await tx.unsafe(sql, params.map(param) as never[]);
+            for (const [sql, params] of inserts) await tx.unsafe(sql, params.map(param) as never[]);
           });
+          height = highest(inserts, height);
         },
         async run(sql, params = []) {
           await db.admin.unsafe(sql, params.map(param) as never[]);

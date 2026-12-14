@@ -359,7 +359,12 @@ describe("mod-shielded-paths on PGlite: failures, absence, restarts and two serv
 
   it("is dropped at a block whose stored root the tree does not reach: paths leaves the manifest, its routes answer 404, commitments stays", async () => {
     const db = await database();
-    await db.run("UPDATE core_ledger_state.states SET zswap_root = $1 WHERE height = 6", [Uint8Array.of(0)]);
+    // The tree after block 6 stored with another root: a row at 6 with the size the tree has there.
+    await db.run(
+      "INSERT INTO core_ledger_state.zswap_tree (height, first_free, root) SELECT 6, first_free, $1 FROM core_ledger_state.zswap_tree " +
+        "WHERE height <= 6 ORDER BY height DESC LIMIT 1 ON CONFLICT (height) DO UPDATE SET root = EXCLUDED.root",
+      [Uint8Array.of(0)],
+    );
     const run = pathsCore({ rows: STORED_ZSWAP_ROWS, hash: ledgerHash, folder: folder(), reads: db.reads, profile: IPIR_SP_1, chunks: CHUNKS });
     run.core.head(chain.head, START);
     await run.core.idle();

@@ -73,7 +73,7 @@ describe.each(ROWS_BACKENDS)("the chain's rows in core-ledger-state's tables on 
       );
       expect(outputs.map((o) => hex(o.commitment))).toEqual(chain.coins.slice(chain.firstOf(4), chain.sizes[6]).map((c) => hex(c.commitment)));
       expect(await STORED_ZSWAP_ROWS.outputs(read, 3, 3)).toEqual([]);
-      await expect(STORED_ZSWAP_ROWS.tree(read, chain.head + 1)).rejects.toThrow(/no ledger state is stored for height/);
+      await expect(STORED_ZSWAP_ROWS.tree(read, chain.head + 1)).rejects.toThrow(/zswap_tree at height \d+: above the committed height/);
     });
   });
 });

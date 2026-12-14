@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 
 import { DUST_GENERATIONS_MIGRATIONS } from "../../../src/backbone/core-dust-generations/sql.js";
 import { DUST_SPENDS_MIGRATIONS } from "../../../src/backbone/core-dust-spends/sql.js";
-import { CORE_LEDGER_STATE_MIGRATIONS } from "../../../src/backbone/core-ledger-state/sql.js";
 import { generationValue, ledgerTreeHash } from "../../../src/ledger/merkle-hash.js";
 import { type MerklePath, NODE_BYTES, TREE_DEPTH, type TreeHash } from "../../../src/private-sync/merkle/index.js";
 import { RAW } from "../../ledger/adapter-fixtures.js";
 import type { StoredChain } from "../../private-sync/tables/module/paths/databases.js";
+import { ledgerStateSchema, STATE_ROW_SQL, TreeRows } from "../../backbone/ledger-state-rows.js";
 
 /**
  * A Dust chain made with the vendored `v9` ledger package, for the tests of `mod-dust-paths`: one wallet's Dust coins
@@ -21,7 +21,7 @@ import type { StoredChain } from "../../private-sync/tables/module/paths/databas
  * that reads below the era meets another era's sizes and a position held twice.
  *
  * What a database holds of it is the rows of `core_dust_generations.first_coins`, `core_dust_spends.spends` and
- * `core_ledger_state.states`, in tables made by the three core modules' own migrations ({@link DustChain.storedRows}).
+ * `core-ledger-state`'s tree tables, in tables made by the three core modules' own migrations ({@link DustChain.storedRows}).
  * Its wallet's half (a local state from a path alone, a fee paid with it, the transaction's form) is at the end.
  */
 
@@ -92,7 +92,7 @@ export function fieldBytes(value: bigint): Uint8Array {
 
 const le = (bytes: Uint8Array): bigint => bytes.reduceRight((acc, b) => (acc << 8n) | BigInt(b), 0n);
 
-/** A SCALE compact integer (`ScaleBigInt`): the form `core_ledger_state.states` stores a root in. */
+/** A SCALE compact integer (`ScaleBigInt`): the form `core-ledger-state`'s tree tables store a root in. */
 export function scaleCompact(value: bigint): Uint8Array {
   if (value < 1n << 6n) return Uint8Array.of(Number(value << 2n));
   if (value < 1n << 14n) {
@@ -265,22 +265,20 @@ export class DustChain implements StoredChain {
   /** The statements that make the three core modules' tables (their migrations) and write this chain's rows. */
   storedRows(): { readonly schema: string; readonly inserts: readonly (readonly [string, unknown[]])[] } {
     const schema = [
-      "CREATE SCHEMA core_ledger_state;",
+      ledgerStateSchema(),
       "CREATE SCHEMA core_dust_spends;",
       "CREATE SCHEMA core_dust_generations;",
-      ...CORE_LEDGER_STATE_MIGRATIONS.map((m) => m.sql),
       ...DUST_SPENDS_MIGRATIONS.map((m) => m.sql),
       ...DUST_GENERATIONS_MIGRATIONS.map((m) => m.sql),
     ].join("\n");
     const firstCoin =
-      "INSERT INTO core_dust_generations.first_coins (height, tx_index, event_index, initial_value, owner, nonce, initial_nonce, creation_time, " +
-      "commitment_index, commitment, generation_index, night_value, dtime, generation_leaf) VALUES ($1, $2, 0, 0, $3, $4, $5, $6, $7, $8, $9, $10, NULL, $11)";
+      "INSERT INTO core_dust_generations.first_coins (height, tx_index, event_index, logical_segment, physical_segment, initial_value, owner, " +
+      "nonce, initial_nonce, creation_time, commitment_index, commitment, generation_index, night_value, generation_leaf) " +
+      "VALUES ($1, $2, 0, 0, 0, 0, $3, $4, $5, $6, $7, $8, $9, $10, $11)";
     const spend =
-      "INSERT INTO core_dust_spends.spends (height, tx_index, event_index, nullifier, declared_time, fee, commitment, commitment_index) " +
-      "VALUES ($1, $2, 0, $3, $4, $5, $6, $7)";
-    const state =
-      "INSERT INTO core_ledger_state.states (height, state_key, state_root, zswap_first_free, zswap_root, dust_commitment_first_free, " +
-      "dust_commitment_root, dust_generation_first_free, dust_generation_root) VALUES ($1, $2, $2, 0, $3, $4, $5, $6, $7)";
+      "INSERT INTO core_dust_spends.spends (height, tx_index, event_index, logical_segment, physical_segment, nullifier, declared_time, fee, " +
+      "commitment, commitment_index) VALUES ($1, $2, 0, 0, 0, $3, $4, $5, $6, $7)";
+    const trees = new TreeRows();
     const inserts: [string, unknown[]][] = [];
     // Two stray rows of the earlier era, at positions 0 and 1: read, they would hold a position twice.
     const stray = this.first - 1;
@@ -308,7 +306,14 @@ export class DustChain implements StoredChain {
         }
       }
       const key = Uint8Array.from(createHash("sha256").update(`state ${h}`).digest());
-      inserts.push([state, [h, key, Uint8Array.of(0), this.sizes[h], scaleCompact(le(this.roots[h]!)), this.generationSizes[h], scaleCompact(le(this.generationRoots[h]!))]]);
+      inserts.push([STATE_ROW_SQL, [h, key, key]]);
+      inserts.push(
+        ...trees.at(h, {
+          zswap: { firstFree: 0, root: Uint8Array.of(0) },
+          "dust-commitment": { firstFree: this.sizes[h]!, root: scaleCompact(le(this.roots[h]!)) },
+          "dust-generation": { firstFree: this.generationSizes[h]!, root: scaleCompact(le(this.generationRoots[h]!)) },
+        }),
+      );
     }
     return { schema, inserts };
   }

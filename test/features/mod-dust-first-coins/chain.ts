@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 
-import { CORE_LEDGER_STATE_MIGRATIONS } from "../../../src/backbone/core-ledger-state/sql.js";
 import { DUST_GENERATIONS_MIGRATIONS } from "../../../src/backbone/core-dust-generations/sql.js";
 import type { FirstCoinRows, Query, StoredFirstCoin, StoredRecord, StoredUpdate } from "../../../src/features/mod-dust-first-coins/rows.js";
+import type { RowRead } from "../../../src/private-sync/tables/module/index.js";
+import { ledgerStateSchema, STATE_ROW_SQL, TreeRows } from "../../backbone/ledger-state-rows.js";
 
 /**
  * A Dust chain's first coins and generation updates for the submodule's tests, as the core's rows hold them: per block
@@ -219,9 +220,9 @@ export class FirstCoinChain implements FirstCoinRows {
     return this.nightSpends.filter((u) => u.height >= from && u.height <= to).length;
   }
 
-  async treeSize(query: Query, height: number): Promise<number> {
+  async treeSize(read: RowRead, height: number): Promise<number> {
     this.reads.treeSize++;
-    await query("SELECT 1", []);
+    await read.query("SELECT 1", []);
     if (!Number.isSafeInteger(height) || height < 0 || height > this.head) throw new Error(`no ledger state of height ${height} is stored`);
     return this.forcedSizes.get(height) ?? this.sizes[height]!;
   }
@@ -240,27 +241,24 @@ export class FirstCoinChain implements FirstCoinRows {
 
   /**
    * The statements that create the core's tables (`core-ledger-state`'s and `core-dust-generations`' migrations) and
-   * write this chain's rows into them: each block one transaction, its first coins then its updates; a state per block.
+   * write this chain's rows into them: each block one transaction, its first coins then its updates; a state per block
+   * and a generation tree row where its size changes (the tree rows from height 0, so that one written from `from` on
+   * has the row at or below `from`).
    */
   storedRows(from = 0): { readonly schema: string; readonly inserts: readonly (readonly [string, unknown[]])[] } {
-    const schema = [
-      "CREATE SCHEMA core_ledger_state;",
-      ...CORE_LEDGER_STATE_MIGRATIONS.map((m) => m.sql),
-      "CREATE SCHEMA core_dust_generations;",
-      ...DUST_GENERATIONS_MIGRATIONS.map((m) => m.sql),
-    ].join("\n");
+    const schema = [ledgerStateSchema(), "CREATE SCHEMA core_dust_generations;", ...DUST_GENERATIONS_MIGRATIONS.map((m) => m.sql)].join("\n");
     const inserts: [string, unknown[]][] = [];
     const coin =
-      "INSERT INTO core_dust_generations.first_coins (height, tx_index, event_index, initial_value, owner, nonce, initial_nonce, " +
-      "creation_time, commitment_index, commitment, generation_index, night_value, dtime, generation_leaf) " +
-      "VALUES ($1, 0, $2, $3::numeric, $4, $5, $6, $7, $8, $9, $10, $11::numeric, NULL, $12)";
+      "INSERT INTO core_dust_generations.first_coins (height, tx_index, event_index, logical_segment, physical_segment, initial_value, " +
+      "owner, nonce, initial_nonce, creation_time, commitment_index, commitment, generation_index, night_value, generation_leaf) " +
+      "VALUES ($1, 0, $2, 0, 0, $3::numeric, $4, $5, $6, $7, $8, $9, $10, $11::numeric, $12)";
     const update =
-      "INSERT INTO core_dust_generations.updates (height, tx_index, event_index, generation_index, dtime, night_value, owner, " +
-      "initial_nonce, generation_leaf) VALUES ($1, 1, $2, $3, $4, $5::numeric, $6, $7, $8)";
-    const state =
-      "INSERT INTO core_ledger_state.states (height, state_key, state_root, zswap_first_free, zswap_root, dust_commitment_first_free, " +
-      "dust_commitment_root, dust_generation_first_free, dust_generation_root) VALUES ($1, $2, $2, 0, $3, 0, $3, $4, $3)";
+      "INSERT INTO core_dust_generations.updates (height, tx_index, event_index, logical_segment, physical_segment, generation_index, " +
+      "dtime, generation_leaf) VALUES ($1, 1, $2, 0, 0, $3, $4, $5)";
     const filler = (label: string): Uint8Array => Uint8Array.from(sha(this.stream, "filler", label));
+    const trees = new TreeRows();
+    const root = Uint8Array.of(0);
+    for (let h = 0; h < from; h++) trees.at(h, { "dust-generation": { firstFree: this.forcedSizes.get(h) ?? this.sizes[h]!, root } });
     for (let h = from; h <= this.head; h++) {
       this.coins
         .filter((c) => c.height === h)
@@ -274,10 +272,12 @@ export class FirstCoinChain implements FirstCoinRows {
       this.nightSpends
         .filter((u) => u.height === h)
         .forEach((u, k) => {
-          const c = this.coinOf(u.index);
-          inserts.push([update, [h, k, u.index, u.spentTime, c.nightValue.toString(), c.owner, c.initialNonce, filler(`leaf/${u.index}/${h}`)]]);
+          inserts.push([update, [h, k, u.index, u.spentTime, filler(`leaf/${u.index}/${h}`)]]);
         });
-      inserts.push([state, [h, filler(`state/${h}`), Uint8Array.of(0), this.forcedSizes.get(h) ?? this.sizes[h]!]]);
+      const key = filler(`state/${h}`);
+      inserts.push([STATE_ROW_SQL, [h, key, key]]);
+      const size = this.forcedSizes.get(h) ?? this.sizes[h]!;
+      inserts.push(...trees.at(h, { zswap: { firstFree: 0, root }, "dust-commitment": { firstFree: 0, root }, "dust-generation": { firstFree: size, root } }));
     }
     return { schema, inserts };
   }

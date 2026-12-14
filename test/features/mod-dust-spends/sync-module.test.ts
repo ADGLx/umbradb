@@ -12,6 +12,7 @@ import { etagOf } from "../../private-sync/file-etag.js";
 import { bytesOf, follow } from "../../private-sync/tables/module/harness.js";
 import { DustModel, DustSubmodule, makeDustCore } from "../../private-sync/tables/module/dust-model.js";
 import { blockTime, type Damage, damaged, DUST_SPENDS_TABLES_SQL, entryOfRow, filesAfter, GeneratedDust, readsOf, type StoredDust, writeStored } from "./stored-spends.js";
+import { STORED_HEIGHT } from "../../backbone/ledger-state-rows.js";
 
 /**
  * `mod-dust-spends`' builder in `mod-dust`'s core (`src/private-sync/tables/module/`) over stored rows on both backends,
@@ -68,7 +69,7 @@ describe.each(BACKENDS)("mod-dust-spends in mod-dust's core on $name", (backend)
 
   const model = new DustModel("spends in the core", { eras: [FIRST] });
   async function stored(source: StoredDust = chain): Promise<TestDatabase> {
-    const database = await backend.database(DUST_SPENDS_TABLES_SQL);
+    const database = await backend.database(DUST_SPENDS_TABLES_SQL, STORED_HEIGHT);
     await writeStored(database.db, source, 0, HEAD);
     return database;
   }

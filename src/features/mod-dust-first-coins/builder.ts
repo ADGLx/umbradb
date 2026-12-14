@@ -203,15 +203,15 @@ export class FirstCoinsBuilder implements SubmoduleBuilder {
       sources: { [FIRST_COINS_NAME]: firstCoinSource(this.#rows, start.reads, first, this.#sourcePiece) },
       entriesBefore: async (name: string, height: number, read: RowRead) => {
         if (name !== FIRST_COINS_NAME) throw new Error(`mod-dust-first-coins gives no date-map column ${name}`);
-        return this.#entriesBefore(queryOf(read), first, height);
+        return this.#entriesBefore(read, first, height);
       },
     };
   }
 
   /** The first coins before block `height`: the tree's size after the block before it, 0 at the era's first block. */
-  async #entriesBefore(query: Query, first: number, height: number): Promise<number> {
+  async #entriesBefore(read: RowRead, first: number, height: number): Promise<number> {
     if (height < first) throw new RangeError(`mod-dust-first-coins: block ${height} is before the era's first block ${first}`);
-    return height === first ? 0 : this.#rows.treeSize(query, height - 1);
+    return height === first ? 0 : this.#rows.treeSize(read, height - 1);
   }
 
   async #checkMap(map: AppendOnlyFile, start: BuilderStart, query: Query): Promise<void> {
@@ -224,7 +224,7 @@ export class FirstCoinsBuilder implements SubmoduleBuilder {
       return;
     }
     if (at > start.height || at < start.first) throw new Error(`file/first-coins holds height ${at}, outside the era's blocks ${start.first} to ${start.height}`);
-    const held = await this.#rows.treeSize(query, at);
+    const held = await this.#rows.treeSize(start.read, at);
     if (map.size / FIRST_COIN_MAP_ENTRY_BYTES !== held) {
       throw new Error(`file/first-coins holds ${map.size / FIRST_COIN_MAP_ENTRY_BYTES} entries at height ${at}, and the chain's generation tree holds ${held} there`);
     }
@@ -264,7 +264,7 @@ export class FirstCoinsBuilder implements SubmoduleBuilder {
     }
     await pieces.flush();
     if (map.height === undefined || map.height < start.height) await map.append(start.height, new Uint8Array(0));
-    const size = await this.#rows.treeSize(query, start.height);
+    const size = await this.#rows.treeSize(start.read, start.height);
     if (next !== size) throw new Error(`file/first-coins holds ${next} entries at height ${start.height}, and the chain's generation tree holds ${size} there`);
   }
 
@@ -275,7 +275,7 @@ export class FirstCoinsBuilder implements SubmoduleBuilder {
       const updates = await this.#rows.updates(query, from, Math.min(start.height, from + this.#rangeHeights - 1));
       for (const block of byBlock(updates)) {
         const height = block[0]!.height;
-        checkUpdates(block, height, await this.#rows.treeSize(query, height));
+        checkUpdates(block, height, await this.#rows.treeSize(start.read, height));
         await pieces.add(height, block.map((u) => firstCoinChange(u.index, u.spentTime)));
       }
     }
@@ -291,9 +291,9 @@ export class FirstCoinsBuilder implements SubmoduleBuilder {
     const query = queryOf(block.read);
     const coins = await this.#rows.firstCoins(query, height, height);
     const updates = await this.#rows.updates(query, height, height);
-    const before = await this.#entriesBefore(query, this.#first, height);
+    const before = await this.#entriesBefore(block.read, this.#first, height);
     const after = checkIndexes(coins, before);
-    const size = await this.#rows.treeSize(query, height);
+    const size = await this.#rows.treeSize(block.read, height);
     if (after !== size) throw new Error(`block ${height} brings the first coins to ${after}, and the chain's generation tree holds ${size} after it`);
     checkUpdates(updates, height, size);
     const entries = concat(coins.map((coin) => firstCoinMapEntry(coin.owner)));

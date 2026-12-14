@@ -192,8 +192,8 @@ export interface RawLedgerPackage {
   /** A system transaction's cost, which the node adds to the block's fullness. */
   systemTransactionCost(transaction: RawSystemTransaction, params: RawParameters): SyntheticCost;
   /**
-   * The six commitment-tree values of a state that `core_ledger_state.states` stores, as the official indexer reads
-   * them.
+   * The six commitment-tree values of a state that `core-ledger-state`'s tree tables store, as the official indexer
+   * reads them.
    */
   stateTrees(state: RawState): StateSummary;
   /** A Dust coin's commitment, of a first coin's output as the package's event gives it (`QualifiedDustOutput`). */

@@ -8,7 +8,7 @@ import { tempFolder } from "../../private-sync/tables/module/harness.js";
 import { LEDGER_STATE_SCHEMA, StoredRows, storeRows } from "./stored-rows.js";
 
 /**
- * The submodule's three statements on PostgreSQL and PGlite, over `core_ledger_state.events` as `core-ledger-state`'s
+ * The submodule's three statements on PostgreSQL and PGlite, over `core_ledger_state.zswap_inputs` as `core-ledger-state`'s
  * migrations make it and its own statement writes it, with rows of other kinds among the nullifiers: each answers as
  * the stand-in read of the other tests does. Then the builder started over the database writes the stand-in's file.
  */

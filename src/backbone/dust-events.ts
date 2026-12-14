@@ -3,11 +3,12 @@
  * the kinds a module stores, read from `core-ledger-state`'s `ledger-events` item, each with its values
  * (`LedgerEvent.dust`, which the ledger adapter reads with a package of ledger 9 or later) and where it is.
  *
- * - **Where an event is**: its transaction's index in the block, and its number among that transaction's events, every
- *   kind but contract logs counted, from 0 in emission order: the key `(height, tx_index, event_index)` of its row in
- *   `core_ledger_state.events`, which the modules' rows take too. Contract logs are not in that table (the adapter
- *   gives them apart, as `vm-logs`), so an event after a contract log has a lower number than its place in the
- *   ledger's own list of the transaction's events.
+ * - **Where an event is**: its transaction's index in the block, its number among that transaction's events, every
+ *   kind but contract logs counted, from 0 in emission order, and its logical and physical segment. The number is the
+ *   one `core-ledger-state` gives every ledger event (`ledgerEventIndexes`), so the key `(height, tx_index,
+ *   event_index)` of a Dust row never meets another ledger event's. Contract logs are not counted (the adapter gives
+ *   them apart, as `vm-logs`), so an event after a contract log has a lower number than its place in the ledger's own
+ *   list of the transaction's events.
  * - **Ledger 9 and later only.** The fork from ledger 8 to 9 wipes the Dust state, so no Dust event of ledger 8 is
  *   needed by any reader: a block whose `ledger-version` is `v8` has no row, and its Dust events carry no values. A
  *   ledger 8 event that carries values, or a ledger 9 Dust event without them or with another kind's, fails the
@@ -26,6 +27,7 @@ import type { DustEventFields, LedgerEvent, LedgerEventKind } from "../ledger/ty
 import type { BlockContext } from "../modules/declaration.js";
 import { ledgerVersionOf } from "./core-block-commit/core-block-commit.js";
 import { LEDGER_EVENTS_ITEM } from "./core-ledger-state/core-ledger-state.js";
+import { ledgerEventIndexes } from "./core-ledger-state/events.js";
 
 /** Where a Dust event is in its block (see the module comment). */
 export interface DustEventPlace {
@@ -33,6 +35,10 @@ export interface DustEventPlace {
   readonly transaction: number;
   /** Its number among its transaction's events, every kind but contract logs counted, from 0. */
   readonly eventIndex: number;
+  /** The logical segment of its transaction that emitted it. */
+  readonly logicalSegment: number;
+  /** The physical segment of its transaction that emitted it. */
+  readonly physicalSegment: number;
 }
 
 /**
@@ -55,7 +61,7 @@ const VALUE_KIND_OF: ReadonlyMap<LedgerEventKind, DustEventFields["kind"]> = new
 const hex = (bytes: Uint8Array | null): string => (bytes === null ? "none" : `0x${Buffer.from(bytes).toString("hex")}`);
 
 /** Where an event is, as a module names it in what it throws: `block <height>, transaction <t>, event <e> (<kind>)`. */
-export function dustEventAt(height: bigint, place: DustEventPlace, kind: LedgerEventKind): string {
+export function dustEventAt(height: bigint, place: Pick<DustEventPlace, "transaction" | "eventIndex">, kind: LedgerEventKind): string {
   return `block ${height}, transaction ${place.transaction}, event ${place.eventIndex} (${kind})`;
 }
 const sameBytes = (a: Uint8Array | null, b: Uint8Array): boolean => a !== null && Buffer.compare(a, b) === 0;
@@ -90,11 +96,10 @@ export function dustRowsOf<K extends DustEventFields["kind"]>(
     );
   }
   const ledger = ledgerVersionOf(b);
-  const numbers = new Map<number, number>();
+  const indexes = ledgerEventIndexes(events as readonly LedgerEvent[]);
   const rows: DustRow<Extract<DustEventFields, { kind: K }>>[] = [];
-  for (const event of events as readonly LedgerEvent[]) {
-    const eventIndex = numbers.get(event.transaction) ?? 0;
-    numbers.set(event.transaction, eventIndex + 1);
+  for (const [i, event] of (events as readonly LedgerEvent[]).entries()) {
+    const eventIndex = indexes[i] as number;
     const at = dustEventAt(b.height, { transaction: event.transaction, eventIndex }, event.kind);
     const valueKind = VALUE_KIND_OF.get(event.kind);
     const dust = event.dust ?? null;
@@ -113,7 +118,13 @@ export function dustRowsOf<K extends DustEventFields["kind"]>(
     if (differences.length > 0) {
       throw new Error(`${moduleId}: ${at}: what core-ledger-state extracted is not its value: ${differences.join("; ")}`);
     }
-    const row: DustRow<DustEventFields> = Object.freeze({ ...dust, transaction: event.transaction, eventIndex });
+    const row: DustRow<DustEventFields> = Object.freeze({
+      ...dust,
+      transaction: event.transaction,
+      eventIndex,
+      logicalSegment: event.logicalSegment,
+      physicalSegment: event.physicalSegment,
+    });
     rows.push(row as DustRow<Extract<DustEventFields, { kind: K }>>);
   }
   return rows;

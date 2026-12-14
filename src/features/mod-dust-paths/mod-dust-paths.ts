@@ -20,7 +20,8 @@
  *   (`src/ledger/tree-hash.ts`, shared with `mod-shielded-paths`): a leaf is a commitment's bytes 0 to 30, the record
  *   keeps all 32. {@link modDustPaths} takes another, so a test passes a stand-in.
  * - **Requires** `mod-dust-registry` (so it runs only with `mod-dust`), and the tables it reads: `core-ledger-state`'s
- *   `ledger-state` (`core_ledger_state.states`: the Dust commitment tree's size and root after each block),
+ *   `ledger-state` (`core_ledger_state.dust_commitment_tree`: the Dust commitment tree's size and root where they
+ *   change),
  *   `core-dust-generations`' `dust-generations` (each first coin's commitment and position) and `core-dust-spends`'
  *   `dust-spends` (each spend's new coin's). It starts mid-chain: added to a database synced from 0, it reads what the
  *   core stored.

@@ -39,8 +39,8 @@ const folder = (): string => {
 /** The stored outputs in chain order, with the reference entry: the ciphertext's first 36 bytes, or 36 zero bytes. */
 async function storedOutputs(db: ProcessDatabase): Promise<{ height: number; position: number; commitment: string; evidence: string; ciphertext: Uint8Array | null; entry: Uint8Array }[]> {
   const rows = await db.query(
-    `SELECT height::int AS height, tree_index::int AS position, commitment, evidence, ciphertext FROM core_ledger_state.events
-     WHERE kind = 'zswap-output' ORDER BY height, tx_index, event_index`,
+    `SELECT height::int AS height, tree_index::int AS position, commitment, evidence, ciphertext FROM core_ledger_state.zswap_outputs
+     ORDER BY height, tx_index, event_index`,
   );
   return rows.map((row) => {
     const ciphertext = row.ciphertext === null ? null : Uint8Array.from(row.ciphertext as Uint8Array);
@@ -75,7 +75,7 @@ describe.each(PROCESS_BACKENDS)("mod-shielded-commitments over the fixture chain
       expect(outputs.map((o) => o.position)).toEqual(Array.from({ length: FIXTURE_COUNTS.outputs }, (_, i) => i));
       // The file at the head: the reference, 36 bytes a position of the tree.
       const reference = Buffer.concat(outputs.map((o) => o.entry));
-      const [state] = await db.query(`SELECT zswap_first_free::int AS size FROM core_ledger_state.states WHERE height = ${FIXTURE_HEAD}`);
+      const [state] = await db.query(`SELECT first_free::int AS size FROM core_ledger_state.zswap_tree WHERE height <= ${FIXTURE_HEAD} ORDER BY height DESC LIMIT 1`);
       expect(reference.length).toBe(36 * Number(state!.size));
       const file = await run.get("/mod-shielded/file/commitments");
       expect(file.status).toBe(200);
@@ -83,7 +83,7 @@ describe.each(PROCESS_BACKENDS)("mod-shielded-commitments over the fixture chain
       expect(manifest.commitments).toMatchObject({ fileBytes: 36, entries: FIXTURE_COUNTS.outputs, etag: etagOf("mod-shielded", manifest, "commitments", reference) });
       served.commitments = file.bytes;
       // Each height of the window: its manifest names the prefix of its height.
-      const sizes = new Map((await db.query("SELECT height::int AS h, zswap_first_free::int AS n FROM core_ledger_state.states")).map((r) => [Number(r.h), Number(r.n)]));
+      const sizes = new Map((await db.query(`SELECT s.height::int AS h, (SELECT t.first_free FROM core_ledger_state.zswap_tree t WHERE t.height <= s.height ORDER BY t.height DESC LIMIT 1)::int AS n FROM core_ledger_state.states s`)).map((r) => [Number(r.h), Number(r.n)]));
       for (let h = manifest.oldestHeight as number; h <= FIXTURE_HEAD; h++) {
         const at = await run.get(`/mod-shielded/${h}/manifest`);
         expect(at.status, `the manifest of ${h}`).toBe(200);

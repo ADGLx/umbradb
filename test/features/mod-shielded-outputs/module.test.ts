@@ -16,6 +16,7 @@ import { follow, makeCore, tempFolder } from "../../private-sync/tables/module/h
 import { ChainModel, ModelSubmodule } from "../../private-sync/tables/module/model.js";
 import { LEDGER_TABLES_SQL, readsOf, StoredChain } from "../mod-shielded-commitments/stored-rows.js";
 import { StoredOutputs } from "./stored-outputs.js";
+import { STORED_HEIGHT } from "../../backbone/ledger-state-rows.js";
 
 /**
  * The module `mod-shielded-outputs`: its declaration and registration, and its builder in `mod-shielded`'s core over
@@ -99,7 +100,7 @@ describe.each(BACKENDS)("mod-shielded-outputs in mod-shielded's core over stored
   }
 
   async function stored(outputs: StoredOutputs, damage?: { skip?: number }): Promise<TestDatabase> {
-    const database = await backend.database(LEDGER_TABLES_SQL);
+    const database = await backend.database(LEDGER_TABLES_SQL, STORED_HEIGHT);
     await outputs.write(database.db, 0, outputs.head, damage);
     return database;
   }
@@ -203,7 +204,7 @@ describe.each(BACKENDS)("mod-shielded-outputs in mod-shielded's core over stored
     const head = 40;
     const position = model.outputsBefore(25);
     const gapHeight = Array.from({ length: head }, (_, h) => h).find((h) => model.outputs(h)[0] <= position && position < model.outputs(h)[1])!;
-    const database = await backend.database(LEDGER_TABLES_SQL);
+    const database = await backend.database(LEDGER_TABLES_SQL, STORED_HEIGHT);
     try {
       await chain.write(database.db, 0, head, { skip: position });
       const rest = new ModelSubmodule(model, { id: "test-rest", names: { nullifiers: ["file", "table"], paths: ["file", "table"] } });

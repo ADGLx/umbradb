@@ -41,10 +41,14 @@
  * **At `on-db-write`** it writes the block's own rows, in the block's transaction:
  * - each changed root count as a signed change added to the stored one, a count that reaches 0 being deleted
  *   (`core_ledger_state.root_counts`), first: the reclamation at `on-settle` reads the counts after the block;
- * - the block's `states` row: the state key and root, and the first free index and root of the zswap tree and of the
- *   DUST commitment and generation trees, none null, read as the official indexer reads them (the packages'
- *   `stateTrees`);
- * - its `segment_results`, and its ledger `events` (each transaction's numbered from 0 in emission order).
+ * - the block's `states` row: the state key and root;
+ * - a row of each tree table (`zswap_tree`, `dust_commitment_tree`, `dust_generation_tree`) whose first free index or
+ *   root after the block differs from the tree's after the block before, and of every tree at height 0: the values
+ *   read as the official indexer reads them (the packages' `stateTrees`), none null. The values after the block before
+ *   are kept in memory with it (below), else read once from each table's last row at or below h − 1;
+ * - its `segment_results`, and its ledger events by kind (`./events.ts`: `zswap_inputs`, `zswap_outputs`,
+ *   `contract_deploys`, `other_events`; each transaction's numbered from 0 in emission order, every kind but contract
+ *   logs counted, the Dust kinds stored only by the Dust modules).
  *
  * It writes no node there: the nodes the worker flushed are written at `on-settle` (see "Reclamation" below), a stored
  * key written with another child list taking it, as the node's own storage does, and one written with its stored child
@@ -67,8 +71,8 @@
  *
  * **The block before, from memory.** Once `on-db-write` has written a block's rows, it keeps in memory, per process
  * context, what the next block takes of them ({@link KeptBlock}): the block's height, hash, ledger and time (its
- * `core_block_commit.blocks` row), its state's key and root (its `states` row), and the key of each state of the
- * retention window after the block, L(h) to h. It keeps copies of those bytes, taken before the block's first write,
+ * `core_block_commit.blocks` row), its state's key and root (its `states` row), its three trees (each tree table's last
+ * row at or below h), and the key of each state of the retention window after the block, L(h) to h. It keeps copies of those bytes, taken before the block's first write,
  * from which its state row is written: the published items and the block context hold the original buffers, which
  * another module may change, also while the writes go on. At the next block's `on-compute` it takes the state at h − 1,
  * the parent time and the keys the block releases from there, and sends none of those reads (up to three: a block that
@@ -102,8 +106,8 @@
  * - the contracts its transactions call or deploy (`block-parsed`);
  * - the contracts its chain events name as maintained (`Midnight::ContractMaintain`), since a maintenance update
  *   changes the contract's state too;
- * - at F, every contract deployed before it (its `contract-deploy` events, read at h − 1), since every contract gets a
- *   row with its converted keys at F.
+ * - at F, every contract deployed before it (`contract_deploys`, read at h − 1), since every contract gets a row with
+ *   its converted keys at F.
  *
  * **Retained states.** The `ledger-state` item is also a `process` item ({@link RetainedStates}, published at
  * `on-start-db`). A module that requires it loads the state after a height inside the window at its read's cursor, in
@@ -204,14 +208,20 @@ import {
   blockTimeMsAt,
   CORE_LEDGER_STATE_MIGRATIONS,
   deployedBelow,
-  insertEvents,
   insertSegmentResults,
   insertStateRow,
+  insertTreeRow,
+  LEDGER_TREES,
+  sameTree,
   STATES_TABLE,
   type StoredState,
   stateAt,
   stateKeysByHeight,
+  TREE_TABLES,
+  type TreeValues,
+  treesAtOrBelow,
 } from "./sql.js";
+import { writeLedgerEvents } from "./events.js";
 import { type CopyCounted, type CopyFault, CountsCopy, reclamationCacheOf, withCountsCopy } from "./counts-copy.js";
 import { StoredKeys } from "./stored-keys.js";
 import {
@@ -469,6 +479,8 @@ export interface KeptBlock {
   /** The state's key and root: what its `core_ledger_state.states` row holds. */
   readonly stateKey: Uint8Array;
   readonly stateRoot: Uint8Array;
+  /** The three trees after the block: what each tree table's last row at or below `height` holds. */
+  readonly trees: TreeValues;
   /**
    * The key of the state after each block of the retention window after `height`, L(h) to h, by height in height
    * order: read once at a run's first height, then added to and dropped from as each block is kept.
@@ -503,14 +515,22 @@ interface OwnedBytes {
   readonly hash: Uint8Array;
   readonly stateKey: Uint8Array;
   readonly stateRoot: Uint8Array;
+  readonly trees: TreeValues;
 }
 
 /** Block `b`'s {@link OwnedBytes}, from `applied` and its block context. */
 function ownedBytes(b: BlockContext, applied: AppliedState): OwnedBytes {
+  const { summary } = applied;
+  const tree = (firstFree: bigint, root: Uint8Array) => Object.freeze({ firstFree, root: Uint8Array.from(root) });
   return Object.freeze({
     hash: Uint8Array.from(b.hash),
     stateKey: Uint8Array.from(applied.stateKey),
     stateRoot: Uint8Array.from(applied.stateRoot),
+    trees: Object.freeze({
+      zswap: tree(summary.zswapFirstFree, summary.zswapRoot),
+      "dust-commitment": tree(summary.dustCommitmentFirstFree, summary.dustCommitmentRoot),
+      "dust-generation": tree(summary.dustGenerationFirstFree, summary.dustGenerationRoot),
+    }),
   });
 }
 
@@ -539,6 +559,7 @@ function keepBlock(p: ProcessContext, b: BlockContext, owned: OwnedBytes, option
     timestampMs: blockHeaderOf(b).timestampMs,
     stateKey: owned.stateKey,
     stateRoot: owned.stateRoot,
+    trees: owned.trees,
     stateKeys,
   });
   KEPT.set(p, options.keep?.(kept) ?? kept);
@@ -853,25 +874,56 @@ export function itemsOf(applied: AppliedState): {
 }
 
 /**
- * Writes the block `applied` describes, its own rows, in its transaction (see the module comment): its root-count
- * changes first, its `states` row, its `segment_results` and its ledger `events`. Not its nodes: `on-settle` writes them.
+ * The trees after the block before `b` (see the module comment): what `p` kept of it when `b` continues it and it is the
+ * block at h − 1, else each tree table's last row at or below h − 1, read through `w`; null at height 0, and where a
+ * table holds no row at or below h − 1. With the checking option the kept values are also read and compared, a
+ * difference failing the block with the height, the tree and both values.
  */
-export async function writeBlockRows(w: Pick<BlockWriteHandle, "execute">, applied: AppliedState): Promise<void> {
-  const { batch, output, summary, height, stateKey, stateRoot } = applied;
+async function treesBefore(
+  p: ProcessContext,
+  b: BlockContext,
+  w: Pick<BlockWriteHandle, "query">,
+  options: CoreLedgerStateOptions,
+): Promise<TreeValues | null> {
+  if (b.height === 0n) return null;
+  const kept = keptBefore(p, b);
+  if (kept === null) return treesAtOrBelow(w, b.height - 1n);
+  if (options.checkKept === true) {
+    const stored = await treesAtOrBelow(w, b.height - 1n);
+    for (const tree of LEDGER_TREES) {
+      const memory = kept.trees[tree];
+      const database = stored?.[tree];
+      if (database !== undefined && sameTree(memory, database)) continue;
+      const show = (value: { readonly firstFree: bigint; readonly root: Uint8Array } | undefined) =>
+        value === undefined ? "none" : `${value.firstFree} ${hex(value.root)}`;
+      throw keptDiffers(b, `the last row of ${TREE_TABLES[tree]} at or below ${kept.height}`, show(memory), show(database));
+    }
+  }
+  return kept.trees;
+}
+
+/**
+ * Writes the block `applied` describes, its own rows, in its transaction (see the module comment): its root-count
+ * changes first, its `states` row, a row of each tree that differs from `before` (the trees after the block before,
+ * null when none are stored: every tree is written), its `segment_results` and its ledger events by kind. Not its
+ * nodes: `on-settle` writes them.
+ */
+export async function writeBlockRows(
+  w: Pick<BlockWriteHandle, "execute">,
+  applied: AppliedState,
+  trees: TreeValues,
+  before: TreeValues | null,
+): Promise<void> {
+  const { batch, output, height, stateKey, stateRoot } = applied;
   const counts = batch.rootCounts.filter((count) => count.delta !== 0);
   if (counts.length > 0) await addRootCounts(w, counts);
-  await insertStateRow(w, { ...summary, height, stateKey, stateRoot });
+  await insertStateRow(w, { height, stateKey, stateRoot });
+  for (const tree of LEDGER_TREES) {
+    if (before === null || !sameTree(before[tree], trees[tree])) await insertTreeRow(w, tree, height, trees[tree]);
+  }
   const segments = output.results.flatMap((result, tx) => result.segments.map((s) => ({ tx, ...s })));
   if (segments.length > 0) await insertSegmentResults(w, height, segments);
-  if (output.events.length > 0) {
-    const numbers = new Map<number, number>();
-    const indexes = output.events.map((event) => {
-      const index = numbers.get(event.transaction) ?? 0;
-      numbers.set(event.transaction, index + 1);
-      return BigInt(index);
-    });
-    await insertEvents(w, height, output.events, indexes);
-  }
+  await writeLedgerEvents(w, height, output.events);
 }
 
 /** The block `on-compute` computed for `b`, taken for its `on-db-write`; throws when it is not `b`'s. */
@@ -1154,7 +1206,7 @@ export function coreLedgerState(options: CoreLedgerStateOptions = {}): DefinedMo
         lifetimes: ["block", "table", "process"],
         table: {
           schema: "core_ledger_state",
-          tables: ["nodes", "root_counts", "states", "ref_counts", "unreferenced"],
+          tables: ["nodes", "root_counts", "states", "ref_counts", "unreferenced", "zswap_tree", "dust_commitment_tree", "dust_generation_tree"],
           kind: "mutable",
           // The node tables take part in the contents hash by the nodes they hold, and no block captures them; the
           // counts and the queue are checked against the rows.
@@ -1164,7 +1216,7 @@ export function coreLedgerState(options: CoreLedgerStateOptions = {}): DefinedMo
       {
         name: LEDGER_EVENTS_ITEM,
         lifetimes: ["block", "table"],
-        table: { schema: "core_ledger_state", tables: ["events"], kind: "append-only" },
+        table: { schema: "core_ledger_state", tables: ["zswap_inputs", "zswap_outputs", "contract_deploys", "other_events"], kind: "append-only" },
       },
       {
         name: SEGMENT_RESULTS_ITEM,
@@ -1191,10 +1243,11 @@ export function coreLedgerState(options: CoreLedgerStateOptions = {}): DefinedMo
       },
       async "on-db-write"(p, b, w) {
         const { applied } = pendingOf(p, b);
-        // Copies taken before the first write: the state row is written from them, and the same are kept.
+        // Copies taken before the first write: the state and tree rows are written from them, and the same are kept.
         const owned = ownedBytes(b, applied);
         const writeFrom = performance.now();
-        await writeBlockRows(w, { ...applied, stateKey: owned.stateKey, stateRoot: owned.stateRoot });
+        const before = await treesBefore(p, b, w, options);
+        await writeBlockRows(w, { ...applied, stateKey: owned.stateKey, stateRoot: owned.stateRoot }, owned.trees, before);
         traceAdd("writeBlockMs", performance.now() - writeFrom);
         keepBlock(p, b, owned, options);
       },

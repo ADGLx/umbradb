@@ -8,14 +8,17 @@ import { DUST_SPENDS_MIGRATIONS, dustSpendsOf, writeSpendRows } from "../../src/
 import { BACKENDS } from "../db/backends.js";
 import { fromHex, RAW } from "../ledger/adapter-fixtures.js";
 import { type DustFixture, element, FIXTURES, placeOf, REFERENCE, treeRoot } from "../ledger/dust-event-checks.js";
-import { dustBlock, ledgerEventsAt } from "./dust-modules.js";
+import { dustBlock, ledgerEventsAt, readEvent } from "./dust-modules.js";
 
 /**
  * What the two Dust modules store for the real blocks of Preprod and Mainnet across the fork from ledger 8 to 9
  * (`test/ledger/fixtures/dust-events/`), on PostgreSQL and PGlite: every fixture block, of either ledger, goes
  * through both modules' rows and writes, and then the stored rows are checked:
  * - none at a height of ledger 8;
- * - every stored field equals the independent decoder's value for the same event (`reference.json`), field by field;
+ * - each row's logical and physical segments are its event's source, and they differ in some rows;
+ * - every stored field equals the independent decoder's value for the same event (`reference.json`), field by field; a
+ *   first coin's record has no spent time there; an update's owner, initial nonce and Night value, which its row no
+ *   longer stores, are the stored first coin's of its generation index, where the fixture holds that first coin;
  * - where the fixture holds the whole era up to a stored state: the stored first coins and spends are as many as the
  *   state's first free commitment position, the first coins as many as its first free generation index, and the
  *   roots the stored rows make are the state's; at Mainnet's single blocks after that, positions continue from the
@@ -32,29 +35,33 @@ const SCHEMA = [
 
 type Row = Record<string, string | null>;
 
-const KEY = "height::text, tx_index::text, event_index::text";
+const KEY = "height::text, tx_index::text, event_index::text, logical_segment::text, physical_segment::text";
 const SQL = {
   spends: `SELECT ${KEY}, encode(nullifier, 'hex') AS nullifier, declared_time::text, fee::text, encode(commitment, 'hex') AS commitment,
     commitment_index::text FROM core_dust_spends.spends t ORDER BY t.height, t.tx_index, t.event_index`,
   firstCoins: `SELECT ${KEY}, initial_value::text, encode(owner, 'hex') AS owner, encode(nonce, 'hex') AS nonce,
     encode(initial_nonce, 'hex') AS initial_nonce, creation_time::text, commitment_index::text, encode(commitment, 'hex') AS commitment,
-    generation_index::text, night_value::text, dtime::text, encode(generation_leaf, 'hex') AS generation_leaf
+    generation_index::text, night_value::text, encode(generation_leaf, 'hex') AS generation_leaf
     FROM core_dust_generations.first_coins t ORDER BY t.height, t.tx_index, t.event_index`,
-  updates: `SELECT ${KEY}, generation_index::text, dtime::text, night_value::text, encode(owner, 'hex') AS owner,
-    encode(initial_nonce, 'hex') AS initial_nonce, encode(generation_leaf, 'hex') AS generation_leaf
+  updates: `SELECT ${KEY}, generation_index::text, dtime::text, encode(generation_leaf, 'hex') AS generation_leaf
     FROM core_dust_generations.updates t ORDER BY t.height, t.tx_index, t.event_index`,
 } as const;
 
 /** What a backend stored, by fixture and table. */
 type Stored = Record<string, { spends: Row[]; firstCoins: Row[]; updates: Row[] }>;
 
-/** The reference's value of each stored column it covers, for the event at `row`'s key. */
-function referenceColumns(network: string, kind: string, row: Row): Row {
+/** The reference's value for the event at `row`'s key. */
+function referenceOf(network: string, kind: string, row: Row): (typeof REFERENCE)[number] {
   const value = REFERENCE.find(
     (v) => v.network === network && String(v.height) === row.height && String(v.txIndex) === row.tx_index && String(v.eventIndex) === row.event_index,
   );
   if (value === undefined || value.kind !== kind) throw new Error(`no reference for the ${kind} at ${network} ${row.height}/${row.tx_index}/${row.event_index}`);
-  const { poc, package: pkg } = value;
+  return value;
+}
+
+/** The reference's value of each stored column it covers, for the event at `row`'s key. */
+function referenceColumns(network: string, kind: string, row: Row): Row {
+  const { poc, package: pkg } = referenceOf(network, kind, row);
   if (kind === "dust-spend-processed") {
     return { declared_time: String(poc.time), fee: String(poc.fee), commitment_index: String(poc.position) };
   }
@@ -64,13 +71,15 @@ function referenceColumns(network: string, kind: string, row: Row): Row {
       initial_value: String(pkg.initialValue), owner: element(poc.owner), nonce: element(pkg.nonce), initial_nonce: String(pkg.backingNight),
       creation_time: String(pkg.ctime), commitment_index: String(poc.position), commitment: String(poc.commitment),
       generation_index: String(poc.generationIndex), night_value: String(generation.value),
-      dtime: generation.dtime === null ? null : String(generation.dtime),
     };
   }
-  return {
-    dtime: poc.dtime === null ? null : String(poc.dtime), night_value: String(pkg.value), owner: element(poc.owner),
-    initial_nonce: String(poc.nonce), generation_leaf: String(pkg.leafHash),
-  };
+  return { dtime: poc.dtime === null ? null : String(poc.dtime), generation_leaf: String(pkg.leafHash) };
+}
+
+/** The record an update's reference value carries: what its first coin's row must hold. */
+function updateRecord(network: string, row: Row): Row {
+  const { poc, package: pkg } = referenceOf(network, "dust-generation-dtime-update", row);
+  return { generation_index: row.generation_index ?? null, night_value: String(pkg.value), owner: element(poc.owner), initial_nonce: String(poc.nonce) };
 }
 
 /** `row` restricted to `columns`' names. */
@@ -128,6 +137,18 @@ describe.each(BACKENDS)("the Dust modules' rows of the fixture blocks, stored on
       // None at a height of ledger 8, one per ledger 9 Dust event.
       expect(all.filter((row) => fixture.blocks[row.height as string] !== "v9"), fixture.network).toEqual([]);
       expect(all).toHaveLength(fixture.events.filter((event) => event.ledger === "v9").length);
+      // Each row's segments are its event's source (the ledger's), which differ in most Preprod rows.
+      let differ = 0;
+      for (const row of all) {
+        const event = fixture.events.find((e) => String(e.height) === row.height && String(e.txIndex) === row.tx_index && String(e.eventIndex) === row.event_index);
+        const read = readEvent(event as (typeof fixture.events)[number]);
+        expect([row.logical_segment, row.physical_segment], `${fixture.network} ${row.height}/${row.tx_index}/${row.event_index}`).toEqual([
+          String(read.logicalSegment),
+          String(read.physicalSegment),
+        ]);
+        if (row.logical_segment !== row.physical_segment) differ += 1;
+      }
+      if (fixture.network === "preprod") expect(differ).toBeGreaterThan(0);
       // Every field the reference covers.
       for (const [kind, list] of [["dust-spend-processed", rows.spends], ["dust-initial-utxo", rows.firstCoins], ["dust-generation-dtime-update", rows.updates]] as const) {
         for (const row of list) {
@@ -135,7 +156,23 @@ describe.each(BACKENDS)("the Dust modules' rows of the fixture blocks, stored on
           expect(pick(row, reference), placeOf(fixture.network, { height: Number(row.height), txIndex: Number(row.tx_index), eventIndex: Number(row.event_index) })).toEqual(reference);
         }
       }
-      // Spends' nullifiers and commitments: the stored columns of core_ledger_state.events.
+      // A first coin's record is unspent when created: the reference's spent time is null.
+      for (const row of rows.firstCoins) {
+        const generation = referenceOf(fixture.network, "dust-initial-utxo", row).poc.generation as Record<string, unknown>;
+        expect(generation.dtime, placeOf(fixture.network, { height: Number(row.height), txIndex: Number(row.tx_index), eventIndex: Number(row.event_index) })).toBeNull();
+      }
+      // An update's record is its first coin's, where the fixture holds the first coin (stored in the same era).
+      let matched = 0;
+      for (const row of rows.updates) {
+        const coin = rows.firstCoins.find((c) => c.generation_index === row.generation_index);
+        if (coin === undefined) continue;
+        matched += 1;
+        expect(pick(coin, updateRecord(fixture.network, row)), `${fixture.network} update ${row.height}/${row.tx_index}/${row.event_index}`).toEqual(
+          updateRecord(fixture.network, row),
+        );
+      }
+      expect(matched, fixture.network).toBeGreaterThan(0);
+      // Spends' nullifiers and commitments: the columns the recorded build extracted from each event.
       for (const row of rows.spends) {
         const event = fixture.events.find((e) => String(e.height) === row.height && String(e.txIndex) === row.tx_index && String(e.eventIndex) === row.event_index);
         expect([row.nullifier, row.commitment]).toEqual([event?.nullifier, event?.commitment]);

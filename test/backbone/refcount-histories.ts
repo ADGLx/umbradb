@@ -62,12 +62,18 @@ export interface FacetOptions {
   readonly hash?: boolean;
   /** Also the contents hash with `nodes` taken by its raw rows ({@link RAW_HASH}). */
   readonly raw?: boolean;
-  /** Also every row of `states`, `segment_results` and `events`, not only those of the height. */
+  /** Also every row of the tables keyed by height first ({@link HEIGHT_TABLES}), not only those of the height. */
   readonly whole?: boolean;
 }
 
-/** The tables of `core_ledger_state` keyed by height first, whose rows R28 compares. */
-const HEIGHT_TABLES = ["states", "segment_results", "events"] as const;
+/**
+ * The tables of `core_ledger_state` keyed by height first, whose rows R28 compares: the states, the segment results,
+ * the ledger events by kind and the trees (a tree's table has a row only at a height where the tree changed).
+ */
+const HEIGHT_TABLES = [
+  "states", "segment_results", "zswap_inputs", "zswap_outputs", "contract_deploys", "other_events", "zswap_tree",
+  "dust_commitment_tree", "dust_generation_tree",
+] as const;
 
 /**
  * The keys each stored row gives the node set (its own and its embedded nodes'), by `key:md5(children)`: a row is

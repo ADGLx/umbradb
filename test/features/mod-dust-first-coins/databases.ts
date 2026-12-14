@@ -8,7 +8,7 @@ import type { FirstCoinChain } from "./chain.js";
  * The two backends for the first-coins tests, holding a chain's rows in the core's own tables (`core-ledger-state`'s
  * and `core-dust-generations`' migrations): PGlite in memory, and PostgreSQL 18 on a Testcontainers server (a free
  * port, removed at the end). The submodule reads them through its own SQL, by reads as the core's `db` item gives
- * them.
+ * them, each at the height of the last block written (the tree reads refuse a height above it).
  */
 
 export interface RowsDatabase {
@@ -39,7 +39,13 @@ const pglite: RowsBackend = {
   async database(chain) {
     const pg = new PGlite();
     await pg.exec(chain.storedRows(chain.head + 1).schema);
-    const read: RowRead = Object.freeze({ height: null, query: async (sql: string, params?: unknown[]) => (await pg.query<Record<string, unknown>>(sql, params ?? [])).rows });
+    let height: bigint | null = null;
+    const read: RowRead = Object.freeze({
+      get height() {
+        return height;
+      },
+      query: async (sql: string, params?: unknown[]) => (await pg.query<Record<string, unknown>>(sql, params ?? [])).rows,
+    });
     return {
       read,
       reads: { read: (body) => body(read) },
@@ -47,6 +53,7 @@ const pglite: RowsBackend = {
         await pg.transaction(async (tx) => {
           for (const [sql, params] of insertsFrom(c, from)) await tx.query(sql, params.map((v) => (typeof v === "bigint" ? v.toString() : v)));
         });
+        height = BigInt(c.head);
       },
       close: () => pg.close(),
     };
@@ -69,8 +76,11 @@ function postgresBackend(): RowsBackend {
       const db = await server.createDatabase();
       await db.exec(chain.storedRows(chain.head + 1).schema);
       const param = (value: unknown): unknown => (value instanceof Uint8Array ? Buffer.from(value) : typeof value === "bigint" ? value.toString() : value);
+      let height: bigint | null = null;
       const read: RowRead = Object.freeze({
-        height: null,
+        get height() {
+          return height;
+        },
         query: async (sql: string, params?: unknown[]) => [...(await db.admin.unsafe(sql, (params ?? []).map(param) as never[]))] as Record<string, unknown>[],
       });
       return {
@@ -80,6 +90,7 @@ function postgresBackend(): RowsBackend {
           await db.admin.begin(async (tx) => {
             for (const [sql, params] of insertsFrom(c, from)) await tx.unsafe(sql, params.map(param) as never[]);
           });
+          height = BigInt(c.head);
         },
         close: async () => undefined,
       };

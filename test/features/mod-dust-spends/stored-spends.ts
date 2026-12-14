@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto";
 
 import { DUST_SPENDS_MIGRATIONS, SPENDS_TABLE } from "../../../src/backbone/core-dust-spends/sql.js";
-import { CORE_LEDGER_STATE_MIGRATIONS, STATES_TABLE } from "../../../src/backbone/core-ledger-state/sql.js";
+import { TREE_AT_SQL } from "../../../src/backbone/core-ledger-state/sql.js";
 import type { Database } from "../../../src/db/api.js";
-import { SPEND_COUNT_SQL, SPENDS_SQL } from "../../../src/features/mod-dust-spends/rows.js";
+import { SPENDS_SQL } from "../../../src/features/mod-dust-spends/rows.js";
 import { encodeSpendChunk, SPEND_CHUNK_ENTRIES, type SpendFileEntry, spendEntryOf, spendIndexEntry } from "../../../src/private-sync/tables/index.js";
 import type { ReadSource, RowRead } from "../../../src/private-sync/tables/module/index.js";
+import { ledgerStateSchema, STATE_ROW_SQL, treeRowSql } from "../../backbone/ledger-state-rows.js";
 
 /**
  * Stored Dust spends for the tests of `mod-dust-spends` without a ledger: the rows of `core_dust_spends.spends` and the
- * two Dust tree counts of `core_ledger_state.states` that the core modules would store for a chain, written into a
+ * two Dust tree counts of `core-ledger-state`'s tree tables that the core modules would store for a chain, written into a
  * database that holds only those two modules' tables (their migrations), or answered by a stand-in read. Before the
  * ledger era's first block the states hold an earlier era's counts, as a real chain's do, and a stored spend there
  * (which the core never writes) shows that no query reaches below the era. The expected files are computed here from
@@ -18,8 +19,7 @@ import type { ReadSource, RowRead } from "../../../src/private-sync/tables/modul
 
 /** `core-ledger-state`'s and `core-dust-spends`' tables, as their migrations create them. */
 export const DUST_SPENDS_TABLES_SQL = [
-  "CREATE SCHEMA core_ledger_state;",
-  ...CORE_LEDGER_STATE_MIGRATIONS.map((m) => m.sql),
+  ledgerStateSchema(),
   "CREATE SCHEMA core_dust_spends;",
   ...DUST_SPENDS_MIGRATIONS.map((m) => m.sql),
 ].join("\n");
@@ -188,8 +188,9 @@ export function damaged(chain: StoredDust, damage: Damage): StoredDust {
 }
 
 /**
- * A read that answers the builder's two statements from `chain`, as the database would (the spends' columns in the
- * types the core's read gives them), and counts the rows and the heights it is asked for.
+ * A read that answers the builder's statements from `chain`, as the database would (the spends' columns in the types
+ * the core's read gives them; each Dust tree's row at a height, the count stored there), and counts the rows and the
+ * heights it is asked for.
  */
 export function standInRead(chain: StoredDust, asked: { rows: number; lowest: number } = { rows: 0, lowest: Number.POSITIVE_INFINITY }): RowRead {
   return {
@@ -207,11 +208,14 @@ export function standInRead(chain: StoredDust, asked: { rows: number; lowest: nu
         asked.rows += out.length;
         return out;
       }
-      if (sql === SPEND_COUNT_SQL) {
+      const tree = sql === TREE_AT_SQL["dust-commitment"] ? "commitment" : sql === TREE_AT_SQL["dust-generation"] ? "generation" : undefined;
+      if (tree !== undefined) {
         const height = Number(params[0]);
         asked.lowest = Math.min(asked.lowest, height);
         const counts = chain.countsAt(height);
-        return counts === undefined ? [] : [{ spends: BigInt(counts.commitmentFirstFree - counts.generationFirstFree) }];
+        if (counts === undefined) return [{ covered: true, height: null, first_free: null, root: null }];
+        const size = tree === "commitment" ? counts.commitmentFirstFree : counts.generationFirstFree;
+        return [{ covered: true, height: BigInt(height), first_free: BigInt(size), root: Uint8Array.of(0) }];
       }
       throw new Error(`the stand-in read does not answer ${sql.slice(0, 60)}`);
     },
@@ -228,19 +232,25 @@ export async function writeStored(db: Database, chain: StoredDust, from: number,
       const rows = chain.rowsAt(h);
       for (const row of rows) {
         await tx.execute(
-          `INSERT INTO ${SPENDS_TABLE} (height, tx_index, event_index, nullifier, declared_time, fee, commitment, commitment_index)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          `INSERT INTO ${SPENDS_TABLE} (height, tx_index, event_index, logical_segment, physical_segment, nullifier, declared_time, fee,
+             commitment, commitment_index) VALUES ($1, $2, $3, 0, 0, $4, $5, $6, $7, $8)`,
           [BigInt(h), BigInt(row.txIndex), BigInt(row.eventIndex), row.nullifier, BigInt(row.declaredTime), row.fee, row.commitment, BigInt(row.position)],
         );
       }
       const counts = chain.countsAt(h);
       if (counts === undefined) continue;
       const key = drawn(`state/${h}`);
-      await tx.execute(
-        `INSERT INTO ${STATES_TABLE} (height, state_key, state_root, zswap_first_free, zswap_root, dust_commitment_first_free,
-           dust_commitment_root, dust_generation_first_free, dust_generation_root) VALUES ($1, $2, $2, 0, $2, $3, $2, $4, $2)`,
-        [BigInt(h), key, BigInt(counts.commitmentFirstFree), BigInt(counts.generationFirstFree)],
-      );
+      await tx.execute(STATE_ROW_SQL, [BigInt(h), key, key]);
+      // A tree row where the tree changes from the height before, and every tree at the first height stored.
+      const before = chain.countsAt(h - 1);
+      const zero = Uint8Array.of(0);
+      if (before === undefined) await tx.execute(treeRowSql("zswap"), [BigInt(h), 0n, zero]);
+      if (before?.commitmentFirstFree !== counts.commitmentFirstFree) {
+        await tx.execute(treeRowSql("dust-commitment"), [BigInt(h), BigInt(counts.commitmentFirstFree), zero]);
+      }
+      if (before?.generationFirstFree !== counts.generationFirstFree) {
+        await tx.execute(treeRowSql("dust-generation"), [BigInt(h), BigInt(counts.generationFirstFree), zero]);
+      }
     }
   });
 }

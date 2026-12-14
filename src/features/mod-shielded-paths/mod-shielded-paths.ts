@@ -16,8 +16,9 @@
  *   (`src/ledger/tree-hash.ts`, shared with `mod-dust-paths`). {@link modShieldedPaths} takes another, so a test
  *   passes a stand-in.
  * - **Requires** `mod-shielded-registry` (so it runs only with `mod-shielded`), and the tables it reads:
- *   `core-ledger-state`'s `ledger-state` (`core_ledger_state.states`: the Zswap tree's size and root after each block)
- *   and `ledger-events` (`core_ledger_state.events`: each shielded output's commitment and tree position). It starts
+ *   `core-ledger-state`'s `ledger-state` (`core_ledger_state.zswap_tree`: the Zswap tree's size and root where they
+ *   change) and `ledger-events` (`core_ledger_state.zswap_outputs`: each shielded output's commitment and tree
+ *   position). It starts
  *   mid-chain: added to a database synced from 0, it reads what the core stored.
  */
 

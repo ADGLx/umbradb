@@ -72,14 +72,16 @@ interface Stored {
 
 async function stored(db: ProcessDatabase): Promise<Stored> {
   const outputs = await db.query(
-    `SELECT tree_index::int AS position, commitment, ciphertext FROM core_ledger_state.events
-     WHERE kind = 'zswap-output' ORDER BY height, tx_index, event_index`,
+    `SELECT tree_index::int AS position, commitment, ciphertext FROM core_ledger_state.zswap_outputs
+     ORDER BY height, tx_index, event_index`,
   );
   expect(outputs.map((o) => Number(o.position))).toEqual(Array.from({ length: FIXTURE_COUNTS.outputs }, (_, i) => i));
   const commitments = outputs.map((o) => Uint8Array.from(o.commitment as Uint8Array));
   const ciphertexts = outputs.map((o) => (o.ciphertext === null ? null : Uint8Array.from(o.ciphertext as Uint8Array)));
   const entries = Buffer.concat(ciphertexts.map((c) => (c === null ? new Uint8Array(36) : c.subarray(0, 36))));
-  const states = await db.query("SELECT height::int AS h, zswap_first_free::int AS n, zswap_root AS root FROM core_ledger_state.states");
+  const states = await db.query(
+    `SELECT s.height::int AS h, (SELECT t.first_free FROM core_ledger_state.zswap_tree t WHERE t.height <= s.height ORDER BY t.height DESC LIMIT 1)::int AS n, (SELECT t.root FROM core_ledger_state.zswap_tree t WHERE t.height <= s.height ORDER BY t.height DESC LIMIT 1) AS root FROM core_ledger_state.states s`,
+  );
   return {
     commitments,
     entries,

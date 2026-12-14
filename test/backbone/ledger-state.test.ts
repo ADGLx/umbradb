@@ -393,13 +393,11 @@ describe("on the recorded ranges from genesis (each skipped by name without its 
       expect(stored).toHaveLength(Number(to) + 1);
       const differing = stored.filter((row) => roots.get(hashAt.get(row.h as string) as string) !== row.root);
       expect(differing.map((row) => row.h)).toEqual([]);
-      // The six tree values `core-ledger-state` stores, at every stored height, none null.
-      const [trees] = await db.query(
-        `SELECT count(*)::int AS n FROM core_ledger_state.states WHERE zswap_first_free IS NULL OR zswap_root IS NULL
-           OR dust_commitment_first_free IS NULL OR dust_commitment_root IS NULL OR dust_generation_first_free IS NULL
-           OR dust_generation_root IS NULL`,
-      );
-      expect(trees).toEqual({ n: 0 });
+      // Each tree has its row at the first stored height, so every stored height has a value of each.
+      for (const tree of ["zswap_tree", "dust_commitment_tree", "dust_generation_tree"]) {
+        const [first] = await db.query(`SELECT min(height)::text AS h FROM core_ledger_state.${tree}`);
+        expect(first, tree).toEqual({ h: stored[0]?.h });
+      }
       await after?.(db, hashAt);
     } finally {
       await backend.stop();

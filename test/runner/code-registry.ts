@@ -54,7 +54,7 @@ export const REFUSALS_AND_HALTS: RefusalsAndHalts = Object.freeze({
     "callback-error", "database-error", "parent-mismatch", "finality-conflict", "node-requirement",
     "duplicate-block-hash", "unknown-runtime", "bad-version-digest", "pin-mismatch", "metadata-mismatch",
     "root-mismatch", "ledger-refcount-invalid", "unexpected-cursor", "writer-lock-lost", "truncate-not-allowed",
-    "position-out-of-range",
+    "position-out-of-range", "duplicate-contract-address", "dust-generation-mismatch",
   ]),
 });
 
@@ -472,6 +472,23 @@ export const REGISTRY: Readonly<Record<string, readonly CodeTest[]>> = Object.fr
   ],
   "halt:truncate-not-allowed": [
     { file: `${RUNNER}/halts.test.ts`, test: "a TRUNCATE in on-db-write halts with truncate-not-allowed, the module and the point"},
+  ],
+  "halt:duplicate-contract-address": [
+    {
+      file: "test/backbone/ledger-event-tables.test.ts",
+      test: "halts a deploy address stored twice, in one block or two, with duplicate-contract-address; another refusal passes as it is",
+    },
+  ],
+  "halt:dust-generation-mismatch": [
+    { file: "test/backbone/core-dust-generations.test.ts", test: "halts an update with no first coin in its ledger era" },
+    {
+      file: "test/backbone/core-dust-generations.test.ts",
+      test: "halts a first coin whose dtime is set: the ledger creates every record with its Night unspent",
+    },
+    {
+      file: "test/backbone/core-dust-generations.test.ts",
+      test: "finds an update's first coin only from its ledger era's first height: a coin of the same index before it is another era's",
+    },
   ],
   // The `ledger-refcount` change's halt code, which each check of the reclamation step raises. [R11, R19]
   "halt:ledger-refcount-invalid": [

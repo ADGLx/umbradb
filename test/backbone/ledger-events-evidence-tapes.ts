@@ -14,14 +14,15 @@ import { tapeSettings } from "./refcount-tapes.js";
  * A zswap output's evidence and ciphertext as `core-ledger-state` stores them, on a recorded tape (`UMBRADB_TAPES`; the
  * test skipped by name without its tape): the tape replayed from genesis through the process with the ledger's core
  * modules on PostgreSQL and on PGlite, then, on each backend:
- * - every stored `zswap-output` row has its evidence kind, and its ciphertext exactly when the kind is `ciphertext`;
+ * - every `zswap_outputs` row has its evidence kind, and its ciphertext exactly when the kind is `ciphertext` (the
+ *   table's checks);
  * - each one is the transaction's own: the transaction that made it (the `block-parsed` item's bytes, kept by a watcher
  *   module for every block with a regular transaction) is read with the package of the block's ledger, its offers'
  *   outputs walked, and the output of the row's commitment must hold the stored ciphertext, or none for `none`
  *   (`../ledger/evidence-checks.ts`);
  * - the other way round, every output of every kept block's regular transactions whose offer's segment applied
  *   (`core_ledger_state.segment_results`) has exactly one stored row, and no other is stored for the transaction;
- * - every other row has neither;
+ * - no other ledger event table has an evidence or ciphertext column, so no other event carries either;
  * and the two backends' table digests (`core_digest.tables`) are equal.
  *
  * Not covered by a tape: an output stored from a block the ledger 9.1.0.1 package (`v9`) reads. No recorded tape
@@ -62,8 +63,10 @@ function keeping(kept: Map<bigint, KeptBlock>): ModuleDeclaration {
   };
 }
 
-const EVENTS_SQL = `SELECT e.height::text AS height, e.tx_index::text AS tx, e.kind, encode(e.commitment, 'hex') AS commitment,
-  e.evidence, encode(e.ciphertext, 'hex') AS ciphertext FROM core_ledger_state.events e ORDER BY e.height, e.tx_index, e.event_index`;
+const OUTPUTS_SQL = `SELECT o.height::text AS height, o.tx_index::text AS tx, encode(o.commitment, 'hex') AS commitment,
+  o.evidence, encode(o.ciphertext, 'hex') AS ciphertext FROM core_ledger_state.zswap_outputs o ORDER BY o.height, o.tx_index, o.event_index`;
+const OTHERS_SQL = `SELECT (SELECT count(*) FROM core_ledger_state.zswap_inputs) + (SELECT count(*) FROM core_ledger_state.contract_deploys)
+  + (SELECT count(*) FROM core_ledger_state.other_events) AS n`;
 const APPLIED_SQL = `SELECT s.height::text AS height, s.tx_index::text AS tx, s.segment FROM core_ledger_state.segment_results s
   WHERE s.success ORDER BY s.height, s.tx_index, s.segment`;
 const DIGESTS_SQL = `SELECT "schema" || '.' || "table" || '@' || height::text || ':' || encode(digest, 'hex') AS row
@@ -81,7 +84,7 @@ export interface EvidenceReplay {
   readonly counts: Readonly<Record<string, number>>;
   /** The kept blocks, and the outputs of their regular transactions' applied offers. */
   readonly kept: { readonly blocks: number; readonly outputs: number };
-  /** The rows of other kinds. */
+  /** The rows of the other ledger event tables. */
   readonly others: number;
   /** `core_digest.tables`, one `schema.table@height:digest` each. */
   readonly digests: readonly string[];
@@ -107,10 +110,10 @@ export async function replayEvidence(found: FoundTape, backend: ProcessBackend, 
     } finally {
       await process.close();
     }
-    const rows = await db.query(EVENTS_SQL);
+    const rows = await db.query(OUTPUTS_SQL);
     const problems: string[] = [];
     const outputs: StoredOutput[] = [];
-    let others = 0;
+    const others = Number((await db.query(OTHERS_SQL))[0]?.n);
     for (const row of rows) {
       const stored: StoredOutput = {
         height: BigInt(row.height as string),
@@ -119,11 +122,6 @@ export async function replayEvidence(found: FoundTape, backend: ProcessBackend, 
         evidence: row.evidence as string | null,
         ciphertext: row.ciphertext === null ? null : Uint8Array.from(Buffer.from(row.ciphertext as string, "hex")),
       };
-      if (row.kind !== "zswap-output") {
-        others += 1;
-        if (stored.evidence !== null || stored.ciphertext !== null) problems.push(`a ${String(row.kind)} row at ${stored.height}/${stored.tx} has evidence`);
-        continue;
-      }
       outputs.push(stored);
       const block = kept.get(stored.height);
       const transaction = block?.transactions[stored.tx];
@@ -159,7 +157,7 @@ export async function replayEvidence(found: FoundTape, backend: ProcessBackend, 
 export function evidenceTapeTest(name: string, check?: (replay: EvidenceReplay) => void): void {
   tapeTest(
     name,
-    `on ${name}, PostgreSQL and PGlite: every stored zswap output has its evidence, each the ciphertext (or none) its transaction holds, and every applied output is stored once; every other row neither; the two backends' digests agree`,
+    `on ${name}, PostgreSQL and PGlite: every stored zswap output has its evidence, each the ciphertext (or none) its transaction holds, and every applied output is stored once; the two backends' digests agree`,
     async (found) => {
       const last = BigInt(found.tape.to);
       const replays: EvidenceReplay[] = [];
@@ -180,7 +178,7 @@ export function evidenceTapeTest(name: string, check?: (replay: EvidenceReplay) 
         replays.push(replay);
       }
       const [first, ...rest] = replays as [EvidenceReplay, ...EvidenceReplay[]];
-      expect(first.digests.some((row) => row.startsWith("core_ledger_state.events@"))).toBe(true);
+      expect(first.digests.some((row) => row.startsWith("core_ledger_state.zswap_outputs@"))).toBe(true);
       for (const replay of rest) {
         expect(replay.digests, `${replay.backend} against ${first.backend}`).toEqual(first.digests);
         expect(replay.outputs, `${replay.backend} against ${first.backend}`).toEqual(first.outputs);

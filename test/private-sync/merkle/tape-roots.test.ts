@@ -1,4 +1,8 @@
 import { describe, expect } from "vitest";
+import { z } from "zod";
+import { ledgerVersionOf } from "../../../src/backbone/core-block-commit/core-block-commit.js";
+import type { LedgerEvent } from "../../../src/ledger/types.js";
+import type { ModuleDeclaration } from "../../../src/modules/declaration.js";
 import { committed, ingest } from "../../backbone/ingest-harness.js";
 import { cappedAt, devnetSettings, LEDGER_CORE } from "../../backbone/ledger-restart.js";
 import { PROCESS_BACKENDS, type ProcessBackend, type ProcessDatabase } from "../../runner/process-backends.js";
@@ -8,9 +12,11 @@ import { ChainTrees, type StoredEvent, type StoredTree, TREE_EVENT_KINDS, type T
 /**
  * The library's roots against the roots `core-ledger-state` stores, at every height of a recorded tape
  * (`UMBRADB_TAPES`; skipped by name without its tape). The tape is replayed from genesis through the process on PGlite
- * with the ledger's core modules, as `test/backbone/ledger-state.test.ts` replays it. Then every stored event the trees
- * take is fed to the three trees in chain order (`./chain-trees.ts`), and after each height each tree's size and root
- * must be the stored `zswap_*`, `dust_commitment_*` and `dust_generation_*` of `core_ledger_state.states`.
+ * with the ledger's core modules, as `test/backbone/ledger-state.test.ts` replays it, and a watcher module keeps every
+ * event of the `ledger-events` item the trees take, with its block's ledger. Then those events are fed to the three
+ * trees in chain order (`./chain-trees.ts`), and after each height each tree's size and root must be the ones its
+ * table (`zswap_tree`, `dust_commitment_tree`, `dust_generation_tree`) gives there: its last row at or below the
+ * height. Each table holds a row at height 0 and no row whose values are the row before's.
  *
  * - `preprod-0-10000`: ledger v8 from genesis; at 10,000 the stored trees hold 34 Zswap commitments, 70 Dust
  *   commitments and 67 generation records.
@@ -25,41 +31,68 @@ const backend = PROCESS_BACKENDS.find((candidate) => candidate.kind === "pglite"
 /** A replay of 10,001 heights on a loaded machine (about 5 minutes on a quiet one), and the checks after it. */
 const REPLAY_MS = 3 * 3_600_000;
 
-async function storedTrees(db: ProcessDatabase): Promise<Map<bigint, Record<TreeName, StoredTree>>> {
-  const rows = await db.query(
-    `SELECT height::text AS height, zswap_first_free::text AS zf, zswap_root AS zr, dust_commitment_first_free::text AS cf,
-       dust_commitment_root AS cr, dust_generation_first_free::text AS gf, dust_generation_root AS gr
-     FROM core_ledger_state.states ORDER BY height`,
-  );
-  const bytes = (value: unknown): Uint8Array => Uint8Array.from(value as Uint8Array);
-  return new Map(
-    rows.map((row) => [
-      BigInt(row.height as string),
-      {
-        zswap: { size: BigInt(row.zf as string), root: bytes(row.zr) },
-        "dust-commitment": { size: BigInt(row.cf as string), root: bytes(row.cr) },
-        "dust-generation": { size: BigInt(row.gf as string), root: bytes(row.gr) },
-      },
-    ]),
-  );
+const TABLES: Readonly<Record<TreeName, string>> = {
+  zswap: "core_ledger_state.zswap_tree",
+  "dust-commitment": "core_ledger_state.dust_commitment_tree",
+  "dust-generation": "core_ledger_state.dust_generation_tree",
+};
+
+/**
+ * Each tree's size and root at every height up to `to`, each height taking its tree's last row at or below it; and the
+ * problems of the rows themselves (no row at 0, a row with the values of the row before).
+ */
+async function storedTrees(db: ProcessDatabase, to: bigint): Promise<{ trees: Map<bigint, Record<TreeName, StoredTree>>; problems: string[] }> {
+  const problems: string[] = [];
+  const rows = {} as Record<TreeName, { height: bigint; tree: StoredTree }[]>;
+  for (const [name, table] of Object.entries(TABLES) as [TreeName, string][]) {
+    rows[name] = (await db.query(`SELECT height::text AS height, first_free::text AS size, root FROM ${table} ORDER BY height`)).map((row) => ({
+      height: BigInt(row.height as string),
+      tree: { size: BigInt(row.size as string), root: Uint8Array.from(row.root as Uint8Array) },
+    }));
+    if (rows[name][0]?.height !== 0n) problems.push(`${table}: no row at height 0`);
+    rows[name].forEach((row, i) => {
+      const before = rows[name][i - 1];
+      if (before !== undefined && before.tree.size === row.tree.size && Buffer.compare(before.tree.root, row.tree.root) === 0) {
+        problems.push(`${table}: the row at ${row.height} has the values of the row at ${before.height}`);
+      }
+    });
+  }
+  const trees = new Map<bigint, Record<TreeName, StoredTree>>();
+  const next = { zswap: 0, "dust-commitment": 0, "dust-generation": 0 } as Record<TreeName, number>;
+  for (let height = 0n; height <= to; height++) {
+    const at = {} as Record<TreeName, StoredTree>;
+    for (const name of Object.keys(TABLES) as TreeName[]) {
+      while (rows[name][next[name] + 1] !== undefined && (rows[name][next[name] + 1] as { height: bigint }).height <= height) next[name] += 1;
+      at[name] = (rows[name][next[name]] as { tree: StoredTree }).tree;
+    }
+    trees.set(height, at);
+  }
+  return { trees, problems };
 }
 
-async function storedEvents(db: ProcessDatabase): Promise<StoredEvent[]> {
-  const kinds = TREE_EVENT_KINDS.map((kind) => `'${kind}'`).join(", ");
-  const rows = await db.query(
-    `SELECT e.height::text AS height, e.kind, e.bytes, e.commitment, e.tree_index::text AS tree_index,
-       (SELECT r.ledger_version FROM core_block_commit.runtimes r WHERE r.height <= b.height ORDER BY r.height DESC LIMIT 1) AS ledger
-     FROM core_ledger_state.events e JOIN core_block_commit.blocks b USING (height)
-     WHERE e.kind IN (${kinds}) ORDER BY e.height, e.tx_index, e.event_index`,
-  );
-  return rows.map((row) => ({
-    height: BigInt(row.height as string),
-    kind: row.kind as string,
-    bytes: Uint8Array.from(row.bytes as Uint8Array),
-    commitment: row.commitment === null ? null : Uint8Array.from(row.commitment as Uint8Array),
-    treeIndex: row.tree_index === null ? null : BigInt(row.tree_index as string),
-    ledger: row.ledger as string,
-  }));
+/** A watcher module keeping the events the trees take from each block's `ledger-events` item, with the block's ledger. */
+function treeEventsWatcher(kept: Map<bigint, StoredEvent[]>): ModuleDeclaration {
+  return {
+    id: "tree-events-watch",
+    version: "1.0.0",
+    requires: ["ledger-events", "ledger-version"],
+    provides: [],
+    startsMidChain: true,
+    configSchema: z.object({}),
+    migrations: [],
+    points: {
+      async "on-compute"(_p, b) {
+        const ledger = ledgerVersionOf(b);
+        const events = b.items.get("ledger-events") as readonly LedgerEvent[];
+        kept.set(
+          b.height,
+          events
+            .filter((event) => (TREE_EVENT_KINDS as readonly string[]).includes(event.kind))
+            .map((event) => ({ height: b.height, kind: event.kind, bytes: event.bytes, commitment: event.commitment, treeIndex: event.treeIndex, ledger })),
+        );
+      },
+    },
+  };
 }
 
 /** Replays `found` to `to` and holds the library's three roots to the stored ones at every height. */
@@ -68,14 +101,16 @@ async function rootsAtEveryHeight(found: FoundTape, to: bigint, settings: Readon
   await backend.start();
   try {
     const db = await backend.database();
-    const process = await ingest(db, records, { start: 0n, stop: to, core: LEDGER_CORE, settings });
+    const kept = new Map<bigint, StoredEvent[]>();
+    const process = await ingest(db, records, { start: 0n, stop: to, core: LEDGER_CORE, user: [treeEventsWatcher(kept)], settings });
     try {
       await committed(process, to, REPLAY_MS);
     } finally {
       await process.close();
     }
-    const stored = await storedTrees(db);
-    const events = await storedEvents(db);
+    const { trees: stored, problems: rowProblems } = await storedTrees(db, to);
+    expect(rowProblems).toEqual([]);
+    const events = [...kept.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).flatMap(([, block]) => block);
     const ledgers = new Map(
       (
         await db.query(

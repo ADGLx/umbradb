@@ -106,8 +106,8 @@ export interface FixtureOutput {
 /** The stored outputs, in tree order. */
 export async function fixtureOutputs(db: ProcessDatabase): Promise<FixtureOutput[]> {
   const rows = await db.query(
-    `SELECT height::int AS height, tree_index::int AS position, commitment, ciphertext FROM core_ledger_state.events
-     WHERE kind = 'zswap-output' ORDER BY tree_index`,
+    `SELECT height::int AS height, tree_index::int AS position, commitment, ciphertext FROM core_ledger_state.zswap_outputs
+     ORDER BY tree_index`,
   );
   return rows.map((row) => ({
     height: Number(row.height),

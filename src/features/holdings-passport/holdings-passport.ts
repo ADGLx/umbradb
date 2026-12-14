@@ -7,22 +7,24 @@
  *   the public key of, both 32 bytes as `0x`-prefixed lowercase hex. `key` may instead list up to 8 secrets, the
  *   current one and earlier ones, so coins sealed before a rotation and not re-sealed are still found. Keys none of
  *   which is the current one are refused.
- * - **Shielded holdings** are the coins the account's inbox describes whose commitment `core_ledger_state.events` has
- *   as an output to the account and whose nullifier it has not as an input, summed by color as `shielded:0x<color>`.
+ * - **Shielded holdings** are the coins the account's inbox describes whose commitment `core_ledger_state.zswap_outputs`
+ *   has as an output to the account and whose nullifier `core_ledger_state.zswap_inputs` has not as an input, summed by
+ *   color as `shielded:0x<color>`.
  *   A coin sent without an inbox entry cannot be found, by this or by the account's wallet.
  * - **Unshielded holdings** are the account's own `unshielded_balances`, as `unshielded:0x<color>`: a lower bound, as
  *   it counts only deposits. The ledger's shielded and unshielded tokens of one color are different tokens.
  * - **A session** keeps the contract and secrets. Its cache, which the hub may drop, keeps the public keys, the inbox
  *   entries opened so far and the state last decoded: each account is its own contract, so states are cached per
  *   session (bounded by the hub) rather than per contract.
- * - **The index** it declares on `ledger-events`, `(contract_address, height)` where the address is set, finds an
- *   account's outputs and inputs; a database pays for it only while this module runs.
+ * - **The indexes** it declares on `ledger-events`, `(contract_address, height)` where the address is set, one on
+ *   `zswap_outputs` and one on `zswap_inputs`, find an account's outputs and inputs; a database pays for them only while
+ *   this module runs.
  */
 
 import { z } from "zod";
 import { CONTRACT_STATES_ITEM } from "../../backbone/core-contract-states/core-contract-states.js";
 import { LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
-import { EVENTS_TABLE } from "../../backbone/core-ledger-state/sql.js";
+import { ZSWAP_INPUTS_TABLE, ZSWAP_OUTPUTS_TABLE } from "../../backbone/core-ledger-state/sql.js";
 import { UMBRADB_VERSION } from "../../config/build.js";
 import type { ReadHandle } from "../../db/api.js";
 import { defineModule } from "../../modules/declaration.js";
@@ -98,19 +100,26 @@ const readStates: PassportStateReader = async (read, contract, height, last) => 
   return at === null ? null : { height: at.height, state: at.value };
 };
 
-const EVENTS_SQL = `SELECT kind, commitment, nullifier FROM ${EVENTS_TABLE}
-  WHERE contract_address = $1 AND height <= $2
-    AND ((kind = 'zswap-output' AND commitment = ANY($3::bytea[])) OR (kind = 'zswap-input' AND nullifier = ANY($4::bytea[])))`;
+/**
+ * The account `$1`'s outputs among the commitments `$3` and its inputs among the nullifiers `$4`, up to height `$2`:
+ * each branch is served by the module's partial index on its table.
+ */
+export const PASSPORT_EVENTS_SQL = `SELECT 'zswap-output' AS kind, commitment, NULL::bytea AS nullifier FROM ${ZSWAP_OUTPUTS_TABLE}
+    WHERE contract_address = $1 AND height <= $2 AND commitment = ANY($3::bytea[])
+  UNION ALL
+  SELECT 'zswap-input' AS kind, NULL::bytea AS commitment, nullifier FROM ${ZSWAP_INPUTS_TABLE}
+    WHERE contract_address = $1 AND height <= $2 AND nullifier = ANY($4::bytea[])`;
 
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");
 
 /** The index of the key that is the account's `enc_key`, or -1. */
 const current = (encKeys: readonly Uint8Array[], state: PassportState): number => encKeys.findIndex((k) => Buffer.from(k).equals(state.encKey));
 
-const readEvents: PassportEventReader = async (read, contract, height, commitments, nullifiers) => {
+/** The account's outputs and inputs among the coins asked, read from the ledger event tables. */
+export const readEvents: PassportEventReader = async (read, contract, height, commitments, nullifiers) => {
   const outputs = new Set<string>();
   const inputs = new Set<string>();
-  const rows = await read.query(EVENTS_SQL, [Buffer.from(contract.slice(2), "hex"), height, commitments.map(Buffer.from), nullifiers.map(Buffer.from)]);
+  const rows = await read.query(PASSPORT_EVENTS_SQL, [Buffer.from(contract.slice(2), "hex"), height, commitments.map(Buffer.from), nullifiers.map(Buffer.from)]);
   for (const row of rows) {
     if (row.kind === "zswap-output") outputs.add(hex(row.commitment as Uint8Array));
     else inputs.add(hex(row.nullifier as Uint8Array));
@@ -196,7 +205,10 @@ export const HOLDINGS_PASSPORT = defineModule({
   startsMidChain: true,
   configSchema: settingsSchema,
   migrations: [],
-  tableIndexes: [{ item: LEDGER_EVENTS_ITEM, table: "events", columns: ["contract_address", "height"], where: "contract_address IS NOT NULL" }],
+  tableIndexes: [
+    { item: LEDGER_EVENTS_ITEM, table: "zswap_inputs", columns: ["contract_address", "height"], where: "contract_address IS NOT NULL" },
+    { item: LEDGER_EVENTS_ITEM, table: "zswap_outputs", columns: ["contract_address", "height"], where: "contract_address IS NOT NULL" },
+  ],
   points: {
     async "on-start-api"(p) {
       holdingsHubOf(p).register(passportSource(settingsSchema.parse(p.revisions.at(-1)?.settings)));

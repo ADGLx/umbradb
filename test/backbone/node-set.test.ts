@@ -108,7 +108,7 @@ function databaseSql(tables: Tables): string {
     insert("ref_counts", counts.map(([key, count]) => `(${literal(key)}, ${count})`)),
     insert("unreferenced", queue.map((key) => `(${literal(key)})`)),
     insert("states", [
-      `(7, ${state("11")}, ${tables.otherState === true ? state("23") : state("22")}, 0, ${state("33")}, 0, ${state("44")}, 0, ${state("55")})`,
+      `(7, ${state("11")}, ${tables.otherState === true ? state("23") : state("22")})`,
     ]),
   ].join("\n");
 }

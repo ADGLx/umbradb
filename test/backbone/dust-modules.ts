@@ -1,4 +1,4 @@
-import type { LedgerEvent } from "../../src/ledger/types.js";
+import type { DustFirstCoin, LedgerEvent } from "../../src/ledger/types.js";
 import type { BlockContext } from "../../src/modules/declaration.js";
 import { inMemoryBlock } from "../../src/runner/in-memory-source.js";
 import { fromHex } from "../ledger/adapter-fixtures.js";
@@ -7,7 +7,8 @@ import { adapterEventOf, type DustFixture, type FixtureEvent } from "../ledger/d
 /**
  * Blocks for the Dust modules' tests (`./core-dust-generations.test.ts`, `./core-dust-spends.test.ts`): a block context
  * whose `ledger-events` item holds a fixture block's Dust events as the ledger adapter reads them, each at the place
- * `core_ledger_state.events` stored it.
+ * the chain gave it (its number among its transaction's ledger events), and a read of the stored rows a module checks
+ * a block against.
  */
 
 /** An event of another kind, standing where a stored block had an event the fixture does not hold. */
@@ -89,6 +90,33 @@ export function recordingWriter(): { readonly statements: { sql: string; params:
     execute: async (sql: string, params: unknown[] = []) => {
       statements.push({ sql, params });
       return 1;
+    },
+  };
+}
+
+/**
+ * A read at block `height` − 1 as `core-dust-generations`' `on-compute` makes it, on a chain whose stored blocks begin
+ * at `eraStart`, all of ledger 9, holding the first coins `fixture` has from `eraStart` to `height` − 1: the stored
+ * bounds, the runtimes row and the first coins asked by generation index. `queries` records each statement.
+ */
+export function eraRead(fixture: DustFixture, eraStart: number, height: number): { readonly height: bigint; readonly queries: string[]; query(sql: string, params?: unknown[]): Promise<Record<string, unknown>[]> } {
+  const queries: string[] = [];
+  return {
+    height: BigInt(height - 1),
+    queries,
+    async query(sql: string, params: unknown[] = []) {
+      queries.push(sql);
+      if (sql.includes("min(height) AS low")) return [{ low: BigInt(eraStart), high: BigInt(height - 1) }];
+      if (sql.includes("FROM core_block_commit.runtimes")) return [{ height: BigInt(eraStart), ledger_version: "v9" }];
+      if (sql.includes("FROM core_dust_generations.first_coins")) {
+        const [indexes, from] = params as [bigint[], bigint];
+        return fixture.events
+          .filter((event) => event.kind === "dust-initial-utxo" && event.ledger === "v9" && event.height >= Number(from) && event.height < height)
+          .map((event) => readEvent(event).dust as DustFirstCoin)
+          .filter((coin) => indexes.includes(coin.generationIndex))
+          .map((coin) => ({ generation_index: coin.generationIndex, owner: coin.owner, initial_nonce: coin.initialNonce, night_value: coin.nightValue }));
+      }
+      throw new Error(`the era read has no answer for ${sql}`);
     },
   };
 }

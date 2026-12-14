@@ -1,24 +1,28 @@
 import { createHash } from "node:crypto";
 
-import { CORE_LEDGER_STATE_MIGRATIONS, EVENTS_TABLE, insertEvents, STATES_TABLE } from "../../../src/backbone/core-ledger-state/sql.js";
+import { writeLedgerEvents } from "../../../src/backbone/core-ledger-state/events.js";
+import { ZSWAP_OUTPUTS_TABLE } from "../../../src/backbone/core-ledger-state/sql.js";
 import type { Database, Transaction } from "../../../src/db/api.js";
 import type { LedgerEvent } from "../../../src/ledger/types.js";
 import { commitmentEntry } from "../../../src/private-sync/tables/index.js";
 import type { ReadSource, RowRead } from "../../../src/private-sync/tables/module/index.js";
 import type { ChainModel } from "../../private-sync/tables/module/model.js";
+import { ledgerStateSchema, STATE_ROW_SQL, writeZswapTree } from "../../backbone/ledger-state-rows.js";
 
 /**
- * Stored shielded outputs for the tests of `mod-shielded-commitments` without a ledger: the `zswap-output` rows of
- * `core_ledger_state.events` and the `zswap_first_free` of `core_ledger_state.states` that `core-ledger-state` would
- * store for a chain, written into a database that holds only `core-ledger-state`'s tables (its migrations). The
+ * Stored shielded outputs for the tests of `mod-shielded-commitments` without a ledger: the rows of
+ * `core_ledger_state.zswap_outputs` and the Zswap tree's size (`core_ledger_state.zswap_tree`, a row where it changes)
+ * that `core-ledger-state` would store for a chain, written into a database that holds only `core-ledger-state`'s
+ * tables (its migrations) and the configuration entry its tree reads check. Read it at its highest stored height
+ * (`STORED_HEIGHT`). The
  * outputs' count per block and their positions are a `ChainModel`'s (`test/private-sync/tables/module/model.ts`), so
  * the sync module's test submodules give the other parts consistently; each output's ciphertext starts with the model's
  * 36-byte entry, its other 188 bytes drawn, except every `noneEvery`-th output, which has no ciphertext (evidence
  * `none`): its entry is zeros.
  */
 
-/** `core-ledger-state`'s tables, as its migrations create them. */
-export const LEDGER_TABLES_SQL = `CREATE SCHEMA core_ledger_state;\n${CORE_LEDGER_STATE_MIGRATIONS.map((m) => m.sql).join("\n")}`;
+/** `core-ledger-state`'s tables, as its migrations create them, and its configuration entry. */
+export const LEDGER_TABLES_SQL = ledgerStateSchema();
 
 const drawn = (label: string, length: number): Uint8Array => {
   const out = new Uint8Array(length);
@@ -104,20 +108,17 @@ export async function writeBlock(tx: Transaction, stream: string, height: number
     evidence: o.ciphertext === null ? "none" : "ciphertext",
     ciphertext: o.ciphertext,
   }));
-  if (events.length > 0) await insertEvents(tx, BigInt(height), events, events.map(() => 0n));
+  if (events.length > 0) await writeLedgerEvents(tx, BigInt(height), events);
   const key = drawn(`${stream}/state/${height}`, 32);
-  await tx.execute(
-    `INSERT INTO ${STATES_TABLE} (height, state_key, state_root, zswap_first_free, zswap_root, dust_commitment_first_free,
-       dust_commitment_root, dust_generation_first_free, dust_generation_root) VALUES ($1, $2, $2, $3, $2, 0, $2, 0, $2)`,
-    [BigInt(height), key, BigInt(size)],
-  );
+  await tx.execute(STATE_ROW_SQL, [BigInt(height), key, key]);
+  await writeZswapTree(tx, BigInt(height), BigInt(size));
 }
 
 /** A database's reads as the sync module's `ReadSource`. */
 export const readsOf = (db: Database): ReadSource => ({ read: <T>(body: (read: RowRead) => Promise<T>) => db.read((read) => body(read as unknown as RowRead)) });
 
-/** How many `zswap-output` rows `db` holds. */
+/** How many zswap outputs `db` holds. */
 export async function storedOutputCount(db: Database): Promise<number> {
-  const [row] = await db.read((read) => read.query(`SELECT count(*)::int AS n FROM ${EVENTS_TABLE} WHERE kind = 'zswap-output'`));
+  const [row] = await db.read((read) => read.query(`SELECT count(*)::int AS n FROM ${ZSWAP_OUTPUTS_TABLE}`));
   return Number(row!.n);
 }

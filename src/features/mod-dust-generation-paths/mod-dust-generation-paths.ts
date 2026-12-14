@@ -22,7 +22,7 @@
  *   (`src/ledger/tree-hash.ts`, shared with the other path modules). {@link modDustGenerationPaths} takes another, so a
  *   test passes a stand-in.
  * - **Requires** `mod-dust-registry` (so it runs only with `mod-dust`), `core-ledger-state`'s `ledger-state`
- *   (`core_ledger_state.states`: the generation tree's size and root after each block) and `core-dust-generations`'
+ *   (`core_ledger_state.dust_generation_tree`: the generation tree's size and root where they change) and `core-dust-generations`'
  *   `dust-generations` (each first coin's leaf and index, each update's new leaf). It starts mid-chain.
  */
 

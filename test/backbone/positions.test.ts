@@ -5,7 +5,15 @@ import { CORE_CHAIN_EVENTS } from "../../src/backbone/core-chain-events/core-cha
 import { CORE_CHAIN_EVENTS_MIGRATIONS, insertEventRows } from "../../src/backbone/core-chain-events/sql.js";
 import { DUST_GENERATIONS_MIGRATIONS, insertFirstCoinRows, insertUpdateRows } from "../../src/backbone/core-dust-generations/sql.js";
 import { DUST_SPENDS_MIGRATIONS, insertSpendRows } from "../../src/backbone/core-dust-spends/sql.js";
-import { CORE_LEDGER_STATE_MIGRATIONS, insertEvents, insertSegmentResults } from "../../src/backbone/core-ledger-state/sql.js";
+import {
+  CORE_LEDGER_STATE_MIGRATIONS,
+  type EventPlace,
+  insertContractDeploys,
+  insertOtherEvents,
+  insertSegmentResults,
+  insertZswapInputs,
+  insertZswapOutputs,
+} from "../../src/backbone/core-ledger-state/sql.js";
 import { checkedPosition, checkedPositions, MAX_POSITION } from "../../src/backbone/positions.js";
 import type { Database, Transaction } from "../../src/db/api.js";
 import { UmbraError } from "../../src/db/errors.js";
@@ -54,6 +62,8 @@ const firstCoin = (transaction: number, eventIndex: number) => ({
   kind: "first-coin" as const,
   transaction,
   eventIndex,
+  logicalSegment: 0,
+  physicalSegment: 0,
   initialValue: 1n,
   owner: BYTES32,
   nonce: BYTES32,
@@ -63,13 +73,14 @@ const firstCoin = (transaction: number, eventIndex: number) => ({
   commitment: BYTES32,
   generationIndex: 0n,
   nightValue: 1n,
-  dtime: null,
   generationLeaf: BYTES32,
 });
 const update = (transaction: number, eventIndex: number) => ({
   kind: "generation-update" as const,
   transaction,
   eventIndex,
+  logicalSegment: 0,
+  physicalSegment: 0,
   generationIndex: 0n,
   dtime: 1n,
   nightValue: 1n,
@@ -81,26 +92,25 @@ const spend = (transaction: number, eventIndex: number) => ({
   kind: "spend" as const,
   transaction,
   eventIndex,
+  logicalSegment: 0,
+  physicalSegment: 0,
   nullifier: BYTES32,
   declaredTime: 1n,
   fee: 1n,
   commitment: BYTES32,
   commitmentIndex: 0n,
 });
-const ledgerEvent = (transaction: number) => ({
-  transaction,
-  kind: "zswap-input" as const,
-  logicalSegment: 0,
-  physicalSegment: 0,
-  bytes: Uint8Array.of(1),
-  nullifier: BYTES32,
-  commitment: null,
-  treeIndex: null,
-  contractAddress: null,
-  evidence: null,
-  ciphertext: null,
-  dust: null,
-});
+/** The two position cases of one ledger event table: its `tx_index` and `event_index`, written by its own statement. */
+function ledgerEventCases(
+  table: string,
+  write: (tx: Transaction, height: bigint, place: EventPlace) => Promise<void>,
+): PositionCase[] {
+  const place = (transaction: number, eventIndex: number): EventPlace => ({ transaction, eventIndex, logicalSegment: 0, physicalSegment: 0 });
+  return [
+    { column: `core_ledger_state.${table}.tx_index`, write: (tx, h, p) => write(tx, h, place(p, 0)) },
+    { column: `core_ledger_state.${table}.event_index`, write: (tx, h, p) => write(tx, h, place(0, p)) },
+  ];
+}
 const chainEvent = (index: number, extrinsicIndex: number) => ({
   index,
   phase: "apply-extrinsic" as const,
@@ -146,8 +156,13 @@ const CASES: readonly PositionCase[] = [
     column: "core_ledger_state.segment_results.tx_index",
     write: (tx, h, p) => insertSegmentResults(tx, h, [{ tx: p, segment: 0, success: true }]),
   },
-  { column: "core_ledger_state.events.tx_index", write: (tx, h, p) => insertEvents(tx, h, [ledgerEvent(p)], [0n]) },
-  { column: "core_ledger_state.events.event_index", write: (tx, h, p) => insertEvents(tx, h, [ledgerEvent(0)], [BigInt(p)]) },
+  ...ledgerEventCases("zswap_inputs", (tx, h, place) => insertZswapInputs(tx, h, [{ ...place, nullifier: BYTES32, contractAddress: null }])),
+  ...ledgerEventCases("zswap_outputs", (tx, h, place) =>
+    insertZswapOutputs(tx, h, [{ ...place, commitment: BYTES32, treeIndex: 0n, contractAddress: null, evidence: "none", ciphertext: null }]),
+  ),
+  // Each height its own address: the table holds an address once.
+  ...ledgerEventCases("contract_deploys", (tx, h, place) => insertContractDeploys(tx, h, [{ ...place, contractAddress: new Uint8Array(32).fill(Number(h)) }])),
+  ...ledgerEventCases("other_events", (tx, h, place) => insertOtherEvents(tx, h, [{ ...place, kind: "param-change" }])),
   { column: "core_dust_spends.spends.tx_index", write: (tx, h, p) => insertSpendRows(tx, h, [spend(p, 0)]) },
   { column: "core_dust_spends.spends.event_index", write: (tx, h, p) => insertSpendRows(tx, h, [spend(0, p)]) },
   { column: "core_dust_generations.first_coins.tx_index", write: (tx, h, p) => insertFirstCoinRows(tx, h, [firstCoin(p, 0)]) },

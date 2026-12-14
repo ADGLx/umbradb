@@ -41,7 +41,7 @@ describe.each(ROWS_BACKENDS)("mod-dust-generation-paths' stored rows on $name", 
       const want = await chain.tree(NO_READ, h);
       expect([got.size, hex(got.root)], `at ${h}`).toEqual([want.size, hex(want.root)]);
     }
-    await expect(read((r) => STORED_GENERATION_ROWS.tree(r, chain.head + 1))).rejects.toThrow(/no ledger state is stored for height 14/);
+    await expect(read((r) => STORED_GENERATION_ROWS.tree(r, chain.head + 1))).rejects.toThrow(/tree at height 14: above the committed height, 13/);
   });
 
   it("give each block's appended and rewritten leaves in chain order, and those of the whole era", async () => {

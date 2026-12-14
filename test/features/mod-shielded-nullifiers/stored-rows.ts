@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
-import { CORE_LEDGER_STATE_MIGRATIONS, insertEvents } from "../../../src/backbone/core-ledger-state/sql.js";
+import { CORE_LEDGER_STATE_MIGRATIONS } from "../../../src/backbone/core-ledger-state/sql.js";
+import { writeLedgerEvents } from "../../../src/backbone/core-ledger-state/events.js";
 import type { Database } from "../../../src/db/api.js";
 import type { LedgerEvent } from "../../../src/ledger/types.js";
 import { NULLIFIER_COUNTS, NULLIFIERS_AFTER, NULLIFIERS_OF_HEIGHT, type NullifierRow } from "../../../src/features/mod-shielded-nullifiers/rows.js";
@@ -8,7 +9,7 @@ import { nullifierEntry, nullifierRecord } from "../../../src/private-sync/table
 import type { ReadSource, RowRead } from "../../../src/private-sync/tables/module/index.js";
 
 /**
- * The `zswap-input` rows of a test chain, as `core_ledger_state.events` would hold them, and a stand-in read that
+ * The zswap inputs of a test chain, as `core_ledger_state.zswap_inputs` would hold them, and a stand-in read that
  * answers the submodule's three statements over them as the database does (`stored-rows.test.ts` holds the two to the
  * same answers on PostgreSQL and PGlite). Its statements are counted by kind.
  *
@@ -168,30 +169,30 @@ const event = (transaction: number, kind: LedgerEvent["kind"], fields: Partial<L
 });
 
 /**
- * Writes `rows` to `core_ledger_state.events` with `core-ledger-state`'s own statement, one block at a time, with rows
- * of other kinds among them: a zswap output after the inputs of each transaction, a transaction of outputs only at
- * odd heights, a Dust spend (whose nullifier the submodule never reads) at heights divisible by 5.
+ * Writes `rows` with `core-ledger-state`'s own writer, one block at a time, the events of each transaction in emission
+ * order so that each input gets its row's `event_index`, with events of other kinds among them: a zswap output after
+ * the inputs of each transaction, a transaction of an output only at odd heights, a Dust spend (in no table of
+ * `core-ledger-state`, whose nullifier the submodule never reads) at heights divisible by 5. The writer numbers each
+ * transaction's events from 0, so a row's `eventIndex` must be its place among its transaction's inputs.
  */
 export async function storeRows(db: Database, rows: StoredRows, last: number): Promise<void> {
   let position = 0;
   for (let h = 0; h <= last; h++) {
     const inputs = rows.rows.filter((r) => r.height === h);
     const events: LedgerEvent[] = [];
-    const indexes: bigint[] = [];
-    const output = (tx: number, index: number): void => {
+    const output = (tx: number): void => {
       events.push(event(tx, "zswap-output", { commitment: new Uint8Array(32).fill(position & 0xff), treeIndex: BigInt(position++), evidence: "none" }));
-      indexes.push(BigInt(index));
     };
-    for (const r of inputs) {
-      events.push(event(r.transactionIndex, "zswap-input", { nullifier: r.nullifier }));
-      indexes.push(BigInt(r.eventIndex));
+    for (const tx of [...new Set(inputs.map((r) => r.transactionIndex))]) {
+      const own = inputs.filter((r) => r.transactionIndex === tx).sort((a, b) => a.eventIndex - b.eventIndex);
+      own.forEach((r, i) => {
+        if (r.eventIndex !== i) throw new Error(`the input at ${h}/${tx}/${r.eventIndex} is not its transaction's event ${i}`);
+        events.push(event(tx, "zswap-input", { nullifier: r.nullifier }));
+      });
+      output(tx);
     }
-    for (const tx of new Set(inputs.map((r) => r.transactionIndex))) output(tx, 100);
-    if (h % 2 === 1) output(50, 0);
-    if (h % 5 === 0) {
-      events.push(event(60, "dust-spend-processed", { nullifier: new Uint8Array(32).fill(h & 0xff), commitment: new Uint8Array(32), treeIndex: 0n }));
-      indexes.push(0n);
-    }
-    if (events.length > 0) await db.transaction((tx) => insertEvents(tx as never, BigInt(h), events, indexes));
+    if (h % 2 === 1) output(50);
+    if (h % 5 === 0) events.push(event(60, "dust-spend-processed", { nullifier: new Uint8Array(32).fill(h & 0xff), commitment: new Uint8Array(32), treeIndex: 0n }));
+    if (events.length > 0) await db.transaction((tx) => writeLedgerEvents(tx as never, BigInt(h), events));
   }
 }

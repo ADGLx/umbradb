@@ -18,6 +18,10 @@
  *   stored size and root (hex, as stored). The heights left out are checked to store the values of the height before.
  * A dataset whose start is restored was built from the tree's leaves since its era began, which the script reads too
  * and the fixture does not keep: the test checks the restored root against the stored one at `start`.
+ *
+ * The databases it reads were written by a build whose `core_ledger_state.events` kept each ledger event's
+ * serialization and whose `core_ledger_state.states` kept the six tree columns. A database of the current schema keeps
+ * neither (the Dust events' bytes are stored nowhere), so the fixtures cannot be extracted from one.
  */
 
 import { execFileSync } from "node:child_process";

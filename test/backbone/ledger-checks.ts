@@ -53,19 +53,30 @@ export function ledgerItemsWatcher(seen: LedgerItemsSeen): ModuleDeclaration {
 function expectedStates(scenario: LedgerScenario, through: bigint): string[] {
   return scenario.heights
     .filter((h) => h.height <= through)
-    .map((h) =>
-      text({
-        height: `${h.height}`,
-        state_key: plainHex(h.stateKey),
-        state_root: plainHex(h.root),
-        zswap_first_free: `${h.zswapFirstFree}`,
-        zswap_root: plainHex(h.trees.zswapRoot),
-        dust_commitment_first_free: `${h.trees.dustCommitmentFirstFree}`,
-        dust_commitment_root: plainHex(h.trees.dustCommitmentRoot),
-        dust_generation_first_free: `${h.trees.dustGenerationFirstFree}`,
-        dust_generation_root: plainHex(h.trees.dustGenerationRoot),
-      }),
-    );
+    .map((h) => text({ height: `${h.height}`, state_key: plainHex(h.stateKey), state_root: plainHex(h.root) }));
+}
+
+/** The three tree tables and each height's value of their tree in a scenario. */
+const TREES: readonly { readonly table: string; readonly value: (h: LedgerScenario["heights"][number]) => [bigint | number, Uint8Array] }[] = [
+  { table: "zswap_tree", value: (h) => [h.zswapFirstFree, h.trees.zswapRoot] },
+  { table: "dust_commitment_tree", value: (h) => [h.trees.dustCommitmentFirstFree, h.trees.dustCommitmentRoot] },
+  { table: "dust_generation_tree", value: (h) => [h.trees.dustGenerationFirstFree, h.trees.dustGenerationRoot] },
+];
+
+/**
+ * The rows a tree table must hold for `scenario`'s heights up to `through`: the first height's value, then a row at
+ * each height whose size or root differs from the height before's.
+ */
+function expectedTreeRows(scenario: LedgerScenario, through: bigint, value: (typeof TREES)[number]["value"]): string[] {
+  const rows: string[] = [];
+  let before: string | undefined;
+  for (const h of scenario.heights.filter((h) => h.height <= through)) {
+    const [firstFree, root] = value(h);
+    const now = text({ first_free: `${firstFree}`, root: plainHex(root) });
+    if (now !== before) rows.push(text({ height: `${h.height}`, first_free: `${firstFree}`, root: plainHex(root) }));
+    before = now;
+  }
+  return rows;
 }
 
 /** The `segment_results` rows of one block's output. */
@@ -75,42 +86,64 @@ function segmentRows(height: bigint, output: ApplyOutput): string[] {
   );
 }
 
-/** The `events` rows of one block's output: each transaction's events numbered from 0 in emission order. */
-function eventRows(height: bigint, output: ApplyOutput): string[] {
+/** The ledger event tables, each with the kinds it holds, the columns it has after the place and how an event gives them. */
+const EVENT_TABLES: readonly { readonly table: string; readonly kinds: readonly LedgerEvent["kind"][]; readonly columns: string; readonly values: (event: LedgerEvent) => Record<string, unknown> }[] = [
+  {
+    table: "zswap_inputs",
+    kinds: ["zswap-input"],
+    columns: "encode(nullifier, 'hex') AS nullifier, encode(contract_address, 'hex') AS contract_address",
+    values: (e) => ({ nullifier: plainHex(e.nullifier), contract_address: plainHex(e.contractAddress) }),
+  },
+  {
+    table: "zswap_outputs",
+    kinds: ["zswap-output"],
+    columns:
+      "encode(commitment, 'hex') AS commitment, tree_index::text, encode(contract_address, 'hex') AS contract_address, evidence, " +
+      "encode(ciphertext, 'hex') AS ciphertext",
+    values: (e) => ({
+      commitment: plainHex(e.commitment),
+      tree_index: e.treeIndex === null ? null : `${e.treeIndex}`,
+      contract_address: plainHex(e.contractAddress),
+      evidence: e.evidence,
+      ciphertext: plainHex(e.ciphertext),
+    }),
+  },
+  { table: "contract_deploys", kinds: ["contract-deploy"], columns: "encode(contract_address, 'hex') AS contract_address", values: (e) => ({ contract_address: plainHex(e.contractAddress) }) },
+  { table: "other_events", kinds: ["param-change"], columns: "kind", values: (e) => ({ kind: e.kind }) },
+];
+
+/**
+ * The rows of `table` for one block's output: each transaction's ledger events numbered from 0 in emission order, every
+ * kind counted, and those of the table's kinds kept, with their segments and extracted fields.
+ */
+function eventRows(height: bigint, output: ApplyOutput, table: (typeof EVENT_TABLES)[number]): string[] {
   const numbers = new Map<number, number>();
-  return output.events.map((event) => {
+  return output.events.flatMap((event) => {
     const index = numbers.get(event.transaction) ?? 0;
     numbers.set(event.transaction, index + 1);
-    return text({
-      height: `${height}`,
-      tx_index: `${event.transaction}`,
-      event_index: `${index}`,
-      kind: event.kind,
-      logical_segment: event.logicalSegment,
-      physical_segment: event.physicalSegment,
-      bytes: plainHex(event.bytes),
-      nullifier: plainHex(event.nullifier),
-      commitment: plainHex(event.commitment),
-      tree_index: event.treeIndex === null ? null : `${event.treeIndex}`,
-      contract_address: plainHex(event.contractAddress),
-      evidence: event.evidence,
-      ciphertext: plainHex(event.ciphertext),
-    });
+    if (!table.kinds.includes(event.kind)) return [];
+    return [
+      text({
+        height: `${height}`,
+        tx_index: `${event.transaction}`,
+        event_index: `${index}`,
+        logical_segment: event.logicalSegment,
+        physical_segment: event.physicalSegment,
+        ...table.values(event),
+      }),
+    ];
   });
 }
 
-const STATES_SQL = `SELECT height::text, encode(state_key, 'hex') AS state_key, encode(state_root, 'hex') AS state_root,
-  zswap_first_free::text, encode(zswap_root, 'hex') AS zswap_root, dust_commitment_first_free::text,
-  encode(dust_commitment_root, 'hex') AS dust_commitment_root, dust_generation_first_free::text,
-  encode(dust_generation_root, 'hex') AS dust_generation_root
+const STATES_SQL = `SELECT height::text, encode(state_key, 'hex') AS state_key, encode(state_root, 'hex') AS state_root
   FROM core_ledger_state.states ORDER BY height`;
+const treeSql = (table: string): string =>
+  `SELECT height::text, first_free::text, encode(root, 'hex') AS root FROM core_ledger_state.${table} ORDER BY height`;
 const SEGMENTS_SQL = `SELECT height::text, tx_index::text, segment, success FROM core_ledger_state.segment_results
   ORDER BY height, tx_index, segment`;
-const EVENTS_SQL = `SELECT height::text, tx_index::text, event_index::text, kind, logical_segment, physical_segment,
-  encode(bytes, 'hex') AS bytes, encode(nullifier, 'hex') AS nullifier, encode(commitment, 'hex') AS commitment,
-  tree_index::text, encode(contract_address, 'hex') AS contract_address, evidence,
-  encode(ciphertext, 'hex') AS ciphertext
-  FROM core_ledger_state.events ORDER BY height, tx_index, event_index`;
+const eventsSql = (table: (typeof EVENT_TABLES)[number]): string =>
+  `SELECT height::text, tx_index::text, event_index::text, logical_segment, physical_segment, ${table.columns}
+  FROM core_ledger_state.${table.table} ORDER BY height, tx_index, event_index`;
 
 /** Compares two lists of rows, naming each one missing or unexpected. */
 function rowProblems(table: string, actual: string[], expected: string[]): string[] {
@@ -123,12 +156,14 @@ function rowProblems(table: string, actual: string[], expected: string[]): strin
 }
 
 /**
- * `core_ledger_state.states`, `segment_results` and `events` hold, for every height of `scenario` up to `through`:
- * - the state's key and its root, which is the node's;
- * - the six stored tree values, none null. The zswap first free index is the package's published getter's; the six are
- *   the reference state's, read by the patched `stateTrees`;
- * - each segment's success, and each ledger event other than logs with its kind, segments, bytes and extracted fields,
- *   as the test's adapter gave them.
+ * `core_ledger_state`'s tables hold, for every height of `scenario` up to `through`:
+ * - in `states`, the state's key and its root, which is the node's;
+ * - in each tree table, a row at the first height and at each height where the tree's size or root changed, with the
+ *   values of the reference state (read by the patched `stateTrees`; the zswap first free index is the package's
+ *   published getter's);
+ * - each segment's success, and each ledger event stored here (zswap, deploys, parameter changes) in its kind's table
+ *   at its number among its transaction's events, with its segments and extracted fields, as the test's adapter gave
+ *   them; no Dust event.
  *
  * The reference replay also agrees on every transaction's outcome.
  */
@@ -136,14 +171,20 @@ export async function a107Problems(db: ProcessDatabase, scenario: LedgerScenario
   const heights = scenario.heights.filter((h) => h.height <= through);
   const states = (await db.query(STATES_SQL)).map(text);
   const segments = (await db.query(SEGMENTS_SQL)).map((row) => text({ ...row, segment: Number(row.segment) }));
-  const events = (await db.query(EVENTS_SQL)).map((row) =>
-    text({ ...row, logical_segment: Number(row.logical_segment), physical_segment: Number(row.physical_segment) }),
-  );
   const problems = [
     ...rowProblems("core_ledger_state.states", states, expectedStates(scenario, through)),
     ...rowProblems("core_ledger_state.segment_results", segments, heights.flatMap((h) => segmentRows(h.height, h.output))),
-    ...rowProblems("core_ledger_state.events", events, heights.flatMap((h) => eventRows(h.height, h.output))),
   ];
+  for (const { table, value } of TREES) {
+    const rows = (await db.query(treeSql(table))).map(text);
+    problems.push(...rowProblems(`core_ledger_state.${table}`, rows, expectedTreeRows(scenario, through, value)));
+  }
+  for (const table of EVENT_TABLES) {
+    const rows = (await db.query(eventsSql(table))).map((row) =>
+      text({ ...row, logical_segment: Number(row.logical_segment), physical_segment: Number(row.physical_segment) }),
+    );
+    problems.push(...rowProblems(`core_ledger_state.${table.table}`, rows, heights.flatMap((h) => eventRows(h.height, h.output, table))));
+  }
   // The reference replay's account of each transaction (the packages' own API) against the outcome stored.
   const outcomeOf = (type: string): string =>
     type === "partialSuccess" ? "partial" : type === "success" || type === "system" ? "success" : "failure";
@@ -230,7 +271,13 @@ const PER_HEIGHT = [
   "core_tx_results.results",
   "core_ledger_state.states",
   "core_ledger_state.segment_results",
-  "core_ledger_state.events",
+  "core_ledger_state.zswap_tree",
+  "core_ledger_state.dust_commitment_tree",
+  "core_ledger_state.dust_generation_tree",
+  "core_ledger_state.zswap_inputs",
+  "core_ledger_state.zswap_outputs",
+  "core_ledger_state.contract_deploys",
+  "core_ledger_state.other_events",
 ] as const;
 
 /**

@@ -1,11 +1,12 @@
 /**
- * What `mod-dust-generation-paths` reads of the stored chain: the Dust generation tree after each block
- * (`core_ledger_state.states`: `dust_generation_first_free`, its size, and `dust_generation_root`, its root) and its
+ * What `mod-dust-generation-paths` reads of the stored chain: the Dust generation tree after each block (the last
+ * `core_ledger_state.dust_generation_tree` row at or below it, through `treeAt`, which refuses a height above the
+ * committed one or outside the heights `core-ledger-state` stored: `first_free`, its size, and `root`, its root) and its
  * leaves, from `core-dust-generations`: each first coin's (`core_dust_generations.first_coins`, appended at its
  * `generation_index`) and each generation update's (`core_dust_generations.updates`, a Night spent: the leaf at its
  * `generation_index` rewritten), both as `generation_leaf`, the 32 bytes the position stores.
  *
- * They are given to the module library's in-place path builder as its {@link InPlaceTreeRows}. The states are read by
+ * They are given to the module library's in-place path builder as its {@link InPlaceTreeRows}. The tree is read by
  * primary key; a block range's first coins and updates by each table's primary key, in chain order; the leaves of a
  * range of indexes as at a height by the index on `(generation_index, height)` of both tables, each first coin's leaf
  * replaced by its latest update's at or below the height. Every read is bounded below by the ledger era's first block
@@ -13,11 +14,9 @@
  */
 
 import { FIRST_COINS_TABLE, UPDATES_TABLE } from "../../backbone/core-dust-generations/sql.js";
-import { STATES_TABLE } from "../../backbone/core-ledger-state/sql.js";
+import { treeAt } from "../../backbone/core-ledger-state/sql.js";
 import { rootFromStored } from "../../private-sync/merkle/index.js";
 import type { InPlaceTreeRows, PositionRange, PositionValue, RowRead, StoredLeaf, StoredTree } from "../../private-sync/tables/module/index.js";
-
-const TREE_SQL = `SELECT dust_generation_first_free, dust_generation_root FROM ${STATES_TABLE} WHERE height = $1::bigint`;
 
 const APPENDED_SQL = `SELECT height, generation_index, generation_leaf FROM ${FIRST_COINS_TABLE}
   WHERE height >= $1::bigint AND height <= $2::bigint
@@ -58,11 +57,11 @@ const leavesOf = (rows: readonly Record<string, unknown>[]): StoredLeaf[] =>
 /** The Dust generation tree's rows as `core-ledger-state` and `core-dust-generations` store them. */
 export const STORED_GENERATION_ROWS: InPlaceTreeRows = Object.freeze({
   async tree(read: RowRead, height: number): Promise<StoredTree> {
-    const [row] = await read.query(TREE_SQL, [height]);
-    if (row === undefined) throw new Error(`mod-dust-generation-paths: no ledger state is stored for height ${height}`);
+    const tree = await treeAt(read, "dust-generation", BigInt(height));
     return {
-      size: whole(row.dust_generation_first_free, `dust_generation_first_free at ${height}`),
-      root: rootFromStored(bytes(row.dust_generation_root, `dust_generation_root at ${height}`)),
+      size: whole(tree.firstFree, `the Dust generation tree's size at ${height}`),
+      root: rootFromStored(bytes(tree.root, `the Dust generation tree's root at ${height}`)),
+      since: whole(tree.since, `a Dust generation tree row's height`),
     };
   },
   async appended(read: RowRead, from: number, to: number): Promise<StoredLeaf[]> {

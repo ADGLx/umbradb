@@ -15,8 +15,8 @@ import { fromHex, hex, type Ledger, RAW, type RawPackage } from "./adapter-fixtu
  * modules that store them (`test/backbone/dust-events*.test.ts`).
  *
  * **The fixtures** (`./fixtures/dust-events/`, each with the queries that read it): Preprod's and Mainnet's Dust
- * events across the fork from ledger 8 to 9, as `core_ledger_state.events` stores them, with each height's ledger and
- * the stored Dust tree values (`core_ledger_state.states`) at a few heights; and `reference.json`, an independent
+ * events across the fork from ledger 8 to 9, as a build that stored each ledger event's serialization kept them
+ * (`core_ledger_state.events`), with each height's ledger and the stored Dust tree values at a few heights; and `reference.json`, an independent
  * decoder's values for every ledger 9 event of both, which `reference.mjs` wrote.
  *
  * **The trees.** A Dust commitment tree and the generation tree are the ledger's Merkle trees of depth 32
@@ -30,7 +30,7 @@ import { fromHex, hex, type Ledger, RAW, type RawPackage } from "./adapter-fixtu
  * says when it refuses its block.
  */
 
-/** A Dust event of a fixture, as `core_ledger_state.events` stores it, with its block's ledger. */
+/** A Dust event of a fixture: its place, kind and serialization, with its block's ledger. */
 export interface FixtureEvent {
   readonly height: number;
   readonly txIndex: number;

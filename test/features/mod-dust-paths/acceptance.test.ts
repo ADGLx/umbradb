@@ -364,11 +364,18 @@ describe("mod-dust-paths on PGlite: failures, absence, restarts and two servers"
 
   it("is dropped at a block whose stored root the tree does not reach, or with a position missing: paths leaves the manifest, its routes answer 404, spends stays", async () => {
     for (const [what, sql, at] of [
-      ["a root", "UPDATE core_ledger_state.states SET dust_commitment_root = $1 WHERE height = 8", 8],
+      // The tree after block 8 stored with another root: a row at 8 with the size the tree has there.
+      [
+        "a root",
+        "INSERT INTO core_ledger_state.dust_commitment_tree (height, first_free, root) SELECT 8, first_free, $1 " +
+          "FROM core_ledger_state.dust_commitment_tree WHERE height <= 8 ORDER BY height DESC LIMIT 1 " +
+          "ON CONFLICT (height) DO UPDATE SET root = EXCLUDED.root",
+        8,
+      ],
       ["a position", "DELETE FROM core_dust_spends.spends WHERE height = 7 AND commitment_index = 265", 7],
     ] as const) {
       const db = await database();
-      await db.run(sql, sql.startsWith("UPDATE") ? [Uint8Array.of(0)] : []);
+      await db.run(sql, sql.startsWith("INSERT") ? [Uint8Array.of(0)] : []);
       const run = core(db, folder(), { withSpends: true });
       run.core.head(chain.head, START);
       await run.core.idle();

@@ -43,7 +43,7 @@ describe.each(ROWS_BACKENDS)("mod-dust-paths' stored rows on $name", (backend) =
       const tree = await read<{ size: number; root: Uint8Array }>((r) => rows.tree(r, h));
       expect([tree.size, hex(tree.root)], `at ${h}`).toEqual([chain.sizes[h], hex(chain.roots[h]!)]);
     }
-    await expect(read((r) => rows.tree(r, chain.head + 1))).rejects.toThrow(/no ledger state is stored for height 14/);
+    await expect(read((r) => rows.tree(r, chain.head + 1))).rejects.toThrow(/tree at height 14: above the committed height, 13/);
   });
 
   it("gives a block's commitments from both tables in position order: both kinds, only spends, only first coins, none", async () => {

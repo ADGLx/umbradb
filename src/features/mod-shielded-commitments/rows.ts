@@ -1,25 +1,23 @@
 /**
- * What `mod-shielded-commitments` reads of the core: the stored shielded outputs (`zswap-output` rows of
- * `core_ledger_state.events`, the item `ledger-events`) and the Zswap tree's size after a block (`zswap_first_free` of
- * `core_ledger_state.states`, the item `ledger-state`). Every read selects rows by height, so a read whose committed
- * height is later gives the heights asked.
+ * What `mod-shielded-commitments` reads of the core: the stored shielded outputs (`core_ledger_state.zswap_outputs`,
+ * the item `ledger-events`) and the Zswap tree's size after a block (`first_free` of the last
+ * `core_ledger_state.zswap_tree` row at or below it, the item `ledger-state`, through `treeAt`, which refuses a height
+ * above the committed one or outside the heights `core-ledger-state` stored). Every read selects rows by height, so a
+ * read whose committed height is later gives the heights asked.
  */
 
-import { EVENTS_TABLE, STATES_TABLE } from "../../backbone/core-ledger-state/sql.js";
+import { treeAt, ZSWAP_OUTPUTS_TABLE } from "../../backbone/core-ledger-state/sql.js";
 import { COMMITMENT_ENTRY_BYTES } from "../../private-sync/tables/index.js";
 import type { RowRead } from "../../private-sync/tables/module/index.js";
 
 /**
  * The outputs of the blocks `$1` to `$2`, in chain order, with the first 36 bytes of each ciphertext (all an entry
- * takes of it). The events table's primary key starts with the height.
+ * takes of it). The table's primary key starts with the height.
  */
 const OUTPUTS_SQL = `SELECT height, tree_index, evidence, substring(ciphertext FROM 1 FOR ${COMMITMENT_ENTRY_BYTES}) AS head
-  FROM ${EVENTS_TABLE}
-  WHERE kind = 'zswap-output' AND height >= $1::bigint AND height <= $2::bigint
+  FROM ${ZSWAP_OUTPUTS_TABLE}
+  WHERE height >= $1::bigint AND height <= $2::bigint
   ORDER BY height, tx_index, event_index`;
-
-/** The Zswap tree's size after block `$1`: the tree position of the next output. */
-const FIRST_FREE_SQL = `SELECT zswap_first_free FROM ${STATES_TABLE} WHERE height = $1::bigint`;
 
 /** A stored shielded output, as the file takes it. */
 export interface StoredOutput {
@@ -52,11 +50,9 @@ export async function outputsBetween(read: RowRead, from: number, to: number): P
   });
 }
 
-/** The Zswap tree's size after block `height`; throws when no state of that height is stored. */
+/** The Zswap tree's size after block `height` (the tree position of the next output); throws where `treeAt` refuses. */
 export async function treeSizeAfter(read: RowRead, height: number): Promise<number> {
-  const [row] = await read.query(FIRST_FREE_SQL, [height]);
-  if (row === undefined) throw new Error(`no ledger state of height ${height} is stored`);
-  return Number(row.zswap_first_free);
+  return Number((await treeAt(read, "zswap", BigInt(height))).firstFree);
 }
 
 /** The outputs before block `height`: the tree's size after the block before it, 0 for the genesis block. */
