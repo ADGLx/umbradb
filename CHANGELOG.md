@@ -12,10 +12,24 @@ adheres to [Semantic Versioning](https://semver.org/).
 - Module subscriptions are replaced by topics: modules declare `topics` and emit to them from `on-db-write`
   (`api.subscription` is removed), and subscribers get one frame per committed height. The WebSocket protocol changed
   to match (module guide §7, A.5).
-- `core_ledger_state.events` stores each zswap output's preimage evidence (`core-ledger-state` migration `002`). A
-  database synced by an earlier build must be synced again: `002` refuses one whose `core_ledger_state.events` holds
-  any row, with a message that says so, so startup does not complete (`migration-failed`). The four vendored ledger
-  packages are rebuilt with one more patch each, so their identities and the core version change.
+- `core_ledger_state.events` stores each zswap output's preimage evidence (in `core-ledger-state`'s migration `001`).
+  A database synced by an earlier build must be synced again (see the next entry). The four vendored ledger packages
+  are rebuilt with one more patch each, so their identities and the core version change.
+- The core tables store each fact once. A database synced by an earlier build is refused at start with
+  `migration-checksum-changed`, before any other read of it (startup checks `core-chain`'s first migration first), and
+  must be synced again from an empty database:
+  - no core table is partitioned by height;
+  - a block's hash is stored once, in `core_block_commit.blocks`, where it is unique (a repeat halts with
+    `duplicate-block-hash`). `core_block_commit.hashes` and `blocks.parent_hash` are removed: a block's parent hash is
+    the hash at the height below, and block S's is `core_chain.identity.start_parent_hash`, which replaces
+    `anchor_hash`;
+  - the runtime versions are in `core_block_commit.runtimes`, a row at the first stored height and where the spec or
+    the ledger version changes, in place of `blocks.spec_version` and `ledger_version` on every row;
+  - `core_ledger_parameters.fee_prices` holds a row where the fee prices change, not one a height. The parameters
+    route answers `height-not-stored` for a height after the module's stop, as below its start;
+  - transaction, event, log and extrinsic positions are `integer`. A writer given one outside 0 to 2^31 − 1 halts the
+    block with the new halt `position-out-of-range`, naming the column and the value.
+- The admin configuration's `anchorHash` is renamed `startHash`: block S's hash, read from `core_block_commit.blocks`.
 
 ### Added
 - `mayUse` in a module declaration: items a module reads only when some part provides them. Where a provider
