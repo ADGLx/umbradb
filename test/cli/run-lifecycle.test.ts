@@ -38,7 +38,7 @@ beforeAll(async () => {
       `import { defineModule } from ${JSON.stringify(project.builders)};`,
       'const HOLDS = Symbol.for("umbradb.test.library.import-holds");',
       "export const held = defineModule({",
-      '  id: "held", version: "1.0.0", side: "public", requires: ["block-header"], provides: [], startsMidChain: true,',
+      '  id: "held", version: "1.0.0", requires: ["block-header"], provides: [], startsMidChain: true,',
       "  configSchema: z.object({}), migrations: [],",
       "  points: {",
       '    async "on-db-write"(_p, b) {',

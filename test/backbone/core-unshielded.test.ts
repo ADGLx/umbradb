@@ -152,10 +152,9 @@ describe("core-unshielded's parts", () => {
     expect(statements).toEqual([`INSERT INTO ${OUTPUTS_TABLE}`]);
   });
 
-  it("is a public core module that requires the parsed block and both results, provides a mutable table and a block item, and cannot start mid-chain", () => {
+  it("is a core module that requires the parsed block and both results, provides a mutable table and a block item, and cannot start mid-chain", () => {
     expect(CORE_UNSHIELDED).toMatchObject({
       id: "core-unshielded",
-      side: "public",
       requires: ["block-parsed", "tx-results", "segment-results"],
       provides: [
         { name: "unshielded-outputs", lifetimes: ["table"], table: { schema: "core_unshielded", tables: ["outputs"], kind: "mutable" } },
@@ -163,7 +162,6 @@ describe("core-unshielded's parts", () => {
       ],
       startsMidChain: false,
     });
-    expect(CORE_UNSHIELDED.needsLockstep).toBeUndefined();
     expect(CORE_UNSHIELDED.migrations.map((migration) => migration.id)).toEqual(["001"]);
     expect(CORE_UNSHIELDED.entry({ start: 0, config: {} }).id).toBe("core-unshielded");
     // The table is not partitioned by height, and its points are the two a block runs: nothing depends on the mode.

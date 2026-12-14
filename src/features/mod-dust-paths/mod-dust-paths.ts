@@ -1,5 +1,5 @@
 /**
- * The `mod-dust-paths` module: Dust commitment PIR (layout C′), a submodule of `mod-dust`. A public module, off by
+ * The `mod-dust-paths` module: Dust commitment PIR (layout C′), a submodule of `mod-dust`. A module, off by
  * default: a configuration enables it with `MOD_DUST_PATHS.entry(...)` beside `mod-dust` and the Dust core modules.
  *
  * - **What it gives**: both parts of `mod-dust`'s name `paths`: the public file of the full groups' roots of the Dust
@@ -59,7 +59,6 @@ export function modDustPaths(options: ModDustPathsOptions = {}): DefinedModule<M
   return defineModule({
     id: MOD_DUST_PATHS_ID,
     version: UMBRADB_VERSION,
-    side: "public",
     requires: [MOD_DUST_REGISTRY_ITEM, LEDGER_STATE_ITEM, DUST_GENERATIONS_ITEM, DUST_SPENDS_ITEM],
     provides: [],
     startsMidChain: true,

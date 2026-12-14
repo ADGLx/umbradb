@@ -97,7 +97,6 @@ export function ledgerStateStandIn(itemAt: (height: bigint) => LedgerStateItem):
   return {
     id: "ledger-state-stand-in",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [{ name: LEDGER_STATE_ITEM, lifetimes: ["block"] }],
     startsMidChain: true,

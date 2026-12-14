@@ -72,7 +72,7 @@ export async function nodeRun(records: readonly TapeRecord[], params: Readonly<R
     } finally {
       await handle.stop();
     }
-    const declarations = resolveDeclarations({ userModules: modules as readonly ModuleDeclaration[], side: "public" });
+    const declarations = resolveDeclarations({ userModules: modules as readonly ModuleDeclaration[] });
     const { optedOut } = schemaPlan([...declarations.backbone, ...declarations.core, ...declarations.user]);
     const db = await openPglite({ dataDir: directory, committedHeight: cursorHeight, developmentOptIn: true });
     try {

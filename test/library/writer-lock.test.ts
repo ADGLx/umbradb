@@ -81,7 +81,7 @@ describe("one host, one PGlite directory", () => {
     // After the first handle's closed, a new handle in this host opens the directory and continues from cursor 7.
     const next = open(dir, 9n);
     handles.push(next.handle);
-    await expect(next.handle.started).resolves.toMatchObject({ side: "public", start: 1n });
+    await expect(next.handle.started).resolves.toMatchObject({ start: 1n });
     await cursorReaches(next.handle, 9n);
     expect(first.seen).toEqual(["1", "2", "3", "4", "5", "6", "7"].map((h) => `lock-rows ${h}`));
     expect(second.seen).toEqual([]);

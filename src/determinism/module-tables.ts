@@ -2,8 +2,7 @@
  * A database's module tables and their rows in primary-key order, read through a read handle of the database API. This
  * is the table list the contents hash covers, and the row order it uses.
  *
- * **Which tables count.** The contents hash covers every schema of a database, the core's database or a private
- * process's, under the same rules. It leaves out:
+ * **Which tables count.** The contents hash covers every schema of a database. It leaves out:
  * - PostgreSQL's own schemas (`pg_catalog`, `pg_toast`, the temporary schemas: every name starting with `pg_`);
  * - `information_schema`;
  * - `public`, where extensions install their tables;

@@ -41,11 +41,6 @@ import {
  * - the committed negative control, a run that ignores the file's modules.
  */
 
-/** What `run` says of an `--update-hash` that is not a configuration hash. */
-const UPDATE_HASH_FORM =
-  "--update-hash takes the public configuration hash to accept, 0x and 64 lowercase hex digits, as a start that " +
-  "stopped with public-config-changed names it";
-
 /** How long a process may take to reach the head, and to exit after its signal, on a loaded machine. */
 const PATIENCE_MS = Number(process.env.UMBRADB_TEST_PATIENCE_MS ?? 240_000);
 
@@ -299,48 +294,14 @@ describe("umbradb run: a refusal, SIGINT, its arguments (PGlite 0.5.10)", () => 
     }
   }, PATIENCE_MS * 2);
 
-  it("a private file (instanceId, no node) starts a private process: its own backbone and block source", async () => {
-    const db = await backend.database();
-    files += 1;
-    const name = `run-${files}-private.config.ts`;
-    const settings = JSON.parse(runCoreSettings(db.setting, "ws://unused")) as Record<string, unknown>;
-    delete settings.node;
-    project.write(
-      name,
-      [
-        `import { coreEntry, defineConfig } from ${JSON.stringify(project.builders)};`,
-        `export default defineConfig({ entries: [coreEntry({ start: 1, config: ${JSON.stringify({ ...settings, instanceId: "instance-1" })} })] });`,
-        "",
-      ].join("\n"),
-    );
-    const run = runHere(["--config", name]);
-    await untilRefused(run);
-    run.signals.emit("SIGTERM");
-    const result = await run.result;
-    expect(result.code).toBe(EXIT.failed);
-    // The private source's own refusal (no public database to read from), after the validation passed with the
-    // private core schema. A public process would have refused the file for its missing node.
-    expect(result.stderr).toMatch(/^startup refused: invalid-configuration: the private process's core entry has no publicDatabase/m);
-    expect(result.stderr).not.toContain("umbradb run:");
-  }, PATIENCE_MS * 2);
-
   it.each([
-    [["extra.config.ts"], "run takes no file of its own: umbradb run [--config <file>] [--update-hash=<hash>]"],
+    [["extra.config.ts"], "run takes no file of its own: umbradb run [--config <file>]"],
     [["--config"], "--config takes a value: the configuration file"],
     // An empty value counts as no value.
     [["--config="], "--config takes a value: the configuration file"],
     [["--config", "a.config.ts", "--config", "b.config.ts"], "run takes --config once"],
     [["--confg", "a.config.ts"], "unknown option --confg of run"],
     [["--database", "postgres://u:pw-4-4a-RUN@h/db"], "unknown option --database of run"],
-    // --update-hash: the hash to accept, in the form a stop names it, given once.
-    [["--update-hash"], UPDATE_HASH_FORM],
-    [["--update-hash="], UPDATE_HASH_FORM],
-    [["--update-hash=0x12"], UPDATE_HASH_FORM],
-    [[`--update-hash=0X${"ab".repeat(32)}`], UPDATE_HASH_FORM],
-    [[`--update-hash=0x${"AB".repeat(32)}`], UPDATE_HASH_FORM],
-    [[`--update-hash=${"ab".repeat(32)}`], UPDATE_HASH_FORM],
-    [[`--update-hash=0x${"ab".repeat(33)}`], UPDATE_HASH_FORM],
-    [[`--update-hash=0x${"ab".repeat(32)}`, `--update-hash=0x${"cd".repeat(32)}`], "run takes --update-hash once"],
   ])("umbradb run %j prints the usage and exits 2, starting nothing", async (args, problem) => {
     let started = false;
     const result = await inProcess(["run", ...args], project.dir, {
@@ -349,33 +310,6 @@ describe("umbradb run: a refusal, SIGINT, its arguments (PGlite 0.5.10)", () => 
     expect(result).toEqual({ code: EXIT.usage, stdout: "", stderr: `umbradb: ${problem}\n\n${USAGE}` });
     expect(started).toBe(false);
     expect(result.stderr).not.toContain("pw-4-4a-RUN");
-  });
-
-  it("--update-hash=<hash> (or --update-hash <hash>) reaches the engine as its acceptPublicConfigHash, exactly as given", async () => {
-    const hash = `0x${"5a".repeat(32)}`;
-    for (const args of [[`--update-hash=${hash}`], ["--update-hash", hash], ["--config", "absent.config.ts", `--update-hash=${hash}`]]) {
-      const inputs: EngineInput[] = [];
-      const result = await inProcess(["run", ...args], project.dir, {
-        run: runProcessCommand({
-          start: (input) => {
-            inputs.push(input);
-            return { started: Promise.resolve(), closed: Promise.resolve(), status: () => ({ ended: null }) } as unknown as ProcessHandle;
-          },
-        }),
-      });
-      expect(result.code).toBe(EXIT.ok);
-      expect(inputs.map((input) => input.acceptPublicConfigHash)).toEqual([hash]);
-    }
-    const inputs: EngineInput[] = [];
-    await inProcess(["run"], project.dir, {
-      run: runProcessCommand({
-        start: (input) => {
-          inputs.push(input);
-          return { started: Promise.resolve(), closed: Promise.resolve(), status: () => ({ ended: null }) } as unknown as ProcessHandle;
-        },
-      }),
-    });
-    expect(inputs.map((input) => "acceptPublicConfigHash" in input)).toEqual([false]);
   });
 
   it("umbradb run gives the engine the command's ports: admin, the log, the threads' streams, the backups' signals and stop", async () => {
@@ -413,8 +347,6 @@ describe("umbradb run: a refusal, SIGINT, its arguments (PGlite 0.5.10)", () => 
   }, PATIENCE_MS * 2);
 });
 
-const run = (running: ReturnType<typeof runHere>) => running.handle();
-
 /** Waits until the process of `running` committed the head; fails at once if it refused, halted or ended. */
 async function reachHead(running: ReturnType<typeof runHere>): Promise<void> {
   const shown = () => JSON.stringify(running.handle()?.status(), (_k, v) => (typeof v === "bigint" ? `${v}` : v));
@@ -427,14 +359,6 @@ async function reachHead(running: ReturnType<typeof runHere>): Promise<void> {
   }, () => `the cursor at ${HEAD}: ${shown()}`);
 }
 
-/** Waits until the process of `running` is refused; fails at once if it runs (processes heights) instead. */
-async function untilRefused(running: ReturnType<typeof runHere>): Promise<void> {
-  await until(() => {
-    const status = running.handle()?.status();
-    if (status?.state === "syncing" || status?.state === "following") throw new Error(`the process runs: ${status.state}`);
-    return status?.state === "refused";
-  }, () => `refused: ${running.handle()?.status().state}`);
-}
 
 /** Waits until `/status` on `port` shows the head; fails at once if it shows a refusal or a halt. */
 function headAt(port: number) {

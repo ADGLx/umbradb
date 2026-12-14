@@ -4,9 +4,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { backupAtStop, firstLine, writeBackup } from "../../src/backup/backup.js";
 import { readBackupFacts } from "../../src/backup/facts.js";
-import { pgliteBackupText } from "../../src/backup/pglite-backup.js";
 import { dumpLines, isEmptyDatabase } from "../../src/backup/restore.js";
-import { runRestore } from "../../src/cli/restore.js";
 import { BACKUP_FORMAT, type Manifest, MANIFEST_PREFIX, manifestLine, readManifestLine } from "../../src/backup/manifest.js";
 import { findPgDump, loadPgliteDump, pgDumpVersion } from "../../src/backup/tools.js";
 import { backupArguments, runBackup } from "../../src/cli/backup.js";
@@ -241,7 +239,7 @@ describe("a backup with nothing to back up, and the backup at stop's file", () =
     const out = join(dir, "nothing.backup");
     try {
       await expect(
-        writeBackup({ db, target: { backend: "pglite" }, out, developmentOptIn: true }),
+        writeBackup({ db, target: { backend: "pglite" }, out }),
       ).rejects.toMatchObject({ code: "no-committed-height" });
     } finally {
       await db.close();
@@ -254,7 +252,7 @@ describe("a backup with nothing to back up, and the backup at stop's file", () =
     const connection = { host: "127.0.0.1", port: 1, user: "u", password: "p", name: "x", ssl: "disable" } as const;
     const postgres = openPostgres({ connection, committedHeight: async () => null });
     try {
-      const input = { db: postgres, target: { backend: "pglite" as const }, out: join(dir, "x.backup"), developmentOptIn: true };
+      const input = { db: postgres, target: { backend: "pglite" as const }, out: join(dir, "x.backup") };
       await expect(writeBackup(input)).rejects.toThrow("is not one the PGlite backend opened");
       const folder = mkdtempSync(join(dir, "a-folder-"));
       await expect(backupAtStop({ ...input, out: folder }, 1n)).rejects.toMatchObject({ code: "EISDIR" });
@@ -268,7 +266,7 @@ describe("a backup with nothing to back up, and the backup at stop's file", () =
     writeFileSync(out, "operator's own file\n");
     const db = await openPglite({ dataDir: "memory://", committedHeight: async () => null, developmentOptIn: true });
     try {
-      const input = { db, target: { backend: "pglite" as const }, out, developmentOptIn: true };
+      const input = { db, target: { backend: "pglite" as const }, out };
       await expect(backupAtStop(input, 12n)).rejects.toMatchObject({ code: "backup-format-unknown", details: { file: out } });
     } finally {
       await db.close();
@@ -301,7 +299,6 @@ describe("the manifest's facts of a database", () => {
         }
       });
       const facts = await db.read((read) => readBackupFacts(read));
-      expect(facts.private).toBe(false);
       expect(facts.manifest).toMatchObject({
         genesisHash: `0x${"00".repeat(32)}`,
         start: "5",
@@ -341,7 +338,7 @@ describe("pglite-tools' pg_dump of another major version", () => {
         await tx.execute("CREATE TABLE core_chain.identity (id smallint PRIMARY KEY, genesis_hash bytea NOT NULL, start_height bigint NOT NULL, anchor_hash bytea)");
         await tx.execute(`INSERT INTO core_chain.identity VALUES (1, '\\x${"00".repeat(32)}', 1, NULL)`);
       });
-      const input = { db, target: { backend: "pglite" as const }, out, developmentOptIn: true };
+      const input = { db, target: { backend: "pglite" as const }, out };
       await expect(writeBackup(input, { pgliteTools: fake })).rejects.toMatchObject({
         code: "backup-tools-missing",
         message:
@@ -356,13 +353,6 @@ describe("pglite-tools' pg_dump of another major version", () => {
         code: "backup-tools-missing",
         details: { version: "beta" },
       });
-      // pgliteBackupText itself refuses a private database without the opt-in, before it reads anything (the browser's
-      // worker calls it without writeBackup).
-      await expect(
-        pgliteBackupText({ db, side: "private", developmentOptIn: false }, async () => {
-          throw new Error("no dump expected");
-        }),
-      ).rejects.toMatchObject({ code: "private-backup-refused" });
       writeFileSync(fake, 'export async function pgDump() { return new Blob(["-- no header\\n"]); }\n');
       const other = join(tools, "pg_dump-2.mjs");
       writeFileSync(other, 'export async function pgDump() { return new Blob(["-- no header\\n"]); }\n');
@@ -394,24 +384,6 @@ describe("a restore's empty target and its refusals before reading the file", ()
     } finally {
       await db.close();
     }
-  });
-
-  it("takes a private process's chain from its public database: with no way to read it, refuses before anything is opened", async () => {
-    const file = project.write(
-      "private-restore.config.ts",
-      [
-        `import { coreEntry, defineConfig } from ${JSON.stringify(project.builders)};`,
-        "export default defineConfig({ entries: [coreEntry({ start: 1, config: " +
-          `${JSON.stringify({ network: "custom", genesisHash: HASH, ledgerTable: { rows: [{ specVersionMin: 0, specVersionMax: 4_294_967_295, ledger: "v9" }] }, database: { kind: "postgres", host: "127.0.0.1", port: 1, user: "u", password: "p", name: "x" }, instanceId: "i-1" })} })] });`,
-        "",
-      ].join("\n"),
-    );
-    const outcome = await runRestore({ file: join(dir, "none.backup"), config: file, cwd: project.dir });
-    // Neither a PostgreSQL publicDatabase nor privateLink (the earlier interim refusal is gone).
-    expect(outcome).toMatchObject({
-      restored: false,
-      error: { code: "invalid-configuration", details: { reason: "public-database-transport" } },
-    });
   });
 });
 

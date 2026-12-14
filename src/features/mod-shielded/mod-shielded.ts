@@ -1,5 +1,5 @@
 /**
- * The `mod-shielded` module: private shielded sync. A public module, off by default: a configuration enables it with
+ * The `mod-shielded` module: private shielded sync. A module, off by default: a configuration enables it with
  * `MOD_SHIELDED.entry(...)` beside `core-ledger-state` and `core-ledger-parameters`, and its submodules
  * (`mod-shielded-commitments`, `mod-shielded-outputs`, `mod-shielded-nullifiers`, `mod-shielded-paths`) each with an
  * entry of their own.
@@ -135,7 +135,6 @@ export function modShielded(engine: (options: EngineOptions) => TableEngine): De
   return defineModule({
     id: MOD_SHIELDED_ID,
     version: UMBRADB_VERSION,
-    side: "public",
     requires: ["blocks", "chain-identity", LEDGER_PARAMETERS_ITEM, "db"],
     provides: [{ name: MOD_SHIELDED_REGISTRY_ITEM, lifetimes: ["process"] }],
     startsMidChain: true,

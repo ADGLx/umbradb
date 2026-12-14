@@ -165,7 +165,6 @@ export function tokenMetadataWith(reader: LogReader, latestStarts: Readonly<Reco
   return defineModule({
     id: TOKEN_METADATA_ID,
     version: UMBRADB_VERSION,
-    side: "public",
     requires: [CONTRACT_LOGS_ITEM],
     provides: [
       {

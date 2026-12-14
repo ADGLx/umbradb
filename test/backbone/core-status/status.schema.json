@@ -13,13 +13,10 @@
     "head",
     "lag",
     "reason",
-    "instance",
     "lastCommitAt",
     "node",
     "modules",
     "ledger",
-    "privateInstances",
-    "public",
     "uptimeMs"
   ],
   "properties": {
@@ -62,31 +59,6 @@
         }
       ]
     },
-    "instance": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "role",
-        "id"
-      ],
-      "properties": {
-        "role": {
-          "enum": [
-            "core",
-            "private",
-            null
-          ],
-          "description": "The process's side; null until it is known (a mounted admin handler before the configuration is validated: start-umbradb design §5.3)."
-        },
-        "id": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "minLength": 1
-        }
-      }
-    },
     "lastCommitAt": {
       "oneOf": [
         {
@@ -121,7 +93,7 @@
       ]
     },
     "ledger": {
-      "description": "The ledger's last root check: the last height whose ledger state root core-ledger-state compared with the node's and found matching in this process (ledgerRootInterval); null before any, without core-ledger-state, and on a private process.",
+      "description": "The ledger's last root check: the last height whose ledger state root core-ledger-state compared with the node's and found matching in this process (ledgerRootInterval); null before any and without core-ledger-state.",
       "oneOf": [
         { "type": "null" },
         {
@@ -129,30 +101,6 @@
           "required": ["lastRootMatch"],
           "additionalProperties": false,
           "properties": { "lastRootMatch": { "type": "string", "pattern": "^(0|[1-9][0-9]*)$" } }
-        }
-      ]
-    },
-    "privateInstances": {
-      "description": "On the core, its private instances (PP-9, AE-5; task 14.4): each listed or connected one with its id, connection, lockstep flag and synced height only; null on a private process, and on the core until startup opened its database.",
-      "oneOf": [
-        {
-          "type": "null"
-        },
-        {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/privateInstance"
-          }
-        }
-      ]
-    },
-    "public": {
-      "oneOf": [
-        {
-          "type": "null"
-        },
-        {
-          "$ref": "#/$defs/public"
         }
       ]
     },
@@ -287,56 +235,6 @@
             },
             "head": {
               "$ref": "#/$defs/height"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "code",
-            "height",
-            "instances"
-          ],
-          "properties": {
-            "code": {
-              "const": "waiting-for-lockstep"
-            },
-            "height": {
-              "$ref": "#/$defs/height"
-            },
-            "instances": {
-              "type": "array",
-              "minItems": 1,
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "instance",
-                  "connected",
-                  "height",
-                  "refused"
-                ],
-                "properties": {
-                  "instance": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "connected": {
-                    "type": "boolean"
-                  },
-                  "height": {
-                    "$ref": "#/$defs/heightOrNull"
-                  },
-                  "refused": {
-                    "enum": [
-                      null,
-                      "lockstep-behind",
-                      "report-hash-mismatch"
-                    ]
-                  }
-                }
-              }
             }
           }
         },
@@ -740,7 +638,6 @@
       "required": [
         "id",
         "version",
-        "side",
         "origin",
         "start",
         "stop",
@@ -755,12 +652,6 @@
         "version": {
           "type": "string",
           "minLength": 1
-        },
-        "side": {
-          "enum": [
-            "public",
-            "private"
-          ]
         },
         "origin": {
           "enum": [
@@ -814,55 +705,6 @@
               }
             }
           }
-        }
-      }
-    },
-    "public": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "cursor",
-        "lockstep"
-      ],
-      "properties": {
-        "cursor": {
-          "$ref": "#/$defs/heightOrNull"
-        },
-        "lockstep": {
-          "description": "Whether the private process runs in lockstep (PP-6; task 14.4): its core's hello-ack said so; null until startup's chain check knows.",
-          "oneOf": [
-            {
-              "type": "null"
-            },
-            {
-              "type": "boolean"
-            }
-          ]
-        }
-      }
-    },
-    "privateInstance": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "id",
-        "connected",
-        "lockstep",
-        "height"
-      ],
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1
-        },
-        "connected": {
-          "type": "boolean"
-        },
-        "lockstep": {
-          "type": "boolean"
-        },
-        "height": {
-          "$ref": "#/$defs/heightOrNull"
         }
       }
     }

@@ -58,9 +58,9 @@ function sweepNamesIn(text: string): string[] {
   return SWEEP_NAMES.filter((name) => word(name).test(text));
 }
 
-/** Every part a build of `side` declares: its backbone and its core modules. */
-function partsOf(side: "public" | "private"): readonly ModuleDeclaration[] {
-  const build = commandBuild([], { side });
+/** Every part the build declares: its backbone and its core modules. */
+function partsOf(): readonly ModuleDeclaration[] {
+  const build = commandBuild();
   return [...build.backbone, ...build.core] as ModuleDeclaration[];
 }
 
@@ -89,11 +89,9 @@ describe("the runtime sweep removed", () => {
 
   it("every part UmbraDB declares that has migrations has exactly one, 001, and the parts that have none still have none", () => {
     const parts = new Map<string, readonly string[]>();
-    for (const side of ["public", "private"] as const) {
-      for (const part of partsOf(side)) parts.set(part.id, part.migrations.map((migration) => migration.id));
-    }
-    // Both sides' backbones, every core module, and the private source.
-    for (const id of ["core-chain", "core-digest", "core-ledger-state", "core-private-source", "core-contract-logs-full"]) {
+    for (const part of partsOf()) parts.set(part.id, part.migrations.map((migration) => migration.id));
+    // The backbone and every core module.
+    for (const id of ["core-chain", "core-digest", "core-ledger-state", "core-contract-logs-full"]) {
       expect(parts.has(id), id).toBe(true);
     }
     const without = [...parts].filter(([, ids]) => ids.length === 0).map(([id]) => id).sort();

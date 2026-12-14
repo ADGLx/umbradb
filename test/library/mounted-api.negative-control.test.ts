@@ -8,8 +8,8 @@ import { hashesOfSecrets, hashProblems } from "./config-hash-cases.js";
  * `../../src/runner/api-socket.ts`, which `startModuleApi` makes them with — the module replaced here) given a hash
  * over the process's first secret, its UTF-8 bytes as hex in the hash's form, in place of the configuration's. The
  * mounted upgrade's hash then changes with only a secret changed and holds it, and the oracle fails; the listener's,
- * made by the same module's own listener, stays the real one. On PostgreSQL 18 (the database's password) and PGlite (a
- * TLS key).
+ * made by the same module's own listener, stays the real one. On PostgreSQL 18 (the database's password) and PGlite (the
+ * node URL's credentials).
  */
 
 const control = vi.hoisted(() => ({ hash: null as string | null }));

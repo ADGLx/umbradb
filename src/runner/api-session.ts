@@ -36,7 +36,7 @@
  * unsent when a frame comes is disconnected; it catches up through routes. A carrier that does not tell what it holds
  * bounds its own queue.
  *
- * **Over a channel** (`api.connect`): the module API's own rules, not the private link's — no envelope, no ping (the
+ * **Over a channel** (`api.connect`): the module API's own rules — no envelope, no ping (the
  * host owns the channel's lifetime). A message that is no text is answered as a WebSocket's binary frame is; one over
  * the message limit, and a slow subscriber, end the connection as a WebSocket's 1009 and disconnect do: the channel is
  * closed (it carries no close code). A channel whose `bufferedAmount` cannot be read (its getter or the call throws)
@@ -45,7 +45,7 @@
  */
 
 import { parseJsonLossless } from "../deterministic-postgresql/index.js";
-import { exceedsUtf8, type PrivateLinkChannel } from "../library/channels.js";
+import { exceedsUtf8, type ApiChannel } from "../library/channels.js";
 import { type CoreHeaders, withCoreHeaders } from "./api-answers.js";
 import type { RequestHeaders } from "../modules/declaration.js";
 import { type HeldFilter, readFilter } from "../modules/topic-filter.js";
@@ -395,7 +395,7 @@ export interface ChannelConnectOptions {
  * `bufferedAmount` (a getter of it included), `close`, `terminate`, the disposers — is read inside its own guard, so
  * nothing is thrown into the carrier's message listener or out of a module's `emit`.
  */
-export function connectChannel(channel: PrivateLinkChannel, api: ModuleApi, options: ChannelConnectOptions): ServedConnection {
+export function connectChannel(channel: ApiChannel, api: ModuleApi, options: ChannelConnectOptions): ServedConnection {
   const max = options.maxMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES;
   /** Until it ended. */
   let open = true;

@@ -3,23 +3,22 @@
  * (`./configured.ts`) to the file `--out` names, through `src/backup/` (`writeBackup`).
  *
  * - **Which database, and its build.** The configuration file (`--config`, or `umbradb.config.ts` in the working
- *   directory, as for `umbradb run`) gives the database (from its process's `core` revision), the development opt-in
- *   and the side.
+ *   directory, as for `umbradb run`) gives the database (from its process's `core` revision) and the development
+ *   opt-in.
  * - **While the process runs.** On PostgreSQL the command reads through a connection of its own, in one read's
  *   snapshot, beside a process writing the same database. A PGlite directory can be opened by one process at a time:
  *   while a process holds it, the command refuses with `writer-lock-held`, and the process itself backs it up (its
  *   `backup`, or `backupAtStop`).
  * - **Refusals** (exit 1, no file written):
  *   - the configuration's own;
- *   - `private-backup-refused` for a private process's database without the development opt-in (known from the file's
- *     side, or the database's own private cursor); it comes before anything is opened when the file says so;
  *   - `backup-tools-missing`, naming what to install;
  *   - `no-committed-height`; a PGlite directory with no database in it is refused without being opened, since opening
  *     it would create one;
  *   - the database's failures.
  *
- * The command prints one line on stdout when the backup is written: the file, the height and the tool. Nothing it prints holds a secret: every text passes through the redaction of the file's secrets (the database
- * URL among them) and of any URL's credentials.
+ * The command prints one line on stdout when the backup is written: the file, the height and the tool. Nothing it
+ * prints holds a secret: every text passes through the redaction of the file's secrets (the database URL among them)
+ * and of any URL's credentials.
  */
 
 import { parseArgs } from "node:util";
@@ -29,7 +28,6 @@ import { UmbraError } from "../db/errors.js";
 import { type BackupSeams, writeBackup } from "../backup/backup.js";
 import type { Environment } from "../backup/tools.js";
 import {
-  type CommandConfig,
   commandTarget,
   openCommandDatabase,
   readCommandConfig,
@@ -79,25 +77,12 @@ export type BackupOutcome =
   | { readonly written: true; readonly line: string }
   | { readonly written: false; readonly error: unknown; readonly line: string };
 
-/** `private-backup-refused` before anything is opened: the file describes a private process. */
-function privateBySide(config: CommandConfig): void {
-  if (config.side === "private" && !config.developmentOptIn) {
-    throw new UmbraError(
-      "private-backup-refused",
-      `the configuration ${config.file} is a private process's, and UmbraDB does not back up a private process's ` +
-        "database unless the development opt-in is set; nothing was opened and no file was written",
-      { feature: "private-backup" },
-    );
-  }
-}
-
 /** Runs the command (see the module comment); resolves with the line it prints. */
 export async function runBackup(options: BackupCommandOptions, seams: BackupSeams = {}): Promise<BackupOutcome> {
   let redact = redactor([]);
   try {
     const config = await readCommandConfig({ file: options.config, cwd: options.cwd });
     redact = config.redact;
-    privateBySide(config);
     const target = commandTarget(config, options.cwd);
     if (target.backend === "pglite" && !target.exists) {
       throw new UmbraError(
@@ -115,8 +100,6 @@ export async function runBackup(options: BackupCommandOptions, seams: BackupSeam
           db,
           target: target.backend === "postgres" ? { backend: "postgres", connection: target.connection } : { backend: "pglite" },
           out,
-          side: config.side,
-          developmentOptIn: config.developmentOptIn,
           ...(options.env === undefined ? {} : { env: options.env }),
         },
         seams,

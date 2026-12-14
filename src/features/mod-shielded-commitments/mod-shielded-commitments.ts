@@ -1,7 +1,7 @@
 /**
  * The `mod-shielded-commitments` module: the file part of `mod-shielded`'s name `commitments`, the public file a wallet
  * scans for its outputs, 36 bytes per shielded output in tree order (`docs/private-sync/shielded/commitments-file.md`),
- * and the first column of `mod-shielded`'s date map. A public module, off by default: a configuration enables it with
+ * and the first column of `mod-shielded`'s date map. A module, off by default: a configuration enables it with
  * `MOD_SHIELDED_COMMITMENTS.entry(...)` beside `MOD_SHIELDED`.
  *
  * - **It serves nothing itself.** It has no table, no migration, no route and no topic: it requires `mod-shielded`'s
@@ -30,7 +30,6 @@ export function modShieldedCommitments(options: CommitmentsBuilderOptions = {}):
   return defineModule({
     id: MOD_SHIELDED_COMMITMENTS_ID,
     version: UMBRADB_VERSION,
-    side: "public",
     requires: [MOD_SHIELDED_REGISTRY_ITEM, LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM],
     provides: [],
     startsMidChain: true,

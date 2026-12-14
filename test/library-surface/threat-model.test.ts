@@ -10,7 +10,7 @@ import {
 } from "./threat-model.js";
 
 /**
- * `docs/THREAT_MODEL.md` describes 0.10.0 — no 0.9.5 part named, the draft's ten boundaries and the owner's three areas
+ * `docs/THREAT_MODEL.md` describes 0.10.0 — no 0.9.5 part named, its nine boundaries and the owner's two areas
  * each a heading, its known gaps a section, every `path:line` it cites naming a file of the tree with
  * at least that many lines, the commit policy a section of it — and `README.md` links it. The checks are
  * `./threat-model.ts`'s, on the tree as git lists it (tracked and untracked files that exist, ignored ones left out).
@@ -55,9 +55,9 @@ describe("docs/THREAT_MODEL.md describes 0.10.0, holds the commit policy, README
     expect(retiredPartProblems(model)).toEqual([]);
   });
 
-  it("covers the draft's ten boundaries and the owner's three areas, each a heading of its own", () => {
-    expect(BOUNDARIES).toHaveLength(10);
-    expect(OWNER_AREAS).toHaveLength(3);
+  it("covers its nine boundaries and the owner's two areas, each a heading of its own", () => {
+    expect(BOUNDARIES).toHaveLength(9);
+    expect(OWNER_AREAS).toHaveLength(2);
     expect(headingProblems(model)).toEqual([]);
   });
 
@@ -84,7 +84,7 @@ describe("docs/THREAT_MODEL.md describes 0.10.0, holds the commit policy, README
 
   describe("negative controls", () => {
     it("the real model fails without one of the owner's areas, or with a boundary twice", () => {
-      const area = OWNER_AREAS[2] ?? "";
+      const area = OWNER_AREAS[1] ?? "";
       expect(headingProblems(model.replace(`\n## ${area}\n`, `\n## Reads\n`))).toEqual([
         `${THREAT_MODEL} lacks the owner's area "${area}" (heading "## ${area}") (A178)`,
       ]);
@@ -92,7 +92,7 @@ describe("docs/THREAT_MODEL.md describes 0.10.0, holds the commit policy, README
       expect(headingProblems(`${model}\n${boundary}\n`)).toEqual([
         `${THREAT_MODEL} has the heading "${boundary}" 2 times (A178)`,
       ]);
-      expect(headingProblems("")).toHaveLength(14);
+      expect(headingProblems("")).toHaveLength(12);
     });
 
     it("the real model fails with a cited line past a file's end, or a file not in the tree", () => {

@@ -20,7 +20,6 @@ export const CORE_HEALTH = Object.freeze(
   defineModule({
     id: "core-health",
     version: UMBRADB_VERSION,
-    side: "public",
     requires: [],
     provides: [],
     // Every backbone part starts at S, which is a mid-chain start when S is above genesis.

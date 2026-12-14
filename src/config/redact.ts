@@ -16,7 +16,7 @@
  * **Which strings are secret** ({@link secretStrings}):
  * - each string inside a secret field (or one of unknown kind), at any depth;
  * - each string of a `password` part ({@link SECRET_PART}) of an object inside an operational field, at any depth.
- *   These are the `database` setting's parts and `transportReader`: only the password of a database's parts is secret.
+ *   These are the `database` setting's parts: only the password of a database's parts is secret.
  *   {@link Redactor.settings} shows such a `password` part as {@link REDACTED} and the other parts as they are
  *;
  * - the password of every URL with credentials in the strings of the other fields.
@@ -132,7 +132,7 @@ function stringsIn(value: PlainData): string[] {
 }
 
 /**
- * The part of an object inside an operational field that is secret: a database's `password`, and `transportReader`'s.
+ * The part of an object inside an operational field that is secret: a database's `password`.
  * A data field's parts are never secret: they are recorded and shown.
  */
 export const SECRET_PART = "password";

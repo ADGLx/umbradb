@@ -19,8 +19,6 @@ deterministically. Run what you need, extend what is missing.
   instances compare one contents hash.
 - **Backup and restore.** A backup is a `pg_dump` file, checked against the chain and the configuration when it is
   restored.
-- **Private data apart.** Private modules run in private processes with their own databases; the public database stays
-  shareable.
 - **Server and browser.** The same code runs on Node.js with PostgreSQL 18 and in a browser page on PGlite.
 
 ## Requirements
@@ -175,8 +173,6 @@ The `core` entry's settings, the main ones (`GET /config` shows them all, with t
 | `developmentOptIn` | `false` | Required for PGlite and for development-only modules |
 | `listen.admin` | `0.0.0.0:8081` | The admin endpoints (a program's own process listens only if asked: `startUmbraDB`) |
 | `listen.api` | none | The module API; without it, no module API is served |
-| `listen.privateLink` | none | The private processes' link |
-| `transportReader` | none | The login of the link's reads; required with `listen.privateLink` on PostgreSQL |
 | `readinessLag` | none | `/health/ready` answers 503 while the lag is above it |
 | `followingThreshold` | `3` | The lag at or below which the state is `following` |
 | `backupAtStop` | none | A file the process writes a backup to at the core's `stop` |
@@ -194,14 +190,12 @@ The `core` entry's settings, the main ones (`GET /config` shows them all, with t
 The database's parts: `{ kind: "postgres", host, port, user, password, name, ssl }`, `{ kind: "pglite", path }` or
 `{ kind: "pglite", memory: true }`. A PostgreSQL database's `port` is 5432 unless given, and `ssl` is `disable`,
 `require` or `verify-full`: `disable` by default for `localhost`, `127.0.0.1`, `::1` or a socket directory, `require`
-for any other host. The [operator guide](docs/operator-guide.md#the-database) describes each part, TLS and the
-transport reader's login.
+for any other host. The [operator guide](docs/operator-guide.md#the-database) describes each part and TLS.
 
 ## The `umbradb` command
 
-- `umbradb run [--config <file>] [--update-hash=<hash>]`: runs the process of the configuration until SIGTERM or
-  SIGINT, which let the height in progress finish. `--update-hash` accepts a changed public configuration on a private
-  process ([Private processes](#private-processes-briefly)).
+- `umbradb run [--config <file>]`: runs the process of the configuration until SIGTERM or SIGINT, which let the height
+  in progress finish.
 - `umbradb config check <file> [--database]`: type-checks and validates the file without starting anything; with
   `--database`, also checks it against the configuration history of the database the file names, read-only.
 - `umbradb backup --out <file> [--config <file>]`: writes a backup of the configuration's database.
@@ -255,9 +249,9 @@ It returns its handle at once, and every refusal rejects `indexer.started` (an `
 `indexer.status()` shows). It does nothing to your program unless asked: no signal handler, no output without `log`, no
 port unless its `network` option asks for one (an address the file writes and the option does not use is refused,
 `network-address-conflict`), no default file. Its handle carries the module API's and admin's handlers, to mount in
-your server, and the private link can run over channels you provide. The command's backup settings are refused there
-(`library-setting-refused`): call `indexer.backup(file)`. The [module guide](docs/module-guide.md) covers it: §17 runs a
-module test with it, on an in-memory chain; §18 lists its options, its handle, the network request and the channels.
+your server. The command's backup settings are refused there (`library-setting-refused`): call `indexer.backup(file)`.
+The [module guide](docs/module-guide.md) covers it: §16 runs a module test with it, on an in-memory chain; §17 lists its
+options, its handle and the network request.
 
 ## Backup and restore
 
@@ -288,7 +282,6 @@ umbradb backup: wrote …/preview-10000.backup: height 10000, pglite-tools 18.6
   indexer from a shell.
 - **At the core's stop:** set `backupAtStop: "<file>"`; the process writes the backup right after its `stop` height
   commits, and keeps serving that height.
-- **A private process's database** is not backed up without the development opt-in (`private-backup-refused`).
 
 **Restoring one.**
 
@@ -323,8 +316,7 @@ refuses, leaving the target as it was, with:
 
 The first six are checked before loading; the last one after, inside the restore's one transaction, which then rolls
 back. An interrupted restore leaves the target empty. Then `umbradb run` with the same configuration resumes from the
-backup's height + 1. A private process's backup is restored the same way with the private configuration, checked
-against its public database instead of a node ([operator guide](docs/operator-guide.md#restoring-a-backup)).
+backup's height + 1 ([operator guide](docs/operator-guide.md#restoring-a-backup)).
 
 ### Recorded history
 
@@ -361,7 +353,7 @@ run in a worker thread of their own, so they answer while a block holds the data
   (`node.calls`: calls, tries, frames and failed calls by code, for measuring a provider's request quota, and
   `node.batches`: the request frames sent and whether the node refused a batch); every module
   with its tables' digests; the ledger (`ledger.lastRootMatch`: the last height whose ledger state root matched the
-  node's, `ledgerRootInterval`); the private instances.
+  node's, `ledgerRootInterval`).
 - `GET /config`: the configuration as validated (secrets `[redacted]`), its history, every module's declaration
   without its callbacks, the chain, the ledger table, the database, and how each surface is served (`network`:
   `listening`, `connecting`, `mounted`, `channels`, `connect` or `none`).
@@ -392,7 +384,6 @@ and exits 1 at once, without opening the admin listener.
 | `finality-stall` | `tipCap` best blocks are queued and none is finalized: the node's finality has stalled |
 | `slow-block` | The height in progress has run longer than `slowBlockMs`; names the point and module |
 | `upgrade-required` | The next height's revision needs a module version this build lacks; it stops before it |
-| `waiting-for-lockstep` | The core waits for a lockstep private instance to commit the height |
 | `paused` | The loop is paused between two heights, by a host program or for a backup on SIGUSR2 |
 
 ## Module API and its headers
@@ -504,7 +495,7 @@ flowchart TD
 ```
 
 [UmbraDB node architecture](docs/node-architecture.md) explains each step: the best-block queue and rollbacks, the
-prefetch, the block transaction, failures, and private processes.
+prefetch, the block transaction and failures.
 
 ## Modules, briefly
 
@@ -551,7 +542,6 @@ import { defineModule, defineRoute, hexBytes, type ParsedTransaction, RouteError
 export const statsModule = defineModule({
   id: "stats-module", // its schema is stats_module
   version: "1.0.0",
-  side: "public",
   requires: ["blocks", "block-parsed", "tx-results"],
   // …provides, startsMidChain, configSchema, migrations, points: see the file
 });
@@ -617,45 +607,6 @@ $ curl http://127.0.0.1:18080/stats-module/blocks/abc
 `countSystem` is a `data` setting: changing it in the entry from 0 after the process ran is refused (with the process
 stopped, `umbradb config check umbradb.config.ts --database` reports `changes-past`). Add a revision from a future
 height instead: `statsModule.entry({ start: 10001, config: { countSystem: false } })`.
-
-## Private processes, briefly
-
-A private process runs `side: "private"` modules apart from the public one: another `umbradb run`, with its own
-database. It never talks to the node: it takes each height from the public database once the public process has
-committed it. The public database stays shareable; what the private modules derive stays in the private database.
-UmbraDB takes no keys itself: a private module takes them through its `secret` settings or its own API.
-
-Its `core` entry has an `instanceId` and no `node`, and reaches the public data directly (`publicDatabase`, a
-PostgreSQL database's parts), through the public process's link (`privateLink`, the public `listen.privateLink`), or
-both:
-
-```ts
-coreEntry({
-  start: 0, // not below the public process's S
-  config: {
-    network: "preview",
-    instanceId: "wallet-a",
-    database: { kind: "postgres", host: "db.internal", user: "wallet_a", password: "…", name: "umbradb_wallet_a" },
-    publicDatabase: { kind: "postgres", host: "db.internal", user: "reader", password: "…", name: "umbradb" },
-    privateLink: "127.0.0.1:9100",
-    listen: { api: "127.0.0.1:18180", admin: "127.0.0.1:18181" },
-  },
-}),
-```
-
-- **Binding.** A private database is bound to the public database it first started against
-  (`private-binding-mismatch` for another).
-- **Lockstep.** A module that reads mutable public tables declares `needsLockstep: true`. Its instance must be listed
-  in the public `core` entry's `lockstepInstances` and connect through `privateLink`; the public process then waits
-  for it at each height (`waiting-for-lockstep`), and an instance that falls behind halts with `lockstep-behind`.
-  Other instances run independently, as far behind as they need.
-- **Reads only.** The public process runs a private process's reads on its `transportReader` login, which may only
-  read, and refuses any statement that is not one read (`read-refused`).
-- **The public configuration hash.** Every module API answer and every message the public process sends on the
-  transport carries its configuration hash, and a private process keeps the one it accepted. When the public process
-  restarts with other configuration data, a private process halts with `public-config-changed`, and each later start
-  stops the same way, naming the new hash; check that the public side still provides what the private modules read,
-  then start it once with `umbradb run --update-hash=<hash>`.
 
 ## Project status, development and links
 

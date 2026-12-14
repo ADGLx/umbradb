@@ -2,7 +2,7 @@
  * The `mod-dust-first-coins` module: `mod-dust`'s first coins. It gives both parts of the name `first-coins` (the map,
  * `file/first-coins`, 4 bytes a first coin, and the table of 64-byte first-coin records a wallet reads by PIR) and the
  * change log `file/first-coins-changes` (8 bytes a record changed in place). `docs/private-sync/dust/first-coins.md`
- * is the client document. A public module, off by default: a configuration enables it with
+ * is the client document. A module, off by default: a configuration enables it with
  * `MOD_DUST_FIRST_COINS.entry(...)` beside `MOD_DUST` and the Dust core module `core-dust-generations`.
  *
  * - **It serves nothing itself.** It has no table in the database, no migration, no route, no topic and no option of
@@ -35,7 +35,6 @@ export function modDustFirstCoins(options: FirstCoinsBuilderOptions = {}): Defin
   return defineModule({
     id: MOD_DUST_FIRST_COINS_ID,
     version: UMBRADB_VERSION,
-    side: "public",
     requires: [MOD_DUST_REGISTRY_ITEM, DUST_GENERATIONS_ITEM, LEDGER_STATE_ITEM],
     provides: [],
     startsMidChain: true,

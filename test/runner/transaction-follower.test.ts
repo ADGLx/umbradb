@@ -24,7 +24,6 @@ import { PROCESS_BACKENDS } from "./process-backends.js";
  *   did not commit, then h made again is written and committed;
  * - a `COMMIT` lost after it landed: nothing at the failure; `committed h` once the next run's cursor read finds it;
  * - a failure before h's body ended (held for a retry, or halting): `rolledBack h` at the failure, never written;
- * - the lockstep wait stopping the loop before h's transaction: `rolledBack h`;
  * - a failure after the commit (`on-after-db-write`): `committed h` only;
  * - the re-delivery at a run's start: `committed c` for the cursor's block, before its `on-after-db-write`;
  * - a cursor neither committed nor not committed after a lost `COMMIT` (another writer changed it): the loop halts and
@@ -203,14 +202,6 @@ describe.each(RUNNER_BACKENDS)("what the loop tells the transaction's follower o
     const faults = new Map([[`on-compute@${H}`, new Error("c cannot compute h")]]);
     const { raw, log, loopOf, run } = await setUp({ faults });
     expect(await run(loopOf())).toMatchObject({ height: H, committed: false, point: "on-compute", module: "c" });
-    expect(told(log)).toEqual([...plain(1n), ...plain(2n), `told rolledBack ${H}`]);
-    expect(await cursorOf(raw)).toBe(H - 1n);
-  }, 60_000);
-
-  it("the lockstep wait stopping the loop before h's transaction: rolledBack, never written", async () => {
-    const lockstep = { wait: async (height: bigint) => height !== H };
-    const { raw, log, loopOf, run } = await setUp({}, HEAD, { lockstep });
-    expect(await run(loopOf())).toEqual({ kind: "signal" });
     expect(told(log)).toEqual([...plain(1n), ...plain(2n), `told rolledBack ${H}`]);
     expect(await cursorOf(raw)).toBe(H - 1n);
   }, 60_000);
@@ -428,7 +419,6 @@ function settlingModule(log: string[], failAt: bigint | null): ModuleDeclaration
   return {
     id: "s",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [{ name: "s-rows", lifetimes: ["table"], table: { schema: "s", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,
@@ -449,7 +439,6 @@ function deferredModule(): ModuleDeclaration {
   return {
     id: "d",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [{ name: "d-rows", lifetimes: ["table"], table: { schema: "d", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,
@@ -524,7 +513,6 @@ function failingAt(point: "on-fetch" | "on-parse", height: bigint): ModuleDeclar
   return {
     id: "f",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [{ name: "f-rows", lifetimes: ["table"], table: { schema: "f", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,
@@ -539,7 +527,6 @@ function keepingModule(keeper: { w?: BlockWriteHandle }): ModuleDeclaration {
   return {
     id: "k",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [{ name: "k-rows", lifetimes: ["table"], table: { schema: "k", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,
@@ -558,7 +545,6 @@ function edgeModule(failAt: { readonly start?: bigint; readonly stop?: bigint })
   return {
     id: "e",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [{ name: "e-rows", lifetimes: ["table"], table: { schema: "e", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

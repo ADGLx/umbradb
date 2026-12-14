@@ -7,7 +7,7 @@
  *
  * **Two steps, because the database is opened in between.**
  * - {@link validateConfig} needs only the loaded data, the build's validated declarations (`validateDeclarations`,
- *   `../modules/validation.ts`) and the process's side. It gives the `core` entry's settings that open the database
+ *   `../modules/validation.ts`). It gives the `core` entry's settings that open the database
  *   (`database`, `developmentOptIn`, `fullPageWritesOffAllowed`).
  * - {@link entriesAtCursor} then takes the database's cursor (null on a new database) and finishes checking the
  *   revisions whose version is not the build's (`versionEntry`). One starting above the cursor is scheduled and
@@ -26,8 +26,7 @@
  *   (`./recorded-history.ts`);
  * - each entry is `{ id, start, stop?, version, config }` with no other property (the builders pass a property they do
  *   not know through, `./entries.ts`, so it is refused here);
- * - its id is `core` or a module of the build of the process's side, never a backbone part, which runs with the core. A
- *   private process runs private modules, the core public ones;
+ * - its id is `core` or a module of the build, never a backbone part, which runs with the core;
  * - its start and stop are heights, with `stop ≥ start`;
  * - its version is a semver string for a module, and a core version for `core` (`CORE_VERSION_SCHEMA`);
  * - its `config` is an object, required for a revision of the build's version;
@@ -38,17 +37,13 @@
  *
  * **The settings** of a revision of the build's version:
  * - No field the schema does not declare. zod 4's `z.object` strips an unknown key, so a misspelled setting would be
- *   silently dropped instead of refused. The key check against `schema.shape` covers every schema, strict or not, and
- *   a field of the other side's `core` entry is named as such.
- * - No renamed `core` setting (`RENAMED_CORE_SETTINGS`, `./core-settings.ts`), in any `core` revision: each old key is
- *   one finding, `renamed-setting`, naming the key that replaced it. The other checks read a `core` revision's settings
- *   without its old keys, so an old key is not also an unknown setting or a schema issue.
+ *   silently dropped instead of refused. The key check against `schema.shape` covers every schema, strict or not.
  * - Then the schema's own `safeParse` on the declared fields. It is duck-typed, never `instanceof`, so a module that
  *   bundles its own copy of zod 4 works. Each issue is a finding at its path, its message passed through the redaction,
  *   since a module's custom message may repeat the value it refuses.
  * - The parsed settings must still be plain data: a schema that coerces into a bigint or a `Date` cannot be recorded.
  *
- * The `core` entry's schema is the core settings schema for the process's side (`./core-settings.ts`). A module's is
+ * The `core` entry's schema is the core settings schema (`./core-settings.ts`). A module's is
  * its declaration's `configSchema`, whose every field carries a kind (`field-no-kind`).
  *
  * No message holds a setting's value: findings name paths, fields and types, and every message built from a schema's
@@ -61,10 +56,7 @@ import { type DeclarationSet, SEMVER } from "../modules/validation.js";
 import { buildCoreVersion, type CoreVersion } from "./build.js";
 import {
   CORE_VERSION_SCHEMA,
-  coreSettingsSchema,
-  type ProcessSide,
-  RENAMED_CORE_SETTINGS,
-  type SettingPath,
+  CORE_SCHEMA,
 } from "./core-settings.js";
 import { CORE_ENTRY_ID } from "./entries.js";
 import { pathOf, type PlainData, type PlainObject, plainData, samePlainData } from "./plain-data.js";
@@ -76,8 +68,6 @@ export interface ConfigInput {
   readonly config: { readonly file?: string | undefined; readonly data: PlainData };
   /** The build's declarations, validated (`validateDeclarations`): entries name its core and user modules. */
   readonly declarations: DeclarationSet<ModuleDeclaration>;
-  /** Whether this is the public (core) process or a private one, which decides the `core` schema. */
-  readonly side: ProcessSide;
 }
 
 /** An entry, as a finding names it: its position in `entries`, and its id and start when they are valid. */
@@ -138,14 +128,13 @@ export interface EntryView {
   readonly buildVersion: boolean;
   /** For a revision of the build's version: the schema its settings are validated against. */
   readonly schema: SettingsSchema | null;
-  /** How a message names that schema's owner: "the core entry of a public process", "module stats 1.2.0". */
+  /** How a message names that schema's owner: "the core entry", "module stats 1.2.0". */
   readonly owner: string;
 }
 
 /** What the rules check. */
 export interface ConfigContext {
   readonly data: PlainData;
-  readonly side: ProcessSide;
   /** The build's core and user modules, by id. */
   readonly modules: ReadonlyMap<string, ModuleDeclaration>;
   /** The ids of its backbone parts. */
@@ -194,7 +183,6 @@ export interface CheckedEntry {
 export interface CheckedConfig {
   /** The file it was loaded from, or null. */
   readonly file: string | null;
-  readonly side: ProcessSide;
   /** S: the database's start height, the earliest start of a `core` entry. */
   readonly start: number;
   /** Every revision, in the file's order. */
@@ -290,7 +278,6 @@ function viewOf(
   value: PlainData,
   index: number,
   modules: ReadonlyMap<string, ModuleDeclaration>,
-  side: ProcessSide,
 ): EntryView {
   const object = isObject(value) ? value : null;
   const id = typeof object?.id === "string" ? object.id : null;
@@ -304,9 +291,9 @@ function viewOf(
   const schema: SettingsSchema | null = !buildVersion
     ? null
     : core
-      ? (coreSettingsSchema(side) as unknown as SettingsSchema)
+      ? (CORE_SCHEMA as unknown as SettingsSchema)
       : (declaration?.configSchema as unknown as SettingsSchema);
-  const owner = core ? `the core entry of a ${side} process` : `module ${id} ${String(version)}`;
+  const owner = core ? "the core entry" : `module ${id} ${String(version)}`;
   const ref = Object.freeze({ index, id, start });
   return { index, path: `entries[${index}]`, value, object, ref, core, buildVersion, schema, owner };
 }
@@ -335,7 +322,7 @@ function viewsOf(input: ConfigInput): {
   const modules = new Map<string, ModuleDeclaration>();
   for (const declaration of [...input.declarations.core, ...input.declarations.user]) modules.set(declaration.id, declaration);
   const list = isObject(data) && Array.isArray(data.entries) ? (data.entries as readonly PlainData[]) : null;
-  return { modules, entries: list === null ? null : list.map((value, index) => viewOf(value, index, modules, input.side)) };
+  return { modules, entries: list === null ? null : list.map((value, index) => viewOf(value, index, modules)) };
 }
 
 /**
@@ -355,7 +342,6 @@ function contextOf(input: ConfigInput): ConfigContext {
   const { text } = redactor(entries === null ? [] : inputSecrets(entries));
   return {
     data: input.config.data,
-    side: input.side,
     modules,
     backbone: new Set(input.declarations.backbone.map((declaration) => declaration.id)),
     entries,
@@ -367,35 +353,11 @@ function contextOf(input: ConfigInput): ConfigContext {
 const objects = (context: ConfigContext): (EntryView & { readonly object: Plain })[] =>
   (context.entries ?? []).filter((view): view is EntryView & { readonly object: Plain } => view.object !== null);
 
-/** True when `value` has the setting at `path`: each key on the way an object's own property. */
-function holds(value: PlainData, path: readonly string[]): boolean {
-  const [key, ...rest] = path;
-  return key === undefined || (isObject(value) && Object.hasOwn(value, key) && holds(value[key] as PlainData, rest));
-}
-
-/** `object` without its property `key`. */
-const dropped = (object: Plain, key: string): Plain =>
-  Object.fromEntries(Object.entries(object).filter(([field]) => field !== key));
-
-/** `value` without the setting at `path`; `value` itself when it has none. */
-function without(value: Plain, path: SettingPath): Plain {
-  if (!holds(value, path)) return value;
-  const [outer, inner] = path;
-  return inner === undefined ? dropped(value, outer) : { ...value, [outer]: dropped(value[outer] as Plain, inner) };
-}
-
-/** A `core` revision's settings without its renamed settings, which `renamed-setting` reports alone. */
-const withoutRenamed = (config: Plain): Plain =>
-  RENAMED_CORE_SETTINGS.reduce((kept, { from }) => without(kept, from), config);
-
-/**
- * The entries whose settings are validated: their version is the build's and their `config` an object. A `core`
- * revision's settings come without its renamed settings ({@link withoutRenamed}).
- */
+/** The entries whose settings are validated: their version is the build's and their `config` an object. */
 const validated = (context: ConfigContext) =>
   objects(context).flatMap((view) =>
     view.schema !== null && isObject(view.object.config)
-      ? [{ view, schema: view.schema, config: view.core ? withoutRenamed(view.object.config) : view.object.config }]
+      ? [{ view, schema: view.schema, config: view.object.config }]
       : [],
   );
 
@@ -448,13 +410,6 @@ function editDistance(a: string, b: string): number {
     previous = current;
   }
   return previous[b.length] as number;
-}
-
-/** The fields of a `core` entry of the other side's process, which this side's has not. */
-function otherSideOnly(side: ProcessSide): readonly string[] {
-  const own = coreSettingsSchema(side).shape;
-  const other = coreSettingsSchema(side === "public" ? "private" : "public").shape;
-  return Object.keys(other).filter((key) => !Object.hasOwn(own, key));
 }
 
 /** How a message names a revision's settings schema. */
@@ -567,27 +522,6 @@ export const CONFIG_RULES: readonly ConfigRule[] = Object.freeze([
             `(${ids.length === 0 ? "it has none" : ids.join(", ")}) — UmbraDB's own, or a user module the host ` +
             "program gives, which for the umbradb command is one the configuration file exports in its modules list",
         );
-      }),
-  },
-  {
-    // A process runs the modules of its side only.
-    name: "entry-side",
-    check: (context) =>
-      objects(context).flatMap((view) => {
-        const { id } = view.object;
-        const module = typeof id === "string" ? context.modules.get(id) : undefined;
-        if (module === undefined || module.side === context.side) return [];
-        return [
-          finding(
-            "entry-side",
-            `${view.path}.id`,
-            view,
-            "id",
-            `${module.id} is a ${module.side} module, and this configuration is a ${context.side} process's, which ` +
-              `runs ${context.side} modules only: enable it in a ${module.side} process's configuration, ` +
-              "or remove this entry",
-          ),
-        ];
       }),
   },
   {
@@ -758,47 +692,13 @@ export const CONFIG_RULES: readonly ConfigRule[] = Object.freeze([
     },
   },
   {
-    // A renamed setting of any `core` revision, as written (`RENAMED_CORE_SETTINGS`): one finding at the old key,
-    // naming the key that replaced it, and saying so when that key is the other side's.
-    name: "renamed-setting",
-    check: (context) =>
-      objects(context).flatMap((view) => {
-        const { config } = view.object;
-        if (!view.core || !isObject(config)) return [];
-        const own = coreSettingsSchema(context.side).shape;
-        return RENAMED_CORE_SETTINGS.filter(({ from }) => holds(config, from)).map(({ from, to }) => {
-          const old = from.join(".");
-          const now = to.join(".");
-          const theirs = context.side === "public" ? "private" : "public";
-          const detail = Object.hasOwn(own, to[0])
-            ? `the setting ${old} is renamed ${now}: write the same address as ${now}`
-            : `the setting ${old} is renamed ${now}, which is a ${theirs} process's setting, and this process is ` +
-              `${context.side}; remove it`;
-          const path = from.reduce<string>((at, key) => pathOf(at, key), `${view.path}.config`);
-          return finding("renamed-setting", path, view, from[0], detail);
-        });
-      }),
-  },
-  {
     name: "settings-unknown",
     check: (context) =>
       validated(context).flatMap(({ view, schema, config }) => {
         const known = Object.keys(schema.shape);
-        const other = view.core ? otherSideOnly(context.side) : [];
         return Object.keys(config)
           .filter((key) => !Object.hasOwn(schema.shape, key))
           .map((key) => {
-            if (other.includes(key)) {
-              const theirs = context.side === "public" ? "private" : "public";
-              return finding(
-                "settings-unknown",
-                pathOf(`${view.path}.config`, key),
-                view,
-                key,
-                `${view.owner} has no setting ${key}: ${key} is a ${theirs} process's setting, and this process is ` +
-                  `${context.side}; remove it`,
-              );
-            }
             const guess = closest(key, known);
             return finding(
               "settings-unknown",
@@ -924,7 +824,7 @@ export function validateConfig(input: ConfigInput): CheckedConfig {
   if (findings.length > 0) throw refusal(file, findings);
   const entries = (context.entries as readonly EntryView[]).map(checkedEntry);
   const start = Math.min(...entries.filter((entry) => entry.id === CORE_ENTRY_ID).map((entry) => entry.start));
-  return Object.freeze({ file, side: input.side, start, entries: Object.freeze(entries) });
+  return Object.freeze({ file, start, entries: Object.freeze(entries) });
 }
 
 /** The entry `entry` is, as a finding names it. */

@@ -19,7 +19,7 @@ import {
  * takes too: one module for both, so "the same configuration" is the same code. Imports nothing of Node.js or Vitest
  * (the page bundles it).
  *
- * Neither process's `core` entry sets the development opt-in: the browser build sets it on every `core` entry, and the
+ * The `core` entry does not set the development opt-in: the browser build sets it on every `core` entry, and the
  * Node.js run does what the build does (`withDevelopmentOptIn`).
  *
  * **The core** reads the tests' `custom` network (the tape's genesis hash, the page's `genesis` parameter; every
@@ -31,12 +31,7 @@ import {
  * declared `deterministic: false` (the contents hash names it only, so both runs must pass the schema plan's list), and
  * whose module API answers `GET /probe/:height` with that document, and which emits `{ height }` to its topic
  * `probe.heights` from `on-db-write` (each frame carries the block's hash). The module API always answers, through the core
- * worker's handlers; with `lockstep=1` the core lists the private instance `p1` as lockstep. The configuration writes no
- * address: the private link runs over the page's channels, which the process workers ask for.
- *
- * **The private instance `p1`** (with `private=1`) reads public data through the core's link — a `MessageChannel` the
- * page makes for each connection —, from S, with the private module `shadow`, which stores each public block's hash as
- * the core committed it.
+ * worker's handlers. The configuration writes no address.
  */
 
 /** The page's parameter values the configuration reads (each text). */
@@ -66,7 +61,6 @@ const HEIGHTS = defineTopic("heights", z.object({ height: bigintText() }));
 export const PROBE: ModuleDeclaration = {
   id: "probe",
   version: "1.0.0",
-  side: "public",
   requires: ["block-header"],
   provides: [
     { name: "probe-rows", lifetimes: ["table"], table: { schema: "probe", tables: ["rows"], kind: "append-only" } },
@@ -104,36 +98,9 @@ export const PROBE: ModuleDeclaration = {
   },
 };
 
-/** The private module `shadow` (see the module comment). */
-export const SHADOW: ModuleDeclaration = {
-  id: "shadow",
-  version: "1.0.0",
-  side: "private",
-  requires: ["blocks"],
-  provides: [
-    { name: "shadow-public", lifetimes: ["block"] },
-    { name: "shadow-rows", lifetimes: ["table"], table: { schema: "shadow", tables: ["rows"], kind: "append-only" } },
-  ],
-  startsMidChain: true,
-  configSchema: z.object({}),
-  migrations: [{ id: "001", sql: "CREATE TABLE shadow.rows (height bigint PRIMARY KEY, public_hash bytea NOT NULL)" }],
-  points: {
-    async "on-fetch"(_p, b, out, read) {
-      if (read === undefined) throw new Error("shadow's on-fetch got no read of public data");
-      const [row] = await read.query("SELECT hash FROM core_block_commit.blocks WHERE height = $1", [b.height]);
-      if (row === undefined) throw new Error(`no public block at ${b.height} in a read at ${read.height}`);
-      out.put("shadow-public", row.hash);
-    },
-    async "on-db-write"(_p, b, w) {
-      await w.execute("INSERT INTO shadow.rows (height, public_hash) VALUES ($1, $2)", [b.height, b.items.get("shadow-public")]);
-    },
-  },
-};
-
 /** The core's configuration for `run` (see the module comment). */
 export function coreConfiguration(run: BrowserRun): ProcessConfiguration {
   const modules = (param(run, "modules") ?? DEFAULT_MODULES).split(",").filter((id) => id !== "");
-  const lockstep = param(run, "lockstep") === "1" ? { lockstepInstances: ["p1"] } : {};
   return {
     data: defineConfig({
       entries: [
@@ -144,8 +111,7 @@ export function coreConfiguration(run: BrowserRun): ProcessConfiguration {
             genesisHash: param(run, "genesis"),
             ledgerTable: LEDGER_TABLE,
             node: run.node,
-            database: databaseOf(run.storage, "core"),
-            ...lockstep,
+            database: databaseOf(run.storage),
           } as never,
         }),
         ...modules.map((id) => {
@@ -160,31 +126,6 @@ export function coreConfiguration(run: BrowserRun): ProcessConfiguration {
   };
 }
 
-/** The private instance `p1`'s configuration for `run` (see the module comment). */
-export function privateConfiguration(run: BrowserRun): ProcessConfiguration {
-  return {
-    data: defineConfig({
-      entries: [
-        coreEntry({
-          start: run.start,
-          config: {
-            network: "custom",
-            genesisHash: param(run, "genesis"),
-            ledgerTable: LEDGER_TABLE,
-            database: databaseOf(run.storage, "p1"),
-            instanceId: "p1",
-          } as never,
-        }),
-        { id: SHADOW.id, version: SHADOW.version, start: run.start, config: {} } as never,
-      ],
-    }),
-    modules: [SHADOW],
-  };
-}
-
-const configuration: BrowserConfiguration = {
-  core: coreConfiguration,
-  instances: (run) => (param(run, "private") === "1" ? [{ id: "p1", configure: privateConfiguration }] : []),
-};
+const configuration: BrowserConfiguration = { core: coreConfiguration };
 
 export default configuration;

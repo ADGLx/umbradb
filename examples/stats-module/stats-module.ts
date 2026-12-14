@@ -92,13 +92,11 @@ const listRecent = (recentLimit: number) =>
 export const statsModule = defineModule({
   id: "stats-module", // its schema is stats_module
   version: "1.0.0",
-  // "public": it stores only public chain data, no private information (no keys), so its database can be shared.
-  side: "public",
   // The items it needs from other modules, all from UmbraDB's core: `blocks`, the core's blocks table (read for each
   // block's time); `block-parsed`, the block's parsed transactions; `tx-results`, each transaction's outcome.
   requires: ["blocks", "block-parsed", "tx-results"],
   // The items it offers other modules: its table, which another module may read by requiring
-  // `stats-module-blocks`. "append-only": rows are only added, never changed, so private modules may read it too.
+  // `stats-module-blocks`. "append-only": rows are only added, never changed.
   provides: [
     {
       name: "stats-module-blocks",

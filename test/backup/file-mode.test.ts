@@ -50,7 +50,7 @@ import {
  * umask a shell set — has mode `0600` from creation (its temporary file included) to after its rename, on PostgreSQL
  * 18.6, where `pg_dump`'s output fills it, and PGlite 0.5.10, where the process writes the dump itself; an earlier file
  * at the path, open to all, is replaced, not written into (`docs/THREAT_MODEL.md`, known
- * gap 7).
+ * gap 5).
  *
  * Seen from outside the code that writes the files: `./file-modes.ts` (each file's mode at its creation, at each open
  * and rename, every millisecond between them, while `pg_dump` runs, and at the end). Also: a file system that refuses
@@ -397,7 +397,7 @@ describe("a file system that refuses the mode", () => {
     const db = await openPglite({ dataDir: "memory://", committedHeight: async () => 1n, developmentOptIn: true });
     try {
       await expect(
-        writeBackup({ db, target: { backend: "pglite" }, out, developmentOptIn: true }),
+        writeBackup({ db, target: { backend: "pglite" }, out }),
       ).rejects.toBe(refused);
       expect(chmod).toHaveBeenCalledWith(OWNER_ONLY);
     } finally {

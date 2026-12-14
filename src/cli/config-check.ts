@@ -24,9 +24,6 @@
  * Startup's own checks are not run here: the requirement graph's checks, and, without `--database`, the half of the
  * development opt-in check that opens a PGlite database.
  *
- * **The process's side** (`public` or `private`, which decides the `core` schema that applies) is taken from the file
- * (`resolveSide`, `src/runner/resolve.ts`) unless given.
- *
  * **The build's modules** are the command's (`resolveDeclarations`): UmbraDB's own backbone parts and core modules, and
  * as its user modules the ones the file exports in `modules`. So the entries of a user module the file ships are
  * checked against its schema as UmbraDB's own are. A fault of those declarations (a list element that is no
@@ -42,7 +39,6 @@
  */
 
 import { resolve } from "node:path";
-import type { ProcessSide } from "../config/core-settings.js";
 import { type DatabaseParts, isMemoryDatabase } from "../config/database-parts.js";
 import { historyFindings, type HistoryRow } from "../config/history.js";
 import { type ConfigFinding, findingText, refusalFindings } from "../config/findings.js";
@@ -52,7 +48,7 @@ import { type CheckedConfig, type CheckedEntry, configSecrets, type Finding } fr
 import { UmbraError } from "../db/errors.js";
 import type { ModuleDeclaration } from "../modules/declaration.js";
 import type { DeclarationSet } from "../modules/validation.js";
-import { resolveConfig, resolveDeclarations, resolveSide } from "../runner/resolve.js";
+import { resolveConfig, resolveDeclarations } from "../runner/resolve.js";
 import { type DatabaseState, readDatabaseState } from "./database.js";
 import { isRegularFile, typeCheckFile } from "./type-check.js";
 
@@ -72,8 +68,6 @@ export interface ConfigCheckOptions {
    * (`resolveDeclarations`).
    */
   readonly declarations?: DeclarationSet<ModuleDeclaration>;
-  /** The process's side; taken from the file (`resolveSide`) unless given. */
-  readonly side?: ProcessSide;
 }
 
 /** What the negative controls replace (each a default otherwise). */
@@ -120,7 +114,6 @@ export interface CheckState {
   readonly database: boolean;
   /** The build's declarations: the host program's, or the command's with the file's `modules` once it is loaded. */
   declarations: DeclarationSet<ModuleDeclaration> | null;
-  readonly side: ProcessSide | undefined;
   /** The build's user modules from the loaded file (the seam's, or its `modules` export). */
   readonly userModules: (loaded: LoadedConfig) => readonly unknown[];
   /** The reports of the checks that ran before. */
@@ -245,23 +238,21 @@ const CONFIGURATION: CheckStep = {
     } catch (error) {
       return stepReport("configuration", CONFIGURATION_TITLE, refusalFindings(error, state.file));
     }
-    const side = resolveSide(state.loaded.data, state.side);
     if (state.declarations === null) {
       const user = state.userModules(state.loaded);
       try {
-        state.declarations = resolveDeclarations({ userModules: user, side });
+        state.declarations = resolveDeclarations({ userModules: user });
       } catch (error) {
         return stepReport("configuration", CONFIGURATION_TITLE, [declarationFinding(error, user)], UNVALIDATED);
       }
     }
     const { declarations } = state;
-    state.secrets.push(...configSecrets({ config: state.loaded, declarations, side }));
+    state.secrets.push(...configSecrets({ config: state.loaded, declarations }));
     try {
       const resolved = resolveConfig({
         data: state.loaded.data,
         file: state.loaded.file,
         declarations,
-        side,
         history: state.loaded.history,
       });
       state.checked = resolved.checked;
@@ -408,7 +399,6 @@ export async function configCheck(
     cwd: options.cwd,
     database: options.database === true,
     declarations: options.declarations ?? null,
-    side: options.side,
     userModules: seams.userModules ?? ((loaded) => loaded.modules),
     reports,
     loaded: null,

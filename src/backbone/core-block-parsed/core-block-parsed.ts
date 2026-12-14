@@ -211,7 +211,6 @@ export async function writeTransactionRows(w: Pick<BlockWriteHandle, "execute">,
 export const CORE_BLOCK_PARSED = defineModule({
   id: CORE_BLOCK_PARSED_ID,
   version: UMBRADB_VERSION,
-  side: "public",
   requires: ["block-body", "runtime-metadata", "ledger-version", "chain-events"],
   provides: [
     {

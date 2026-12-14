@@ -80,8 +80,3 @@ read or transaction open.
 A failing callback ends its point: nothing after it runs and nothing of h is stored. The process halts at h − 1
 (`halted`, with the module and point in `/status`'s `reason`), and a restart processes h again. A lost node or database
 connection is not a failure: it is retried with back-off (`node-retrying`, `database-retrying`).
-
-## Private processes
-
-A private process runs the same finalized path without the node. Its `on-finalized` follows the public process's
-commits, and its `on-fetch` reads a committed height from the public database. It has no best blocks.

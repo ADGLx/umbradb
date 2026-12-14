@@ -42,7 +42,7 @@ const blockContext = (height: bigint) => Object.freeze({ ...inMemoryBlock(height
 describe("core-block-fetch's declaration", () => {
   it("is the second backbone part: it requires node-client and ledger-table and provides the four block items", () => {
     expect(CORE_BLOCK_FETCH_ID).toBe(BACKBONE_ORDER[1]);
-    expect(CORE_BLOCK_FETCH).toMatchObject({ id: "core-block-fetch", side: "public", startsMidChain: true, migrations: [] });
+    expect(CORE_BLOCK_FETCH).toMatchObject({ id: "core-block-fetch", startsMidChain: true, migrations: [] });
     expect(CORE_BLOCK_FETCH.requires).toEqual(["node-client", "ledger-table"]);
     expect(CORE_BLOCK_FETCH.provides).toEqual(
       ["block-header", "block-body", "runtime-metadata", "ledger-version"].map((name) => ({ name, lifetimes: ["block"] })),

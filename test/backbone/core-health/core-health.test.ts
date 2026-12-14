@@ -49,7 +49,6 @@ describe("core-health's declaration (no points, requires nothing, provides the e
     expect(CORE_HEALTH).toMatchObject({
       id: "core-health",
       version: UMBRADB_VERSION,
-      side: "public",
       requires: [],
       provides: [],
       startsMidChain: true,
@@ -70,10 +69,10 @@ describe("core-health's declaration (no points, requires nothing, provides the e
     const graph = resolveGraph({ declarations, start: 1n, entries: [], developmentOptIn: false, cursor: null });
     const ids = graph.modules.map((part) => part.id);
     expect(ids.indexOf("core-health")).toBe(ids.indexOf("core-digest") + 1);
-    const build = resolveDeclarations({ userModules: [], side: "public" }).backbone.map((part) => part.id);
+    const build = resolveDeclarations({ userModules: [] }).backbone.map((part) => part.id);
     expect(build).toContain("core-health");
     expect(build.indexOf("core-health")).toBeGreaterThan(build.indexOf("core-digest"));
-    expect(resolveDeclarations({ userModules: [], side: "public" }).backbone.find((part) => part.id === "core-health")).toBe(CORE_HEALTH);
+    expect(resolveDeclarations({ userModules: [] }).backbone.find((part) => part.id === "core-health")).toBe(CORE_HEALTH);
   });
 });
 

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PROCESS_BACKENDS } from "../../runner/process-backends.js";
 import { PATIENCE_MS } from "../ingest-harness.js";
-import { a168Problems, a168Run, privateRun } from "./node-fields-harness.js";
+import { a168Problems, a168Run } from "./node-fields-harness.js";
 
 /**
  * A core against a tape node shows its node on `/status`, on PostgreSQL 18.6 and PGlite 0.5.10.
@@ -11,8 +11,7 @@ import { a168Problems, a168Run, privateRun } from "./node-fields-harness.js";
  * - With the node gone, it is `retrying`, with `node.retries` counting.
  * - After the stop, it is `closed`.
  *
- * A private process shows no node: the three fields are null with it. Every body read validates against
- * `./status.schema.json`.
+ * Every body read validates against `./status.schema.json`.
  *
  * The run and the oracle are in `./node-fields-harness.ts`. The committed negative control, a process whose published
  * state carries none of the three fields, is `./node-fields.negative-control.test.ts`.
@@ -36,11 +35,5 @@ describe.each(PROCESS_BACKENDS)("the node's fields on /status on $name", (backen
       "the node gone, retries counting",
       "after the stop",
     ]);
-  }, PATIENCE_MS * 2);
-
-  it("a private process shows no node, so none of the three", async () => {
-    const observed = await privateRun(backend, PHASE_PATIENCE_MS);
-    expect(a168Problems(observed)).toEqual([]);
-    expect(observed.phases.map((phase) => phase.name)).toEqual(["a private process at 3"]);
   }, PATIENCE_MS * 2);
 });

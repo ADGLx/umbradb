@@ -75,7 +75,6 @@ export function testApi(): ModuleDeclaration {
   return defineModule({
     id: TEST_API_ID,
     version: "1.0.0",
-    side: "public",
     requires: ["blocks"],
     provides: [],
     startsMidChain: true,

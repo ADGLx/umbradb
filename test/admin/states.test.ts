@@ -36,7 +36,7 @@ import {
  * - `upgrade-required`;
  * - `node-retrying` and `database-retrying`.
  *
- * The other conditions (`finality-stall`, `waiting-for-lockstep`, `slow-block`) are tested with the parts that raise
+ * The other conditions (`finality-stall`, `slow-block`) are tested with the parts that raise
  * them.
  *
  * The runner publishes the snapshot at each heartbeat tick (every second) and at once when startup ends, processing

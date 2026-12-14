@@ -1,6 +1,6 @@
 /**
  * The `mod-unshielded` module: an address's unshielded outputs over the module API, for a wallet that syncs by
- * address. A public feature module, not one of the core's: a configuration enables it with
+ * address. A feature module, not one of the core's: a configuration enables it with
  * `MOD_UNSHIELDED.entry(...)`, beside `CORE_UNSHIELDED`'s entry. The documentation is `docs/mod-unshielded.md`.
  *
  * - **Two routes**, under the module's namespace, registered with the core, which checks their inputs and outputs
@@ -128,7 +128,6 @@ export function changeMessages(prefix: string, changes: readonly UnshieldedBlock
 export const MOD_UNSHIELDED = defineModule({
   id: MOD_UNSHIELDED_ID,
   version: UMBRADB_VERSION,
-  side: "public",
   requires: [UNSHIELDED_OUTPUTS_ITEM, UNSHIELDED_CHANGES_ITEM, "blocks", "config"],
   provides: [],
   startsMidChain: true,

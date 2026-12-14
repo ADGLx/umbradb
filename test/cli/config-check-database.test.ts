@@ -224,9 +224,9 @@ describe.each(CLI_BACKENDS.map((make) => make()))("with --database on $name", (b
 
   it("the negative control: a check that recorded the history, or ran the migrations, changes the snapshot", async () => {
     // Recording, as core-chain's on-start-db does, with a revision above the cursor that the history lacks.
-    const declarations = resolveDeclarations({ userModules: [], side: "public" });
+    const declarations = resolveDeclarations({ userModules: [] });
     const entries = [...HISTORY, coreEntry({ start: 300, config: RECORDED })];
-    const config = validateConfig({ config: { data: plainData({ entries }) }, declarations, side: "public" });
+    const config = validateConfig({ config: { data: plainData({ entries }) }, declarations });
     const recorded = await backend.target();
     await recorded.setup(HISTORY, CURSOR);
     const before = await recorded.snapshot();

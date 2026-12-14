@@ -595,7 +595,6 @@ function changingPublished(): ModuleDeclaration {
   return {
     id: "block-before-changes",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header", LEDGER_STATE_ITEM],
     provides: [{ name: "block-before-changes-rows", lifetimes: ["table"], table: { schema: "block_before_changes", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

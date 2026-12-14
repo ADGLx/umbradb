@@ -20,7 +20,6 @@ const HEAD = 5n;
 const FAKE_SOURCE_MODULE = defineModule({
   id: "holdings-fake",
   version: "1.0.0",
-  side: "public",
   requires: [CONFIDENTIAL_HOLDINGS_ITEM],
   provides: [],
   startsMidChain: true,

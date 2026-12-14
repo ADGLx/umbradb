@@ -33,7 +33,6 @@ export function ledgerItemsWatcher(seen: LedgerItemsSeen): ModuleDeclaration {
   return {
     id: "ledger-watch",
     version: "1.0.0",
-    side: "public",
     requires: ["ledger-state", "ledger-events", "segment-results", "vm-logs"],
     provides: [{ name: "ledger-watch-rows", lifetimes: ["table"], table: { schema: "ledger_watch", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

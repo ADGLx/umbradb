@@ -5,9 +5,7 @@
  *
  * The node-backed source is the backbone part `core-block-fetch` (`src/backbone/core-block-fetch/`); the in-memory one,
  * for tests and module authors, is `./in-memory-source.ts`. Both read the cursor from the cursor table of
- * `core-block-commit` (`src/backbone/core-block-commit/`), through the read they are given. A private process's source
- * is `core-private-source`'s (`src/backbone/core-private-source/`): its blocks are the public database's, and its
- * cursor is that part's own table.
+ * `core-block-commit` (`src/backbone/core-block-commit/`), through the read they are given.
  *
  * **A source that fetches ahead.** The node source prefetches finalized blocks and keeps a queue of best blocks. While
  * the loop runs, it is given the runner's dispatch interface for its queue ({@link QueueRunner},
@@ -16,7 +14,7 @@
  * `on-compute` with them. A queued block with the finalized hash goes on to `on-compute` with its parsed data.
  *
  * The runner exposes `on-best-block` and `on-rollback` only through that interface, and never calls them itself. A
- * source without `prepared` (the in-memory one, a private process's) leaves `on-fetch` and `on-parse` to the loop.
+ * source without `prepared` (the in-memory one) leaves `on-fetch` and `on-parse` to the loop.
  *
  * **Two heads.** The loop reads the finalized head once per batch ({@link BlockSource.finalizedHead}) and processes
  * every height up to it before reading it again. Meanwhile the source may learn a higher one, which the process reports
@@ -24,9 +22,7 @@
  * already holds, never a call to the chain, which changes nothing the loop reads.
  */
 
-import type { ChainCheck, ChainCheckInput } from "../backbone/core-chain/core-chain.js";
-import type { CommittedHeight, ReadHandle } from "../db/api.js";
-import type { ModuleDeclaration } from "../modules/declaration.js";
+import type { ReadHandle } from "../db/api.js";
 import type { BlockItems } from "./block-context.js";
 
 /** A block as the runner sees it: its height, hash and parent hash. */
@@ -45,7 +41,7 @@ export interface BlockSource {
   /**
    * The latest finalized head the source holds now, as a block; null before it holds one. It is what the source has
    * already learned — the node source's head from its finalized-heads subscription, the in-memory source's `finalize`d
-   * head, a private process's source's highest public cursor read —, read without asking the chain or the database,
+   * head —, read without asking the chain or the database,
    * and it changes nothing: the heights the loop processes, the prefetch's bound and the order of a head's
    * `on-finalized` stay {@link finalizedHead}'s. It only rises. Never throws.
    */
@@ -57,31 +53,6 @@ export interface BlockSource {
   waitForHead(above: bigint, signal: AbortSignal): Promise<void>;
   /** The finalized block at `height`, at most the finalized head. */
   block(height: bigint): Promise<BlockRef>;
-  /**
-   * A private process's source only (`core-private-source`): runs `body` with a read of the public data its blocks
-   * come from, one per `on-fetch` callback of the block at `height`. The read is at the public database's committed
-   * height; on a lockstep instance that is exactly `height`, checked again after `body`.
-   *
-   * The core's sources have none: their `on-fetch` gets no handle.
-   */
-  readonly fetchRead?: <T>(body: (read: ReadHandle) => Promise<T>, height: bigint) => Promise<T>;
-  /**
-   * A private process's source only: how a read of the process's database learns its committed height, which is the
-   * private cursor's height. Absent for the core's sources, whose cursor is the cursor table's (`cursorHeight`).
-   */
-  readonly committedHeight?: CommittedHeight;
-  /**
-   * A source whose chain is not a node's checks it its own way at startup, in place of `core-chain`'s checks against the
-   * node (`checkChain`). This is a private process's source (`core-private-source`), which never talks to the node. It
-   * is given what `checkChain` is given, and resolves with the chain's genesis hash, which `core-chain` records.
-   */
-  checkChain?(input: ChainCheckInput): Promise<ChainCheck>;
-  /**
-   * A source that cannot run some modules refuses them at startup, given the resolved graph's modules after the chain
-   * check and before any migration. A private process's source that is not lockstep refuses a module declaring
-   * `needsLockstep` (`needs-lockstep-not-listed`).
-   */
-  checkModules?(modules: readonly ModuleDeclaration[]): void;
   /**
    * Optional (a source that fetches ahead): the loop gives the source its `QueueRunner` as each of its runs starts.
    * The source may run the queue-side points through it until the returned function is called, which the loop does when
@@ -102,8 +73,7 @@ export interface BlockSource {
    */
   nodeView?(): SourceNodeView;
   /**
-   * Optional: closes what the source opened and ends its own work (a private process's public database, the node
-   * source's subscriptions and queue). The process calls it once it has stopped.
+   * Optional: closes what the source opened and ends its own work (the node source's subscriptions and queue). The process calls it once it has stopped.
    */
   close?(): Promise<void>;
 }

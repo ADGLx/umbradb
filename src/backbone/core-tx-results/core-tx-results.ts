@@ -112,7 +112,6 @@ export async function writeResultRows(w: Pick<BlockWriteHandle, "execute">, b: B
 export const CORE_TX_RESULTS = defineModule({
   id: CORE_TX_RESULTS_ID,
   version: UMBRADB_VERSION,
-  side: "public",
   requires: ["chain-events", "block-parsed"],
   provides: [
     {

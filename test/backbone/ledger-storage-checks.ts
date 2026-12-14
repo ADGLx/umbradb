@@ -126,7 +126,6 @@ export function retentionWatcher(seen: RetentionSeen, plan: ReadonlyMap<bigint, 
   return {
     id: "retain-watch",
     version: "1.0.0",
-    side: "public",
     requires: ["ledger-state"],
     provides: [{ name: "retain-watch-rows", lifetimes: ["table"], table: { schema: "retain_watch", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

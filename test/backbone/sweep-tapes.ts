@@ -235,7 +235,6 @@ export async function sweepTapeComparison(db: ProcessDatabase, found: FoundTape,
   const watcher: ModuleDeclaration = {
     id: "sweep-compare",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header", "ledger-state"],
     provides: [{ name: "sweep-compare-rows", lifetimes: ["table"], table: { schema: "sweep_compare", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

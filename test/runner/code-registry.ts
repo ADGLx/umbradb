@@ -41,22 +41,19 @@ export const REFUSALS_AND_HALTS: RefusalsAndHalts = Object.freeze({
     "reserved-prefix", "bad-id", "schema-collision", "duplicate-id", "item-no-lifetime", "table-item-no-kind",
     "field-no-kind", "invalid-declaration", "item-no-provider", "providers-overlap", "graph-cycle",
     "item-not-available", "no-requirement", "cannot-start-mid-chain", "process-item-missing", "duplicate-api-route",
-    "development-opt-in-required", "needs-lockstep-not-listed", "private-binding-mismatch", "public-config-changed",
-    "transport-reader-can-write", "package-hash-mismatch", "writer-lock-held", "durability-fsync-off",
+    "development-opt-in-required", "package-hash-mismatch", "writer-lock-held", "durability-fsync-off",
     "durability-pooler", "durability-full-page-writes-off", "library-setting-refused", "modules-given-twice",
-    "ledger-tasks-need-modules-from", "source-refused", "network-address-conflict", "private-link-misconfigured",
-    "callback-error", "listen-failed",
+    "ledger-tasks-need-modules-from", "source-refused", "network-address-conflict", "callback-error", "listen-failed",
   ]),
   backup: Object.freeze([
-    "backup-tools-missing", "private-backup-refused", "backup-format-unknown", "restore-target-not-empty",
+    "backup-tools-missing", "backup-format-unknown", "restore-target-not-empty",
     "backup-history-mismatch", "backup-build-mismatch", "backup-genesis-mismatch", "backup-block-not-finalized",
-    "backup-root-mismatch", "private-binding-mismatch",
+    "backup-root-mismatch",
   ]),
   halt: Object.freeze([
     "callback-error", "database-error", "parent-mismatch", "finality-conflict", "node-requirement",
     "duplicate-block-hash", "unknown-runtime", "bad-version-digest", "pin-mismatch", "metadata-mismatch",
-    "root-mismatch", "ledger-refcount-invalid", "unexpected-cursor", "writer-lock-lost",
-    "truncate-not-allowed", "lockstep-behind", "report-hash-mismatch", "public-config-changed",
+    "root-mismatch", "ledger-refcount-invalid", "unexpected-cursor", "writer-lock-lost", "truncate-not-allowed",
   ]),
 });
 
@@ -293,22 +290,6 @@ export const REGISTRY: Readonly<Record<string, readonly CodeTest[]>> = Object.fr
       test: "refuses PGlite without the development opt-in, naming PGlite and the opt-in, before anything is created",
     },
   ],
-  "refusal:private-binding-mismatch": [
-    {
-      file: "test/private/binding.test.ts",
-      test: "refuses with private-binding-mismatch against another public database, and starts against its own",
-    },
-    {
-      file: "test/private/binding.test.ts",
-      test: "configured for another network refuses with private-binding-mismatch before any migration, and binds for its own",
-    },
-  ],
-  "refusal:public-config-changed": [
-    {
-      file: "test/private/accepted-hash.test.ts",
-      test: "a first start records the hash; after a changed configuration a start stops with public-config-changed naming the new hash and --update-hash; updateHash set to it runs the full checks, records it and continues; another value stops; a core changed during the start stops it",
-    },
-  ],
   "refusal:library-setting-refused": [
     {
       file: "test/library/guarantees.test.ts",
@@ -330,31 +311,8 @@ export const REGISTRY: Readonly<Record<string, readonly CodeTest[]>> = Object.fr
       test: "listen.api written and api: { port } in code is refused network-address-conflict (both); no port opened",
     },
   ],
-  "refusal:private-link-misconfigured": [
-    {
-      file: "test/library/network.test.ts",
-      test: "privateSide on a public process is refused private-link-misconfigured (wrong-side)",
-    },
-  ],
   "refusal:source-refused": [
     { file: "test/library/source.test.ts", test: "an instance given a hook names the hook members it carries" },
-    { file: "test/library/source.test.ts", test: "an in-memory source on a private process is refused source-refused; nothing opened" },
-  ],
-  "refusal:transport-reader-can-write": [
-    {
-      file: "test/private/transport-reader.test.ts",
-      test: "a login holding INSERT on a public table refuses startup, naming the table",
-    },
-  ],
-  "refusal:needs-lockstep-not-listed": [
-    {
-      file: "test/private/lockstep-refusals.test.ts",
-      test: "a needsLockstep module refuses to run when hello-ack says lockstep: false (needs-lockstep-not-listed), or with no privateLink, before any migration; on a listed instance it runs",
-    },
-    {
-      file: "test/backbone/core-private-source.test.ts",
-      test: "refuses a module declaring needsLockstep unless the hello-ack said lockstep, or with no transport (needs-lockstep-not-listed)",
-    },
   ],
   "refusal:package-hash-mismatch": [{ file: "test/ledger/package-identity.test.ts", test: "refuses a package file that is missing" }],
   "refusal:writer-lock-held": [
@@ -401,12 +359,6 @@ export const REGISTRY: Readonly<Record<string, readonly CodeTest[]>> = Object.fr
       test: "without the tool (pg_dump 18, or pglite-tools), umbradb backup fails with backup-tools-missing, naming what to install, and writes no file",
     },
   ],
-  "backup:private-backup-refused": [
-    {
-      file: "test/backup/backup.test.ts",
-      test: "umbradb backup of a private database refuses with private-backup-refused without the development opt-in, and writes no file",
-    },
-  ],
   ...Object.fromEntries(
     [
       "backup-format-unknown",
@@ -425,16 +377,6 @@ export const REGISTRY: Readonly<Record<string, readonly CodeTest[]>> = Object.fr
       ],
     ]),
   ),
-  "backup:private-binding-mismatch": [
-    {
-      file: "test/backup/restore-private.test.ts",
-      test: "a private process's backup restores into an empty private database with the checks made against its public database and continues from its height + 1; one taken against another public database is refused with private-binding-mismatch and the binding's details.reason, the target left empty",
-    },
-    {
-      file: "test/backup/restore-private.test.ts",
-      test: "the other checks against the public database refuse before anything is loaded — its core never started, another network, its S above the backup's, its head below the backup's height, another block there — the target left empty",
-    },
-  ],
   "backup:backup-root-mismatch": [
     {
       file: "test/backup/restore-ledger.test.ts",
@@ -523,28 +465,6 @@ export const REGISTRY: Readonly<Record<string, readonly CodeTest[]>> = Object.fr
   ],
   "halt:truncate-not-allowed": [
     { file: `${RUNNER}/halts.test.ts`, test: "a TRUNCATE in on-db-write halts with truncate-not-allowed, the module and the point"},
-  ],
-  "halt:lockstep-behind": [
-    {
-      file: "test/private/lockstep-refusals.test.ts",
-      test: "an instance listed after the public cursor passed it is refused with lockstep-behind, halts, and the core waits and names it",
-    },
-    {
-      file: "test/private/lockstep-reads.test.ts",
-      test: "a lockstep instance reads the public cursor again after its block's data and halts with lockstep-behind when it moved past h",
-    },
-  ],
-  "halt:report-hash-mismatch": [
-    {
-      file: "test/private/lockstep-refusals.test.ts",
-      test: "a report hash mismatch halts that instance with report-hash-mismatch, and the core keeps waiting for it",
-    },
-  ],
-  "halt:public-config-changed": [
-    {
-      file: "test/private/config-hash.test.ts",
-      test: "with a transport, a core restarted with a data field changed halts the private process with public-config-changed before another height; the same configuration, or only secrets changed, changes nothing; X-Umbra-Config-Hash holds no secret",
-    },
   ],
   // The `ledger-refcount` change's halt code, which each check of the reclamation step raises. [R11, R19]
   "halt:ledger-refcount-invalid": [

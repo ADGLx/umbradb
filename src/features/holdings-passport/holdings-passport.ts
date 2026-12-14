@@ -191,7 +191,6 @@ export function passportSource(settings: z.output<typeof settingsSchema>, states
 export const HOLDINGS_PASSPORT = defineModule({
   id: HOLDINGS_PASSPORT_ID,
   version: UMBRADB_VERSION,
-  side: "public",
   requires: [CONFIDENTIAL_HOLDINGS_ITEM, CONTRACT_STATES_ITEM, LEDGER_STATE_ITEM, LEDGER_EVENTS_ITEM, "blocks"],
   provides: [],
   startsMidChain: true,

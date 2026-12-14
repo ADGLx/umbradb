@@ -26,7 +26,6 @@ function fileTasksModule(builders: string): string {
     "export const fileTasks = defineModule({",
     '  id: "file-tasks",',
     '  version: "1.0.0",',
-    '  side: "public",',
     '  requires: ["block-parsed"],',
     '  provides: [{ name: "file-item", lifetimes: ["block"] }],',
     "  startsMidChain: true,",

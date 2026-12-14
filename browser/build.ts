@@ -2,7 +2,7 @@
  * The browser build. `npm run build:browser` uses esbuild 0.28.2 to write `dist-browser/`, which is not part of the npm
  * package. It holds:
  * - the page (`index.html`, `page.js`);
- * - the core and private workers (`core-worker.js`, `private-worker.js`, one process each);
+ * - the core worker (`core-worker.js`, the process);
  * - the ledger worker (`ledger-worker.js`);
  * - PGlite's WebAssembly and data files;
  * - `pglite-tools`' `pg_dump` WebAssembly, for the page's backup;
@@ -12,8 +12,8 @@
  * configuration through {@link buildBrowser}.
  *
  * **The same code as Node.js.** The workers bundle UmbraDB's sources unchanged — the engine, the modules, the database
- * API on PGlite, the determinism code, the node client, the ledger worker's host and entry, the private link's session
- * logic and its channels, the module API's session logic — and replace only what a browser does not have, each in one
+ * API on PGlite, the determinism code, the node client, the ledger worker's host and entry, the module API's channels
+ * and session logic — and replace only what a browser does not have, each in one
  * place:
  * - Node.js's built-in modules, for the files of `src/` that import them: `node:crypto` (SHA-256, synchronous and
  *   incremental: `./src/shims/crypto.ts`), `node:async_hooks` (no asynchronous context: PGlite's nested-call guard is
@@ -35,9 +35,8 @@
  * - Modules the browser does not carry ({@link UNAVAILABLE}: `umbradb backup`'s file writer and the socket carriers)
  *   are bundled as stubs whose exports fail when used. The page's backup and restore run the same code without the
  *   writer: the PGlite backup's text (`src/backup/pglite-backup.ts`) and `restoreBackup` over the picked file's text
- *   (`src/backup/text.ts`). Its processes listen nowhere: the private link runs over the page's
- *   `MessageChannel`s and the module API and admin answer through the process's fetch-style handlers, so the socket
- *   carriers' stubs are never called.
+ *   (`src/backup/text.ts`). Its process listens nowhere: the module API and admin answer through the
+ *   process's fetch-style handlers, so the socket carriers' stubs are never called.
  *
  * **The vendored packages' bytes are checked when the build reads them.** Before anything is bundled, each version's
  * `SHA256SUMS` is checked against the SHA-256 the build records (`LEDGER_RELEASES`). Then every package file the
@@ -107,7 +106,6 @@ export const SUBSTITUTES: Readonly<Record<string, string>> = Object.freeze({
   "src/config/database.ts": "browser/src/db/database.ts",
   "src/config/load.ts": "browser/src/config/load.ts",
   "src/db/pglite-lock.ts": "browser/src/db/web-lock.ts",
-  "src/db/postgres.ts": "browser/src/db/postgres.ts",
   "src/ledger/identity.ts": "browser/src/ledger/identity.ts",
   "src/node/ws-socket.ts": "browser/src/node/web-socket.ts",
 });
@@ -119,15 +117,12 @@ export const SUBSTITUTES: Readonly<Record<string, string>> = Object.freeze({
  * - `src/backup/backup.ts` (`umbradb backup`) runs `pg_dump` and writes files; the page's own backup and restore use
  *   the parts that do neither (see the module comment), so `restoreBackup`'s import of its `firstLine` is never called
  *   there.
- * - The socket carriers — the private link's server and client (`src/private/core-socket.ts`,
- *   `src/private/private-socket.ts`) and the module API's Node.js handlers and listener (`src/runner/api-socket.ts`) —
- *   import `node:http`, `node:https` and `ws`; the engine and the private intake import them, and a page's process,
- *   which listens nowhere and links over channels, never calls them.
+ * - The socket carrier — the module API's Node.js handlers and listener (`src/runner/api-socket.ts`) — imports
+ *   `node:http`, `node:https` and `ws`; the engine imports it, and a page's process, which listens nowhere, never calls
+ *   it.
  */
 export const UNAVAILABLE: readonly string[] = Object.freeze([
   "src/backup/backup.ts",
-  "src/private/core-socket.ts",
-  "src/private/private-socket.ts",
   "src/runner/api-socket.ts",
 ]);
 
@@ -375,7 +370,7 @@ export async function buildBrowser(options: BrowserBuildOptions): Promise<Browse
   const processes = await esbuild
     .build({
       ...shared,
-      entryPoints: { "core-worker": join(BROWSER, "src/core-worker.ts"), "private-worker": join(BROWSER, "src/private-worker.ts") },
+      entryPoints: { "core-worker": join(BROWSER, "src/core-worker.ts") },
       plugins: [browserPlugin({ configuration, worker: "host", control, unavailable, ledgers })],
     })
     .catch(fail);

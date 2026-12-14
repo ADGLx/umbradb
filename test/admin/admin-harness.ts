@@ -18,7 +18,7 @@ import { parseAddress } from "../../src/runner/api-server.js";
 import type { BlockSource } from "../../src/runner/block-source.js";
 import { InMemoryBlockSource } from "../../src/runner/in-memory-source.js";
 import { type ProcessHandle, startProcess } from "../../src/runner/process.js";
-import { genesisBlock, genesisHex, TEST_LEDGER_TABLE } from "../private/builds.js";
+import { genesisBlock, genesisHex, TEST_LEDGER_TABLE } from "../helpers/test-chain.js";
 import { coreSettings, entryOf, testBuild, type TestBuildOptions } from "../runner/process-build.js";
 import type { DatabaseParts } from "../../src/config/database-parts.js";
 
@@ -34,7 +34,7 @@ import type { DatabaseParts } from "../../src/config/database-parts.js";
 
 /**
  * The test network: `custom`, with its own ledger table and its genesis hash the in-memory chain's block 0
- * ({@link adminSource}), so the configured genesis and the chain's agree (as the helpers of `test/private/builds.ts`).
+ * ({@link adminSource}), so the configured genesis and the chain's agree (`test/helpers/test-chain.ts`).
  */
 export const ADMIN_GENESIS = genesisHex(0x81);
 
@@ -85,7 +85,6 @@ export function dbKeeper(keep: (db: ReadOnlyDatabase) => void): ModuleDeclaratio
   return {
     id: "keeper",
     version: "1.0.0",
-    side: "public",
     requires: ["db"],
     provides: [],
     startsMidChain: true,
@@ -107,7 +106,7 @@ export function dbKeeper(keep: (db: ReadOnlyDatabase) => void): ModuleDeclaratio
 export const ADMIN_BACKBONE = [CORE_HEALTH, CORE_STATUS, CORE_CONFIG] as const;
 
 /**
- * A published status for the endpoints' unit tests: a public process `following` at 3, ready, `given` over it. What
+ * A published status for the endpoints' unit tests: a process `following` at 3, ready, `given` over it. What
  * nothing has reported yet is null.
  */
 export function statusSnapshot(given: Partial<StatusSnapshot> = {}): StatusSnapshot {
@@ -119,13 +118,10 @@ export function statusSnapshot(given: Partial<StatusSnapshot> = {}): StatusSnaps
     head: "3",
     lag: "0",
     reason: null,
-    instance: { role: "core", id: null },
     lastCommitAt: null,
     node: { finalizedHead: "3", bestHead: null, connection: null, retries: 0, queueDepth: null, tipCap: 600, finalityStall: false, calls: null, batches: null },
     modules: null,
     ledger: null,
-    privateInstances: null,
-    public: null,
     ...given,
   };
 }

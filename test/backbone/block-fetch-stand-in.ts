@@ -50,7 +50,6 @@ export function blockFetchStandIn(options: StandInOptions = {}): ModuleDeclarati
   return {
     id: "core-block-fetch",
     version: "0.10.0",
-    side: "public",
     requires: ["node-client", "ledger-table"],
     provides: ["block-header", "block-body", "runtime-metadata", "ledger-version"].map((name) => ({
       name,

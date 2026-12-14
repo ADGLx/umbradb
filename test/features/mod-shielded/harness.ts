@@ -36,7 +36,6 @@ export function parametersProvider(globalTtl = TEST_GLOBAL_TTL): ModuleDeclarati
   return defineModule({
     id: "test-ledger-parameters",
     version: "1.0.0",
-    side: "public",
     requires: ["blocks"],
     provides: [{ name: "ledger-parameters", lifetimes: ["process"] }],
     startsMidChain: true,
@@ -55,7 +54,6 @@ export function submoduleModule(sub: ModelSubmodule): ModuleDeclaration {
   return defineModule({
     id: sub.options.id,
     version: "1.0.0",
-    side: "public",
     requires: ["mod-shielded-registry"],
     provides: [],
     startsMidChain: true,

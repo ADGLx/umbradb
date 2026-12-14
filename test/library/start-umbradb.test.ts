@@ -2,8 +2,6 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { coreEntry } from "../../src/config/entries.js";
-import type { PrivateLinkChannel } from "../../src/library/channels.js";
 import { optionFindings, readOptions } from "../../src/library/options.js";
 import { lifecycleBody } from "../../src/runner/api-answers.js";
 import { startUmbraDB, type UmbraDBHandle, type UmbraDBOptions } from "../../src/library/start-umbradb.js";
@@ -36,14 +34,13 @@ import { runQuietChild } from "./quiet-child.js";
  *   own `constructor`, `map`, `slice` and iterator throw, a proxy whose `constructor` is a species building such lists:
  *   on PostgreSQL 18 and PGlite, each is copied by its length and elements alone, its module runs, and none of the
  *   list's own code ran.
- * - The library half: a renamed key is refused `renamed-setting` naming the new key, nothing opened.
- * - The handlers exist from the return on: `privateLink.accept` closes a channel this process does not accept and
- *   throws nothing; the module API's answer the lifecycle's 503 until the module API serves, admin's answer throughout
+ * - The handlers exist from the return on: the module API's answer the lifecycle's 503 until the module API serves,
+ *   admin's answer throughout
  *   (the lifecycle's criteria are `./lifecycle.test.ts`'s, the mounted rules `./mounted-api.test.ts`'s).
  */
 
 /** The members of the handle, sorted. */
-const HANDLE_MEMBERS = ["admin", "api", "backup", "closed", "ended", "pause", "privateLink", "resume", "started", "status", "stop"];
+const HANDLE_MEMBERS = ["admin", "api", "backup", "closed", "ended", "pause", "resume", "started", "status", "stop"];
 
 describe("a module test needs nothing else", () => {
   it("startUmbraDB({ config: { data }, modules: [m], source }) on PGlite in memory reaches the in-memory head", async () => {
@@ -59,9 +56,9 @@ describe("a module test needs nothing else", () => {
     try {
       const started = await handle.started;
       await cursorReaches(handle, 10n);
-      expect(started).toEqual({ api: null, side: "public", start: 1n });
+      expect(started).toEqual({ api: null, start: 1n });
       expect(seen).toEqual(Array.from({ length: 10 }, (_, i) => `m ${i + 1}`));
-      expect(handle.status().listening).toEqual({ api: null, admin: null, privateLink: null });
+      expect(handle.status().listening).toEqual({ api: null, admin: null });
     } finally {
       await handle.stop();
     }
@@ -78,9 +75,8 @@ describe("the handle and what it gives", () => {
       expect(handle.backup.length).toBe(1);
       expect(Object.keys(handle.api).sort()).toEqual(["http", "upgrade"]);
       expect(Object.keys(handle.admin)).toEqual(["http"]);
-      expect(Object.keys(handle.privateLink)).toEqual(["accept"]);
       const started = await handle.started;
-      expect(Object.keys(started).sort()).toEqual(["api", "side", "start"]);
+      expect(Object.keys(started).sort()).toEqual(["api", "start"]);
       expect(Object.keys(handle.status()).sort()).toEqual(
         ["conditions", "cursor", "ended", "head", "lag", "listening", "ready", "reason", "state"].sort(),
       );
@@ -188,26 +184,12 @@ describe("options that cannot be read as given are refused through started, neve
     }
   }, 60_000);
 
-  it("a real AbortSignal whose own members were replaced, and a proxy that hides only `in`, start as given; the signal still stops it", async () => {
+  it("a real AbortSignal whose own members were replaced starts as given; the signal still stops it", async () => {
     const controller = new AbortController();
     const { signal } = controller;
     for (const member of ["aborted", "reason", "addEventListener", "removeEventListener"]) {
       Object.defineProperty(signal, member, { get: throwing });
     }
-    const connect = async (): Promise<PrivateLinkChannel> => throwing();
-    let handle: UmbraDBHandle | undefined;
-    expect(() => {
-      handle = startUmbraDB({
-        config: { data: libraryData(PGLITE_MEMORY) },
-        signal,
-        source: new InMemoryBlockSource({ head: 1n }),
-        network: { privateLink: { privateSide: new Proxy({ connect }, { has: throwing }) } },
-      } as unknown as UmbraDBOptions);
-    }).not.toThrow();
-    const started = handle as UmbraDBHandle;
-    // A public process refuses a private side's request: the request was read, and judged by the network plan.
-    await expect(started.started).rejects.toMatchObject({ code: "private-link-misconfigured" });
-    await closedByItself(started);
     const served = startUmbraDB({ config: { data: libraryData(PGLITE_MEMORY) }, signal, source: new InMemoryBlockSource({ head: 1n }) });
     await served.started;
     controller.abort();
@@ -314,20 +296,14 @@ describe.each(PROCESS_BACKENDS)("a host's list as modules is read element by ele
 
 describe("the options' shapes, finding by finding", () => {
   const paths = (options: unknown): string[] => optionFindings(readOptions(options)).map((found) => found.path);
-  const connect = async () => {
-    throw new Error("never called here");
-  };
-
   it("accepts every form of the options", () => {
     for (const options of [
       { config: { data: {} } },
       { config: { file: "umbradb.config.ts" }, cwd: "/srv", log: () => undefined },
       { config: { file: new URL("file:///srv/umbradb.config.ts") }, signal: new AbortController().signal },
-      { config: { data: {} }, modules: [], acceptPublicConfigHash: `0x${"ab".repeat(32)}` },
-      { config: { data: {} }, network: { api: true, admin: false, privateLink: { publicSide: { channels: true } } } },
+      { config: { data: {} }, modules: [] },
+      { config: { data: {} }, network: { api: true, admin: false } },
       { config: { data: {} }, network: { api: { port: 0 }, admin: { host: "::1", port: 65_535 } } },
-      { config: { data: {} }, network: { privateLink: { privateSide: { connect } } } },
-      { config: { data: {} }, network: { privateLink: { publicSide: { host: "127.0.0.1", port: 9 }, privateSide: true } } },
     ]) {
       expect(paths(options)).toEqual([]);
     }
@@ -348,20 +324,6 @@ describe("the options' shapes, finding by finding", () => {
       expect(paths({ config: { data: {} }, network: { admin: { host, port: 0 } } }), host).toEqual([]);
     }
     expect(paths({ config: { data: {} }, network: { privateLink: true } })).toEqual(["network.privateLink"]);
-    expect(paths({ config: { data: {} }, network: { privateLink: { either: true } } })).toEqual(["network.privateLink.either"]);
-    expect(paths({ config: { data: {} }, network: { privateLink: { publicSide: { channels: true, port: 1 } } } })).toEqual([
-      "network.privateLink.publicSide.port",
-    ]);
-    expect(paths({ config: { data: {} }, network: { privateLink: { privateSide: { connect: "x", port: 1 } } } })).toEqual([
-      "network.privateLink.privateSide.connect",
-      "network.privateLink.privateSide.port",
-    ]);
-    // The private side has no channels form, nor the public side a connect form: each is read as an address.
-    expect(paths({ config: { data: {} }, network: { privateLink: { privateSide: { channels: true } } } })).toEqual([
-      "network.privateLink.privateSide.channels",
-      "network.privateLink.privateSide.port",
-    ]);
-    expect(paths({ config: { data: {} }, network: { privateLink: { publicSide: 5 } } })).toEqual(["network.privateLink.publicSide"]);
   });
 
   it("options whose keys cannot be listed are refused at the options, nothing else read", () => {
@@ -375,13 +337,12 @@ describe("the options' shapes, finding by finding", () => {
 });
 
 describe("the other options reach the process", () => {
-  it("cwd (relative: against the host's own), signal, acceptPublicConfigHash, pause and resume", async () => {
+  it("cwd (relative: against the host's own), signal, pause and resume", async () => {
     const controller = new AbortController();
     const handle = startUmbraDB({
       config: { data: libraryData(PGLITE_MEMORY) },
       cwd: ".",
       signal: controller.signal,
-      acceptPublicConfigHash: `0x${"cd".repeat(32)}`,
       source: new InMemoryBlockSource({ head: 3n }),
     });
     await handle.started;
@@ -410,84 +371,7 @@ describe("the other options reach the process", () => {
   }, 60_000);
 });
 
-describe.each(PROCESS_BACKENDS)("the library's half: a renamed key is refused by startUmbraDB on $name", (backend: ProcessBackend) => {
-  let tmp: string;
-  beforeAll(async () => {
-    await backend.start();
-    tmp = mkdtempSync(join(tmpdir(), "umbradb-library-renamed-"));
-  }, 180_000);
-  afterAll(async () => {
-    rmSync(tmp, { recursive: true, force: true });
-    await backend.stop();
-  }, 60_000);
-
-  it("listen.transport on a public process, naming listen.privateLink; nothing is opened", async () => {
-    const db = await backend.database();
-    const handle = startUmbraDB({
-      config: { data: libraryData(db.setting, [], { listen: { transport: "127.0.0.1:0" } }) },
-      source: new InMemoryBlockSource({ head: 1n }),
-    });
-    const error = await handle.started.then(
-      () => null,
-      (caught: { code: string; details: { findings: readonly { rule: string; message: string }[] } }) => caught,
-    );
-    expect(error?.code).toBe("invalid-configuration");
-    expect(error?.details.findings.map((found) => found.rule)).toEqual(["renamed-setting"]);
-    expect(error?.details.findings[0]?.message).toContain("listen.privateLink");
-    await closedByItself(handle);
-    if (db.directory !== undefined) expect(existsSync(db.directory)).toBe(false);
-  }, 60_000);
-
-  it("coreTransport on a private process, naming privateLink; nothing is opened", async () => {
-    const db = await backend.database();
-    const config = { network: "preprod", database: db.setting, instanceId: "p1", coreTransport: "127.0.0.1:7000", developmentOptIn: true };
-    const handle = startUmbraDB({ config: { data: { entries: [coreEntry({ start: 1, config: config as never })] } } });
-    const error = await handle.started.then(
-      () => null,
-      (caught: { code: string; details: { findings: readonly { rule: string; message: string }[] } }) => caught,
-    );
-    expect(error?.code).toBe("invalid-configuration");
-    expect(error?.details.findings.map((found) => found.rule)).toContain("renamed-setting");
-    expect(error?.details.findings.find((found) => found.rule === "renamed-setting")?.message).toContain("privateLink");
-    await closedByItself(handle);
-    if (db.directory !== undefined) expect(existsSync(db.directory)).toBe(false);
-  }, 60_000);
-});
-
 describe("the handlers exist from the return on", () => {
-  it("privateLink.accept closes a channel this process does not accept, logs a line and throws nothing", async () => {
-    const lines: string[] = [];
-    const handle = startUmbraDB({
-      config: { data: libraryData(PGLITE_MEMORY) },
-      source: new InMemoryBlockSource({ head: 1n }),
-      log: (line) => lines.push(line),
-    });
-    let closed = 0;
-    const channel: PrivateLinkChannel = {
-      send: () => undefined,
-      onMessage: () => () => undefined,
-      onClose: () => () => undefined,
-      close: () => {
-        closed += 1;
-      },
-    };
-    const throwing: PrivateLinkChannel = {
-      ...channel,
-      close: () => {
-        throw new Error("a carrier whose close throws");
-      },
-    };
-    try {
-      expect(() => handle.privateLink.accept(channel)).not.toThrow();
-      expect(() => handle.privateLink.accept(throwing)).not.toThrow();
-      expect(closed).toBe(1);
-      expect(lines.filter((line) => line.includes("private-link-not-accepting"))).toHaveLength(2);
-      await handle.started;
-    } finally {
-      await handle.stop();
-    }
-  }, 60_000);
-
   it("mounted in a host's server from the return on: the module API's 503 until it serves, then its own answers; admin answers throughout", async () => {
     const { createServer } = await import("node:http");
     const { connect } = await import("node:net");

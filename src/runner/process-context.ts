@@ -133,7 +133,7 @@ export class ProcessContexts implements MisuseReports {
   readonly #revisionsOf: (id: string) => readonly Revision[];
   /** The process items this process has none of (see {@link ProcessContextsInput.absent}). */
   readonly #absent: ReadonlySet<string>;
-  /** The items running parts or public modules provide, less `#absent`. */
+  /** The items running parts provide, less `#absent`. */
   readonly #provided: ReadonlySet<string>;
   readonly #contexts = new Map<string, ProcessContext>();
   /** Each published item's value and the module that published it, in publication order. */
@@ -154,7 +154,6 @@ export class ProcessContexts implements MisuseReports {
     const provided = new Set<string>();
     for (const range of input.graph.ranges) {
       for (const part of range.order) for (const { name } of part.provides) provided.add(name);
-      for (const item of range.publicItems ?? []) provided.add(item);
     }
     for (const item of this.#absent) provided.delete(item);
     this.#provided = provided;

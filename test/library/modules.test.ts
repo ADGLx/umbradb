@@ -437,8 +437,8 @@ describe("a secret whose text is one of a refusal's own words leaves those words
     ],
     [
       "the network plan's refusal",
-      "wrong-side",
-      (password) => ({ config: { data: dataWith(password) }, network: { privateLink: { privateSide: true } } }),
+      "both",
+      (password) => ({ config: { data: dataWith(password, { listen: { api: "127.0.0.1:0" } }) }, network: { api: { port: 0 } } }),
     ],
   ];
 

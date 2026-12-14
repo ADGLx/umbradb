@@ -80,24 +80,18 @@ export const REFUSAL_CODES: readonly ErrorCode[] = Object.freeze([
   "durability-pooler",
   "durability-full-page-writes-off",
   "package-hash-mismatch",
-  "private-binding-mismatch",
-  "needs-lockstep-not-listed",
-  "public-config-changed",
-  "transport-reader-can-write",
   "library-setting-refused",
   "modules-given-twice",
   "ledger-tasks-need-modules-from",
   "source-refused",
   "network-address-conflict",
-  "private-link-misconfigured",
   "callback-error",
   "listen-failed",
 ] as const);
 
 /**
  * The listed processing halts that are `UmbraError` codes. `unexpected-cursor` is the runner's own
- * ({@link ReasonCode}). A private instance's three are the two of lockstep (`lockstep-behind`,
- * `report-hash-mismatch`) and that of a changed public configuration (`public-config-changed`).
+ * ({@link ReasonCode}).
  */
 export const HALT_CODES: readonly ErrorCode[] = Object.freeze([
   "callback-error",
@@ -115,9 +109,6 @@ export const HALT_CODES: readonly ErrorCode[] = Object.freeze([
   "root-mismatch",
   // A reclamation check of `core-ledger-state` that fails halts with its own code, not `callback-error`.
   "ledger-refcount-invalid",
-  "lockstep-behind",
-  "report-hash-mismatch",
-  "public-config-changed",
 ] as const);
 
 const NAMED: ReadonlySet<ErrorCode> = new Set([...REFUSAL_CODES, ...HALT_CODES]);

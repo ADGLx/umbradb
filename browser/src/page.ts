@@ -2,15 +2,7 @@
  * The page of the browser build: a static page that runs the core and its modules in the browser, for showing the
  * product and testing modules. It is a development setup.
  *
- * **What it starts.** The core worker (`core-worker.js`), then, once the core has chosen S, one private worker
- * (`private-worker.js`) for each private instance the bundled configuration has. Each worker owns its database,
- * through its Web Lock.
- *
- * **The private link.** When a private worker's process connects to the core (at its start, and again after a lost
- * connection), it asks the page for a channel: the page makes a new `MessageChannel`, gives one end to the core worker
- * and the other to the private worker, and records it (`links`); the link's messages then go from worker to worker.
- * `dropLink(instance)` drops an instance's channel, as a lost connection would end it: both workers are told, and the
- * private process connects again over a new channel (`./link.ts`).
+ * **What it starts.** The core worker (`core-worker.js`), which owns its database through its Web Lock.
  *
  * **Its address's parameters.**
  * - `node`: the node's WebSocket URL, which must allow the page's origin.
@@ -23,7 +15,7 @@
  * for is new, and the core worker chooses S as the node's finalized head at that moment.
  *
  * **What it reaches:** its own origin, for its files; the node, through the core worker's WebSocket; and a backup file
- * the user picks. The admin endpoints and the module API are calls on the workers' channels, and the module API's
+ * the user picks. The admin endpoints and the module API are calls on the worker's channel, and the module API's
  * subscriptions run on a `MessageChannel` of their own (`openApi`).
  *
  * **Backup and restore.** "Back up" asks the core worker for a backup of its database and saves it as a file
@@ -37,9 +29,9 @@
  * height + 1.
  *
  * **`window.umbradb`** is the page's state and its calls, for whoever drives it (the tests, a console): `ready`
- * (resolves once every worker is started), `start` (S), `core` and `instances` (each with `call`, `openApi`, its `log`
- * and its `events`), `backup()` and `restore(file)` (the buttons' work), what each did (`backups`, `restores`), the
- * link channels made (`links`) and `dropLink(instance)`, and `errors` (the page's own).
+ * (resolves once the core has chosen S), `start` (S), `core` (with `call`, `openApi`, its `log` and its `events`),
+ * `backup()` and `restore(file)` (the buttons' work), what each did (`backups`, `restores`), and `errors` (the page's
+ * own).
  */
 
 import type { CallMethod, CrossedError, FromProcessWorker, StartRun, ToProcessWorker } from "./protocol.js";
@@ -53,15 +45,6 @@ export interface ApiChannel {
   close(): void;
 }
 
-/** A link channel the page made (see the module comment). */
-export interface LinkRecord {
-  readonly link: number;
-  /** The private instance that asked for it. */
-  readonly instance: string;
-  /** Whether the page dropped it. */
-  dropped: boolean;
-}
-
 /** A process worker as the page drives it. */
 export interface ProcessView {
   readonly name: string;
@@ -71,7 +54,7 @@ export interface ProcessView {
   openApi(): Promise<ApiChannel>;
   /** Its log lines, in order. */
   readonly log: string[];
-  /** What it told the page besides log lines, results and link requests: `chosen`, `started`, `refused`, `ended`. */
+  /** What it told the page besides log lines and results: `chosen`, `started`, `refused`, `ended`. */
   readonly events: FromProcessWorker[];
 }
 
@@ -107,17 +90,12 @@ export interface PageState {
   readonly ready: Promise<void>;
   start: number | null;
   readonly core: ProcessView;
-  readonly instances: Record<string, ProcessView>;
   /** Backs the core's database up and saves the file. */
   backup(): Promise<SavedBackup>;
   /** Restores `file` into the core's database (`restore` parameter only), then starts the core. */
   restore(file: Blob, name?: string): Promise<RestoreRecord>;
   readonly backups: SavedBackup[];
   readonly restores: RestoreRecord[];
-  /** Every link channel the page made, in order. */
-  readonly links: LinkRecord[];
-  /** Drops `instance`'s link channel now open, as a lost connection (see the module comment); its id, or null. */
-  dropLink(instance: string): number | null;
   readonly errors: string[];
 }
 
@@ -128,8 +106,6 @@ const startKey = `umbradb-start:${storage}`;
 /** Whether the page waits for a backup to restore before it starts the core (see the module comment). */
 const restoreMode = params.restore !== undefined && storage !== "memory";
 const errors: string[] = [];
-const links: LinkRecord[] = [];
-let nextLink = 1;
 const backups: SavedBackup[] = [];
 const restores: RestoreRecord[] = [];
 
@@ -143,7 +119,7 @@ function keptStart(): number | null {
 /** A process worker the page made, and what starts its process. */
 type WorkerView = ProcessView & {
   readonly worker: Worker;
-  begin(side: "public" | "private", instance: string | null, run: StartRun): void;
+  begin(run: StartRun): void;
 };
 
 /** Makes a process worker (`file`) and gives the page its view; its process starts with `begin`. */
@@ -158,10 +134,6 @@ function makeWorker(file: string, name: string): WorkerView {
     if (message.type === "log") {
       log.push(message.line);
       appendLog(name, message.line);
-      return;
-    }
-    if (message.type === "link-connect") {
-      makeLink(name, worker, message.ask);
       return;
     }
     if (message.type === "result") {
@@ -182,8 +154,8 @@ function makeWorker(file: string, name: string): WorkerView {
     worker,
     log,
     events,
-    begin(side, instance, run) {
-      worker.postMessage({ type: "start", side, instance, run } satisfies ToProcessWorker);
+    begin(run) {
+      worker.postMessage({ type: "start", run } satisfies ToProcessWorker);
     },
     call,
     async openApi() {
@@ -211,28 +183,6 @@ function makeWorker(file: string, name: string): WorkerView {
   }
 }
 
-/**
- * A new link channel for private instance `instance` (its worker `from`), the answer to its request `ask`: one end to
- * the core worker, the other to it (see the module comment).
- */
-function makeLink(instance: string, from: Worker, ask: number): void {
-  const link = nextLink++;
-  const channel = new MessageChannel();
-  links.push({ link, instance, dropped: false });
-  core.worker.postMessage({ type: "link-accept", link, port: channel.port1 } satisfies ToProcessWorker, [channel.port1]);
-  from.postMessage({ type: "link-channel", ask, link, port: channel.port2 } satisfies ToProcessWorker, [channel.port2]);
-}
-
-/** Drops `instance`'s link channel now open (see the module comment). */
-function dropLink(instance: string): number | null {
-  const open = links.findLast((record) => record.instance === instance && !record.dropped);
-  const view = instances[instance] as WorkerView | undefined;
-  if (open === undefined || view === undefined) return null;
-  open.dropped = true;
-  for (const worker of [core.worker, view.worker]) worker.postMessage({ type: "link-drop", link: open.link } satisfies ToProcessWorker);
-  return open.link;
-}
-
 /** Resolves with the core's `chosen` event. */
 function chosen(view: ProcessView): Promise<Extract<FromProcessWorker, { type: "chosen" }>> {
   return new Promise((resolve, reject) => {
@@ -248,21 +198,13 @@ function chosen(view: ProcessView): Promise<Extract<FromProcessWorker, { type: "
   });
 }
 
-/** Makes a process worker and starts its process at once. */
-function startWorker(file: string, name: string, side: "public" | "private", instance: string | null, run: StartRun): WorkerView {
-  const view = makeWorker(file, name);
-  view.begin(side, instance, run);
-  return view;
-}
-
 const run: StartRun = { node, storage, start: keptStart(), params };
 const core = makeWorker("./core-worker.js", "core");
-const instances: Record<string, WorkerView> = {};
 /** Starts the core's process with `started` (at once, or once a backup is restored). */
 let beginCore: (started: StartRun) => void = () => undefined;
 const coreBegun = new Promise<void>((resolve) => {
   beginCore = (started) => {
-    core.begin("public", null, started);
+    core.begin(started);
     resolve();
   };
 });
@@ -317,21 +259,17 @@ async function restoreFrom(file: Blob, name: string): Promise<RestoreRecord> {
 const state: PageState = {
   ready: coreBegun
     .then(() => chosen(core))
-    .then(({ start, instances: ids }) => {
+    .then(({ start }) => {
       state.start = start;
       if (storage !== "memory") localStorage.setItem(startKey, String(start));
-      for (const id of ids) instances[id] = startWorker("./private-worker.js", id, "private", id, { ...run, start });
-      render();
+      void render();
     }),
   start: null,
   core,
-  instances,
   backup: backUp,
   restore: (file, name) => restoreFrom(file, name ?? (file as { name?: string }).name ?? "backup"),
   backups,
   restores,
-  links,
-  dropLink,
   errors,
 };
 state.ready.catch((error: unknown) => errors.push(String(error)));
@@ -366,9 +304,8 @@ function onEvent(name: string, message: FromProcessWorker): void {
 async function render(): Promise<void> {
   const table = element("processes");
   if (table === null) return;
-  const views = [core, ...Object.values(instances)];
   const rows = await Promise.all(
-    views.map(async (view) => {
+    [core].map(async (view) => {
       const status = (await view.call("admin", "/status").catch(() => null)) as { body?: Record<string, unknown> } | null;
       const body = status?.body ?? {};
       return [view.name, String(body.state ?? "-"), String(body.cursor ?? "-"), String(body.head ?? "-"), String(body.lag ?? "-")];

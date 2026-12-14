@@ -2,15 +2,13 @@ import { describe, expect, it } from "vitest";
 import { pgDumpChildEnvironment } from "../../src/backup/backup.js";
 import { databaseText, isMemoryDatabase } from "../../src/config/database-parts.js";
 import { REDACTED, redactor, secretStrings } from "../../src/config/redact.js";
-import { refuseWritingReader, type TransportReaderFacts } from "../../src/private/transport-reader.js";
 
 /**
  * Unit cases for the database configuration, found by a mutation pass:
  * - `pg_dump`'s environment: each of the caller's libpq connection variables is replaced or dropped, and the password
  *   and the system's roots are set only when they apply;
  * - the memory database and an IPv6 host, as the log names them;
- * - a `password` part next to a null one;
- * - the transport reader's refusal listing ten of its findings.
+ * - a `password` part next to a null one.
  */
 
 const LIBPQ = ["PGHOST", "PGHOSTADDR", "PGPORT", "PGUSER", "PGDATABASE", "PGPASSWORD", "PGPASSFILE", "PGSERVICE",
@@ -58,36 +56,5 @@ describe("password parts beside null values", () => {
     expect(redactor([]).settings(settings, { database: "operational" })).toEqual({
       database: { password: REDACTED, cert: null, replicas: [{ password: REDACTED }, null, 3] },
     });
-  });
-});
-
-describe("the transport reader's refusal", () => {
-  const facts = (count: number): TransportReaderFacts => ({
-    user: "reader",
-    writer: "umbradb",
-    superuser: false,
-    createRole: false,
-    createDb: false,
-    bypassRls: false,
-    memberOfWriter: false,
-    privileges: Array.from({ length: count }, (_v, i) => ({ kind: "table", object: `pub.t${i}`, privilege: "INSERT" })),
-  });
-  const message = (count: number): string => {
-    try {
-      refuseWritingReader(facts(count));
-    } catch (error) {
-      return (error as Error).message;
-    }
-    return "none";
-  };
-  const tail =
-    ": the transport's reads need a login that may only read — SELECT on the public tables and USAGE on their schemas, " +
-    "such as a member of pg_read_all_data and nothing more";
-
-  it("lists ten findings and counts the rest", () => {
-    expect(message(0)).toBe("none");
-    const ten = Array.from({ length: 10 }, (_v, i) => `holds INSERT on table pub.t${i}`).join(", ");
-    expect(message(10)).toBe(`the transportReader login "reader" ${ten}${tail}`);
-    expect(message(12)).toBe(`the transportReader login "reader" ${ten}, and 2 more${tail}`);
   });
 });

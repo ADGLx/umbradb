@@ -8,9 +8,7 @@
  * - the wall-clock time of the last commit as RFC 3339 UTC text ({@link utcText});
  * - the node as the core sees it: its best head, connection state and queue depth, as the process reports them
  *   ({@link NodeFacts});
- * - every part of the database, with its tables' digest rows;
- * - on the core, its private instances, each with its id, connection, lockstep flag and synced height only; on a
- *   private process, whether it runs in lockstep.
+ * - every part of the database, with its tables' digest rows.
  *
  * A field that nothing reports a value for yet is null. The configuration's part is already redacted
  * (`./redaction.ts`).
@@ -21,7 +19,7 @@
  */
 
 import type { PlainData, PlainObject } from "../config/plain-data.js";
-import { type ProcessSide, PUBLIC_CORE_SCHEMA } from "../config/core-settings.js";
+import { CORE_SCHEMA } from "../config/core-settings.js";
 import type { Redactor } from "../config/redact.js";
 import type { NodeConnection } from "../node/client.js";
 import type { NodeCallCounts } from "../node/counts.js";
@@ -34,17 +32,16 @@ import type {
   ModuleStatus,
   NodeBatches,
   NodeStatus,
-  PrivateInstanceStatus,
   StatusSnapshot,
 } from "./types.js";
 
 /**
  * The default liveness timeout (30 s), read from the `core` schema: the snapshot's before the configuration's.
  */
-export const DEFAULT_LIVENESS_TIMEOUT_MS: number = PUBLIC_CORE_SCHEMA.shape.livenessTimeoutMs.parse(undefined);
+export const DEFAULT_LIVENESS_TIMEOUT_MS: number = CORE_SCHEMA.shape.livenessTimeoutMs.parse(undefined);
 
 /** The default `tipCap` (600), read from the `core` schema: the snapshot's before the configuration's. */
-export const DEFAULT_TIP_CAP: number = PUBLIC_CORE_SCHEMA.shape.tipCap.parse(undefined);
+export const DEFAULT_TIP_CAP: number = CORE_SCHEMA.shape.tipCap.parse(undefined);
 
 /** `value` for JSON: every `bigint` as decimal text, at any depth; `undefined` as null; frozen. */
 export function jsonReady(value: unknown): PlainData {
@@ -85,7 +82,6 @@ export interface PartTable {
 export interface ModuleFacts {
   readonly id: string;
   readonly version: string;
-  readonly side: ProcessSide;
   readonly origin: ModuleStatus["origin"];
   readonly start: bigint | null;
   readonly stop: bigint | null;
@@ -100,14 +96,6 @@ export interface DigestRow extends PartTable {
 
 /** The key of a table in a digest map. */
 export const tableKey = ({ schema, table }: PartTable): string => JSON.stringify([schema, table]);
-
-/** One private instance as the core knows it (`src/private/instances.ts`): the four fields `/status` shows. */
-export interface PrivateInstanceFacts {
-  readonly id: string;
-  readonly connected: boolean;
-  readonly lockstep: boolean;
-  readonly height: bigint | null;
-}
 
 /**
  * What the process knows of its node besides `status()`: the best head the node announced last and the best-block
@@ -138,10 +126,8 @@ export interface SnapshotFacts {
   readonly config: ConfigSnapshot;
   /** When the process started: `process.hrtime.bigint()`. */
   readonly startedNs: bigint;
-  /** The process's side: the core (`public`) or a private process; null until the configuration says which. */
-  readonly side: ProcessSide | null;
-  /** A private process's `instanceId`; null on the core, or before the configuration gives it. */
-  readonly instanceId: string | null;
+  /** Whether the configuration is validated: the node is shown from then on. */
+  readonly configured: boolean;
   /** The process revision's `tipCap`. */
   readonly tipCap: number;
   /** When the last height committed, wall-clock milliseconds; null before any commit. */
@@ -150,26 +136,8 @@ export interface SnapshotFacts {
   readonly modules: readonly ModuleFacts[] | null;
   /** `core_digest.tables` as last read, by {@link tableKey}. */
   readonly digests: ReadonlyMap<string, DigestRow>;
-  /** On the core, its private instances now; none unless given. */
-  readonly privateInstances?: readonly PrivateInstanceFacts[];
-  /** On a private process, whether it runs in lockstep, null while unknown; null unless given. */
-  readonly publicLockstep?: boolean | null;
-  /** On the core, its node besides `status()`; the four null unless given. A private process has none. */
+  /** The node besides `status()`; the four null unless given. */
   readonly node?: NodeFacts;
-}
-
-/** The private instances as `/status` shows them: the four fields of each, its height as text, nothing else. */
-function instancesOf(instances: readonly PrivateInstanceFacts[]): readonly PrivateInstanceStatus[] {
-  return Object.freeze(
-    instances.map((instance) =>
-      Object.freeze({
-        id: instance.id,
-        connected: instance.connected,
-        lockstep: instance.lockstep,
-        height: height(instance.height),
-      }),
-    ),
-  );
 }
 
 /** The ledger as the core sees it: its last matched root check, or null before any (and without `core-ledger-state`). */
@@ -202,7 +170,6 @@ function modulesOf(modules: readonly ModuleFacts[], digests: ReadonlyMap<string,
     Object.freeze({
       id: part.id,
       version: part.version,
-      side: part.side,
       origin: part.origin,
       start: height(part.start),
       stop: height(part.stop),
@@ -226,9 +193,8 @@ function modulesOf(modules: readonly ModuleFacts[], digests: ReadonlyMap<string,
 export function snapshotOf(status: ProcessStatus, facts: SnapshotFacts): AdminSnapshot {
   const { ended, reason } = status;
   const error = ended !== null && (ended.kind === "refused" || ended.kind === "failed") ? ended.error : undefined;
-  // Until the side is known, nothing of either side is shown: no role, no node, no instances.
-  const core = facts.side === "public";
-  const role = facts.side === null ? null : core ? "core" : "private";
+  // Until the configuration is validated, the node is not shown.
+  const core = facts.configured;
   const shown: StatusSnapshot = {
     state: status.state,
     ready: status.ready,
@@ -237,15 +203,10 @@ export function snapshotOf(status: ProcessStatus, facts: SnapshotFacts): AdminSn
     head: height(status.head),
     lag: height(status.lag),
     reason: reason === null ? null : sanitizedError(reason, error, facts.redactor),
-    // The public `core` schema has no `instanceId`: on the core it is null.
-    instance: Object.freeze({ role, id: facts.instanceId }),
     lastCommitAt: facts.lastCommitMs === null ? null : utcText(facts.lastCommitMs),
     node: core ? nodeOf(status, facts.tipCap, facts.node) : null,
     modules: facts.modules === null ? null : Object.freeze(modulesOf(facts.modules, facts.digests, status.cursor)),
     ledger: core ? ledgerOf(facts.node) : null,
-    // The core's instances once startup opened the database (its parts known); a private process has none.
-    privateInstances: !core || facts.modules === null ? null : instancesOf(facts.privateInstances ?? []),
-    public: facts.side !== "private" ? null : Object.freeze({ cursor: height(status.head), lockstep: facts.publicLockstep ?? null }),
   };
   return Object.freeze({
     livenessTimeoutMs: facts.livenessTimeoutMs,

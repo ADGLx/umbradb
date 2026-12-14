@@ -19,7 +19,7 @@ import { BACKENDS } from "../db/backends.js";
  * over HTTP, and in a GraphQL response's `extensions`, its `data` unchanged. A read before any height commits is
  * refused with `no-committed-height`, HTTP 503.
  *
- * Heights are written as decimal strings and hashes as `0x`-prefixed lowercase hex, as the process transport writes
+ * Heights are written as decimal strings and hashes as `0x`-prefixed lowercase hex, as the module API writes
  * them. Mounting the handlers on `listen.api`, and the envelope through a registered handler, are tested in
  * `api-server.test.ts`.
  */

@@ -45,10 +45,9 @@ const change = (kind: "created" | "spent", owner: Uint8Array, id: number, txInde
 });
 
 describe("mod-unshielded's declaration", () => {
-  it("is a public feature module without state that requires core-unshielded's two items and the blocks, and may start at any height", () => {
+  it("is a feature module without state that requires core-unshielded's two items and the blocks, and may start at any height", () => {
     expect(MOD_UNSHIELDED).toMatchObject({
       id: "mod-unshielded",
-      side: "public",
       requires: ["unshielded-outputs", "unshielded-changes", "blocks", "config"],
       provides: [],
       migrations: [],
@@ -61,7 +60,7 @@ describe("mod-unshielded's declaration", () => {
     expect(MOD_UNSHIELDED.configSchema.parse({ networkId: "testing-env" })).toEqual({ networkId: "testing-env" });
     for (const networkId of ["", "Preprod", "a_b", "a b"]) expect(MOD_UNSHIELDED.configSchema.safeParse({ networkId }).success, networkId).toBe(false);
     // The command's build takes it as a user module, beside the core modules.
-    const build = resolveDeclarations({ userModules: [MOD_UNSHIELDED], side: "public" });
+    const build = resolveDeclarations({ userModules: [MOD_UNSHIELDED] });
     expect(build.user.map((module) => module.id)).toEqual(["mod-unshielded"]);
     expect(build.core.map((module) => module.id)).toContain("core-unshielded");
   });
@@ -156,7 +155,6 @@ function recordedProvider(blocks: readonly RecordedBlock[]): ModuleDeclaration {
   return defineModule({
     id: "test-ledger",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: ["block-parsed", "tx-results", "segment-results"].map((name) => ({ name, lifetimes: ["block" as const] })),
     startsMidChain: true,

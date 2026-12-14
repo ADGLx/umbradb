@@ -68,7 +68,6 @@ function recorder(seen: Recorded, fault: () => Promise<void>, status: () => Proc
   return {
     id: "rec",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [
       { name: "rec-parsed", lifetimes: ["block"] },

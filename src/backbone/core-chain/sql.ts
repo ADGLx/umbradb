@@ -16,8 +16,7 @@
  *   null for a scheduled revision, which records only id, start, stop and version, and otherwise both are present (a
  *   `CHECK`);
  * - `provides`: the names of the `table` items the revision provides (`tableItemsOf`, `./history.ts`): a module's from
- *   the build's declaration of it, and `core`'s from the build's backbone parts. A private process's graph counts them
- *   as provided at the revision's heights.
+ *   the build's declaration of it, and `core`'s from the build's backbone parts.
  *
  * Every module role reads the history table (through the database API's default privileges on `core_chain`); none
  * writes it.

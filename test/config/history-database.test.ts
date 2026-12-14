@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readConfigHash, readConfigRows, recordHistory } from "../../src/backbone/core-chain/index.js";
-import { readPublicConfiguration } from "../../src/backbone/core-private-source/index.js";
 import { buildCoreVersion } from "../../src/config/build.js";
 import { versionEntry } from "../../src/config/entries.js";
 import { canonicalJson, configHashOf, dataHash } from "../../src/config/history.js";
@@ -316,8 +315,6 @@ describe.each(BACKENDS)("the configuration history in core_chain.config, on $nam
         "m@10 1.0.0",
         "m@30 1.0.0",
       ]);
-      // A private process reads the same hash from the public database (its check without a transport).
-      expect((await db.read((read) => readPublicConfiguration(read))).configHash).toBe(first);
       await startup(db, {
         entries: [core(0, { tipCap: 6, node: "wss://u:other-secret@node" }), m(10, { pollMs: 6, token: "secret-4-3" }), m(30, { limit: 4 })],
         user: [M_1_0],
@@ -327,11 +324,10 @@ describe.each(BACKENDS)("the configuration history in core_chain.config, on $nam
       // The revision above the cursor with a data field changed: the same rows, another data_hash.
       await startup(db, { entries: [core(0, { tipCap: 6 }), m(10, { pollMs: 6 }), m(30, { limit: 5 })], user: [M_1_0], cursor: 20n });
       expect(await db.read((read) => readConfigHash(read))).not.toBe(first);
-      // Before the table exists: the hash of no rows, and no public configuration.
+      // Before the table exists: the hash of no rows.
       const empty = await fresh();
       expect(await empty.read((read) => readConfigRows(read))).toBeNull();
       expect(await empty.read((read) => readConfigHash(read))).toBe(configHashOf([]));
-      expect(await empty.read((read) => readPublicConfiguration(read))).toEqual({ items: [], configHash: null });
     });
 
     it("accepts a restart after the core stopped at its stop 10 with stop 20, or without a stop, with no history change", async () => {

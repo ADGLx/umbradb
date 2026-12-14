@@ -35,8 +35,8 @@ import { exchange, type MapiHooks, mapiModule, mountHandlers } from "./mounted-f
  *   request: the four endpoints answer within 1 s while PGlite's one session is held by an open block transaction, and
  *   on PostgreSQL while the tables they show are locked. The heartbeat's timer does not keep the host's event loop
  *   alive: a host that returns without stopping ends by itself (its control, a heartbeat kept referenced, does not).
- * - `[NEG]`: secrets through the mounted handlers — on PostgreSQL a password in `database` and in
- *   `transportReader`, a TLS key and a node URL with credentials; on PGlite a TLS key and a node URL with credentials —:
+ * - `[NEG]`: secrets through the mounted handlers — on PostgreSQL a password in `database` and a node URL with
+ *   credentials; on PGlite a node URL with credentials —:
  *   `/config` shows each as `[redacted]`; a callback that throws an error whose message holds them all halts the
  *   process, and `/status` shows the code, height, module and point and no secret; mounted `api.http`'s error answer
  *   holds none either. The controls serve the raw settings on mounted `/config`, and a module API whose error answer
@@ -310,15 +310,8 @@ export const mountedAdminTests = (backend: ProcessBackend) => describe(`mounted 
 
   /** The secrets on this backend, and the `core` settings that carry them. */
   async function secretSettings(db: ProcessDatabase): Promise<{ readonly database: DatabaseParts; readonly extra: Record<string, unknown>; readonly others: readonly string[] }> {
-    const tls = { certificate: "-----BEGIN CERTIFICATE-----\nnot-checked\n-----END CERTIFICATE-----", key: "L65-tls-key-secret", trustedRoots: [] };
-    if (postgres) {
-      return {
-        database: await secretDatabase(db),
-        extra: { tls, node: SECRET_NODE, transportReader: { user: "l65_reader", password: "L65-reader-secret" } },
-        others: ["L65-tls-key-secret", "L65-reader-secret"],
-      };
-    }
-    return { database: db.setting, extra: { tls, node: SECRET_NODE }, others: ["L65-tls-key-secret"] };
+    if (postgres) return { database: await secretDatabase(db), extra: { node: SECRET_NODE }, others: [] };
+    return { database: db.setting, extra: { node: SECRET_NODE }, others: [] };
   }
 
   /**
@@ -370,9 +363,7 @@ export const mountedAdminTests = (backend: ProcessBackend) => describe(`mounted 
     expect(problems).toEqual([]);
     const settings = (config as { core: { settings: Record<string, unknown> } }).core.settings;
     expect((settings.database as { password?: string }).password ?? "[no password]").toBe(postgres ? "[redacted]" : "[no password]");
-    expect(settings.tls).toBe("[redacted]");
     expect(settings.node).toBe("[redacted]");
-    if (postgres) expect(settings.transportReader).toEqual({ user: "l65_reader", password: "[redacted]" });
     expect((status as { reason: unknown }).reason).toMatchObject({ code: "callback-error", height: "2", module: "mapi", point: "on-db-write" });
   }, 120_000);
 

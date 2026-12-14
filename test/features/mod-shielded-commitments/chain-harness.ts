@@ -140,7 +140,6 @@ export function storedTablePart(id = "test-commitments-table"): ModuleDeclaratio
   return defineModule({
     id,
     version: "1.0.0",
-    side: "public",
     requires: ["mod-shielded-registry"],
     provides: [],
     startsMidChain: true,

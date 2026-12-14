@@ -67,7 +67,6 @@ export function statsModule(builders: string, id = "stats"): string {
     `export const ${id.replaceAll("-", "")} = defineModule({`,
     `  id: ${JSON.stringify(id)},`,
     '  version: "1.2.0",',
-    '  side: "public",',
     '  requires: ["block-header"],',
     `  provides: [{ name: "${id}-rows", lifetimes: ["table"], table: { schema: "${schema}", tables: ["rows"], kind: "append-only" } }],`,
     "  startsMidChain: true,",

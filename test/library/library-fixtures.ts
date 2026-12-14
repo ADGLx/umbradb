@@ -25,7 +25,6 @@ export function rowsModule(id: string, seen?: string[], rest: Partial<ModuleDecl
   return defineModule({
     id,
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [{ name: `${id}-rows`, lifetimes: ["table"], table: { schema, tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,
@@ -42,7 +41,7 @@ export function rowsModule(id: string, seen?: string[], rest: Partial<ModuleDecl
 }
 
 /**
- * The configuration data of a public process on `database` from `start`, with an entry for each of `modules` from
+ * The configuration data of a process on `database` from `start`, with an entry for each of `modules` from
  * `start`; `extra` adds to the `core` entry's settings.
  */
 export function libraryData(

@@ -116,7 +116,7 @@ export async function restoreOnPostgres(target: ProcessDatabase, backup: WindowB
   const declarations = validateDeclarations(chainDeclarations(user, { core: LEDGER_CORE }));
   const extra = { node: "ws://127.0.0.1:9/node", genesisHash: genesisOf(scenario.records) as string, ...WINDOW_SETTINGS };
   const entries = [core(target.setting, 0, { extra }), ...LEDGER_CORE.map((module) => entryOf(module, 0)), ...user.map((module) => entryOf(module, 0))];
-  const config = validateConfig({ config: { file: undefined, data: plainData({ entries }, undefined) }, declarations, side: "public" });
+  const config = validateConfig({ config: { file: undefined, data: plainData({ entries }, undefined) }, declarations });
   // The tape with its finalized head at the backup's height, as the node was when the backup was taken.
   const node = await TapeNode.start({ records: cappedAt(scenario.records, BACKUP_AT) as TapeRecord[] });
   const client = new NodeClient({ url: node.url });

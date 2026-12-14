@@ -159,7 +159,6 @@ export function coreContractLogsFast(options: CoreContractLogsFastOptions = {}):
   return defineModule({
     id: CORE_CONTRACT_LOGS_FAST_ID,
     version: UMBRADB_VERSION,
-    side: "public",
     requires: ["chain-events", "block-parsed"],
     provides: [contractLogsItem(), { name: CONTRACT_LOG_SITES_ITEM, lifetimes: ["block"] }],
     startsMidChain: true,

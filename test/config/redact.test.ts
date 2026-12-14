@@ -69,7 +69,6 @@ function checked() {
             ...CORE_SETTINGS,
             database: PARTS,
             node: "wss://node-user:node-pass@node.example:443",
-            tls: { certificate: "CERT-4-2", key: "the-tls-key", trustedRoots: ["ROOT-4-2"] },
           },
         }),
         leaky.entry({
@@ -106,7 +105,7 @@ describe("(helper): the password of the database URL appears nowhere", () => {
     expect(leaked(all)).toEqual([...FORMS]);
   });
 
-  it("the settings /config shows: the database's password, node and tls read [redacted], the rest unchanged", () => {
+  it("the settings /config shows: the database's password and node read [redacted], the rest unchanged", () => {
     const config = checked();
     const redact = configRedactor(config);
     const core = config.entries[0];
@@ -115,13 +114,11 @@ describe("(helper): the password of the database URL appears nowhere", () => {
       network: "preprod",
       database: { ...PARTS, password: REDACTED, ssl: "require" },
       node: REDACTED,
-      tls: REDACTED,
       listen: { admin: "0.0.0.0:8081" },
       tipCap: 600,
     });
     expect(leaked(JSON.stringify(shown))).toEqual([]);
     expect(JSON.stringify(shown)).not.toContain("node-pass");
-    expect(JSON.stringify(shown)).not.toContain("the-tls-key");
     expect(Object.isFrozen(shown)).toBe(true);
   });
 
@@ -144,10 +141,10 @@ describe("(helper): the password of the database URL appears nowhere", () => {
     );
   });
 
-  it("the other secrets of the configuration: node, tls, a module's secret, each in any text", () => {
+  it("the other secrets of the configuration: node, a module's secret, each in any text", () => {
     const redact = configRedactor(checked());
-    const text = "node wss://node-user:node-pass@node.example:443 key the-tls-key api key-SECRET-API";
-    expect(redact.text(text)).toBe("node [redacted] key [redacted] api [redacted]");
+    const text = "node wss://node-user:node-pass@node.example:443 api key-SECRET-API";
+    expect(redact.text(text)).toBe("node [redacted] api [redacted]");
     expect(redact.text("node-pass alone")).toBe("[redacted] alone");
   });
 });
@@ -213,11 +210,11 @@ describe("the redactor of a validated configuration", () => {
 
   it("shows every element of a list that is not secret, each string redacted", () => {
     const shown = redactor(["hunter2"]).settings(
-      { lockstepInstances: ["wallet-1", "wallet-hunter2"], mirrors: [{ url: "https://u:p@m.example" }] },
-      { lockstepInstances: "operational", mirrors: "data" },
+      { labels: ["wallet-1", "wallet-hunter2"], mirrors: [{ url: "https://u:p@m.example" }] },
+      { labels: "operational", mirrors: "data" },
     );
-    expect(shown).toEqual({ lockstepInstances: ["wallet-1", "wallet-[redacted]"], mirrors: [{ url: "https://[redacted]@m.example" }] });
-    expect(Object.isFrozen((shown as { lockstepInstances: unknown }).lockstepInstances)).toBe(true);
+    expect(shown).toEqual({ labels: ["wallet-1", "wallet-[redacted]"], mirrors: [{ url: "https://[redacted]@m.example" }] });
+    expect(Object.isFrozen((shown as { labels: unknown }).labels)).toBe(true);
   });
 
   it("redacts the password of a URL without a username", () => {
@@ -253,15 +250,15 @@ describe("which strings are secret", () => {
   it("a password part inside an operational field is secret, at any depth; a data field's is not", () => {
     const settings = {
       database: { kind: "postgres", host: "db", user: "u", password: "db-pw", name: "n" },
-      transportReader: { user: "r", password: "reader-pw" },
+      replica: { user: "r", password: "reader-pw" },
       nested: [{ inner: { password: "deep-pw" } }],
       recorded: { password: "data-pw" },
     };
-    const kinds = { database: "operational", transportReader: "operational", nested: "operational", recorded: "data" } as const;
+    const kinds = { database: "operational", replica: "operational", nested: "operational", recorded: "data" } as const;
     expect(secretStrings(settings, kinds)).toEqual(["db-pw", "reader-pw", "deep-pw"]);
     expect(redactor([]).settings(settings, kinds)).toEqual({
       database: { kind: "postgres", host: "db", user: "u", password: REDACTED, name: "n" },
-      transportReader: { user: "r", password: REDACTED },
+      replica: { user: "r", password: REDACTED },
       nested: [{ inner: { password: REDACTED } }],
       recorded: { password: "data-pw" },
     });

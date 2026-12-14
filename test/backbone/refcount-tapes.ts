@@ -126,7 +126,6 @@ function sampling(sampler: Sampler): ModuleDeclaration {
   return {
     id: "refcount-tape-watch",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header", "ledger-state"],
     provides: [{ name: "refcount-tape-watch-rows", lifetimes: ["table"], table: { schema: "refcount_tape_watch", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

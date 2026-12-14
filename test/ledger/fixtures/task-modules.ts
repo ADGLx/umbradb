@@ -140,7 +140,6 @@ export const taskSeen = (): TaskSeen => ({ callArgs: new Map(), stateBefore: new
 const base = (id: string, requires: string[], provides: string[], startsMidChain: boolean) => ({
   id,
   version: "1.0.0",
-  side: "public" as const,
   requires,
   provides: provides.map((name) => ({ name, lifetimes: ["block" as const] })),
   startsMidChain,

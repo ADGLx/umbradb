@@ -112,7 +112,7 @@ function slowCheck(flag: { wrote: boolean }, wait: Wait): AskedSource {
 
 /**
  * A loop whose block transaction for height 2 waits {@link WAIT_MS} before its `BEGIN`, every `on-compute` callback
- * having ended (as on PGlite's queue, or the lockstep wait).
+ * having ended (as on PGlite's queue).
  */
 function lateBegin(wait: Wait): new (input: LoopInput) => FinalizedLoop {
   return class LateBegin extends FinalizedLoop {

@@ -83,7 +83,6 @@ export async function digestBlock(w: BlockWriteHandle, height: bigint, process?:
 export const CORE_DIGEST = defineModule({
   id: "core-digest",
   version: UMBRADB_VERSION,
-  side: "public",
   requires: ["blocks"],
   provides: [
     {

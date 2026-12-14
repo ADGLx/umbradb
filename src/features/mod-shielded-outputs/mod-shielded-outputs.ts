@@ -33,7 +33,6 @@ export function modShieldedOutputs(options: OutputSourceOptions = {}): DefinedMo
   return defineModule({
     id: MOD_SHIELDED_OUTPUTS_ID,
     version: UMBRADB_VERSION,
-    side: "public",
     requires: [MOD_SHIELDED_REGISTRY_ITEM, LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM],
     provides: [],
     startsMidChain: true,

@@ -118,7 +118,7 @@ export function build(user: readonly ModuleDeclaration[] = [M_1_0]): Declaration
 
 /** A configuration `{ entries }` validated against `declarations`, as `validateConfig` gives it. */
 export function checked(entries: readonly unknown[], declarations: DeclarationSet<ModuleDeclaration>): CheckedConfig {
-  return validateConfig({ config: { file: FILE, data: plainData({ entries }) }, declarations, side: "public" });
+  return validateConfig({ config: { file: FILE, data: plainData({ entries }) }, declarations });
 }
 
 /**

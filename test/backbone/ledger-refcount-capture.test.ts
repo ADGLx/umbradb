@@ -55,7 +55,6 @@ function digestWatcher(seen: Map<bigint, DigestRows>): ModuleDeclaration {
   return {
     id: "digest-watch",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [{ name: "digest-watch-rows", lifetimes: ["table"], table: { schema: "digest_watch", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

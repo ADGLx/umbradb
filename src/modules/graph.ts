@@ -49,20 +49,8 @@
  * `on-start-db`) runs every part of the database in a single order: the backbone, then Kahn's algorithm over the union
  * of all ranges' requirements.
  *
- * **Public items in a private process.** A private process's input may include the public core's `table` items with
- * their heights ({@link PublicItem}), read from the public database's configuration history. In each range, a public
- * item active at the range's first height counts as provided: `item-no-provider` applies when neither this build nor a
- * public module provides the item at any height, and `item-not-available` when they provide it only at other heights.
- * Ranges are also split at public items' starts and just after their stops. A public item with the same name as an
- * item of this build's backbone is not counted, since the backbone provides it (the private `core-chain` and
- * `core-digest` provide `chain-identity` and the digests of the private database). A module that provides an item a
- * public module also provides at a common height is `providers-overlap`. Public providers are not parts: they get no
- * place in the order, the segments, `providerOf`, the cycle checks or the mid-chain check (the public core checked its
- * own starts). A public process has no public items, so none of this applies there.
- *
  * Pure: no database and no runner. The caller's own mistakes (an entry for a module the build does not have,
- * overlapping revisions of one module, a backbone part missing from the fixed order, a public item that stops before
- * it starts) throw a plain `Error` rather than a refusal.
+ * overlapping revisions of one module, a backbone part missing from the fixed order) throw a plain `Error` rather than a refusal.
  */
 
 import { type ErrorCode, UmbraError } from "../db/errors.js";
@@ -70,15 +58,13 @@ import { type ModuleDeclaration, requirementsOf } from "./declaration.js";
 import type { DeclarationOrigin, DeclarationSet } from "./validation.js";
 
 /**
- * The backbone parts' fixed order: the core process's parts, then the private process's, then `core-digest`, then the
- * admin endpoints' parts, which have no points. `core-digest` runs before every module at startup, so its tables exist
+ * The backbone parts' fixed order: the core process's parts, then `core-digest`, then the admin endpoints' parts, which have no points. `core-digest` runs before every module at startup, so its tables exist
  * while modules migrate, and last at `on-db-write` and `on-settle`.
  */
 export const BACKBONE_ORDER: readonly string[] = Object.freeze([
   "core-chain",
   "core-block-fetch",
   "core-block-commit",
-  "core-private-source",
   "core-digest",
   "core-health",
   "core-status",
@@ -101,18 +87,6 @@ export interface EntryRange {
   readonly stop: bigint | null;
 }
 
-/**
- * A `table` item of the public core, as a private process sees it: its name, the public entry that provides it (a
- * public module's id, or `core` for the public backbone), and its heights from `start` to its effective last height
- * `stop` (null for none), as the public database's configuration history records them.
- */
-export interface PublicItem {
-  readonly item: string;
-  readonly provider: string;
-  readonly start: bigint;
-  readonly stop: bigint | null;
-}
-
 /** What the resolution takes (see the module comment). */
 export interface GraphInput {
   /** The build's declarations, validated (`validateDeclarations`): the same objects, ids unique across the lists. */
@@ -128,11 +102,6 @@ export interface GraphInput {
    * null on a new database, which has committed nothing. The first commit is at S, so a cursor is at least S.
    */
   readonly cursor: bigint | null;
-  /**
-   * A private process's public `table` items, counted as provided at the heights where they run (see the module
-   * comment). Absent for a public process.
-   */
-  readonly publicItems?: readonly PublicItem[];
 }
 
 /** What runs in one range. */
@@ -149,12 +118,6 @@ export interface ResolvedRange {
    * `providers-overlap` refuses such an item.
    */
   readonly providerOf: ReadonlyMap<string, string>;
-  /**
-   * A private process's public items in the range: the items a public module provides at the range's heights and no
-   * part of this build does. A part that requires one waits for no other part, because the public core committed the
-   * item before the private process reads that height. Absent on a public process.
-   */
-  readonly publicItems?: ReadonlySet<string>;
 }
 
 /** The resolved graph of one database. */
@@ -204,8 +167,6 @@ export interface RangeFacts {
   readonly active: readonly GraphPart[];
   /** Each item, and the active parts that provide it. */
   readonly providers: ReadonlyMap<string, readonly GraphPart[]>;
-  /** Each public item active at the range's first height, with its public providers there by UTF-8 id. */
-  readonly publicProviders: ReadonlyMap<string, readonly string[]>;
 }
 
 /** What the rules check. */
@@ -220,10 +181,6 @@ export interface GraphFacts {
   readonly built: readonly ModuleDeclaration[];
   /** Every range from S on, including those ending below the cursor, which the union graph needs. */
   readonly ranges: readonly RangeFacts[];
-  /** Whether the input carried public items, which makes this a private process. */
-  readonly hasPublic: boolean;
-  /** The public items that count (not those named like a backbone item), at every height, below S too. */
-  readonly publicItems: readonly PublicItem[];
 }
 
 /** One graph rule, checked over the whole graph. */
@@ -366,13 +323,8 @@ function factsOf(input: GraphInput): GraphFacts {
       })),
   ];
 
-  const publicItems = publicItemsOf(input);
   const boundaries = new Set<bigint>([start]);
-  const bounded: readonly { readonly start: bigint; readonly stop: bigint | null }[] = [
-    ...[...revisions.values()].flat(),
-    ...publicItems,
-  ];
-  for (const entry of bounded) {
+  for (const entry of [...revisions.values()].flat()) {
     if (entry.start > start) boundaries.add(entry.start);
     if (entry.stop !== null && entry.stop + 1n > start) boundaries.add(entry.stop + 1n);
   }
@@ -385,13 +337,7 @@ function factsOf(input: GraphInput): GraphFacts {
     for (const part of active) {
       for (const item of part.declaration.provides) providers.set(item.name, [...(providers.get(item.name) ?? []), part]);
     }
-    const publicProviders = new Map<string, string[]>();
-    for (const found of publicItems) {
-      if (!contains(frozenRange(found.start, found.stop), from)) continue;
-      const known = publicProviders.get(found.item) ?? [];
-      if (!known.includes(found.provider)) publicProviders.set(found.item, sorted([...known, found.provider]));
-    }
-    return { range, check: checkOf(range, cursor), active, providers, publicProviders };
+    return { range, check: checkOf(range, cursor), active, providers };
   });
 
   return {
@@ -401,35 +347,8 @@ function factsOf(input: GraphInput): GraphFacts {
     parts,
     built: [...declarations.backbone, ...declarations.core, ...declarations.user],
     ranges,
-    hasPublic: input.publicItems !== undefined,
-    publicItems,
   };
 }
-
-/**
- * The public items of `input` that count: all except those named like an item of the build's backbone, which the
- * backbone provides itself (see the module comment). Throws for a public item that stops before it starts, which is
- * the caller's mistake.
- */
-function publicItemsOf(input: GraphInput): readonly PublicItem[] {
-  const own = new Set(input.declarations.backbone.flatMap((part) => part.provides.map((item) => item.name)));
-  for (const found of input.publicItems ?? []) {
-    if (found.stop !== null && found.stop < found.start) {
-      throw new Error(
-        `resolveGraph: the public item ${found.item} of ${found.provider} stops at ${found.stop}, before its start ` +
-          `${found.start}; a public database's configuration history refuses such a revision`,
-      );
-    }
-  }
-  return (input.publicItems ?? []).filter((found) => !own.has(found.item));
-}
-
-/** The public modules that provide `item` at any height, sorted by UTF-8 id. */
-const publicProvidersOf = (facts: GraphFacts, item: string): string[] =>
-  sorted(new Set(facts.publicItems.filter((found) => found.item === item).map((found) => found.provider)));
-
-/** Public modules in words: `p of the public core`, `p and q of the public core`. */
-const ofPublic = (modules: readonly string[]): string => `${listed(modules)} of the public core`;
 
 // ── faults merged over consecutive ranges ───────────────────────────────────────────────────────────────────────────
 
@@ -498,37 +417,26 @@ const developmentOnly: GraphRule = {
 
 // ── providers ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/**
- * Two parts may not provide the same item at a common height. In a private process, this also applies to a part and
- * a public module.
- */
+/** Two parts may not provide the same item at a common height. */
 const providersOverlap: GraphRule = {
   code: "providers-overlap",
   check: (facts) => {
     const [first] = spans(
       facts,
       (range) =>
-        sorted(whole(range) ? new Set([...range.providers.keys(), ...range.publicProviders.keys()]) : [])
-          .map((item) => ({
-            item,
-            modules: sorted((range.providers.get(item) ?? []).map((part) => part.declaration.id)),
-            publicModules: [...(range.publicProviders.get(item) ?? [])],
-          }))
-          .filter(({ modules, publicModules }) => modules.length + publicModules.length > 1),
-      ({ item, modules, publicModules }) => JSON.stringify([item, modules, publicModules]),
+        sorted(whole(range) ? range.providers.keys() : [])
+          .map((item) => ({ item, modules: sorted((range.providers.get(item) ?? []).map((part) => part.declaration.id)) }))
+          .filter(({ modules }) => modules.length > 1),
+      ({ item, modules }) => JSON.stringify([item, modules]),
     );
     if (first === undefined) return undefined;
-    const { item, modules, publicModules } = first.fault;
-    const count = modules.length + publicModules.length;
-    const own = modules.length === 1 ? [`module ${modules[0]}`] : modules.length > 1 ? [`the modules ${listed(modules)}`] : [];
-    const lead = publicModules.length === 0 ? `the modules ${listed(modules)}` : [...own, ofPublic(publicModules)].join(" and ");
+    const { item, modules } = first.fault;
     return new UmbraError(
       "providers-overlap",
-      `${lead} ${count === 2 ? "both" : "all"} provide the item ${item} at heights ${span(first.range)}: at each height ` +
-        "an item has at most one active provider; end one's entry before the other's starts — for a " +
-        "handoff, stop one at h − 1 and start the other at h" +
-        (publicModules.length === 0 ? "" : "; a private module's item may not take the name of a public one"),
-      { item, modules, ...(facts.hasPublic ? { publicModules } : {}), range: first.range },
+      `the modules ${listed(modules)} ${modules.length === 2 ? "both" : "all"} provide the item ${item} at heights ` +
+        `${span(first.range)}: at each height an item has at most one active provider; end one's entry before the ` +
+        "other's starts — for a handoff, stop one at h − 1 and start the other at h",
+      { item, modules, range: first.range },
     );
   },
 };
@@ -555,8 +463,7 @@ function missing(facts: GraphFacts, none: boolean): Spanned<Missing> | undefined
       byId(whole(range) ? range.active : []).flatMap(({ declaration }) =>
         declaration.requires
           .filter((item) => (range.providers.get(item) ?? []).length === 0)
-          .filter((item) => (range.publicProviders.get(item) ?? []).length === 0)
-          .filter((item) => (enabledProviders(facts, item).length + publicProvidersOf(facts, item).length === 0) === none)
+          .filter((item) => (enabledProviders(facts, item).length === 0) === none)
           .map((item) => ({ module: declaration.id, item })),
       ),
     ({ module, item }) => JSON.stringify([module, item]),
@@ -583,15 +490,10 @@ const itemNoProvider: GraphRule = {
           ? `module ${notEnabled[0]} of the build provides it but has no entry in the configuration; add an entry for it`
           : `modules ${listed(notEnabled)} of the build provide it but have no entry in the configuration; add an ` +
             "entry for one of them";
-    const publicCore = facts.hasPublic
-      ? ", nor does any module of the public core (a private module may require the public core's table items, " +
-        "as its configuration history records them, and no block or process item of it)"
-      : "";
-    const publicFix = facts.hasPublic ? "; or enable a module that provides it in the public core" : "";
     return new UmbraError(
       "item-no-provider",
-      `module ${module} requires the item ${item} at heights ${span(found.range)}, and no enabled module provides it` +
-        `${publicCore}: ${fix}${publicFix}`,
+      `module ${module} requires the item ${item} at heights ${span(found.range)}, and no enabled module provides it: ` +
+        fix,
       { module, item, range: found.range, notEnabled },
     );
   },
@@ -605,18 +507,13 @@ const itemNotAvailable: GraphRule = {
     if (found === undefined) return undefined;
     const { module, item } = found.fault;
     const providers = enabledProviders(facts, item);
-    const publicProviders = publicProvidersOf(facts, item);
-    const by = [
-      ...(providers.length === 0 ? [] : [listed(providers)]),
-      ...(publicProviders.length === 0 ? [] : [ofPublic(publicProviders)]),
-    ];
     return new UmbraError(
       "item-not-available",
       `module ${module} requires the item ${item} at heights ${span(found.range)}, where no module provides it ` +
-        `(provided by ${by.join(" and ")} at other heights): an item is available only from its provider's start to ` +
+        `(provided by ${listed(providers)} at other heights): an item is available only from its provider's start to ` +
         `its provider's stop, so a module's heights must lie within its providers'; start ${module} later, ` +
         "stop it earlier, or give a provider an entry that covers those heights",
-      { module, item, range: found.range, providers, ...(facts.hasPublic ? { publicProviders } : {}) },
+      { module, item, range: found.range, providers },
     );
   },
 };
@@ -925,8 +822,8 @@ function ordered(
   return [...backbone, ...order.map((id) => byName.get(id) as ModuleDeclaration)];
 }
 
-/** One range's orders and providers, and — on a private process (`hasPublic`) — its public items. */
-function resolvedRange(range: RangeFacts, compare: (a: string, b: string) => number, hasPublic: boolean): ResolvedRange {
+/** One range's orders and providers. */
+function resolvedRange(range: RangeFacts, compare: (a: string, b: string) => number): ResolvedRange {
   // In a range that ends at the cursor, providers are not checked, so a module may provide a backbone part's item.
   // The backbone's own requirements are the same in every range, and the last range is always checked in full.
   if (whole(range)) checkBackbone(range);
@@ -937,13 +834,11 @@ function resolvedRange(range: RangeFacts, compare: (a: string, b: string) => num
   for (const [item, providers] of range.providers) {
     if (providers.length === 1) providerOf.set(item, (providers[0] as GraphPart).declaration.id);
   }
-  const publicItems = new Set([...range.publicProviders.keys()].filter((item) => !range.providers.has(item)));
   return Object.freeze({
     range: range.range,
     order: Object.freeze(order),
     writeOrder: Object.freeze(writeOrder),
     providerOf,
-    ...(hasPublic ? { publicItems } : {}),
   });
 }
 
@@ -962,7 +857,7 @@ export function resolveWith(
     if (refusal !== undefined) throw refusal;
   }
   const ranges = Object.freeze(
-    facts.ranges.filter((range) => range.check !== "none").map((range) => resolvedRange(range, compare, facts.hasPublic)),
+    facts.ranges.filter((range) => range.check !== "none").map((range) => resolvedRange(range, compare)),
   );
   const modules = Object.freeze(ordered(facts.parts, unionEdges(facts), compare, "across the height ranges"));
   const segments = new Map(facts.parts.map((part) => [part.declaration.id, part.segments]));

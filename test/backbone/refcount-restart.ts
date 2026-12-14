@@ -338,7 +338,6 @@ function restartWatcher(
   return {
     id: "restart-watch",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header", "ledger-state"],
     provides: [{ name: "restart-watch-rows", lifetimes: ["table"], table: { schema: "restart_watch", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

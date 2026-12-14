@@ -135,8 +135,7 @@
           "additionalProperties": false,
           "required": [
             "api",
-            "admin",
-            "privateLink"
+            "admin"
           ],
           "properties": {
             "api": {
@@ -150,15 +149,6 @@
               "enum": [
                 "listening",
                 "mounted",
-                "none"
-              ]
-            },
-            "privateLink": {
-              "enum": [
-                "listening",
-                "connecting",
-                "channels",
-                "connect",
                 "none"
               ]
             }
@@ -440,7 +430,6 @@
       "required": [
         "id",
         "version",
-        "side",
         "origin",
         "requires",
         "mayUse",
@@ -448,7 +437,6 @@
         "startsMidChain",
         "developmentOnly",
         "requiresResync",
-        "needsLockstep",
         "settings",
         "migrations",
         "points"
@@ -461,12 +449,6 @@
         "version": {
           "type": "string",
           "minLength": 1
-        },
-        "side": {
-          "enum": [
-            "public",
-            "private"
-          ]
         },
         "origin": {
           "enum": [
@@ -502,9 +484,6 @@
           "type": "boolean"
         },
         "requiresResync": {
-          "type": "boolean"
-        },
-        "needsLockstep": {
           "type": "boolean"
         },
         "settings": {

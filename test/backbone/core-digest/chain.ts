@@ -47,7 +47,6 @@ export function blockAt(h: bigint): BlockContext {
 export const BLOCK_COMMIT = defineModule({
   id: "core-block-commit",
   version: "0.10.0",
-  side: "public",
   requires: [],
   provides: [
     {
@@ -74,7 +73,6 @@ export function testModule(id: string, rest: Partial<ModuleDeclaration> = {}): M
   return defineModule({
     id,
     version: "1.0.0",
-    side: "public",
     requires: ["blocks"],
     provides: [],
     startsMidChain: true,

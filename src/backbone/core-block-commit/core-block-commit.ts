@@ -69,7 +69,7 @@ export interface BlockHeaderItem {
   readonly timestampMs: bigint;
 }
 
-/** A hash as `0x`-prefixed lowercase hex, as the process transport and the chain-data envelope write hashes. */
+/** A hash as `0x`-prefixed lowercase hex, as the chain-data envelope writes hashes. */
 function hex(bytes: Uint8Array): string {
   return `0x${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
@@ -258,7 +258,6 @@ export function coreBlockCommit(options: CoreBlockCommitOptions = {}) {
   return defineModule({
     id: "core-block-commit",
     version: UMBRADB_VERSION,
-    side: "public",
     requires: ["block-header", "ledger-version"],
     provides: [
       {

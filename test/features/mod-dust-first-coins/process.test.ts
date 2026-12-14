@@ -32,7 +32,6 @@ function rowsProvider(): ModuleDeclaration {
   return defineModule({
     id: "test-dust-rows",
     version: "1.0.0",
-    side: "public",
     requires: ["blocks"],
     provides: [
       { name: "dust-generations", lifetimes: ["process"] },

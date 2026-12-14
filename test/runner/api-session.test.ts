@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { mountedAdminFetch } from "../../src/admin/mounted.js";
 import { UMBRADB_VERSION } from "../../src/config/build.js";
 import type { ReadHandle } from "../../src/db/api.js";
-import type { PrivateLinkChannel } from "../../src/library/channels.js";
+import type { ApiChannel } from "../../src/library/channels.js";
 import { z } from "zod";
 import type { ApiRegistry, ModuleDeclaration } from "../../src/modules/declaration.js";
 import { defineTopic } from "../../src/modules/topic.js";
@@ -75,9 +75,9 @@ function api(bus: TopicBus = feed().bus): ModuleApi {
 }
 
 /** A channel whose members do what `overrides` says, the rest of them as a test-owned channel's. */
-function throwing(overrides: Partial<PrivateLinkChannel>): { readonly channel: PrivateLinkChannel; readonly peer: PrivateLinkChannel } {
+function throwing(overrides: Partial<ApiChannel>): { readonly channel: ApiChannel; readonly peer: ApiChannel } {
   const [mine, peer] = channelPair();
-  const channel: PrivateLinkChannel = {
+  const channel: ApiChannel = {
     send: (message) => mine.send(message),
     onMessage: (listener) => mine.onMessage(listener),
     onClose: (listener) => mine.onClose(listener),
@@ -103,7 +103,7 @@ function unreadableAmount(kind: "getter" | "method") {
     heard: undefined as ((message: string) => void) | undefined,
   };
   const closeListeners = new Set<() => void>();
-  const channel: PrivateLinkChannel = {
+  const channel: ApiChannel = {
     send: (message) => {
       state.sent.push(message);
     },

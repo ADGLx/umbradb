@@ -248,7 +248,6 @@ function afterModule(log: string[]): ModuleDeclaration {
   return {
     id: "d",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header", "c-rows"],
     provides: [{ name: "d-rows", lifetimes: ["table"], table: { schema: "d", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

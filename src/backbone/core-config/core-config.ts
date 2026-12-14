@@ -19,7 +19,6 @@ export const CORE_CONFIG = Object.freeze(
   defineModule({
     id: "core-config",
     version: UMBRADB_VERSION,
-    side: "public",
     requires: [],
     provides: [],
     // Every backbone part starts at S, which is a mid-chain start when S is above genesis.

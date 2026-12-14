@@ -7,7 +7,7 @@
  * - the finalized loop (`./loop.ts`) and the chain-data envelope's helpers (`./envelope.ts`);
  * - the process items and module APIs: the process contexts (`./process-context.ts`), the module API's routes, requests
  *   and subscriptions (`./module-api.ts`) and its listener on `listen.api` (`./api-server.ts`);
- * - the resolver (`./resolve.ts`): the side, the build's declarations and the configuration every caller assembles
+ * - the resolver (`./resolve.ts`): the build's declarations and the configuration every caller assembles
  *   through it;
  * - the process (`./process.ts`), the engine: its startup from the configuration it loads and the build the resolver
  *   gives, the loop's start and stop heights, the delivery of the callbacks again after a restart, the upgrade

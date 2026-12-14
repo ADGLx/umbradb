@@ -386,7 +386,6 @@ describe("ProcessAdmin: the runner's side of the admin endpoints", () => {
     validateConfig({
       config: { data: { entries: [coreEntry({ start: 1, config: { ...adminCoreSettings({ kind: "pglite", memory: true }), livenessTimeoutMs: 7_000, listen: { admin: "127.0.0.1:0" } } as never }) as never] } },
       declarations: { backbone: [], core: [], user: [] },
-      side: "public",
     });
 
   it("publishes a snapshot only when it changed: at its heartbeat's ticks and when asked", async () => {
@@ -542,7 +541,6 @@ describe("ProcessAdmin: the runner's side of the admin endpoints", () => {
         },
       },
       declarations: { backbone: [], core: [], user: [] },
-      side: "public",
     });
     const fake = recording();
     const admin = new ProcessAdmin({ status: () => running(), log: () => undefined, start: fake.start });

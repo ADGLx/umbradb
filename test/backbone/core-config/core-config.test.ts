@@ -29,7 +29,7 @@ import { statusOf, type StatusFacts } from "../../../src/runner/process.js";
 import { ADMIN_GENESIS, adminCoreSettings, adminSnapshot, ask, startWithAdmin, statusWhen, within, writtenAdmin } from "../../admin/admin-harness.js";
 import { LOOP_BACKBONE } from "../../runner/loop-harness.js";
 import { entryOf, loggingModule } from "../../runner/process-build.js";
-import { TEST_LEDGER_TABLE } from "../../private/builds.js";
+import { TEST_LEDGER_TABLE } from "../../helpers/test-chain.js";
 
 /**
  * The backbone part `core-config`.
@@ -81,7 +81,7 @@ function module(version = "1.0.0"): ModuleDeclaration {
 /** The validated configuration of `entries` for a build of `user`, on the test network. */
 function checked(entries: readonly unknown[], user: readonly ModuleDeclaration[]) {
   const declarations = validateDeclarations({ backbone: [], core: [], user: [...user] });
-  return { declarations, checked: validateConfig({ config: { data: { entries: entries as never } }, declarations, side: "public" }) };
+  return { declarations, checked: validateConfig({ config: { data: { entries: entries as never } }, declarations }) };
 }
 
 const core = (start = 1) => coreEntry({ start, config: { ...adminCoreSettings(DATABASE), listen: { admin: "127.0.0.1:0" } } as never });
@@ -92,7 +92,6 @@ describe("core-config's declaration", () => {
     expect(CORE_CONFIG).toMatchObject({
       id: "core-config",
       version: UMBRADB_VERSION,
-      side: "public",
       requires: [],
       provides: [],
       startsMidChain: true,
@@ -106,7 +105,7 @@ describe("core-config's declaration", () => {
     const declarations = validateDeclarations({ backbone: [CORE_CONFIG, CORE_STATUS, CORE_HEALTH, ...[...LOOP_BACKBONE].reverse()], core: [], user: [] });
     const ids = resolveGraph({ declarations, start: 1n, entries: [], developmentOptIn: false, cursor: null }).modules.map((part) => part.id);
     expect(ids.slice(-3)).toEqual(["core-health", "core-status", "core-config"]);
-    const build = resolveDeclarations({ userModules: [], side: "public" }).backbone;
+    const build = resolveDeclarations({ userModules: [] }).backbone;
     expect(build.at(-1)).toBe(CORE_CONFIG);
   });
 });
@@ -242,7 +241,6 @@ describe("configOf: what /config shows, every secret redacted", () => {
     expect(declarationView(m, "user")).toEqual({
       id: "m",
       version: "1.0.0",
-      side: "public",
       origin: "user",
       requires: ["block-header"],
       mayUse: [],
@@ -250,7 +248,6 @@ describe("configOf: what /config shows, every secret redacted", () => {
       startsMidChain: true,
       developmentOnly: false,
       requiresResync: false,
-      needsLockstep: false,
       settings: { mode: "data", feed: "data", apiKey: "secret" },
       migrations: [{ id: "001", checksum: createHash("sha256").update("CREATE TABLE m.rows (height bigint PRIMARY KEY)").digest("hex") }],
       points: ["on-db-write"],
@@ -260,8 +257,6 @@ describe("configOf: what /config shows, every secret redacted", () => {
       provides: expect.arrayContaining([{ name: "db", lifetimes: ["process"], table: null }]),
       points: Object.keys(CORE_CHAIN.points),
     });
-    const lockstep = { ...m, side: "private" as const, needsLockstep: true };
-    expect(declarationView(lockstep, "user")).toMatchObject({ side: "private", needsLockstep: true });
     expect(declarationView({ ...m, mayUse: ["token-metadata-state"] }, "user")).toMatchObject({ requires: ["block-header"], mayUse: ["token-metadata-state"] });
     const opted = { ...m, provides: [{ name: "m-rows", lifetimes: ["table" as const], table: { schema: "m", tables: ["rows"], kind: "mutable" as const, deterministic: false as const } }], developmentOnly: true, requiresResync: true };
     expect(declarationView(opted, "core")).toMatchObject({

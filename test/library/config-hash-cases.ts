@@ -31,8 +31,8 @@ export interface SecretHashes {
 }
 
 /**
- * The run on `backend` (see the module comment): on PostgreSQL the password of `database` (two logins), on PGlite a
- * TLS key and the node URL's credentials. `before` is told each process's variant before it starts (the control sets
+ * The run on `backend` (see the module comment): on PostgreSQL the password of `database` (two logins), on PGlite the
+ * node URL's credentials. `before` is told each process's variant before it starts (the control sets
  * its hash from it).
  */
 export async function hashesOfSecrets(backend: ProcessBackend, before?: (variant: SecretVariant) => void): Promise<SecretHashes> {
@@ -42,10 +42,9 @@ export async function hashesOfSecrets(backend: ProcessBackend, before?: (variant
     const plain = (await backend.database()).setting as PostgresParts;
     variants.push({ database: first, extra: {}, secrets: [SECRET] }, { database: plain, extra: {}, secrets: plain.password === undefined ? [] : [plain.password] });
   } else {
-    const tls = (key: string) => ({ certificate: "-----BEGIN CERTIFICATE-----\nnot-checked\n-----END CERTIFICATE-----", key, trustedRoots: [] });
     variants.push(
-      { database: (await backend.database()).setting, extra: { tls: tls("first-tls-key-secret"), node: SECRET_NODE }, secrets: ["first-tls-key-secret", SECRET] },
-      { database: (await backend.database()).setting, extra: { tls: tls("second-tls-key-secret"), node: "ws://other:second-node-secret@127.0.0.1:9/node" }, secrets: ["second-tls-key-secret", "second-node-secret"] },
+      { database: (await backend.database()).setting, extra: { node: SECRET_NODE }, secrets: [SECRET] },
+      { database: (await backend.database()).setting, extra: { node: "ws://other:second-node-secret@127.0.0.1:9/node" }, secrets: ["second-node-secret"] },
     );
   }
   const hashes: (string | null)[] = [];

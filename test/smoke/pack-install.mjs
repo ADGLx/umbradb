@@ -81,7 +81,7 @@ for (const f of ["dist/index.js", "dist/index.d.ts", "dist/cli/main.js"]) {
 const tscBin = join(repoRoot, "node_modules", "typescript", "bin", "tsc");
 if (!existsSync(tscBin)) fail(`typescript compiler not found at ${tscBin} -- install the devDependencies first.`);
 
-/** The module guide's module test (its §17 recipe), which oracle 4d runs from the installed package. */
+/** The module guide's module test (its §16 recipe), which oracle 4d runs from the installed package. */
 const MODULE_TEST = "examples/try-module/try-module.ts";
 
 /** The ledger versions the build carries: each a directory of `vendor/ledger/`. */

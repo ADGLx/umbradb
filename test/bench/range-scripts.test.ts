@@ -1142,7 +1142,7 @@ exit 0
       writeFileSync(join(host.env.BUILD, "index.ts"), `export * from ${JSON.stringify(fileURLToPath(new URL("../../src/index.ts", import.meta.url)))};\n`);
       // A revision's data as the history records it: its settings of kind data, defaults applied (validated here).
       const settings = { network: "preprod", node: "ws://node.invalid:9944", database: { kind: "postgres", host: "db", port: 5432, user: "postgres", name: "x", ssl: "disable" } } as const;
-      const dataOf = (more: object): object => validateConfig({ config: { data: plainData({ entries: [coreEntry({ start: 0, config: { ...settings, ...more } })] }) }, declarations: validateDeclarations(commandBuild()), side: "public" }).entries[0]?.data as object;
+      const dataOf = (more: object): object => validateConfig({ config: { data: plainData({ entries: [coreEntry({ start: 0, config: { ...settings, ...more } })] }) }, declarations: validateDeclarations(commandBuild()) }).entries[0]?.data as object;
       const earlier = dataOf({ retainStates: 5 });
       const later = dataOf({});
       const thisBuild = versionText(buildCoreVersion());
@@ -1154,7 +1154,7 @@ exit 0
         const file = join(host.home, label, "umbradb.config.ts");
         const loaded = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", "const m = await import(process.argv[1]); console.log(JSON.stringify(m.default));", file], { encoding: "utf8" });
         expect(loaded.status, loaded.stderr).toBe(0);
-        const config = validateConfig({ config: { file, data: plainData(JSON.parse(loaded.stdout)) }, declarations: validateDeclarations(commandBuild()), side: "public" });
+        const config = validateConfig({ config: { file, data: plainData(JSON.parse(loaded.stdout)) }, declarations: validateDeclarations(commandBuild()) });
         entriesAtCursor(config, 100n);
         return config.entries.filter((entry) => entry.id === "core");
       };

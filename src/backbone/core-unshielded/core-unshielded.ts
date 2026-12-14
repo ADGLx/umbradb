@@ -200,7 +200,6 @@ export function coreUnshielded(options: CoreUnshieldedOptions = {}): DefinedModu
   return defineModule({
     id: CORE_UNSHIELDED_ID,
     version: UMBRADB_VERSION,
-    side: "public",
     requires: [BLOCK_PARSED_ITEM, TX_RESULTS_ITEM, SEGMENT_RESULTS_ITEM],
     provides: [
       {

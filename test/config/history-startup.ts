@@ -42,7 +42,6 @@ import { FILE } from "./history-fixtures.js";
 const BLOCK_FETCH = defineModule({
   id: "core-block-fetch",
   version: "0.10.0",
-  side: "public",
   requires: [],
   provides: [
     { name: "block-header", lifetimes: ["block"] },
@@ -69,7 +68,6 @@ function coreChain(holder: Holder): ModuleDeclaration {
   return defineModule({
     id: "core-chain",
     version: "0.10.0",
-    side: "public",
     requires: [],
     provides: [],
     startsMidChain: true,
@@ -119,7 +117,7 @@ export async function startup(db: Database, options: StartupOptions): Promise<St
   const holder: Holder = {};
   const backbone = [coreChain(holder), BLOCK_FETCH, ...(options.backbone ?? [])];
   const declarations = validateDeclarations({ backbone, core: [], user: options.user });
-  const config = validateConfig({ config: { file: FILE, data: plainData({ entries: options.entries }) }, declarations, side: "public" });
+  const config = validateConfig({ config: { file: FILE, data: plainData({ entries: options.entries }) }, declarations });
   const all = options.rules ?? HISTORY_RULES;
   const rules = options.versionCheckAfterMigrations === true ? all.filter((rule) => rule.name !== "build-version") : all;
   const input = { config, cursor: options.cursor, declarations, process: processCoreEntry(config) };
@@ -152,7 +150,7 @@ export function historyInput(
   user: readonly ModuleDeclaration[],
 ): Omit<HistoryInput, "history"> {
   const declarations = validateDeclarations({ backbone: [BLOCK_FETCH], core: [], user });
-  const config = validateConfig({ config: { file: FILE, data: plainData({ entries }) }, declarations, side: "public" });
+  const config = validateConfig({ config: { file: FILE, data: plainData({ entries }) }, declarations });
   return { config, cursor, declarations, process: processCoreEntry(config) };
 }
 

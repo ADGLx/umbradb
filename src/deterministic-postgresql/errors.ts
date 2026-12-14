@@ -30,13 +30,6 @@ export const ERROR_CODES = [
    */
   "query-timeout",
   /**
-   * A private process's read through the core's process transport held a statement that is not a single read:
-   * transaction or session control (`COMMIT`, `SET`), a second statement, or a function or catalog the core refuses
-   * (`pg_advisory_lock`). The core runs none of the read's statements and answers with the one it refused
-   * (`src/private/read-gate.ts`).
-   */
-  "read-refused",
-  /**
    * A chain-data read before block S commits, so there is no committed height to answer from. The read's view
    * (`readChainDataView`) fails with it, and the module API answers 503 when the handler does not catch it
    * (`src/runner/envelope.ts`).
@@ -111,8 +104,8 @@ export const ERROR_CODES = [
    */
   "callback-error",
   /**
-   * A listener could not bind its address — the module API's, admin's or the private link's (Node.js's error of `listen`,
-   * such as `EADDRINUSE`): startup refuses. A startup's rejection of this code has Node.js's error as its `cause`.
+   * A listener could not bind its address — the module API's or admin's (Node.js's error of `listen`, such as
+   * `EADDRINUSE`): startup refuses. A startup's rejection of this code has Node.js's error as its `cause`.
    */
   "listen-failed",
   // Startup refusals of migrations (`src/db/migrate.ts`).
@@ -192,12 +185,6 @@ export const ERROR_CODES = [
   "duplicate-block-hash",
   "parent-mismatch",
   /**
-   * A private process's startup refusal (`src/backbone/core-private-source/`), with `details.reason`: its private
-   * database is bound to another public database (another genesis hash or S than the one it recorded at its first
-   * start), its S is below the public S, or the public database's core has never started. Not retryable.
-   */
-  "private-binding-mismatch",
-  /**
    * A finalized-head notification names another block at a height whose finalized block the indexer already knows
    * (the database's, or a finalized hash it read) (`src/backbone/core-block-fetch/`). Processing halts.
    */
@@ -238,25 +225,6 @@ export const ERROR_CODES = [
    * `actual`: `row-count-mismatch`). No reason carries a configuration value. Not retryable.
    */
   "ledger-refcount-invalid",
-  // Lockstep (`src/backbone/core-private-source/`, `src/private/`). A private process's startup refusal of a module
-  // declaring `needsLockstep` on an instance the core does not list; and a private instance's two halts: the public
-  // cursor is past the height it processes (the core listed it late, or does not wait for it), and the core refused a
-  // report whose hash is not the public block's.
-  "needs-lockstep-not-listed",
-  "lockstep-behind",
-  "report-hash-mismatch",
-  /**
-   * A private process's halt when the core's configuration hash is no longer the one it recorded at startup: a
-   * `hello-ack`, `committed` or `read-result` carried another, or (without a transport) the public configuration
-   * history read again at a reconnection hashes to another. Not retryable.
-   */
-  "public-config-changed",
-  /**
-   * A public process's startup refusal of a `core.transportReader` login that could write
-   * (`src/private/transport-reader.ts`): a superuser, `CREATEROLE`, `CREATEDB`, `BYPASSRLS`, a member of `database`'s
-   * login, or a privilege beyond reading on a public schema or table; `details { user, found }`.
-   */
-  "transport-reader-can-write",
   // A library process's refusals at startup's configuration step (`src/library/`): the process ends `refused`.
   /**
    * A library process's `core` revision sets a setting only `umbradb run` acts on: `backupAtStop` or `backupOnSignal`,
@@ -277,8 +245,7 @@ export const ERROR_CODES = [
   /**
    * A library process's `source` it may not read: not exactly an `InMemoryBlockSource` (a subclass, another object, a
    * proxy, a value of another kind; `reason: not-in-memory-source`), one carrying a member the engine treats as a hook
-   * of its block source (`reason: hook-members`, `details.members`), or one given to a private process, which reads
-   * its public side (`reason: private-process`).
+   * of its block source (`reason: hook-members`, `details.members`).
    */
   "source-refused",
   /**
@@ -288,12 +255,6 @@ export const ERROR_CODES = [
    * (`unused`); `details { reason, surface, request, setting, problems }`.
    */
   "network-address-conflict",
-  /**
-   * A library process's request of its private link that cannot run: the other side's request (`reason: wrong-side`),
-   * or, on PostgreSQL, the public side given in the request with no `transportReader` (`reader-missing`);
-   * `details { reason, surface, request, setting, problems }`.
-   */
-  "private-link-misconfigured",
   // The backup's refusals (`src/backup/`): the command exits 1 and writes no file.
   /**
    * The tool a backup needs is missing or of another major version than 18: the PostgreSQL 18 client's `pg_dump` for a
@@ -301,8 +262,6 @@ export const ERROR_CODES = [
    * says what to install.
    */
   "backup-tools-missing",
-  /** A backup of a private database without the development opt-in. */
-  "private-backup-refused",
   /**
    * A file that is not a backup of the format this build reads: no manifest line, a manifest of another format, or a
    * dump a restore does not run (a `psql` meta-command other than `\restrict`/`\unrestrict`, a file ending inside a

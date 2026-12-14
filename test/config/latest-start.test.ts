@@ -11,7 +11,7 @@ import type { CheckedConfig, CheckedEntry } from "../../src/config/validate.js";
 const entry = (index: number, id: string, start: number, settings: Record<string, unknown> | null = {}, stop: number | null = null): CheckedEntry =>
   ({ index, id, start, stop, version: "1.0.0", buildVersion: true, settings, kinds: null, data: null }) as unknown as CheckedEntry;
 
-const config = (start: number, entries: CheckedEntry[]): CheckedConfig => ({ file: null, side: "public", start, entries }) as CheckedConfig;
+const config = (start: number, entries: CheckedEntry[]): CheckedConfig => ({ file: null, start, entries }) as CheckedConfig;
 
 const S = 5_000;
 const base = (network = "mainnet") =>

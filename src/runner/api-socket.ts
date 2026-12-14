@@ -28,7 +28,7 @@
  *
  * A `100 Continue` is an interim answer, before the request's own; a WebSocket message or close after the upgrade has no
  * headers. The process computes the hash once at startup (`./process.ts`), after `on-start-db`, so it changes only with
- * a restart under another configuration; a private process compares it with the core's.
+ * a restart under another configuration.
  *
  * **Cross-origin answers**, on the listener only and only under `apiCorsOrigins` (`./api-cross-origin.ts`): the
  * answers' class adds the cross-origin headers to every answer written through it, by the request's `Origin`, and a

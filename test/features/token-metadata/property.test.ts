@@ -35,7 +35,6 @@ function probe(seen: Map<bigint, string>): ModuleDeclaration {
   return defineModule({
     id: "token-metadata-probe",
     version: "1.0.0",
-    side: "public",
     requires: ["token-metadata-state"],
     provides: [{ name: "token-metadata-probe-rows", lifetimes: ["table"], table: { schema: "token_metadata_probe", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

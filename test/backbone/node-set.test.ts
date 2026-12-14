@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CORE_LEDGER_STATE } from "../../src/backbone/core-ledger-state/core-ledger-state.js";
 import { LEDGER_NODE_TABLES, nodeTablesContent } from "../../src/backbone/core-ledger-state/node-set.js";
 import { CORE_LEDGER_STATE_MIGRATIONS } from "../../src/backbone/core-ledger-state/sql.js";
-import { CORE_MODULES, PUBLIC_BACKBONE } from "../../src/cli/build-modules.js";
+import { CORE_MODULES, BACKBONE } from "../../src/cli/build-modules.js";
 import { contentsHash } from "../../src/determinism/contents-hash.js";
 import * as umbra from "../../src/index.js";
 import { contentsHashOf } from "../../src/library/contents-hash.js";
@@ -322,7 +322,7 @@ describe.each(DETERMINISM_BACKENDS)("core-ledger-state's node tables in the cont
 
   it("the exported contentsHash is the build's: its content-defined tables are those UmbraDB's own declarations name", async () => {
     const db = await database({ rows: EMBEDDED_ROWS });
-    const build = [...PUBLIC_BACKBONE, ...CORE_MODULES];
+    const build = [...BACKBONE, ...CORE_MODULES];
     const own = await db.read(async (read) => hexOf(await contentsHash(read, { contentDefined: declaredContentDefined(build) })));
     expect(await hashOf(db, umbra.contentsHash)).toBe(own);
     // With the build's own declarations, the exported function takes the node tables by their content.

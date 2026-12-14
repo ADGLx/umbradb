@@ -8,7 +8,6 @@ import {
   FinalizedLoop,
   HeightFailure,
   type HeightActivity,
-  type LockstepWait,
   type LoopEnd,
   type LoopInput,
   type SlowBlockEvent,
@@ -29,14 +28,13 @@ import { InMemoryBlockSource, loopInput, RUNNER_BACKENDS, type Started, startWit
  * - **the callbacks delivered again** at a run's start, at the cursor's height;
  * - **a `COMMIT` that landed though its connection was lost**: the retry's points after it are the window after the
  *   commit;
- * - **a failure closes the window** it happened in (the event says it did not complete); **a height stopped at the
- *   lockstep wait** closes its window too, so nothing is raised once the loop ended.
+ * - **a failure closes the window** it happened in (the event says it did not complete).
  *
  * The observer's events and `slowBlock()` are read directly (`window` names which window), and only those of the
  * windows a case holds open are compared. A window no case holds (a height's own processing, on PostgreSQL its
  * `on-db-write` and `COMMIT`, or a callback's read) can pass `slowBlockMs` on a loaded machine and raise a correct
  * `slow-block` of its own. A held window's own reads count toward its time: each case leaves them at least 0.8 s,
- * which the `on-finalized` and lockstep cases get from a `slowBlockMs` of 2,000 with their holds raised alike.
+ * which the `on-finalized` cases get from a `slowBlockMs` of 2,000 with their holds raised alike.
  *
  * Each test waits on purpose (callbacks of up to 2.5 s, waits of up to 2.7 s): its budget is that plus Vitest's 60 s.
  */
@@ -60,7 +58,7 @@ function watchedLoop(
   started: Started,
   source: InMemoryBlockSource,
   slowBlockMs: number,
-  extra: Partial<Pick<LoopInput, "db" | "lockstep">> = {},
+  extra: Partial<Pick<LoopInput, "db">> = {},
 ): { readonly loop: FinalizedLoop; readonly stop: AbortController; readonly watched: Watched } {
   const stop = new AbortController();
   const watched: Watched = { events: [], reads: [] };
@@ -340,52 +338,6 @@ describe.each(RUNNER_BACKENDS)("slow-block's windows outside a height's processi
       expect(loop.slowBlock()).toBeNull();
       await sleep(1_200);
       expect(eventsOf(watched, held)).toHaveLength(2);
-    },
-    BUDGET_MS,
-  );
-
-  it(
-    "a height stopped at the lockstep wait closes its window: raised before the stop, ended with it, nothing after",
-    async () => {
-      // slowBlockMs 2,000: height 1's window opens at its first callback, and its reads before the lockstep wait count
-      // too — at least 1.8 s is left for them on a loaded machine.
-      const held: Held = ["height@1"];
-      for (const [stopAfterMs, raises] of [
-        [2_700, true],
-        [200, false],
-      ] as const) {
-        const { db } = await backend.database();
-        const started = await startWith(db, [holder("m", {}, new Map())], [entry("m", 1)]);
-        const source = new InMemoryBlockSource({ head: 1n });
-        let asked: () => void = () => undefined;
-        const gate: LockstepWait = {
-          wait: (_height, signal) =>
-            new Promise<boolean>((resolve) => {
-              asked();
-              signal.addEventListener("abort", () => resolve(false), { once: true });
-            }),
-        };
-        const { loop, stop, watched } = watchedLoop(started, source, 2_000, { lockstep: gate });
-        const atGate = new Promise<void>((resolve) => {
-          asked = resolve;
-        });
-        const running = loop.run();
-        await atGate;
-        await sleep(stopAfterMs);
-        stop.abort();
-        expect(await running).toEqual({ kind: "signal" });
-        expect(loop.slowBlock()).toBeNull();
-        if (raises) {
-          expect(raisedOf(watched, held)).toEqual([
-            expect.objectContaining({ window: "height", height: 1n, point: "on-compute", module: null }),
-          ]);
-          expect(endedOf(watched, held)).toEqual([expect.objectContaining({ window: "height", height: 1n, completed: false })]);
-        }
-        // Past the timer's due time (at most 2 s after the wait began) with the loop ended: nothing more is raised.
-        await sleep(2_300);
-        expect(eventsOf(watched, held).map(({ event }) => event.kind)).toEqual(raises ? ["raised", "ended"] : []);
-        expect(loop.slowBlock()).toBeNull();
-      }
     },
     BUDGET_MS,
   );

@@ -103,11 +103,6 @@
       "description": "core-contract-logs-full and core-contract-logs-fast give identical contract logs, on PostgreSQL 18 and PGlite."
     },
     {
-      "id": "private.lockstep-waits-no-transaction",
-      "file": "test/private/lockstep-wait.test.ts",
-      "description": "a stopped lockstep instance makes the core wait before BEGIN, with no transaction open. The id is on the PostgreSQL 18 copy; the PGlite copy runs untagged (an id names one test)."
-    },
-    {
       "id": "backup.restore-equals-uninterrupted",
       "file": "test/backup/restore.test.ts",
       "description": "a backup restored and resumed gives the contents hash of a process that never stopped."

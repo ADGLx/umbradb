@@ -79,7 +79,6 @@ function watcher(seen: Seen, expected: (height: bigint) => LedgerParametersAt | 
   return {
     id: "parameters-watch",
     version: "1.0.0",
-    side: "public",
     requires: [LEDGER_PARAMETERS_ITEM],
     provides: [],
     startsMidChain: true,

@@ -178,7 +178,6 @@ const databaseFirst =
     const checked = validateConfig({
       config: { data: { entries: entriesOf(database, options.address) as never } },
       declarations: { backbone: [], core: [], user: [] },
-      side: "public",
     });
     const db = await openConfiguredDatabase(processCoreEntry(checked), { committedHeight: async () => null, cwd: process.cwd() });
     try {

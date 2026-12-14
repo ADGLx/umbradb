@@ -99,7 +99,6 @@ function recorder(seen: Seen): ModuleDeclaration {
   return {
     id: "reader",
     version: "1.0.0",
-    side: "public",
     requires: ["blocks", "db", "node-client"],
     provides: [{ name: "reader-rows", lifetimes: ["table"], table: { schema: "reader", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,
@@ -454,7 +453,6 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
   const growing = (migrations: number): ModuleDeclaration => ({
     id: "grows",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [{ name: "grows-rows", lifetimes: ["table"], table: { schema: "grows", tables: ["t1"], kind: "append-only" } }],
     startsMidChain: true,

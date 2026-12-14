@@ -252,8 +252,7 @@ describe.each(BACKENDS)("the opt-out from a declaration to the component's rules
  * - the same tables without the flag refuse startup with `non-deterministic-column`.
  *
  * The chains run through `schemaPlan`, `startDatabase` and the block write handles with the real `core-digest`
- * (`test/backbone/core-digest/chain.ts`). The private-process part is tested in `test/private/determinism.test.ts`,
- * the backup part in `opt-out-backup.test.ts`.
+ * (`test/backbone/core-digest/chain.ts`). The backup part is tested in `opt-out-backup.test.ts`.
  */
 function requestsModule(flag: { readonly deterministic?: false }, note: string): ModuleDeclaration {
   return testModule("kreq", {

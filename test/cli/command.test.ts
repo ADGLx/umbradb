@@ -99,7 +99,7 @@ describe("an unknown subcommand or none prints the usage and exits 2", () => {
 
   it("the usage names each command in the form, and the exit statuses", () => {
     expect(USAGE).toContain("Usage: umbradb <command>");
-    expect(USAGE).toContain("umbradb run [--config <file>] [--update-hash=<hash>]");
+    expect(USAGE).toContain("umbradb run [--config <file>]");
     expect(USAGE).toContain("umbradb config check <file> [--database]");
     expect(USAGE).toContain("umbradb backup --out <file> [--config <file>]");
     expect(USAGE).toContain("umbradb restore <file> [--config <file>] [--overwrite-history]");

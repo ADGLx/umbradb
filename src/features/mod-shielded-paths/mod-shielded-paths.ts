@@ -52,7 +52,6 @@ export function modShieldedPaths(options: ModShieldedPathsOptions = {}): Defined
   return defineModule({
     id: MOD_SHIELDED_PATHS_ID,
     version: UMBRADB_VERSION,
-    side: "public",
     requires: [MOD_SHIELDED_REGISTRY_ITEM, LEDGER_STATE_ITEM, LEDGER_EVENTS_ITEM],
     provides: [],
     startsMidChain: true,

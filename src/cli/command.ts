@@ -4,13 +4,10 @@
  *
  * - `umbradb config check <file> [--database]` checks a configuration file (`./config-check.ts`); with `--database`,
  *   also against the history of the database the file configures.
- * - `umbradb run [--config <file>] [--update-hash=<hash>]` starts the process of the configuration file, with the user
+ * - `umbradb run [--config <file>]` starts the process of the configuration file, with the user
  *   modules it exports, until SIGTERM or SIGINT stops it (`./run.ts`). It exits 1 when startup refused or processing
  *   halted, else 0. With `UMBRADB_TRACE` set, it first opens the block trace's files, and exits 1 without starting
  *   anything when it cannot.
- * - `--update-hash` takes a configuration hash (`0x` and 64 lowercase hex digits, as a start that stopped with
- *   `public-config-changed` names it): the public configuration hash a private process accepts at this start
- *.
  * - `umbradb backup --out <file> [--config <file>]` writes a backup of the configuration file's database
  *   (`./backup.ts`): exit 0 once written, 1 when refused (nothing written).
  * - `umbradb restore <file> [--config <file>] [--overwrite-history]` restores a backup into the configuration file's database, which must be
@@ -52,10 +49,8 @@ export const EXIT = Object.freeze({ ok: 0, failed: 1, usage: 2, unavailable: 3 }
 export const USAGE = `Usage: umbradb <command> [options]
 
 Commands:
-  umbradb run [--config <file>] [--update-hash=<hash>]
-      Start a core or private process from its configuration (default umbradb.config.ts). With --update-hash, a
-      private process accepts that public configuration hash, the one a start that stopped with
-      public-config-changed names, and records it once its checks pass.
+  umbradb run [--config <file>]
+      Start the process of a configuration (default umbradb.config.ts).
   umbradb config check <file> [--database]
       Type-check and validate a configuration file without starting a process; with --database, also check it
       against the configuration history of the database it configures, read-only.
@@ -150,47 +145,29 @@ export function configCommand(check: typeof configCheck = configCheck): CommandH
   };
 }
 
-/** A public configuration hash, as a start that stopped with `public-config-changed` names it. */
-const CONFIG_HASH = /^0x[0-9a-f]{64}$/;
-
-/**
- * `run`'s arguments — at most one `--config <file>` and one `--update-hash=<hash>` (or `--update-hash <hash>`), nothing
- * else —, or what is wrong with them.
- */
-function runArguments(args: readonly string[]): { readonly file?: string; readonly updateHash?: string } | string {
+/** `run`'s arguments — at most one `--config <file>`, nothing else —, or what is wrong with them. */
+function runArguments(args: readonly string[]): { readonly file?: string } | string {
   const { tokens } = parseArgs({
     args: [...args],
-    options: { config: { type: "string" }, "update-hash": { type: "string" } },
+    options: { config: { type: "string" } },
     allowPositionals: true,
     strict: false,
     tokens: true,
   });
   const files: (string | undefined)[] = [];
-  const hashes: (string | undefined)[] = [];
   for (const token of tokens) {
-    if (token.kind === "positional") {
-      return "run takes no file of its own: umbradb run [--config <file>] [--update-hash=<hash>]";
-    }
+    if (token.kind === "positional") return "run takes no file of its own: umbradb run [--config <file>]";
     if (token.kind === "option") {
       if (token.name === "config") files.push(token.value);
-      else if (token.name === "update-hash") hashes.push(token.value);
       else return `unknown option ${token.rawName} of run`;
     }
   }
   if (files.length > 1) return "run takes --config once";
-  if (hashes.length > 1) return "run takes --update-hash once";
   const [file] = files;
-  const [hash] = hashes;
   if (files.length === 1 && (file === undefined || file === "")) {
     return "--config takes a value: the configuration file";
   }
-  if (hashes.length === 1 && (hash === undefined || !CONFIG_HASH.test(hash))) {
-    return (
-      "--update-hash takes the public configuration hash to accept, 0x and 64 lowercase hex digits, as a start that " +
-      "stopped with public-config-changed names it"
-    );
-  }
-  return { ...(file === undefined ? {} : { file }), ...(hash === undefined ? {} : { updateHash: hash }) };
+  return file === undefined ? {} : { file };
 }
 
 /**
@@ -220,7 +197,6 @@ export function runProcessCommand(seams: RunSeams = {}): CommandHandler {
     const end = await runProcess(
       {
         file: parsed.file,
-        updateHash: parsed.updateHash,
         cwd: io.cwd,
         log: (line) => io.stderr(`${line}\n`),
         trace,

@@ -5,7 +5,7 @@ import { boundaryOf, boundarySources, hostWith, REPOSITORY } from "./resolver-bo
 
 /**
  * No module outside `src/runner/resolve.ts` calls `commandBuild`, `buildDeclarations`,
- * `inferSide`, `validateConfig` or `processCoreEntry`, and none outside the engine (`src/runner/process.ts`) calls
+ * `validateConfig` or `processCoreEntry`, and none outside the engine (`src/runner/process.ts`) calls
  * `planNetwork` — over every non-test source the repository compiles (`./resolver-boundary.ts`). The negative control
  * adds such calls to a fixture copy of `src/cli/backup.ts` (the repository's file is left as it is), in each form a
  * module could take one, and sees each reported, while a comment, a string and a type position are not.
@@ -30,7 +30,7 @@ const FORBIDDEN = [
   "export const leakedValidation = (input: Parameters<typeof validateConfig>[0]) => validateConfig(input);",
   "export const leakedCore = chooseCore;",
   "export const leakedBuild = () => build.commandBuild([]);",
-  'export const leakedSide = (data: unknown) => resolver["inferSide"](data);',
+  'export const leakedStep = resolver["planNetwork"];',
   "export const leakedList = [{ validateConfig }];",
   'export const leakedPlan = (input: Parameters<typeof resolver.planNetwork>[0]) => resolver.planNetwork(input, "configured");',
   "// validateConfig(input) in a comment calls nothing, nor does the string below.",
@@ -49,7 +49,7 @@ describe("the resolver's boundary over the repository's sources", () => {
 
   it("no module but the resolver calls its steps, and none but the engine plans the network", () => {
     const boundary = boundaryOf(files, options);
-    expect(boundary.guarded).toEqual(["commandBuild", "inferSide", "planNetwork", "processCoreEntry", "validateConfig"]);
+    expect(boundary.guarded).toEqual(["commandBuild", "planNetwork", "processCoreEntry", "validateConfig"]);
     expect(boundary.crossings).toEqual([]);
   }, TIMEOUT_MS);
 
@@ -63,7 +63,7 @@ describe("the resolver's boundary over the repository's sources", () => {
       `src/cli/backup.ts:${line(FORBIDDEN[4] as string)}: validateConfig`,
       `src/cli/backup.ts:${line(FORBIDDEN[5] as string)}: processCoreEntry`,
       `src/cli/backup.ts:${line(FORBIDDEN[6] as string)}: commandBuild`,
-      `src/cli/backup.ts:${line(FORBIDDEN[7] as string)}: inferSide`,
+      `src/cli/backup.ts:${line(FORBIDDEN[7] as string)}: planNetwork`,
       `src/cli/backup.ts:${line(FORBIDDEN[8] as string)}: validateConfig`,
       `src/cli/backup.ts:${line(FORBIDDEN[9] as string)}: planNetwork`,
     ]);

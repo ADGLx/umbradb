@@ -70,7 +70,6 @@ export function coreDustSpends(options: CoreDustSpendsOptions = {}): DefinedModu
   return defineModule({
     id: CORE_DUST_SPENDS_ID,
     version: UMBRADB_VERSION,
-    side: "public",
     requires: [LEDGER_EVENTS_ITEM, "ledger-version"],
     provides: [
       {

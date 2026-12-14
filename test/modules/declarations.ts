@@ -15,7 +15,6 @@ export function declaration(id: string, rest: Partial<ModuleDeclaration> = {}): 
   return {
     id,
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [
       { name: `${id}-rows`, lifetimes: ["block", "table"], table: { schema, tables: ["rows"], kind: "append-only" } },

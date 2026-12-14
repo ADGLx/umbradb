@@ -14,7 +14,7 @@
  * (`library-setting-refused`).
  *
  * **An in-memory chain** (`source`): read only when it is exactly an `InMemoryBlockSource` with none of the engine's hook
- * members, on a public process (`source-refused`); the process then makes no node client, and `node`, validated as the
+ * members (`source-refused`); the process then makes no node client, and `node`, validated as the
  * configuration format requires, is never contacted.
  *
  * **User modules**: a `{ file }`'s own `modules` export; with `{ data }`, `modules` objects or
@@ -27,30 +27,25 @@
  * finding at `cwd` that refuses the options.
  *
  * **The handle is a facade** ({@link UmbraDBHandle}): exactly the members listed below, none of the engine's test seams
- * nor its `backup(out, seams)`; {@link UmbraDBStarted} holds the module API's address, the side and S — never the
- * checked settings, which hold the TLS key and the database's password.
+ * nor its `backup(out, seams)`; {@link UmbraDBStarted} holds the module API's address and S — never the checked
+ * settings, which hold the database's password.
  *
  * **The network.** A host's request is held to its shape here (`network`) and given to the engine, whose
  * network plan (`planNetwork`) combines it with the addresses the configuration writes and refuses what it gets wrong
- * (`network-address-conflict`, `private-link-misconfigured`): nothing listens or connects unless asked. The admin
+ * (`network-address-conflict`): nothing listens unless asked. The admin
  * listener's thread (the engine's admin port) is given only when the request asks admin to listen.
  *
  * **The handlers** exist from the return on, whether or not a surface listens; they are the engine's. The module API's
  * (`api.http`, `api.upgrade`) apply the module API listener's per-request and per-message rules and headers, and answer
  * 503 with the lifecycle's body — `{ error: { code: "not-serving", message }, state, reason }` — while the module API
  * does not serve (starting, refused, after a stop's drain). Admin's (`admin.http`) answers the four endpoints from the
- * process's snapshot in memory, in every state and after `closed`. `privateLink.accept(channel)` is the engine's: with
- * `publicSide: { channels: true }` it queues the channel until the link starts, then serves it as a session of the
- * link (`../private/core-channels.ts`); a channel the process does not accept — another request, after a refusal or
- * once stopping — is closed (`private-link-not-accepting`), a line logged, nothing thrown. `messagePortChannel`
- * (`./channels.ts`) adapts a `MessagePort` to a channel. The host owns what its own server and channels do: TLS,
+ * process's snapshot in memory, in every state and after `closed`. The host owns what its own server does: TLS,
  * authentication, Origin policy, connection and rate limits, and its own error answers.
  */
 
 import { isAbsolute, resolve } from "node:path";
 import { startAdminServer } from "../admin/server.js";
 import type { BackupWritten } from "../backup/backup.js";
-import type { ProcessSide } from "../config/core-settings.js";
 import type { Finding } from "../config/validate.js";
 import type { ModuleDeclaration } from "../modules/declaration.js";
 import type { NodeHttpHandler, NodeUpgradeHandler } from "../runner/api-answers.js";
@@ -67,14 +62,12 @@ import {
   type StartedProcess,
 } from "../runner/process.js";
 import type { NetworkRequest } from "../runner/resolve.js";
-import type { PrivateLinkChannel } from "./channels.js";
 import {
   cwdUnreadable,
   librarySettingsRefusal,
   modulesGivenTwice,
   optionFindings,
   optionsRefusal,
-  privateSourceRefusal,
   readOptions,
   sourceRefusal,
 } from "./options.js";
@@ -104,7 +97,7 @@ export interface UmbraDBOptions {
    */
   readonly modulesFrom?: URL;
   /**
-   * An in-memory chain in place of the node, on a public process: exactly an `InMemoryBlockSource`, no subclass. With it
+   * An in-memory chain in place of the node: exactly an `InMemoryBlockSource`, no subclass. With it
    * the process makes no node client and never contacts `node`.
    */
   readonly source?: InMemoryBlockSource;
@@ -112,9 +105,7 @@ export interface UmbraDBOptions {
   readonly signal?: AbortSignal;
   /** Where the process's log lines go, redacted, and the worker threads' output; nothing is written without it. */
   readonly log?: (line: string) => void;
-  /** The public configuration hash a private process accepts at this start (`umbradb run --update-hash`). */
-  readonly acceptPublicConfigHash?: string;
-  /** The network request; no listener and no link unless asked. */
+  /** The network request; no listener unless asked. */
   readonly network?: UmbraDBNetwork;
 }
 
@@ -135,10 +126,9 @@ export interface UmbraDBStatus extends ProcessStatus {
   readonly listening: ProcessListening;
 }
 
-/** What a process that started gives: its module API's address (null without a listener), its side, and S. */
+/** What a process that started gives: its module API's address (null without a listener) and S. */
 export interface UmbraDBStarted {
   readonly api: Address | null;
-  readonly side: ProcessSide;
   readonly start: bigint;
 }
 
@@ -158,7 +148,6 @@ export interface UmbraDBHandle {
   backup(target: string): Promise<UmbraDBBackup>;
   readonly api: { readonly http: NodeHttpHandler; readonly upgrade: NodeUpgradeHandler };
   readonly admin: { readonly http: NodeHttpHandler };
-  readonly privateLink: { readonly accept: (channel: PrivateLinkChannel) => void };
 }
 
 /** The host's log, never throwing: a line its log refuses is lost. */
@@ -207,9 +196,8 @@ function listensForAdmin(network: unknown): boolean {
   return admin === true || (typeof admin === "object" && admin !== null);
 }
 
-/** The handle's `started` from the engine's: its module API's address, side and S, never the settings. */
-const startedOf = (started: StartedProcess): UmbraDBStarted =>
-  Object.freeze({ api: started.api, side: started.side, start: started.start });
+/** The handle's `started` from the engine's: its module API's address and S, never the settings. */
+const startedOf = (started: StartedProcess): UmbraDBStarted => Object.freeze({ api: started.api, start: started.start });
 
 /**
  * What `startUmbraDB` gives the engine for `options`: the options read once and checked, their refusal given to the
@@ -240,12 +228,11 @@ export function engineInputOf(options: UmbraDBOptions): { readonly input: Engine
     ...(values.signal === undefined ? {} : { signal: values.signal as AbortSignal }),
     // The host's in-memory chain: the process's block source, and no node client.
     ...(values.source === undefined ? {} : { inMemorySource: values.source as InMemoryBlockSource }),
-    ...(values.acceptPublicConfigHash === undefined ? {} : { acceptPublicConfigHash: values.acceptPublicConfigHash as string }),
     // The settings only the command acts on are refused once the process's core revision is known.
     library: {
       refusal,
       resolved: (resolved) => {
-        const refused = privateSourceRefusal(resolved.side, values.source) ?? librarySettingsRefusal(resolved.core);
+        const refused = librarySettingsRefusal(resolved.core);
         if (refused !== null) throw refused;
       },
     },
@@ -281,7 +268,5 @@ export function handleOf(handle: ProcessHandle): UmbraDBHandle {
     // The engine's handlers, from the return on.
     api: Object.freeze({ http: handle.api.http, upgrade: handle.api.upgrade }),
     admin: Object.freeze({ http: handle.admin.http }),
-    // The engine's: it queues, serves or refuses the channel, and never throws.
-    privateLink: Object.freeze({ accept: (channel: PrivateLinkChannel) => handle.privateLink.accept(channel) }),
   });
 }

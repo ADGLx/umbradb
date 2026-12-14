@@ -60,11 +60,10 @@ function body(): Record<string, unknown> {
     redactor: null,
     config: UNVALIDATED_CONFIG,
     startedNs: 0n,
-    side: "public",
-    instanceId: null,
+    configured: true,
     tipCap: 600,
     lastCommitMs: Date.UTC(2026, 9, 26, 12, 0, 0, 250),
-    modules: [{ id: "m", version: "1.0.0", side: "public", origin: "user", start: 1n, stop: null, tables: [{ schema: "m", table: "rows" }] }],
+    modules: [{ id: "m", version: "1.0.0", origin: "user", start: 1n, stop: null, tables: [{ schema: "m", table: "rows" }] }],
     digests: new Map([[tableKey({ schema: "m", table: "rows" }), { schema: "m", table: "rows", height: 3n, digest: new Uint8Array(32).fill(0xab) }]]),
   });
   const answer = answerAdmin(ADMIN_ROUTES, "GET", "/status", { snapshot, beatAgeMs: 0, nowNs: 1_500_000_000n });
@@ -77,23 +76,6 @@ describe("/status's JSON schema", () => {
     expect(body()).toMatchObject({ lastCommitAt: "2026-10-26T12:00:00.25Z", uptimeMs: 1_500 });
   });
 
-  it("holds instance.role null while the process's side is not known (the schema additions)", () => {
-    const starting = body() as Record<string, any>;
-    expect(STATUS_SCHEMA.problems({ ...starting, instance: { role: null, id: null } })).toEqual([]);
-    expect(STATUS_SCHEMA.problems({ ...starting, instance: { role: "host", id: null } }).length).toBeGreaterThan(0);
-  });
-
-  it("holds the private instances and the lockstep flag", () => {
-    const instances = [
-      { id: "keeper", connected: true, lockstep: true, height: "100" },
-      { id: "other", connected: false, lockstep: false, height: null },
-    ];
-    expect(STATUS_SCHEMA.problems({ ...body(), privateInstances: instances })).toEqual([]);
-    expect(STATUS_SCHEMA.problems({ ...body(), privateInstances: [] })).toEqual([]);
-    expect(STATUS_SCHEMA.problems({ ...body(), public: { cursor: "3", lockstep: true } })).toEqual([]);
-    expect(STATUS_SCHEMA.problems({ ...body(), public: { cursor: null, lockstep: null } })).toEqual([]);
-  });
-
   it("holds the node's best head, connection state and queue depth, or null for each", () => {
     const node = (body() as { node: Record<string, unknown> }).node;
     for (const connection of ["connecting", "connected", "retrying", "closed"]) {
@@ -102,7 +84,7 @@ describe("/status's JSON schema", () => {
     }
     expect(STATUS_SCHEMA.problems({ ...body(), node: { ...node, bestHead: null, connection: null, queueDepth: null } })).toEqual([]);
     expect(STATUS_SCHEMA.problems({ ...body(), node: { ...node, bestHead: "0", connection: "connecting", queueDepth: 0 } })).toEqual([]);
-    // A private process has no node: the three node fields are null with it.
+    // Before the configuration is validated there is no node to show.
     expect(STATUS_SCHEMA.problems({ ...body(), node: null })).toEqual([]);
   });
 
@@ -150,15 +132,14 @@ describe("/status's JSON schema", () => {
     for (const wrong of [{ lastRootMatch: 600 }, { lastRootMatch: "-1" }, { lastRootMatch: "0600" }, {}, { lastRootMatch: "6", interval: 1 }]) {
       expect(STATUS_SCHEMA.problems({ ...body(), ledger: wrong }), JSON.stringify(wrong)).not.toEqual([]);
     }
-    // The snapshot shows the node source's lastRootMatch on the core, and nothing on a private process.
-    const facts = (side: "public" | "private") => ({
+    // The snapshot shows the node source's lastRootMatch once the configuration is validated, and nothing before.
+    const facts = (configured: boolean) => ({
       livenessTimeoutMs: 30_000,
       readinessLag: null,
       redactor: null,
       config: UNVALIDATED_CONFIG,
       startedNs: 0n,
-      side,
-      instanceId: side === "private" ? "keeper" : null,
+      configured,
       tipCap: 600,
       lastCommitMs: null,
       modules: null,
@@ -166,8 +147,8 @@ describe("/status's JSON schema", () => {
       node: { bestHead: null, connection: null, queueDepth: null, calls: null, lastRootMatch: 1_200n },
     });
     const status = statusOf({ phase: "running", start: 0n, cursor: 1_250n, head: 1_250n, followingThreshold: 3, readinessLag: null, conditions: [], ended: null, reason: null });
-    expect(snapshotOf(status, facts("public")).status.ledger).toEqual({ lastRootMatch: "1200" });
-    expect(snapshotOf(status, facts("private")).status.ledger).toBeNull();
+    expect(snapshotOf(status, facts(true)).status.ledger).toEqual({ lastRootMatch: "1200" });
+    expect(snapshotOf(status, facts(false)).status.ledger).toBeNull();
   });
 
   it("holds slow-block: the height, the point, the module or null while none runs", () => {
@@ -196,7 +177,6 @@ describe("/status's JSON schema", () => {
       "paused",
       "slow-block",
       "upgrade-required",
-      "waiting-for-lockstep",
       "waiting-for-node",
     ]);
   });
@@ -254,12 +234,6 @@ describe("/status's JSON schema", () => {
       "a queue depth as text": (b) => (b.node.queueDepth = "2"),
       "a fractional queue depth": (b) => (b.node.queueDepth = 1.5),
       "a ledger before its task": (b) => (b.ledger = { version: "v8" }),
-      "private instances that are no list": (b) => (b.privateInstances = { id: "i" }),
-      "a private instance with its hash": (b) =>
-        (b.privateInstances = [{ id: "i", connected: true, lockstep: false, height: "3", hash: `0x${"ab".repeat(32)}` }]),
-      "a private instance without its height": (b) => (b.privateInstances = [{ id: "i", connected: true, lockstep: false }]),
-      "a private instance with an empty id": (b) => (b.privateInstances = [{ id: "", connected: true, lockstep: false, height: null }]),
-      "a lockstep flag as text": (b) => (b.public = { cursor: "3", lockstep: "yes" }),
       "a negative uptime": (b) => (b.uptimeMs = -1),
     };
     for (const [name, change] of Object.entries(wrong)) {
@@ -354,8 +328,7 @@ describe.each(PROCESS_BACKENDS)("/status through the process validates in every 
       (b) => b.cursor === "4" && (b as any).modules?.find((part: { id: string }) => part.id === "m")?.tables[0]?.height === "4",
     );
     const after = Date.now();
-    // A core with no transport and no lockstep list: no private instance.
-    expect(shown).toMatchObject({ state: "following", instance: { role: "core", id: null }, public: null, ledger: null, privateInstances: [] });
+    expect(shown).toMatchObject({ state: "following", ledger: null });
     // The in-memory source keeps no best-block queue and hears no best head. The process's node client, which it never
     // uses, has not connected: it shows `connecting`, as before the first connection, and has counted no call.
     expect(shown.node).toEqual({ finalizedHead: "4", bestHead: null, connection: "connecting", retries: 0, queueDepth: null, tipCap: 600, finalityStall: false, calls: {}, batches: { frames: 0, refused: false } });
@@ -363,7 +336,7 @@ describe.each(PROCESS_BACKENDS)("/status through the process validates in every 
     expect(committed).toBeGreaterThanOrEqual(before);
     expect(committed).toBeLessThanOrEqual(after);
     const m = shown.modules.find((part: { id: string }) => part.id === "m");
-    expect(m).toMatchObject({ id: "m", version: "1.0.0", side: "public", origin: "user", start: "1", stop: null, stopped: false });
+    expect(m).toMatchObject({ id: "m", version: "1.0.0", origin: "user", start: "1", stop: null, stopped: false });
     expect(shown.modules.map((part: { id: string; origin: string }) => `${part.origin} ${part.id}`)).toEqual([
       "backbone core-chain",
       "backbone core-block-fetch",

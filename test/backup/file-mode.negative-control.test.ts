@@ -24,7 +24,7 @@ import { modeProblems, watchFileModes } from "./file-modes.js";
  * - created open to all (`0666`) and narrowed to `0600` at once, before its first byte: `0600` at the end, but not from
  *   creation — another process could have opened it meanwhile and kept reading;
  * - and a backup written while nothing watched is not taken as checked: its creation was not seen.
- * (`docs/THREAT_MODEL.md`, known gap 7.)
+ * (`docs/THREAT_MODEL.md`, known gap 5.)
  */
 
 const TEST_TIMEOUT_MS = 900_000;

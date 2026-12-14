@@ -99,7 +99,6 @@ function probe(seen: Map<bigint, string>): ModuleDeclaration {
   return defineModule({
     id: "token-metadata-start-probe",
     version: "1.0.0",
-    side: "public",
     requires: ["token-metadata-state"],
     provides: [],
     startsMidChain: true,

@@ -30,12 +30,11 @@ one `--configuration` names, `browser/src/config.ts` unless given. Changing it m
 
 A configuration file for `umbradb run` is data written in advance. In the page, some of it is known only when the page
 runs: the node it was pointed at, where its database lives, and S, its first height. So the module's default export
-makes each process's configuration from the run (`browser/src/configuration.ts` defines the types):
+makes the core's configuration from the run (`browser/src/configuration.ts` defines the types):
 
 ```ts
 interface BrowserConfiguration {
-  core(run: BrowserRun): ProcessConfiguration;                  // the core (public) process
-  instances?(run: BrowserRun): readonly PrivateInstance[];      // private instances, none unless given
+  core(run: BrowserRun): ProcessConfiguration;                  // the core process
 }
 
 interface BrowserRun {
@@ -73,7 +72,7 @@ function core(run: BrowserRun) {
       entries: [
         coreEntry({
           start: run.start,
-          config: { network, node: run.node, database: databaseOf(run.storage, "core"), developmentOptIn: true },
+          config: { network, node: run.node, database: databaseOf(run.storage), developmentOptIn: true },
         }),
         ...modules,
       ],
@@ -86,8 +85,8 @@ const configuration: BrowserConfiguration = { core };
 export default configuration;
 ```
 
-- **Database:** `databaseOf(run.storage, name)` gives the `database` setting: PGlite in memory, or a database in the
-  origin's private file system (OPFS) named after `storage`, plus `-<instance id>` for a private instance.
+- **Database:** `databaseOf(run.storage)` gives the `database` setting: PGlite in memory, or a database in the
+  origin's private file system (OPFS) named after `storage`.
 - **Your own modules:** add each module's declaration to `modules` and its entry to `data.entries`, as a configuration
   file does. A module's own settings can read the page's parameters through `run.params`. A module that declares
   ledger tasks is refused (`ledger-tasks-need-modules-from`): the page's ledger worker has no way to import user
@@ -99,12 +98,8 @@ export default configuration;
   the node's finalized head, but with `token-metadata` the page starts at that block and backfills every block since
   (the log says so), so it serves every MIP-0018 event; a database that ran without it takes it only when its stored contract logs hold no earlier MIP-0018 event. The API's tokens route ([token-metadata-api.md](token-metadata-api.md)) answers through the
   page's `api` calls. `test/features/token-metadata-api/fixtures/browser-configuration.ts` is a complete configuration.
-- **Private instances:** `instances(run)` returns `{ id, configure(run) }` for each; each runs in a worker of its own
-  beside the core. The private link needs no address: whenever a private instance connects to the core (at its start,
-  and again after a lost connection), the page makes a new `MessageChannel` and hands one end to the core worker and
-  the other to the private worker. A configuration that writes `listen.privateLink` or `privateLink` is refused
-  (`network-address-conflict`, `unused`), and so is `listen.api`. `test/browser/fixtures/configuration.ts` is a
-  complete example with a user module and a private instance.
+- **Nothing listens:** a configuration that writes `listen.api` is refused (`network-address-conflict`, `unused`).
+  `test/browser/fixtures/configuration.ts` is a complete example with a user module.
 - **Imports:** the default and the tests' configuration import UmbraDB from the repository's `src/` and
   `browser/src/configuration.ts` by relative path, so the build bundles the sources and replaces what a browser lacks
   (below).
@@ -138,32 +133,29 @@ The page's Back up button saves a backup of the database as a file; the `restore
 "subscribe", topics: ["<module-id>.<topic>"] })`, then read `api.received`. For a topic that declares a filter, give
 `topics` as an object from the topic's id to the filter, `api.send({ type: "subscribe", topics: { "<module-id>.<topic>":
 { "<field>": ["<value>", …] } } })`: the frames then carry only that topic's messages that pass it
-([module guide](module-guide.md), §7). `umbradb.links` lists the private link's
-channels, and `umbradb.dropLink("<instance id>")` drops one, as a lost connection would: the instance connects again
-over a new channel.
+([module guide](module-guide.md), §7).
 
 ## How the page is built
 
-`browser/build.ts` bundles with esbuild into `dist-browser/`: the page (`index.html`, `page.js`), the core and private
-workers (`core-worker.js`, `private-worker.js`, one process each), the ledger worker (`ledger-worker.js`), PGlite's
+`browser/build.ts` bundles with esbuild into `dist-browser/`: the page (`index.html`, `page.js`), the core
+worker (`core-worker.js`, the process), the ledger worker (`ledger-worker.js`), PGlite's
 WebAssembly and data files, `pglite-tools`' `pg_dump` WebAssembly for the Back up button, and the vendored ledger
 packages' WebAssembly (`ledger/<version>/`). `dist-browser/` is not part of the npm package.
 
 The workers bundle UmbraDB's sources unchanged — the engine, the modules, the database API on PGlite, the node client,
-the ledger worker, the private link over channels, the module API's handlers — and replace only what a browser does
-not have, each in one place. Each process starts through the same engine as `umbradb run` and `startUmbraDB`, with its
-configuration as data and nothing listening: its private link runs over the page's channels, and its module API and
-admin are answered by its own handlers, called on the worker's message channel.
+the ledger worker, the module API's handlers and channels — and replace only what a browser does
+not have, each in one place. The core starts through the same engine as `umbradb run` and `startUmbraDB`, with its
+configuration as data and nothing listening: its module API and admin are answered by its own handlers, called on the
+worker's message channel.
 
 - **Node.js built-ins:** `node:crypto` (SHA-256), `node:worker_threads` (Web Workers), `node:fs` (no file is read),
   `node:path`, `node:async_hooks` and `Buffer` have replacements under `browser/src/shims/`. Any other built-in a file
   of UmbraDB's imports fails the build, naming it; so does `ws`.
 - **Whole modules:** opening the database (PGlite in memory or OPFS, never PostgreSQL), the writer lock (Web Locks),
   the configuration loader (the bundled module, no file) and the node client's socket (the browser's `WebSocket`).
-- **What the browser does not carry:** `umbradb backup`'s file writer and the socket carriers (the private link's
-  server and client, the module API's Node.js handlers and listener) are bundled as stubs that fail when used. The
-  page's Back up button and `restore` run the same backup code without the writer, and its processes never call the
-  carriers.
+- **What the browser does not carry:** `umbradb backup`'s file writer and the socket carriers (the module API's
+  Node.js handlers and listener) are bundled as stubs that fail when used. The page's Back up button and `restore` run
+  the same backup code without the writer, and the core never calls the carriers.
 - **The vendored ledger packages** are checked as the build reads them: each version's `SHA256SUMS`, then every file
   bundled and every WebAssembly written, against it. A changed or unlisted file fails the build with
   `package-hash-mismatch`. The page checks each WebAssembly again when the ledger worker loads it.
@@ -173,14 +165,12 @@ admin are answered by its own handlers, called on the worker's message channel.
 | | `umbradb run` (Node.js) | The browser page |
 |---|---|---|
 | Configuration | `umbradb.config.ts`, read at each start (`--config`) | A module bundled at build time (`--configuration`); rebuild to change it |
-| Its shape | Default export `defineConfig({ entries })`; `modules` export | Default export `{ core(run), instances?(run) }`, each giving `{ data, modules }` |
+| Its shape | Default export `defineConfig({ entries })`; `modules` export | Default export `{ core(run) }`, giving `{ data, modules }` |
 | Node, start, database | Written in the file | From the run: the `node` parameter, S, `storage` |
 | First height | `start` as written (0 for genesis) | S, the node's finalized head when the database was created |
 | Database | PostgreSQL 18, or PGlite on disk | PGlite only: in memory or OPFS |
 | Development opt-in | Required for PGlite, set in the file | Always set by the build |
 | Imports | `umbradb` (the package) | The repository's `src/` by relative path |
-| Private processes | Another `umbradb run`, its own database and file | Workers in the same page, from `instances(run)` |
-| Private link | `listen.privateLink` / `privateLink` as `host:port` | A `MessageChannel` per connection, made by the page; no address |
 | Module API | HTTP on `listen.api` (`host:port`) | `umbradb.core.call("api", …)`; subscriptions on `umbradb.core.openApi()` |
 | `/status`, `/health/*`, `/config` | HTTP on `listen.admin` | `umbradb.core.call("admin", "/status")` (or another path) in the console |
 | Backups | `umbradb backup`, `backupOnSignal` (SIGUSR2), `pg_dump` | The Back up button; `restore` parameter to load one |

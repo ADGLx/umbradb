@@ -6,10 +6,9 @@
  * (`./declaration.ts`); one written in JavaScript or built at run time was not. So validation takes `unknown` and
  * rejects, with `invalid-declaration` and the field's name, everything `ModuleDeclaration`'s type forbids: a missing
  * or misspelled property, a value of the wrong type, a version that is not semver, `deterministic: true`. It also
- * rejects `needsLockstep` on a public module, since only a private process can run in lockstep, and content-defined
- * tables (`contentDefined`) declared by a user module, or naming a table the item does not list, or on an item declared
- * `deterministic: false`. A table index (`tableIndexes`) must name an item the module requires or may use, and every
- * `$n` of its `where` a parameter it gives. No item may be in both `requires` and `mayUse`.
+ * rejects content-defined tables (`contentDefined`) declared by a user module, or naming a table the item does not list,
+ * or on an item declared `deterministic: false`. A table index (`tableIndexes`) must name an item the module requires
+ * or may use, and every `$n` of its `where` a parameter it gives. No item may be in both `requires` and `mayUse`.
  *
  * **The rules.** Once every declaration has a valid shape, each rule of {@link DECLARATION_RULES} runs over all of
  * them, in this order, each with its own error code:
@@ -87,13 +86,11 @@ const LABEL: Readonly<Record<DeclarationOrigin, string>> = {
 const DECLARATION_PROPERTIES = [
   "id",
   "version",
-  "side",
   "requires",
   "mayUse",
   "provides",
   "startsMidChain",
   "latestStarts",
-  "needsLockstep",
   "developmentOnly",
   "configSchema",
   "migrations",
@@ -332,21 +329,13 @@ function checkContentDefined(shape: Shape, value: unknown, at: string, names: re
  * Checks a declaration's `ledgerTasks`: a list of `{ name, needsState, run }`, each named after a different `block`
  * item the module provides. A module with tasks must require `block-parsed`, since its tasks run on the block's parse.
  * If any task sets `needsState`, the module must also require `ledger-state`, so the graph rejects it wherever
- * `core-ledger-state` is not active. A private module has no tasks, because a private process has no ledger worker.
+ * `core-ledger-state` is not active.
  */
 function checkLedgerTasks(shape: Shape, value: Plain): void {
   const tasks = value.ledgerTasks;
   if (tasks === undefined) return;
   if (!Array.isArray(tasks)) shape.wrong("ledgerTasks", tasks, "a list of ledger tasks, { name, needsState, run }");
   if (tasks.length === 0) return;
-  if (value.side === "private") {
-    shape.refuse(
-      "ledgerTasks",
-      "nothing, on a private module",
-      `${shape.who} is a private module and declares ledger tasks: a private process has no ledger worker; ` +
-        "read the public tables instead, or move the task to a public module",
-    );
-  }
   const requires = value.requires as string[];
   const provides = value.provides as Plain[];
   const named = new Map<string, number>();
@@ -499,7 +488,6 @@ function checkShape(value: unknown, origin: DeclarationOrigin, index: number): M
   if (typeof version !== "string" || !SEMVER.test(version)) {
     shape.wrong("version", version, 'a semver version such as "1.0.0"');
   }
-  shape.oneOf(value.side, "side", ["public", "private"]);
   const requires = shape.strings(value.requires, "requires", true) as string[];
   const optional = shape.strings(value.mayUse, "mayUse", false) ?? [];
   const both = optional.find((item) => requires.includes(item));
@@ -541,16 +529,6 @@ function checkShape(value: unknown, origin: DeclarationOrigin, index: number): M
     for (const [network, height] of Object.entries(latestStarts as Record<string, unknown>)) {
       if (!Number.isSafeInteger(height) || (height as number) < 0) shape.wrong(`latestStarts.${network}`, height, expected);
     }
-  }
-  shape.boolean(value, "needsLockstep", false);
-  if (value.side === "public" && value.needsLockstep !== undefined) {
-    // Only a private module can run in lockstep with the public side.
-    shape.refuse(
-      "needsLockstep",
-      "nothing, on a public module",
-      `${shape.who} is a public module and declares needsLockstep, which only a private module declares: ` +
-        `lockstep is a private process's; declare the module side: "private", or remove needsLockstep`,
-    );
   }
   shape.boolean(value, "developmentOnly", false);
   if (!isZodObject(value.configSchema)) {

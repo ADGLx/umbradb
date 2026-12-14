@@ -151,7 +151,7 @@ const TEST_NETWORK = Object.freeze({
 });
 
 /**
- * The `core` entry's settings for a process on `database`: a public process on the tests' network ({@link TEST_GENESIS};
+ * The `core` entry's settings for a process on `database`: a process on the tests' network ({@link TEST_GENESIS};
  * `extra` naming another network replaces it), with the development opt-in.
  */
 export function coreSettings(database: DatabaseParts, extra: Readonly<Record<string, unknown>> = {}): Record<string, unknown> {
@@ -215,7 +215,6 @@ export function loggingModule(
   return {
     id,
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [{ name: `${id}-rows`, lifetimes: ["table"], table: { schema, tables, kind: "append-only" } }],
     startsMidChain: true,

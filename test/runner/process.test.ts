@@ -581,7 +581,7 @@ describe("terminationSignal: SIGTERM stops the process", () => {
 /** The validated configuration and history check of `entries` at `cursor`, for a build of `user`. */
 function checked(entries: readonly unknown[], user: readonly ModuleDeclaration[], cursor: bigint | null = null) {
   const declarations = validateDeclarations({ backbone: testBuild([]).declarations.backbone, core: [], user });
-  const config = validateConfig({ config: { data: plainData({ entries }) }, declarations, side: "public" });
+  const config = validateConfig({ config: { data: plainData({ entries }) }, declarations });
   return { declarations, config, check: checkHistory({ config, cursor, declarations, history: [], process: processCoreEntry(config) }) };
 }
 

@@ -18,11 +18,9 @@
  * **User modules given twice** ({@link modulesGivenTwice}): `modules` with a `{ file }` configuration, whose own
  * `modules` export they are, `modules` and `modulesFrom`, or `modulesFrom` with `{ file }` (`modules-given-twice`).
  *
- * **The in-memory chain** ({@link sourceRefusal}, {@link privateSourceRefusal}): `source` is read only when it is exactly
- * an `InMemoryBlockSource` — its prototype that class's own, no proxy — carrying none of the members the engine takes
- * as hooks of a block source ({@link SOURCE_HOOKS}), so that a host cannot reach the engine's checks, its commit height
- * or its prefetch through it; and only on a public process, a private one reading its public side
- * (`source-refused`).
+ * **The in-memory chain** ({@link sourceRefusal}): `source` is read only when it is exactly an `InMemoryBlockSource` —
+ * its prototype that class's own, no proxy — carrying none of the members the engine takes as hooks of a block source
+ * ({@link SOURCE_HOOKS}), so that a host cannot reach the engine's prefetch through it (`source-refused`).
  *
  * **The settings of the process's `core` revision a library process refuses** ({@link librarySettingsRefusal}):
  * `backupAtStop` and `backupOnSignal`, which write backups at the command's stop and on its SIGUSR2; a host writes its
@@ -30,7 +28,6 @@
  */
 
 import { types } from "node:util";
-import type { ProcessSide } from "../config/core-settings.js";
 import type { PlainObject } from "../config/plain-data.js";
 import type { CheckedEntry, Finding } from "../config/validate.js";
 import { UmbraError } from "../db/errors.js";
@@ -46,12 +43,8 @@ export const OPTION_NAMES: readonly string[] = Object.freeze([
   "source",
   "signal",
   "log",
-  "acceptPublicConfigHash",
   "network",
 ]);
-
-/** A public configuration hash, as a start that stopped with `public-config-changed` names it. */
-const CONFIG_HASH = /^0x[0-9a-f]{64}$/;
 
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -262,64 +255,22 @@ function addressFindings(value: Readonly<Record<string, unknown>>, path: string)
   return found;
 }
 
-/**
- * The findings of a surface's request at `path`: absent, a boolean, an address, or — for one side of the private link
- * — `{ channels: true }` (`channels`) or `{ connect }` (`connect`).
- */
-function surfaceFindings(value: unknown, path: string, alternative?: "channels" | "connect"): Finding[] {
+/** The findings of a surface's request at `path`: absent, a boolean or an address. */
+function surfaceFindings(value: unknown, path: string): Finding[] {
   if (value === undefined || typeof value === "boolean") return [];
-  const forms =
-    alternative === "channels"
-      ? "true, false, { host, port } or { channels: true }"
-      : alternative === "connect"
-        ? "true, false, { host, port } or { connect }"
-        : "true, false or { host, port }";
-  if (!isObject(value)) return [finding(path, `is ${forms}`)];
-  if (alternative === "channels" && "channels" in value) {
-    const extra = Object.keys(value).filter((key) => key !== "channels");
-    return [
-      ...(value.channels === true
-        ? []
-        : [finding(`${path}.channels`, "is true: the host gives each channel to privateLink.accept")]),
-      ...extra.map((key) => finding(`${path}.${key}`, "is no key of { channels: true }")),
-    ];
-  }
-  if (alternative === "connect" && "connect" in value) {
-    const extra = Object.keys(value).filter((key) => key !== "connect");
-    return [
-      ...(typeof value.connect === "function"
-        ? []
-        : [finding(`${path}.connect`, "is a function of an AbortSignal resolving with a channel")]),
-      ...extra.map((key) => finding(`${path}.${key}`, "is no key of { connect }")),
-    ];
-  }
+  if (!isObject(value)) return [finding(path, "is true, false or { host, port }")];
   return addressFindings(value, path);
 }
 
 /** The findings of the `network` option: its keys and each surface's form. */
 export function networkFindings(network: unknown): Finding[] {
   if (network === undefined) return [];
-  if (!isObject(network)) return [finding("network", "is an object of api, admin and privateLink")];
+  if (!isObject(network)) return [finding("network", "is an object of api and admin")];
   const found: Finding[] = [];
   for (const key of Object.keys(network)) {
-    if (key !== "api" && key !== "admin" && key !== "privateLink") {
-      found.push(finding(`network.${key}`, "is no key of the network request: api, admin and privateLink"));
-    }
+    if (key !== "api" && key !== "admin") found.push(finding(`network.${key}`, "is no key of the network request: api and admin"));
   }
   found.push(...surfaceFindings(network.api, "network.api"), ...surfaceFindings(network.admin, "network.admin"));
-  const link = network.privateLink;
-  if (link === undefined) return found;
-  if (!isObject(link)) return [...found, finding("network.privateLink", "is an object of publicSide and privateSide")];
-  for (const key of Object.keys(link)) {
-    if (key !== "publicSide" && key !== "privateSide") {
-      const message = "is no key of the private link's request: publicSide and privateSide";
-      found.push(finding(`network.privateLink.${key}`, message));
-    }
-  }
-  found.push(
-    ...surfaceFindings(link.publicSide, "network.privateLink.publicSide", "channels"),
-    ...surfaceFindings(link.privateSide, "network.privateLink.privateSide", "connect"),
-  );
   return found;
 }
 
@@ -354,7 +305,7 @@ export function optionFindings(read: ReadOptions): Finding[] {
   // An option whose read threw has its finding already: its shape is not judged from what could be read of it.
   const unread = new Set(read.unread);
   if (!unread.has("config")) found.push(...configFindings(values.config));
-  const { cwd, modules, signal, log, acceptPublicConfigHash } = values;
+  const { cwd, modules, signal, log } = values;
   if (cwd !== undefined && typeof cwd !== "string") found.push(finding("cwd", "is a path, a string"));
   if (modules !== undefined && !Array.isArray(modules)) {
     found.push(finding("modules", "is an array of module declarations"));
@@ -364,16 +315,6 @@ export function optionFindings(read: ReadOptions): Finding[] {
   }
   if (signal !== undefined && !isAbortSignal(signal)) found.push(finding("signal", "is an AbortSignal"));
   if (log !== undefined && typeof log !== "function") found.push(finding("log", "is a function of one line"));
-  const hash = acceptPublicConfigHash;
-  if (hash !== undefined && (typeof hash !== "string" || !CONFIG_HASH.test(hash))) {
-    found.push(
-      finding(
-        "acceptPublicConfigHash",
-        "is the public configuration hash to accept, 0x and 64 lowercase hex digits, as a start that stopped with " +
-          "public-config-changed names it",
-      ),
-    );
-  }
   if (!unread.has("network")) found.push(...networkFindings(values.network));
   return found;
 }
@@ -415,18 +356,10 @@ export function modulesGivenTwice(values: Readonly<Record<string, unknown>>): Um
 }
 
 /**
- * The members of a block source the engine takes as its hooks (`../runner/block-source.ts`): a private process's own
- * chain and module checks, the committed height of its reads, the node source's prefetch and its prepared blocks, and
- * its reads at a height. An in-memory chain carries none of them.
+ * The members of a block source the engine takes as its hooks (`../runner/block-source.ts`): the node source's
+ * prefetch and its prepared blocks. An in-memory chain carries none of them.
  */
-export const SOURCE_HOOKS: readonly string[] = Object.freeze([
-  "checkChain",
-  "committedHeight",
-  "checkModules",
-  "attach",
-  "prepared",
-  "fetchRead",
-]);
+export const SOURCE_HOOKS: readonly string[] = Object.freeze(["attach", "prepared"]);
 
 /** A `source-refused` refusal for `reason`, with its message and `extra` details. */
 function sourceRefused(reason: string, message: string, extra: Readonly<Record<string, unknown>> = {}): UmbraError {
@@ -458,18 +391,6 @@ export function sourceRefusal(source: unknown): UmbraError | null {
     `source carries ${members.join(", ")}, which the engine takes as hooks of its block source: give the ` +
       "InMemoryBlockSource without them",
     { members: Object.freeze(members) },
-  );
-}
-
-/**
- * The refusal of a `source` given to a private process, which reads the blocks of its public side, never an in-memory
- * chain; null on a public process or without one.
- */
-export function privateSourceRefusal(side: ProcessSide, source: unknown): UmbraError | null {
-  if (source === undefined || side === "public") return null;
-  return sourceRefused(
-    "private-process",
-    "source is a public process's in-memory chain: a private process reads the blocks of its public side; remove it",
   );
 }
 

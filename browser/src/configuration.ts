@@ -31,28 +31,18 @@ export interface ProcessConfiguration {
   readonly modules: readonly unknown[];
 }
 
-/** A private instance: its id (`instanceId`) and its configuration. */
-export interface PrivateInstance {
-  readonly id: string;
-  configure(run: BrowserRun): ProcessConfiguration;
-}
-
 /** A configuration module's default export (see the module comment). */
 export interface BrowserConfiguration {
-  /** The core (public) process's. */
+  /** The process's. */
   core(run: BrowserRun): ProcessConfiguration;
-  /** The private instances of `run`, each run in a worker of its own beside the core; none unless given. */
-  instances?(run: BrowserRun): readonly PrivateInstance[];
 }
 
 /**
- * The `database` setting of `storage` for the process `name` (`core`, or an instance's id), as parts: PGlite in memory,
- * or a `path` that names a database in the origin's private file system.
+ * The `database` setting of `storage`, as parts: PGlite in memory, or a `path` that names a database in the origin's
+ * private file system.
  */
-export function databaseOf(storage: string, name: string): PgliteMemoryParts | PglitePathParts {
-  return storage === "memory"
-    ? { kind: "pglite", memory: true }
-    : { kind: "pglite", path: `${storage}${name === "core" ? "" : `-${name}`}` };
+export function databaseOf(storage: string): PgliteMemoryParts | PglitePathParts {
+  return storage === "memory" ? { kind: "pglite", memory: true } : { kind: "pglite", path: storage };
 }
 
 /** `data` with the development opt-in set on every `core` entry, since the browser build always sets it. */

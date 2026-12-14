@@ -163,7 +163,7 @@ describe("withLedgerTasks' points", () => {
   const context = (): ProcessContext => ({ items: new Map(), revisions: [], publish() {}, provided: () => false });
   const task = (name: string, needsState: boolean): LedgerTask => ({ name, needsState, run: () => null });
   const declaration = (tasks: readonly LedgerTask[], points: ModuleDeclaration["points"] = {}): ModuleDeclaration =>
-    ({ id: "m", version: "1", side: "public", requires: [], provides: [], ledgerTasks: tasks, points }) as unknown as ModuleDeclaration;
+    ({ id: "m", version: "1", requires: [], provides: [], ledgerTasks: tasks, points }) as unknown as ModuleDeclaration;
 
   it("keeps the module's other callbacks, and adds only the points its kinds of task need", async () => {
     const own = { "on-db-write": async () => undefined, "on-compute": async () => undefined };
@@ -282,8 +282,8 @@ describe("the vendored packages' manifest and files (the deferred pass)", () => 
 });
 
 describe("ledger tasks' declarations", () => {
-  it("lets a private module declare an empty list of ledger tasks, and core-contract-logs-fast's task needs no state", () => {
-    const empty = { ...callArgsModule(), side: "private", ledgerTasks: [] } as unknown as ModuleDeclaration;
+  it("lets a module declare an empty list of ledger tasks, and core-contract-logs-fast's task needs no state", () => {
+    const empty = { ...callArgsModule(), ledgerTasks: [] } as unknown as ModuleDeclaration;
     expect(() => validateDeclarations(userModules([empty]))).not.toThrow();
     expect(CONTRACT_LOG_SITES_TASK.needsState).toBe(false);
   });

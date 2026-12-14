@@ -95,7 +95,6 @@ export function continuesModule(log: string[], options: COptions = {}): ModuleDe
   return {
     id: "c",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [{ name: "c-rows", lifetimes: ["table"], table: { schema: "c", tables: ["rows"], kind: "append-only" } }],
     startsMidChain: true,

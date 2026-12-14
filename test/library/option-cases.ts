@@ -15,17 +15,12 @@ export const MALFORMED: readonly (readonly [string, unknown, string])[] = [
   ["modulesFrom not a URL", { config: { data: {} }, modulesFrom: "./modules.ts" }, "modulesFrom"],
   ['network: "configured"', { config: { data: {} }, network: "configured" }, "network"],
   ["api: { port: 1.5 }", { config: { data: {} }, network: { api: { port: 1.5 } } }, "network.api.port"],
-  [
-    "publicSide: { channels: false }",
-    { config: { data: {} }, network: { privateLink: { publicSide: { channels: false } } } },
-    "network.privateLink.publicSide.channels",
-  ],
   ["an unknown network key", { config: { data: {} }, network: { apis: true } }, "network.apis"],
   ["a host that is no string", { config: { data: {} }, network: { admin: { host: 1, port: 0 } } }, "network.admin.host"],
   ["cwd not a string", { config: { data: {} }, cwd: 7 }, "cwd"],
   ["a log that is no function", { config: { data: {} }, log: "stderr" }, "log"],
   ["signal not an AbortSignal", { config: { data: {} }, signal: {} }, "signal"],
-  ["acceptPublicConfigHash of another form", { config: { data: {} }, acceptPublicConfigHash: "0xAB" }, "acceptPublicConfigHash"],
+  ["an option UmbraDB does not take", { config: { data: {} }, acceptPublicConfigHash: "0xab" }, "acceptPublicConfigHash"],
   ["options that are no object", null, "options"],
 ];
 
@@ -62,17 +57,7 @@ export const UNREADABLE: readonly (readonly [string, () => unknown, string])[] =
   ["network.api's getter", () => ({ config: { data: {} }, network: { get api() { return throwing(); } } }), "network.api"],
   ["network as a hostile proxy", () => ({ config: { data: {} }, network: hostile() }), "network"],
   ["network.api.port's getter", () => ({ config: { data: {} }, network: { api: { get port() { return throwing(); } } } }), "network.api.port"],
-  [
-    "privateLink.publicSide's getter",
-    () => ({ config: { data: {} }, network: { privateLink: { get publicSide() { return throwing(); } } } }),
-    "network.privateLink.publicSide",
-  ],
-  [
-    "publicSide.channels's getter",
-    () => ({ config: { data: {} }, network: { privateLink: { publicSide: { get channels() { return throwing(); } } } } }),
-    "network.privateLink.publicSide.channels",
-  ],
-  ["privateLink as a revoked proxy", () => ({ config: { data: {} }, network: { privateLink: revoked() } }), "network.privateLink"],
+  ["network.admin as a revoked proxy", () => ({ config: { data: {} }, network: { admin: revoked() } }), "network.admin"],
   ["signal made from AbortSignal's prototype", () => ({ config: { data: {} }, signal: Object.create(AbortSignal.prototype) }), "signal"],
   ["signal a proxy of a real one", () => ({ config: { data: {} }, signal: new Proxy(new AbortController().signal, {}) }), "signal"],
   ["signal a hostile proxy", () => ({ config: { data: {} }, signal: hostile() }), "signal"],

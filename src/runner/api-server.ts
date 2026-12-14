@@ -11,7 +11,7 @@
  * listener.
  */
 
-import type { PrivateLinkChannel } from "../library/channels.js";
+import type { ApiChannel } from "../library/channels.js";
 import { coreHeaders } from "./api-answers.js";
 import type { CorsOrigins } from "./api-cross-origin.js";
 import { connectChannel, connectionRules, type FetchHandler, moduleApiFetch, type ModuleApiLimits, type ServedConnection } from "./api-session.js";
@@ -88,7 +88,7 @@ export interface StartedModuleApi {
   /** The fetch-style handler (the browser demo's `api.fetch`), with the core's headers. */
   readonly fetch: FetchHandler;
   /** Serves the subscription protocol on a host's channel (the browser demo's `api.connect`); throws nothing. */
-  connect(channel: PrivateLinkChannel): void;
+  connect(channel: ApiChannel): void;
   /** Closes the listener, the Node.js handlers' WebSocket connections and the channels it serves. */
   close(): Promise<void>;
 }
@@ -125,7 +125,7 @@ export async function startModuleApi(input: ModuleApiStart): Promise<StartedModu
       return node;
     },
     fetch: moduleApiFetch(mounted, { ...(seams.maxBodyBytes === undefined ? {} : { maxBodyBytes: seams.maxBodyBytes }), core }),
-    connect: (channel: PrivateLinkChannel) => {
+    connect: (channel: ApiChannel) => {
       // A channel that fails while it is set up has ended before it is kept.
       let served: ServedConnection | undefined;
       let ended = false;

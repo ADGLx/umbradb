@@ -66,7 +66,6 @@ export function crashModule(options: CrashOptions): ModuleDeclaration {
   return {
     id: "c",
     version: "1.0.0",
-    side: "public",
     requires: ["block-header"],
     provides: [
       { name: "c-rows", lifetimes: ["table"], table: { schema: "c", tables: ["rows", "settled"], kind: "append-only" } },

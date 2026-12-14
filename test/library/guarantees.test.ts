@@ -485,8 +485,6 @@ describe.each([
     expect(run.steps).toEqual([
       "module API",
       "the stop's waits",
-      "core transport",
-      "transport reader",
       "node client",
       "ledger worker",
       "backup on signal",
@@ -499,11 +497,11 @@ describe.each([
     expect(run.closed).toBe(true);
   }, 60_000);
 
-  it("startup's refusal cleanup: the transport's step fails, the database still closes, the refusal stays the one thrown", async () => {
-    const run = await faultedClose(await database(), "refusal", "core transport");
+  it("startup's refusal cleanup: the node client's step fails, the database still closes, the refusal stays the one thrown", async () => {
+    const run = await faultedClose(await database(), "refusal", "node client");
     expect(run.started).toBe("refused migration-failed");
-    expect(run.steps.slice(0, 6)).toEqual(["core transport", "transport reader", "node client", "ledger worker", "database", "block source"]);
-    expect(run.lines).toContain("close: core transport failed (error): the core transport step fails here");
+    expect(run.steps.slice(0, 4)).toEqual(["node client", "ledger worker", "database", "block source"]);
+    expect(run.lines).toContain("close: node client failed (error): the node client step fails here");
     expect(run.closed).toBe(true);
   }, 60_000);
 
@@ -511,7 +509,7 @@ describe.each([
     const run = await faultedClose(await database(), "configuration", "admin");
     expect(run.started).toBe("refused invalid-configuration");
     // Startup's cleanup (nothing was opened), then the end's own step.
-    expect(run.steps).toEqual(["core transport", "transport reader", "node client", "ledger worker", "database", "block source", "admin"]);
+    expect(run.steps).toEqual(["node client", "ledger worker", "database", "block source", "admin"]);
     expect(run.lines).toContain("close: admin failed (error): the admin step fails here");
     expect(run.closed).toBe(true);
   }, 60_000);
@@ -541,10 +539,10 @@ describe.each([
 
   it("negative control: a closer that stops at the first failure fails it — the later steps never run", async () => {
     const run = await faultedClose(await database(), "stop", "node client", stopsAtFirstFailure);
-    expect(run.steps).toEqual(["module API", "the stop's waits", "core transport", "transport reader", "node client"]);
+    expect(run.steps).toEqual(["module API", "the stop's waits", "node client"]);
     // The refusal's cleanup stops at its first step; the later stop()'s close stops at the same step.
-    const refused = await faultedClose(await database(), "refusal", "core transport", stopsAtFirstFailure);
-    expect(refused.steps).toEqual(["core transport", "module API", "the stop's waits", "core transport"]);
+    const refused = await faultedClose(await database(), "refusal", "node client", stopsAtFirstFailure);
+    expect(refused.steps).toEqual(["node client", "module API", "the stop's waits", "node client"]);
   }, 60_000);
 });
 
