@@ -22,6 +22,8 @@ adheres to [Semantic Versioning](https://semver.org/).
   is active the item counts as required (order, cycles, mid-chain starts, process items); where none is, startup
   accepts the module and the item is absent, and an index it declares on the item is built only once some part
   provides it (module guide §13). `p.provided(item)` says whether one is.
+- `token-metadata` publishes `token-metadata-lookup`, a process item giving ledger tokens' usable name, symbol and
+  decimals. `confidential-holdings` may use it, to fill the metadata a source left out.
 - Topic filters: a topic declares the top-level fields of its message a subscriber may filter by,
   `defineTopic(name, schema, { filter, indexBy })`, and a `subscribe` gives `topics` as an object from a topic id to a
   filter. A subscriber then gets only the messages whose fields share a value with each field its filter names; the

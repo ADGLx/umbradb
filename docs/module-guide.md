@@ -1312,7 +1312,9 @@ UmbraDB's package carries two modules that are not core modules, for the token m
 [MIP-0018](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/eb94bc182221cd937a84ed66a5f903b060f165ab/mips/mip-0018-on-chain-token-metadata.md):
 
 - `token-metadata` reads the `contract-logs` item (§9) and keeps each token's current metadata fields in its tables,
-  which it provides as one `table` item (§13), `token-metadata-state` (`src/features/token-metadata/`).
+  which it provides as one `table` item (§13), `token-metadata-state` (`src/features/token-metadata/`). It also
+  publishes the process item `token-metadata-lookup`: a function giving ledger tokens' usable name, symbol and
+  decimals, for modules that want the data and not the tables.
 - `token-metadata-api` requires `token-metadata-state` and serves its tables on one route, `GET /token-metadata-api/v1/tokens`
   ([docs/token-metadata-api.md](token-metadata-api.md)), the route `getTokens`, registered with the core (§7), with zod schemas of its input and output (`src/features/token-metadata-api/`). It holds no state:
   no tables, no migrations, only `on-start-api`.
@@ -1510,7 +1512,8 @@ frontend modules call at request time. A client opens a session with a credentia
 account each source opened for it until it is closed, with no expiry (in memory only for now, so a restart closes it).
 A frontend keeps its own data with a session (`attach`, `attachment`) under a kind it registers at `on-start-api`,
 named after its module, with a codec (`encode` to bytes, `decode`) for when sessions are stored: what the codec leaves
-out is a cache. It goes when the session closes.
+out is a cache. It goes when the session closes. Where `token-metadata` runs (`mayUse`), the hub fills each of a
+ledger token's name, symbol and decimals its source left null from `token-metadata-lookup`.
 A source also returns a cache per account, which the hub drops when it is unused for `cacheIdleSeconds` or more than
 `maxCachedAccounts` are kept; the source rebuilds it from the account, unseen by the client. Its settings (all
 operational): `maxSessions`, `maxCredentials`, `cacheIdleSeconds` and `maxCachedAccounts`.
@@ -1547,9 +1550,8 @@ answers the network to add (`rpcUrl` or `rpcPath`, `chainId`, `chainName`, `nati
 only a URL, so this one token is in a path. Each asset is one token at the last 20 bytes of
 `SHA-256("umbradb:holdings-evm-rpc:token:v1" ‖ asset)`, its balance the session's amount of that asset, for the
 bound address only. Block numbers are heights, and `balanceOf` reads at the call's block. A token stays listed once
-seen, so a watched one reads 0 when emptied. Name, symbol and decimals are the source's, else NIGHT's for
-`unshielded:` and the zero color, else a placeholder naming the form and color (decimals 0) until token metadata is
-read. MetaMask reads balances through Multicall3 even on a custom network, so its address
+seen, so a watched one reads 0 when emptied. Each of name, symbol and decimals is the source's, else NIGHT's for
+`unshielded:` and the zero color, else a placeholder naming the form and color (decimals 0). MetaMask reads balances through Multicall3 even on a custom network, so its address
 (`0xcA11bde05977b3631167028862bE2a173976CA11`) answers `aggregate3`, `tryAggregate`, `aggregate` and `getEthBalance`
 (always 0), each inner call answered as a direct `eth_call` would be. ox encodes and decodes the ABI. The network is
 read-only. Settings (operational): `chainId`, `chainName`, `nativeCurrency` and `publicUrl`.
