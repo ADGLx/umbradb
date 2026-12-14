@@ -29,6 +29,31 @@ adheres to [Semantic Versioning](https://semver.org/).
     route answers `height-not-stored` for a height after the module's stop, as below its start;
   - transaction, event, log and extrinsic positions are `integer`. A writer given one outside 0 to 2^31 − 1 halts the
     block with the new halt `position-out-of-range`, naming the column and the value.
+- Chain events are stored in typed tables, and each transaction's outcome on its own row. A database synced by an
+  earlier build must be synced again, as above (`core-chain-events`' migration `001` changed):
+  - `core_chain_events.events` is replaced by one table per kind of event, a column per field: `extrinsics`
+    (`System::ExtrinsicSuccess` and `ExtrinsicFailed`), `contract_actions`, `system_transactions`,
+    `cnight_transactions`, `cnight_observations`, `authority_sets` and `sessions`. An event takes its table only with
+    exactly the shape the protocol defines (every field with its type and no other, no topic, its usual phase, a
+    contract address with the `[v2]` tag);
+  - every other event, of a name no table takes or of another shape, goes to `other_events` with its phase, pallet,
+    name, fields as JSON and topics, so a runtime upgrade never stops storage. A reader of an event reads its table and
+    `other_events`;
+  - `Midnight::TxApplied`, `TxPartialSuccess` and `UnshieldedTokens` of the expected shape are not stored as events;
+  - `core_block_parsed.transactions` holds each transaction's `outcome` and the `event_index` and `phase_index` of the
+    chain event that placed it (null at block 0, and `phase_index` null for a system transaction applied outside an
+    extrinsic). `core_tx_results.results` is removed: `core-tx-results` provides `tx-results` from `block-parsed`
+    and has no table, and without `core-block-parsed` no outcome is stored. `core-contract-logs-fast` requires only
+    `block-parsed`;
+  - an event's index under `apply-extrinsic` is `phaseIndex` (`phase_index`; only `extrinsics` has
+    `extrinsic_index`): the `chain-events` item's `extrinsicIndex` and `bytes` are removed, and `block-parsed`'s
+    transactions have `phaseIndex` and `outcome`;
+  - `cnight_transactions.utxo_offset` is an `integer`: a value above 2^31 − 1 halts the block with
+    `position-out-of-range`.
+- `core-block-parsed` and `core-ledger-state` read `TxApplied`, `TxPartialSuccess`, `SystemTransactionApplied` and
+  `ContractMaintain` only in the protocol's exact shape (a contract address only with the `[v2]` tag), and halt the
+  block (`callback-error`, naming the event) on any other. `taggedAddress` is no longer exported, and `MIDNIGHT_SYSTEM`
+  has no `bytes` key.
 - The admin configuration's `anchorHash` is renamed `startHash`: block S's hash, read from `core_block_commit.blocks`.
 
 ### Added

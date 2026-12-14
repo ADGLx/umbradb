@@ -518,9 +518,9 @@ UmbraDB's core modules provide the chain data; each runs only where the configur
 
 | Core module | Stores |
 |---|---|
-| `core-chain-events` | Each block's chain events: pallet, name, fields |
-| `core-block-parsed` | Each block's transactions: hash, kind, size, segments |
-| `core-tx-results` | Each transaction's outcome: success, partial or failure |
+| `core-chain-events` | Each block's chain events, in a table per kind; any other with its pallet, name, fields |
+| `core-block-parsed` | Each block's transactions: hash, kind, size, segments, outcome and placing event |
+| `core-tx-results` | Each transaction's outcome as a block item: success, partial or failure |
 | `core-ledger-state` | The ledger state per height; checks the state root every block |
 | `core-contract-states` | Contract state keys per height |
 | `core-contract-logs-full`, `core-contract-logs-fast` | Contract logs; the fast one is for development |
@@ -549,7 +549,7 @@ export const statsModule = defineModule({
 
 Its configuration loads it in two places: the `modules` export puts it in the build, and its entry runs it from a
 height with its settings. It needs `block-parsed` and `tx-results`, so the configuration enables `core-block-parsed`
-and `core-tx-results`, and `core-chain-events`, which both require:
+and `core-tx-results`, and `core-chain-events`, which `core-block-parsed` requires:
 
 ```ts
 import { CORE_BLOCK_PARSED, CORE_CHAIN_EVENTS, CORE_TX_RESULTS, coreEntry, defineConfig } from "umbradb";

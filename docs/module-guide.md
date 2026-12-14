@@ -530,25 +530,38 @@ counts and queue (after a restart, for one).
 | `runtime-metadata` | `core-block-fetch` | block | `on-fetch` | the runtime's `spec_version` and metadata bytes |
 | `ledger-version` | `core-block-fetch` | block | `on-fetch` | the block's ledger version (`v8`, `v9-rc3`, `v9-rc5`, `v9`) |
 | `blocks` | `core-block-commit` | table | any read | `core_block_commit.blocks`: hashes, versions, `block_time` |
-| `chain-events` | `core-chain-events` | both | `on-fetch` | `System::Events`; `core_chain_events.events` |
-| `block-parsed` | `core-block-parsed` | both | `on-parse` | transactions; `core_block_parsed.transactions` |
-| `tx-results` | `core-tx-results` | both | `on-parse` | one outcome each; `core_tx_results.results` |
+| `chain-events` | `core-chain-events` | both | `on-fetch` | `System::Events`; the `core_chain_events` tables (below) |
+| `block-parsed` | `core-block-parsed` | both | `on-parse` | transactions, outcomes; `core_block_parsed.transactions` |
+| `tx-results` | `core-tx-results` | block | `on-parse` | one outcome each, `block-parsed`'s; no table of its own |
 | `digest-tables` | `core-digest` | table | any read | each table's digest per height; `core_digest.tables` |
 
 - **Enabling the core modules.** `core-block-fetch`, `core-block-commit` and `core-digest` always run. The others run
   only where the configuration has an entry for them (`CORE_CHAIN_EVENTS.entry({ start, config: {} })`), together with
-  what they require: `core-block-parsed` needs `core-chain-events`, `core-tx-results` both. A module that requires an
+  what they require: `core-block-parsed` needs `core-chain-events`, and `core-tx-results` needs `core-block-parsed`. A
+  module that requires an
   item where its provider does not run is refused at startup (`item-no-provider`, `item-not-available`).
-- **An event** has `index`, `phase` (`initialization`, `apply-extrinsic` with `extrinsicIndex`, `finalization`),
-  `pallet`, `name`, `fields`, `topics` and `bytes`. Fields are decoded with the runtime that wrote them: integers up to
-  32 bits as numbers, wider ones as `bigint`, byte strings as `Uint8Array`, a struct as an object, an enum as its
-  variant's name or `{ <variant>: <fields> }`. The table stores them as JSON (wide integers as text, bytes as `0x` hex).
+- **An event** has `index`, `phase` (`initialization`, `apply-extrinsic` or `finalization`), `phaseIndex` (under
+  `apply-extrinsic`, the extrinsic's index as the chain stamped it; else null), `pallet`, `name`, `fields` and
+  `topics`. Fields are decoded with the runtime that wrote them: integers up to 32 bits as numbers, wider ones as
+  `bigint`, byte strings as `Uint8Array`, a struct as an object, an enum as its variant's name or
+  `{ <variant>: <fields> }`.
+- **The event tables.** An event with exactly the shape the protocol defines (every field present with its type, no
+  other field, no topic, its usual phase) is a row of its typed table in `core_chain_events`: `extrinsics`
+  (`System::ExtrinsicSuccess` and `ExtrinsicFailed`), `contract_actions`, `system_transactions`,
+  `cnight_transactions`, `cnight_observations`, `authority_sets` and `sessions`. `Midnight::TxApplied` and
+  `TxPartialSuccess` of that shape are not stored as events (each transaction's outcome and placing event are on its
+  `core_block_parsed.transactions` row), nor is `Midnight::UnshieldedTokens`. Every other event, of a name no table
+  takes or of another shape, is a row of `other_events` with its phase, pallet, name, topics and fields as JSON (wide
+  integers as text, bytes as `0x` hex), so a runtime upgrade never stops storage. A reader of an event reads its typed
+  table and `other_events`. The modules that read event fields, `core-block-parsed` and `core-ledger-state`, take only
+  the exact shape, and halt the block on any other.
 - **`block-parsed`** is `{ ledger, transactions }`, in the order the ledger applied them; each transaction (the
   package's `ParsedTransaction` type) has `index`, `hash`, `kind` (`regular` or `system`), `size`, `bytes` and
-  `segments` (each one's calls and deploys), and where the chain put it (`phase`, `extrinsicIndex`, `eventIndex`). Use
-  these; do not parse the bytes again.
-- **`tx-results`** is `success`, `partial` or `failure` per transaction, in `block-parsed`'s order; which segment failed
-  is in `segment-results` (§9). A block whose events do not account for its transactions halts processing.
+  `segments` (each one's calls and deploys), where the chain put it (`phase`, `phaseIndex`, `eventIndex`: null at block
+  0) and its `outcome`. Use these; do not parse the bytes again.
+- **`tx-results`** is `success`, `partial` or `failure` per transaction, `block-parsed`'s outcomes in its order; which
+  segment failed is in `segment-results` (§9). A block whose events do not account for its transactions halts
+  processing.
 - **Lifetimes.** "both" is `block` and `table`. A `block` item is in `block.items` from the point in "From" through
   `on-db-write`; `on-after-db-write` gets none.
 
