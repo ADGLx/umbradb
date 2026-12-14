@@ -3,31 +3,26 @@
  * statements it writes each block's rows with and a run's reclamation with, and the reads of the stored state and of
  * reclamation's counts and queue.
  *
- * **The tables**, created by its migration `001` under the part's role (`002` adds the events' evidence columns):
+ * **The tables**, created by its migration `001` under the part's role:
  * - `core_ledger_state.nodes (node_key) → data, children` and `core_ledger_state.root_counts (node_key) → count`, the
  *   stored nodes and the positive root counts (keys are 32 bytes); `core_ledger_state.states (height)`, the state after
  *   each block (its key and root, and the first free index and root of the zswap tree and of the DUST commitment and
  *   generation trees); `core_ledger_state.segment_results (height, tx_index, segment) → success` and
  *   `core_ledger_state.events (height, tx_index, event_index)`, whose `kind` is one of {@link EVENT_KINDS}; a zswap
  *   output's row also holds its preimage evidence kind (`evidence`: `ciphertext`, `public` or `none`, null for every
- *   other kind) and, for a ciphertext, its 224 bytes (`ciphertext`). The last three are range-partitioned by height
- *   (`../height-partitions.ts`).
+ *   other kind) and, for a ciphertext, its 224 bytes (`ciphertext`).
  * - `core_ledger_state.ref_counts (node_key) → count`, the number of references to each key in the stored nodes' child
  *   lists, a row only while it is above 0, and `core_ledger_state.unreferenced (node_key)`, the stored nodes with
  *   neither a reference nor a root count: reclamation's counts and queue.
  *
- * A database an earlier build wrote recorded another `001` (and, before one migration per part, another `002`), so
- * startup refuses it before any migration runs (`migration-checksum-changed`). A database whose `001` is this one but
- * that has no `002` wrote its event rows without the evidence columns, and those rows entered the table's digests so:
- * `002` refuses it when `core_ledger_state.events` holds any row, whatever its kind, with a message that says to sync
- * it again from an empty database, and applies only to an empty table.
+ * A database an earlier build wrote recorded another `001`, so startup refuses it before any migration runs
+ * (`migration-checksum-changed`); it is synced again from an empty database.
  */
 
 import type { BlockWriteHandle, ReadHandle } from "../../db/api.js";
 import { type LedgerEvent, type LedgerName, type NodeBatch, type StateSummary, ZSWAP_CIPHERTEXT_BYTES } from "../../ledger/types.js";
 import { repeatedStatement } from "../../db/repeated-statements.js";
 import { BLOCKS_TABLE } from "../core-block-commit/sql.js";
-import { heightPartitionsSql } from "../height-partitions.js";
 
 /** Its tables. */
 export const NODES_TABLE = "core_ledger_state.nodes";
@@ -54,11 +49,10 @@ export const EVENT_KINDS = Object.freeze([
 const kinds = EVENT_KINDS.map((kind) => `'${kind}'`).join(", ");
 
 /**
- * `core-ledger-state`'s migrations: `001`, which creates every table of the part, and `002`, which adds a zswap
- * output's preimage evidence to `core_ledger_state.events` (its kind and, for a ciphertext, its bytes), with the
- * constraints that keep them consistent: a known kind; a kind exactly on zswap outputs; a ciphertext exactly with
- * `ciphertext` evidence; 224 bytes. `002` first refuses a table that holds any row (see the module comment). Each
- * applied once, recorded under `core-ledger-state`, never changed; a later version adds its own after them.
+ * `core-ledger-state`'s migration `001`, which creates every table of the part. A zswap output's preimage evidence on
+ * `core_ledger_state.events` (its kind and, for a ciphertext, its bytes) is kept consistent by four named constraints: a
+ * known kind; a kind exactly on zswap outputs; a ciphertext exactly with `ciphertext` evidence; 224 bytes. Applied
+ * once, recorded under `core-ledger-state`, never changed; a later version adds its own after it.
  */
 export const CORE_LEDGER_STATE_MIGRATIONS: readonly { readonly id: string; readonly sql: string }[] = Object.freeze([
   {
@@ -85,16 +79,14 @@ CREATE TABLE ${STATES_TABLE} (
   dust_generation_first_free bigint NOT NULL CHECK (dust_generation_first_free >= 0),
   dust_generation_root bytea NOT NULL,
   PRIMARY KEY (height)
-) PARTITION BY RANGE (height);
-${heightPartitionsSql(STATES_TABLE)}
+);
 CREATE TABLE ${SEGMENT_RESULTS_TABLE} (
   height bigint NOT NULL CHECK (height >= 0),
   tx_index bigint NOT NULL CHECK (tx_index >= 0),
   segment integer NOT NULL CHECK (segment >= 0),
   success boolean NOT NULL,
   PRIMARY KEY (height, tx_index, segment)
-) PARTITION BY RANGE (height);
-${heightPartitionsSql(SEGMENT_RESULTS_TABLE)}
+);
 CREATE TABLE ${EVENTS_TABLE} (
   height bigint NOT NULL CHECK (height >= 0),
   tx_index bigint NOT NULL CHECK (tx_index >= 0),
@@ -107,9 +99,14 @@ CREATE TABLE ${EVENTS_TABLE} (
   commitment bytea,
   tree_index bigint CHECK (tree_index >= 0),
   contract_address bytea,
+  evidence text,
+  ciphertext bytea,
+  CONSTRAINT events_evidence_kind CHECK (evidence IN ('ciphertext', 'public', 'none')),
+  CONSTRAINT events_evidence_of_zswap_output CHECK ((kind = 'zswap-output') = (evidence IS NOT NULL)),
+  CONSTRAINT events_ciphertext_of_ciphertext CHECK ((evidence IS NOT DISTINCT FROM 'ciphertext') = (ciphertext IS NOT NULL)),
+  CONSTRAINT events_ciphertext_length CHECK (octet_length(ciphertext) = ${ZSWAP_CIPHERTEXT_BYTES}),
   PRIMARY KEY (height, tx_index, event_index)
-) PARTITION BY RANGE (height);
-${heightPartitionsSql(EVENTS_TABLE)}
+);
 CREATE TABLE ${REF_COUNTS_TABLE} (
   node_key bytea NOT NULL CHECK (octet_length(node_key) = 32),
   count integer NOT NULL CHECK (count > 0),
@@ -119,26 +116,6 @@ CREATE TABLE ${UNREFERENCED_TABLE} (
   node_key bytea NOT NULL CHECK (octet_length(node_key) = 32),
   PRIMARY KEY (node_key)
 );`,
-  },
-  {
-    id: "002",
-    sql: `DO $refuse$
-BEGIN
-  IF EXISTS (SELECT 1 FROM ${EVENTS_TABLE}) THEN
-    RAISE EXCEPTION USING ERRCODE = 'object_not_in_prerequisite_state', MESSAGE =
-      '${EVENTS_TABLE} holds rows a build before this version wrote, without the zswap output evidence columns this ' ||
-      'migration adds, so its digests would differ from those of a database synced from empty by this version: ' ||
-      'this database must be synced again from an empty one';
-  END IF;
-END
-$refuse$;
-ALTER TABLE ${EVENTS_TABLE}
-  ADD COLUMN evidence text,
-  ADD COLUMN ciphertext bytea,
-  ADD CONSTRAINT events_evidence_kind CHECK (evidence IN ('ciphertext', 'public', 'none')),
-  ADD CONSTRAINT events_evidence_of_zswap_output CHECK ((kind = 'zswap-output') = (evidence IS NOT NULL)),
-  ADD CONSTRAINT events_ciphertext_of_ciphertext CHECK ((evidence IS NOT DISTINCT FROM 'ciphertext') = (ciphertext IS NOT NULL)),
-  ADD CONSTRAINT events_ciphertext_length CHECK (octet_length(ciphertext) = ${ZSWAP_CIPHERTEXT_BYTES});`,
   },
 ]);
 

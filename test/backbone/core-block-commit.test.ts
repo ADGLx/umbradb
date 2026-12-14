@@ -18,11 +18,6 @@ import {
   openedCursorHeight,
   readCursor,
 } from "../../src/backbone/core-block-commit/sql.js";
-import {
-  HEIGHT_PARTITION_SIZE,
-  heightPartitionsSql,
-  PRECREATED_HEIGHT_PARTITIONS,
-} from "../../src/backbone/height-partitions.js";
 import { UMBRADB_VERSION } from "../../src/config/build.js";
 import type { BlockWriteHandle, Database } from "../../src/db/api.js";
 import { UmbraError } from "../../src/db/errors.js";
@@ -40,11 +35,9 @@ import { STAND_IN_LEDGER, STAND_IN_SPEC_VERSION, standInHeader, standInItems } f
 
 /**
  * `core-block-commit`. It has:
- * - the `blocks` table: height, hash, parent hash, spec version, ledger version and block time. It is range-partitioned
- *   by height as 0.9.5's `chain_archive` store was (1,000,000 heights per partition, five of them and a default), and
- *   its last row is the cursor;
- * - the unpartitioned `hashes` table, whose primary key makes a repeated hash fail the block with
- *   `duplicate-block-hash`;
+ * - the `blocks` table: height, hash, parent hash, spec version, ledger version and block time; its last row is the
+ *   cursor;
+ * - the `hashes` table, whose primary key makes a repeated hash fail the block with `duplicate-block-hash`;
  * - the parent check, after it, which fails with `parent-mismatch` a block whose parent is not the block stored at
  *   h − 1, or a block other than S with no block stored at h − 1 (its stored hash null). S comes from the part's
  *   process context, as the runner gives it (`contextAt`).
@@ -181,38 +174,14 @@ describe("core-block-commit's declaration", () => {
     expect(CORE_BLOCK_COMMIT_MIGRATIONS.map(({ id }) => id)).toEqual(["001"]);
     const [migration] = CORE_BLOCK_COMMIT_MIGRATIONS;
     const sql = migration?.sql as string;
-    expect(sql).toContain("PARTITION BY RANGE (height)");
-    expect(sql).toContain(heightPartitionsSql("core_block_commit.blocks"));
+    expect(sql).not.toContain("PARTITION");
     expect(sql).toContain("block_time timestamptz NOT NULL");
     expect(createHash("sha256").update(sql, "utf8").digest("hex")).toBe(MIGRATION_001_SHA256);
   });
 });
 
 /** The pinned SHA-256 of migration 001's text: changing the text changes every database's checksum. */
-const MIGRATION_001_SHA256 = "709223680f3fa5cdc25fd580b8c9eab24cf3cef6cd3891618b54a9e16a85d3da";
-
-describe("the height partitions (0.9.5's chain_archive layout, kept)", () => {
-  it("are 1,000,000 heights each, five of them from 0, and a default partition for every height above", () => {
-    expect(HEIGHT_PARTITION_SIZE).toBe(1_000_000);
-    expect(PRECREATED_HEIGHT_PARTITIONS).toBe(5);
-    expect(heightPartitionsSql("s.t")).toBe(
-      [
-        "CREATE TABLE s.t_p0 PARTITION OF s.t FOR VALUES FROM (0) TO (1000000);",
-        "CREATE TABLE s.t_p1 PARTITION OF s.t FOR VALUES FROM (1000000) TO (2000000);",
-        "CREATE TABLE s.t_p2 PARTITION OF s.t FOR VALUES FROM (2000000) TO (3000000);",
-        "CREATE TABLE s.t_p3 PARTITION OF s.t FOR VALUES FROM (3000000) TO (4000000);",
-        "CREATE TABLE s.t_p4 PARTITION OF s.t FOR VALUES FROM (4000000) TO (5000000);",
-        "CREATE TABLE s.t_default PARTITION OF s.t DEFAULT;",
-      ].join("\n"),
-    );
-  });
-
-  it("refuses a table name that is not schema.table in lowercase identifiers, before any SQL is made", () => {
-    for (const name of ["t", "S.t", "s.t; DROP TABLE x", 's."t"', "s.t.u", "s.", ".t", "s.1t"]) {
-      expect(() => heightPartitionsSql(name), name).toThrow(/schema\.table/);
-    }
-  });
-});
+const MIGRATION_001_SHA256 = "fabb4162feb307d633eede1b24253dbf1b755117d60519aa1e72039493aaa05b";
 
 describe("the block items core-block-commit reads (the block-header and ledger-version)", () => {
   // Refused before anything is sent: a handle that records every statement shows none.
@@ -314,32 +283,17 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
   beforeAll(() => backend.start(), 180_000);
   afterAll(() => backend.stop(), 60_000);
 
-  it("creates blocks partitioned by range on height, its partitions and bounds, and hashes unpartitioned", async () => {
+  it("creates both tables as plain tables, no partition of either", async () => {
     const { rows } = await committed(backend);
     expect(
       await rows(
-        "SELECT p.partstrat AS strategy, a.attname AS key FROM pg_partitioned_table p " +
-          "JOIN pg_attribute a ON a.attrelid = p.partrelid AND a.attnum = p.partattrs[0] " +
-          "WHERE p.partrelid = 'core_block_commit.blocks'::regclass",
+        "SELECT c.relname AS name, c.relkind AS kind, c.relispartition AS partition FROM pg_class c " +
+          "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'core_block_commit' AND c.relkind IN ('r', 'p') ORDER BY 1",
       ),
-    ).toEqual([{ strategy: "r", key: "height" }]);
-    const partitions = await rows(
-      "SELECT c.relname AS name, pg_get_expr(c.relpartbound, c.oid) AS bound FROM pg_inherits i " +
-        "JOIN pg_class c ON c.oid = i.inhrelid WHERE i.inhparent = 'core_block_commit.blocks'::regclass ORDER BY 1",
-    );
-    expect(partitions).toEqual([
-      { name: "blocks_default", bound: "DEFAULT" },
-      { name: "blocks_p0", bound: "FOR VALUES FROM ('0') TO ('1000000')" },
-      { name: "blocks_p1", bound: "FOR VALUES FROM ('1000000') TO ('2000000')" },
-      { name: "blocks_p2", bound: "FOR VALUES FROM ('2000000') TO ('3000000')" },
-      { name: "blocks_p3", bound: "FOR VALUES FROM ('3000000') TO ('4000000')" },
-      { name: "blocks_p4", bound: "FOR VALUES FROM ('4000000') TO ('5000000')" },
+    ).toEqual([
+      { name: "blocks", kind: "r", partition: false },
+      { name: "hashes", kind: "r", partition: false },
     ]);
-    expect(
-      await rows(
-        "SELECT relkind AS kind, relispartition AS partition FROM pg_class WHERE oid = 'core_block_commit.hashes'::regclass",
-      ),
-    ).toEqual([{ kind: "r", partition: false }]);
   }, 60_000);
 
   it("gives both tables the columns, keys and checks, owned by the part's role", async () => {
@@ -378,16 +332,7 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
       "SELECT tablename AS t, tableowner AS owner FROM pg_tables WHERE schemaname = 'core_block_commit' ORDER BY 1",
     );
     expect(owners.map((row) => row.owner)).toEqual(Array(owners.length).fill("umbradb_m_core_block_commit"));
-    expect(owners.map((row) => row.t)).toEqual([
-      "blocks",
-      "blocks_default",
-      "blocks_p0",
-      "blocks_p1",
-      "blocks_p2",
-      "blocks_p3",
-      "blocks_p4",
-      "hashes",
-    ]);
+    expect(owners.map((row) => row.t)).toEqual(["blocks", "hashes"]);
   }, 60_000);
 
   it("writes each block's row and its hash's row in the block's transaction, under the part's role", async () => {
@@ -448,11 +393,10 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
     expect(wrong.map((row) => row.text)).toEqual(["5138-11-16T09:46:39.998992Z", "9999-12-31T23:59:59.999008Z"]);
   }, 60_000);
 
-  it("refuses a hash a block already has — in another height partition too — with duplicate-block-hash", async () => {
-    const { block, rows } = await committed(backend, BigInt(HEIGHT_PARTITION_SIZE - 2));
-    const p0 = HEIGHT_PARTITION_SIZE - 2;
-    for (const height of [p0, p0 + 1, p0 + 2].map(BigInt)) await block(contextOf(inMemoryBlock(height)));
-    // Height 1,000,001 (partition p1) repeats 999,999's hash (partition p0); its parent is 1,000,000's: it links.
+  it("refuses a hash a block already has, two heights below, with duplicate-block-hash", async () => {
+    const { block, rows } = await committed(backend, 999_998n);
+    for (const height of [999_998n, 999_999n, 1_000_000n]) await block(contextOf(inMemoryBlock(height)));
+    // Height 1,000,001 repeats 999,999's hash; its parent is 1,000,000's: it links.
     const repeated = blockAt(1_000_001n, { hash: inMemoryBlock(999_999n).hash });
     const error = await failureOf(block(contextOf(repeated)));
     expect(codeOf(error)).toBe("duplicate-block-hash");
@@ -464,15 +408,11 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
     expect((error as UmbraError).cause).toMatchObject({ code: "database-error", details: { sqlstate: "23505", constraint: "hashes_pkey" } });
     expect(await rows("SELECT max(height) AS h FROM core_block_commit.blocks")).toEqual([{ h: 1_000_000n }]);
     expect(await rows("SELECT count(*)::int AS n FROM core_block_commit.hashes")).toEqual([{ n: 3 }]);
-    // The same block with a fresh hash commits, in p1.
+    // The same block with a fresh hash commits.
     await block(contextOf(blockAt(1_000_001n)));
-    expect(
-      await rows(
-        "SELECT height, tableoid::regclass::text AS partition FROM core_block_commit.blocks WHERE height IN (999999, 1000001) ORDER BY 1",
-      ),
-    ).toEqual([
-      { height: 999_999n, partition: "core_block_commit.blocks_p0" },
-      { height: 1_000_001n, partition: "core_block_commit.blocks_p1" },
+    expect(await rows("SELECT height FROM core_block_commit.blocks WHERE height IN (999999, 1000001) ORDER BY 1")).toEqual([
+      { height: 999_999n },
+      { height: 1_000_001n },
     ]);
   }, 60_000);
 
@@ -569,7 +509,7 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
     expect(codeOf(await failureOf(fresh(linking, (w, b) => commitBlock(w, b, 1n))))).toBe("duplicate-block-hash");
   }, 60_000);
 
-  it("reads the cursor as the highest height across partitions, none before the table exists or while it is empty", async () => {
+  it("reads the cursor as the highest height, none before the table exists or while it is empty", async () => {
     const { db } = await backend.database("SELECT 1", cursorHeight);
     expect(await db.read((read) => readCursor(read))).toBeNull();
     expect(await db.read(async (read) => read.height)).toBeNull();
@@ -588,7 +528,7 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
     };
     const write = (b: BlockRef) =>
       db.transaction((tx) => openBlockWrites(tx, plan, { height: null }).write("core-block-commit", (w) => rowsOnly(w, contextOf(b))));
-    // A row in the default partition, then lower heights in p0 and p4: the highest is the cursor.
+    // A high row, then lower heights written after it: the highest is the cursor.
     for (const height of [5_000_007n, 3n, 4_999_999n]) await write(inMemoryBlock(height));
     const cursor = await db.read((read) => readCursor(read));
     expect(cursor).toEqual(inMemoryBlock(5_000_007n));
@@ -601,11 +541,6 @@ describe.each(BACKENDS)("core_block_commit's tables on $name", (backend) => {
       );
       expect(await readCursor(tx)).toEqual(inMemoryBlock(5_000_008n));
     });
-    expect(
-      await db.read((read) =>
-        read.query("SELECT tableoid::regclass::text AS p FROM core_block_commit.blocks WHERE height = 5000007"),
-      ),
-    ).toEqual([{ p: "core_block_commit.blocks_default" }]);
   }, 60_000);
 
   it("fails a block whose height is already there", async () => {

@@ -2,7 +2,7 @@
  * The SQL of the shared item `contract-logs` (`./contract-logs.ts`): its schema and tables, its migrations, and the
  * statements its providers write each block's logs and unresolved log sites with.
  *
- * **The tables**, both append-only and range-partitioned by height, are keyed by `(height, tx_index, log_index)`, where
+ * **The tables**, both append-only, are keyed by `(height, tx_index, log_index)`, where
  * `log_index` is the number of the log site in the block (`./contract-logs.ts`):
  * - `contract_logs.logs` (migration `001`): one row per log. Each row holds the contract's address, the entry point,
  *   the logical segment, the log's version and event type, and its data in the ledger's tagged serialization.
@@ -14,7 +14,6 @@
 
 import type { BlockWriteHandle } from "../../db/api.js";
 import type { LogEventType } from "../../ledger/types.js";
-import { heightPartitionsSql } from "../height-partitions.js";
 import type { ContractLog, UnresolvedLogSite } from "./contract-logs.js";
 
 /** Its schema: the item's name with `-` replaced by `_`, as for every shared item. */
@@ -85,8 +84,7 @@ export const CONTRACT_LOGS_MIGRATIONS: readonly { readonly id: string; readonly 
   event_type text NOT NULL CHECK (event_type IN (${types})),
   data bytea NOT NULL,
   PRIMARY KEY (height, tx_index, log_index)
-) PARTITION BY RANGE (height);
-${heightPartitionsSql(LOGS_TABLE)}`,
+);`,
   },
   /** This is only for core-contract-logs-fast */
   {
@@ -103,8 +101,7 @@ ${heightPartitionsSql(LOGS_TABLE)}`,
   call_index bigint NOT NULL CHECK (call_index >= 0),
   op_index bigint NOT NULL CHECK (op_index >= 0),
   PRIMARY KEY (height, tx_index, log_index)
-) PARTITION BY RANGE (height);
-${heightPartitionsSql(UNRESOLVED_TABLE)}`,
+);`,
   },
 ]);
 

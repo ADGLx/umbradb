@@ -3,13 +3,11 @@
  * block's outcomes with.
  *
  * **The table** `core_tx_results.results (height, tx_index) → outcome` has one row per transaction, its outcome one
- * of `success`, `partial` and `failure` (a `CHECK`). It is append-only and range-partitioned by height
- * (`../height-partitions.ts`).
+ * of `success`, `partial` and `failure` (a `CHECK`). It is append-only.
  */
 
 import type { BlockWriteHandle } from "../../db/api.js";
 import type { ChainOutcome } from "../../ledger/types.js";
-import { heightPartitionsSql } from "../height-partitions.js";
 
 /** Its table: one row per transaction. */
 export const RESULTS_TABLE = "core_tx_results.results";
@@ -23,8 +21,7 @@ export const CORE_TX_RESULTS_MIGRATIONS: readonly { readonly id: string; readonl
   tx_index bigint NOT NULL CHECK (tx_index >= 0),
   outcome text NOT NULL CHECK (outcome IN ('success', 'partial', 'failure')),
   PRIMARY KEY (height, tx_index)
-) PARTITION BY RANGE (height);
-${heightPartitionsSql(RESULTS_TABLE)}`,
+);`,
   },
 ]);
 

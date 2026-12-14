@@ -4,11 +4,10 @@
  *
  * **The table** `core_contract_states.states (contract_address, height) → state_key, zswap_state_key` has one row per
  * contract and block: the key of the contract's state after the block, and the key of its zswap state. All three are
- * 32 bytes (`CHECK`s). The table is append-only and range-partitioned by height (`../height-partitions.ts`).
+ * 32 bytes (`CHECK`s). The table is append-only.
  */
 
 import type { BlockWriteHandle } from "../../db/api.js";
-import { heightPartitionsSql } from "../height-partitions.js";
 
 /** Its table: one row per contract and block. */
 export const STATES_TABLE = "core_contract_states.states";
@@ -23,8 +22,7 @@ export const CONTRACT_STATES_MIGRATIONS: readonly { readonly id: string; readonl
   state_key bytea NOT NULL CHECK (octet_length(state_key) = 32),
   zswap_state_key bytea NOT NULL CHECK (octet_length(zswap_state_key) = 32),
   PRIMARY KEY (contract_address, height)
-) PARTITION BY RANGE (height);
-${heightPartitionsSql(STATES_TABLE)}`,
+);`,
   },
 ]);
 

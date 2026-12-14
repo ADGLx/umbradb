@@ -72,9 +72,9 @@ vi.mock("../../src/ledger/networks.js", async (importOriginal) => {
  *   tape, the real node's genesis is checked against a mainnet and a preprod configuration (skipped without
  *   `UMBRADB_TAPES`).
  * - After block S commits on an empty database, `core_chain.identity` holds the genesis hash, S and the anchor hash.
- * - There is one `blocks` and one `hashes` row per height, and the cursor is the last `blocks` row. Take a block in
- *   another height partition whose parent links to the cursor but whose hash repeats an earlier block's: it fails with
- *   `duplicate-block-hash`, not `parent-mismatch`, and processing halts. The same block with a fresh hash commits.
+ * - There is one `blocks` and one `hashes` row per height, and the cursor is the last `blocks` row. Take a block whose
+ *   parent links to the cursor but whose hash repeats an earlier block's: it fails with `duplicate-block-hash`, not
+ *   `parent-mismatch`, and processing halts. The same block with a fresh hash commits.
  * - The node's milliseconds are stored in `block_time` exactly (the block-time part of the criterion).
  * - A module that requires `db` gets the read-only item `core-chain` publishes.
  *
@@ -779,7 +779,7 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
 
   // ── the blocks table ───────────────────────────────────────────────────────────────────────────────────────
 
-  /** S just below the first partition boundary, so heights S…1,000,002 span the partitions p0 and p1. */
+  /** A start above 0, a mid-chain start, so heights S…1,000,002 cross a height that is not S's neighbour. */
   const S90 = 999_998n;
 
   /**
@@ -798,12 +798,12 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
     readonly cursor: { readonly halted: unknown; readonly restarted: unknown };
   }
 
-  /** The `blocks` and `hashes` rows, per height: the hash, and in which partition (`blocks`). */
+  /** The `blocks` and `hashes` rows, per height: the hash, and its `hashes` rows. */
   const rowsOf = async (db: ProcessDatabase) =>
     JSON.stringify(
       await outside(
         db,
-        "SELECT b.height::text AS h, encode(b.hash, 'hex') AS hash, b.tableoid::regclass::text AS partition, " +
+        "SELECT b.height::text AS h, encode(b.hash, 'hex') AS hash, " +
           "(SELECT count(*) FROM core_block_commit.hashes x WHERE x.height = b.height AND x.hash = b.hash)::int AS hashes, " +
           "(SELECT count(*) FROM core_block_commit.hashes)::int AS total FROM core_block_commit.blocks b ORDER BY b.height",
       ),
@@ -856,7 +856,6 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
       rows.push({
         h: String(h),
         hash: hex(inMemoryBlock(h).hash).slice(2),
-        partition: h < 1_000_000n ? "core_block_commit.blocks_p0" : "core_block_commit.blocks_p1",
         hashes: 1,
         total: Number(to - from + 1n),
       });
@@ -877,12 +876,12 @@ export const chainProcessTests = (backend: ProcessBackend) => describe(`the chai
     return problems;
   }
 
-  /** At 1,000,001 (partition p1): a block whose parent is 1,000,000's — it links — and whose hash is 999,999's (p0). */
+  /** At 1,000,001: a block whose parent is 1,000,000's — it links — and whose hash is 999,999's. */
   const linking = (): BlockRef => ({ ...inMemoryBlock(1_000_001n), hash: inMemoryBlock(999_999n).hash });
   /** At 1,000,001: block 999,999 delivered again — its hash and its parent are 999,999's. */
   const again = (): BlockRef => ({ ...inMemoryBlock(999_999n), height: 1_000_001n });
 
-  it("one blocks and one hashes row per height; a linking block repeating a hash in another partition halts with duplicate-block-hash; a fresh hash commits", async () => {
+  it("one blocks and one hashes row per height; a linking block repeating an earlier hash halts with duplicate-block-hash; a fresh hash commits", async () => {
     expect(a90Problems(await a90Run(linking()), 1_000_001n)).toEqual([]);
   }, PATIENCE_MS * 2);
 

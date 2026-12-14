@@ -423,7 +423,7 @@ export const REGISTRY: Readonly<Record<string, readonly CodeTest[]>> = Object.fr
   "halt:duplicate-block-hash": [
     {
       file: "test/backbone/chain-process.ts",
-      test: "one blocks and one hashes row per height; a linking block repeating a hash in another partition halts with duplicate-block-hash; a fresh hash commits",
+      test: "one blocks and one hashes row per height; a linking block repeating an earlier hash halts with duplicate-block-hash; a fresh hash commits",
     },
   ],
   "halt:unknown-runtime": [

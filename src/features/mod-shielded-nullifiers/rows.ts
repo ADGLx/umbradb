@@ -3,7 +3,7 @@
  * (`core-ledger-state`'s `ledger-events` item), each a shielded nullifier the ledger added to its set, in chain order
  * `(height, tx_index, event_index)`. A Dust spend is another kind and is never read. Rows are selected by height, so a
  * read at a later committed height gives the heights asked. The table has no index on its kind: every statement is
- * bounded by height, which its key and its partitions start with.
+ * bounded by height, which its primary key starts with.
  *
  * Each orders by the table's columns, never by the text columns it returns. Three statements: the nullifiers of one height; the nullifiers from a row on, in chain order, a page at a time; the
  * count of nullifiers of each height of a range.

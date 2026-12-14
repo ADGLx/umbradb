@@ -13,8 +13,7 @@
  * - `fee_prices_offset`: where its 80 bytes of fee prices start.
  *
  * **`core_ledger_parameters.fee_prices (height)`**: one row for every height, the 80 bytes of the fee prices after
- * its block as the parameters serialize them (five `FixedPoint`s, each an `i128` little-endian). Range-partitioned by
- * height (`../height-partitions.ts`).
+ * its block as the parameters serialize them (five `FixedPoint`s, each an `i128` little-endian).
  *
  * Both are append-only. The parameters at a height are the last change at or below it with that height's fee prices
  * in place of its own.
@@ -22,7 +21,6 @@
 
 import type { BlockWriteHandle, ReadHandle } from "../../db/api.js";
 import { FEE_PRICES_BYTES } from "../../ledger/types.js";
-import { heightPartitionsSql } from "../height-partitions.js";
 
 /** The schema's tables. */
 export const CHANGES_TABLE = "core_ledger_parameters.changes";
@@ -51,8 +49,7 @@ CREATE TABLE ${FEE_PRICES_TABLE} (
   height bigint NOT NULL CHECK (height >= 0),
   fee_prices bytea NOT NULL CHECK (octet_length(fee_prices) = ${FEE_PRICES_BYTES}),
   PRIMARY KEY (height)
-) PARTITION BY RANGE (height);
-${heightPartitionsSql(FEE_PRICES_TABLE)}`,
+);`,
   },
 ]);
 

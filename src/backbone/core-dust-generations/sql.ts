@@ -3,7 +3,7 @@
  * writes each block's rows with.
  *
  * **The tables**, each keyed `(height, tx_index, event_index)` as the event's row of `core_ledger_state.events`, so
- * their key order is chain order, append-only and range-partitioned by height (`../height-partitions.ts`), and each
+ * their key order is chain order, append-only, and each
  * indexed by `(generation_index, height)`, the order a reader of the generation tree takes them in:
  * - `core_dust_generations.first_coins`, one row per first coin (`dust-initial-utxo`) of ledger 9 or later: the coin's
  *   `initial_value` (specks, a `u128`), `owner` (a Dust public key), `nonce`, `initial_nonce` (the Night output's, the
@@ -19,7 +19,6 @@
  */
 
 import type { BlockWriteHandle } from "../../db/api.js";
-import { heightPartitionsSql } from "../height-partitions.js";
 import type { DustFirstCoinRow, DustGenerationUpdateRow } from "./core-dust-generations.js";
 
 /** Its tables: one row per first coin, and one per generation update. */
@@ -49,8 +48,7 @@ export const DUST_GENERATIONS_MIGRATIONS: readonly { readonly id: string; readon
   dtime bigint CHECK (dtime >= 0),
   generation_leaf bytea NOT NULL CHECK (octet_length(generation_leaf) = 32),
   PRIMARY KEY (height, tx_index, event_index)
-) PARTITION BY RANGE (height);
-${heightPartitionsSql(FIRST_COINS_TABLE)}
+);
 CREATE INDEX first_coins_by_generation ON ${FIRST_COINS_TABLE} (generation_index, height);
 CREATE TABLE ${UPDATES_TABLE} (
   height bigint NOT NULL CHECK (height >= 0),
@@ -63,8 +61,7 @@ CREATE TABLE ${UPDATES_TABLE} (
   initial_nonce bytea NOT NULL CHECK (octet_length(initial_nonce) = 32),
   generation_leaf bytea NOT NULL CHECK (octet_length(generation_leaf) = 32),
   PRIMARY KEY (height, tx_index, event_index)
-) PARTITION BY RANGE (height);
-${heightPartitionsSql(UPDATES_TABLE)}
+);
 CREATE INDEX updates_by_generation ON ${UPDATES_TABLE} (generation_index, height);`,
   },
 ]);

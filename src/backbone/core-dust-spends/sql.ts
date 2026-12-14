@@ -11,13 +11,12 @@
  * - `commitment`: the new coin's commitment, 32 bytes as `nullifier`;
  * - `commitment_index`: the new coin's position in the Dust commitment tree.
  *
- * It is append-only and range-partitioned by height (`../height-partitions.ts`).
+ * It is append-only.
  */
 
 import type { BlockWriteHandle } from "../../db/api.js";
 import type { DustRow } from "../dust-events.js";
 import type { DustSpend } from "../../ledger/types.js";
-import { heightPartitionsSql } from "../height-partitions.js";
 
 /** Its table: one row per Dust spend. */
 export const SPENDS_TABLE = "core_dust_spends.spends";
@@ -39,8 +38,7 @@ export const DUST_SPENDS_MIGRATIONS: readonly { readonly id: string; readonly sq
   commitment bytea NOT NULL CHECK (octet_length(commitment) = 32),
   commitment_index bigint NOT NULL CHECK (commitment_index >= 0),
   PRIMARY KEY (height, tx_index, event_index)
-) PARTITION BY RANGE (height);
-${heightPartitionsSql(SPENDS_TABLE)}`,
+);`,
   },
 ]);
 
