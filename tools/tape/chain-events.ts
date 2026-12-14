@@ -9,8 +9,9 @@
  *   `MNSV` digest, over the tape's own `state_getRuntimeVersion` and `state_getMetadata` answers;
  * - its events are read with that runtime's metadata by `decodeChainEvents`
  *   (`src/backbone/core-chain-events/events.ts`).
- * Blocks are read by height, then hash (two branches' blocks at one height). A block whose parent's runtime version the tape does not hold (a tape's first height) is
- * read after the others, from the version they confirmed, as the sync's runtime cache gives it.
+ * Blocks are read by height, then hash (two branches' blocks at one height). A block whose parent's runtime version
+ * the tape does not hold (a tape's first height) is read after the others, from the version they confirmed, as the
+ * sync's runtime cache gives it. Any other failure stops the reading at once.
  *
  * **Encoding** ({@link encodeScaleValue}, {@link encodeChainEvents}): the exact inverse of the decoder's values
  * (`scale-value.ts`): a value decoded with a registry encodes back to the same bytes. A value of any other form is
@@ -190,12 +191,14 @@ async function readTape(
   };
   const out = new Map<string, TapeEventsBlock>();
   const later: (typeof entries)[number][] = [];
-  // A block that fails is read again after the others: one whose parent's runtime the tape lacks then takes the
-  // version they confirmed, and any other failure recurs.
+  // Only a block whose parent's runtime the tape lacks is read again after the others, from the version they
+  // confirmed. Any other failure stops here: once a later block confirms a version, the runtime cache gives that
+  // version's metadata without its check, so a block that failed the check would be read again without it.
   for (const entry of entries) {
     try {
       out.set(entry.hash, await read(entry));
-    } catch {
+    } catch (error) {
+      if (!(error instanceof NotOnTape)) throw error;
       later.push(entry);
     }
   }

@@ -35,6 +35,7 @@ import {
   hex,
   MAINNET_PALLETS,
   metadataOf,
+  runtimeVersion,
   subscriptions,
 } from "../backbone/fetch-fixtures.js";
 import { MANIFEST, tapeTest } from "./real/real-tapes.js";
@@ -680,6 +681,42 @@ describe("reading a tape: readTapeEvents", () => {
     const twos = blocks.filter((block) => block.height === 2n).map((block) => block.hash);
     expect(twos).toEqual([FORK.hex, (CHAIN[2] as (typeof CHAIN)[number]).hex].sort());
     expect(blocks.find((block) => block.height === 1n)?.chainEvents).toHaveLength(3);
+  });
+
+  it("stops at a block neither of whose runtimes has its MNSV version, though a later block confirms it", async () => {
+    // Blocks 1 and 2 carry the upgrade's version. Block 1's parent and own state both have runtime 2.0, so neither has
+    // that version. Block 2's own state has the upgrade (a delayed upgrade), which confirms the version.
+    const upgrade = eventsRuntime(RUNTIME.specVersion + 100, V2_0);
+    type Block = (typeof CHAIN)[number];
+    const chain = chainOf(2n, (height) => (height === 0n ? {} : { specVersion: upgrade.specVersion }));
+    const [zero, one, two] = chain as [Block, Block, Block];
+    const stateOf = (block: Block, runtime: typeof RUNTIME, metadata: boolean): TapeRecord[] => [
+      { method: "state_getRuntimeVersion", params: [block.hex], result: runtimeVersion(runtime.specVersion) },
+      ...(metadata ? [{ method: "state_getMetadata", params: [block.hex], result: hex(runtime.metadata) }] : []),
+    ];
+    const blockOne = finalizedWithEvents(one, RUNTIME, EVENTS[1] ?? null);
+    const rest = [
+      ...stateOf(one, RUNTIME, false),
+      ...finalizedWithEvents(two, upgrade, EVENTS[2] ?? null),
+      ...stateOf(two, upgrade, true),
+    ];
+    const start = finalizedWithEvents(zero, RUNTIME, null, true);
+    // Without block 1, block 2 is read with the upgrade's metadata.
+    const without = await readTapeEvents([...start, ...rest]);
+    expect(without.map((block) => [block.height, block.specVersion])).toEqual([
+      [0n, RUNTIME.specVersion],
+      [2n, upgrade.specVersion],
+    ]);
+    expect(without[1]?.metadataBytes).toEqual(upgrade.metadata);
+    await expect(readTapeEvents([...start, ...blockOne, ...rest])).rejects.toMatchObject({
+      code: "metadata-mismatch",
+      details: {
+        height: 1n,
+        specVersion: upgrade.specVersion,
+        runtimeSpecVersion: RUNTIME.specVersion,
+        stateSpecVersion: RUNTIME.specVersion,
+      },
+    });
   });
 
   it("throws when a block's runtime is nowhere on the tape, or its events do not decode", async () => {
