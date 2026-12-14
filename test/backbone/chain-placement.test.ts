@@ -14,7 +14,8 @@ import type { BlockBody } from "../../src/backbone/core-block-fetch/items.js";
 import { readRuntimeMetadata } from "../../src/backbone/core-block-fetch/metadata.js";
 import { type ChainEvent, decodeChainEvents } from "../../src/backbone/core-chain-events/events.js";
 import type { ScaleValue } from "../../src/backbone/core-chain-events/scale-value.js";
-import { outcomeOf, txResultsOf, writeResultRows } from "../../src/backbone/core-tx-results/core-tx-results.js";
+import { outcomeOf } from "../../src/backbone/core-block-parsed/outcomes.js";
+import { txResultsItemOf, txResultsOf } from "../../src/backbone/core-tx-results/core-tx-results.js";
 import { loadLedgerPackage } from "../../src/ledger/load.js";
 import type { LedgerName, LedgerPackage, ParsedTransaction } from "../../src/ledger/types.js";
 import type { BlockContext } from "../../src/modules/declaration.js";
@@ -220,7 +221,6 @@ describe("placing a block's transactions", () => {
       eventIndex: 0,
       fields: { hash: fill(1) },
       topics: [],
-      bytes: new Uint8Array(0),
     });
     expect(() => placeTransactions(6n, { specVersion: 1, extrinsics: [] }, [fake], () => VIEW)).toThrow(
       /event 0, MidnightSystem::SystemTransactionApplied, has no serialized_system_transaction bytes/,
@@ -229,8 +229,18 @@ describe("placing a block's transactions", () => {
 });
 
 describe("each transaction's chain outcome", () => {
-  const transaction = (index: number, eventIndex: number | null): BlockTransaction =>
-    ({ index, eventIndex, phase: "apply-extrinsic", phaseIndex: 0, hash: fill(0), kind: "regular", size: 1, bytes: tx(0), segments: [] }) as BlockTransaction;
+  const transaction = (index: number, eventIndex: number | null, outcome: BlockTransaction["outcome"] = "success"): BlockTransaction => ({
+    index,
+    eventIndex,
+    phase: "apply-extrinsic",
+    phaseIndex: 0,
+    hash: fill(0),
+    kind: "regular",
+    size: 1,
+    bytes: tx(0),
+    segments: [],
+    outcome,
+  });
 
   it("gives TxApplied success, TxPartialSuccess partial, ExtrinsicFailed failure and SystemTransactionApplied success", () => {
     const { events } = block(2n, [], [ev.txApplied(1, fill(1)), ev.txPartial(2, fill(2)), ev.failed(3), ev.systemApplied(4, fill(4), tx(4))]);
@@ -246,12 +256,11 @@ describe("each transaction's chain outcome", () => {
     expect(() => outcomeOf(5n, transaction(0, 2), events)).toThrow(/names the chain event 2, which the block does not have/);
   });
 
-  it("gives tx-results in block-parsed's order, as ApplyInput.outcomes takes them", () => {
-    const { events } = block(2n, [], [ev.txPartial(3, fill(3)), ev.txApplied(1, fill(1))]);
-    const parsed: BlockParsed = { ledger: "v9", transactions: [transaction(0, 1), transaction(1, 0)] };
-    const context = { height: 2n, items: new Map<string, unknown>([["block-parsed", parsed], ["chain-events", events]]) } as unknown as BlockContext;
+  it("gives tx-results as block-parsed's outcomes in its order, as ApplyInput.outcomes takes them", () => {
+    const parsed: BlockParsed = { ledger: "v9", transactions: [transaction(0, 1, "failure"), transaction(1, 0, "partial")] };
+    const context = { height: 2n, items: new Map<string, unknown>([["block-parsed", parsed]]) } as unknown as BlockContext;
     const results = txResultsOf(context);
-    expect(results).toEqual(["success", "partial"]);
+    expect(results).toEqual(["failure", "partial"]);
     expect(Object.isFrozen(results)).toBe(true);
   });
 });
@@ -382,7 +391,7 @@ describe("the remaining refusals of placement, core-block-parsed and core-tx-res
 
   it("refuses a SystemTransactionApplied whose fields are no record, and names every Midnight extrinsic without an outcome", () => {
     const fake = (fields: ScaleValue): ChainEvent =>
-      Object.freeze({ index: 0, phase: "finalization", phaseIndex: null, pallet: "MidnightSystem", palletIndex: 6, name: "SystemTransactionApplied", eventIndex: 0, fields, topics: [], bytes: new Uint8Array(0) });
+      Object.freeze({ index: 0, phase: "finalization", phaseIndex: null, pallet: "MidnightSystem", palletIndex: 6, name: "SystemTransactionApplied", eventIndex: 0, fields, topics: [] });
     expect(() => placeTransactions(3n, { specVersion: 1, extrinsics: [] }, [fake("x")], () => VIEW)).toThrow(/has no serialized_system_transaction bytes/);
     expect(() => placeTransactions(3n, { specVersion: 1, extrinsics: [] }, [fake({ serialized_system_transaction: "0x00" })], () => VIEW)).toThrow(
       /has no serialized_system_transaction bytes/,
@@ -396,7 +405,7 @@ describe("the remaining refusals of placement, core-block-parsed and core-tx-res
     const w = { execute: async () => 1 };
     await expect(writeTransactionRows(w, context({}))).rejects.toThrow(/has no block-parsed item core-tx-results|has no block-parsed item core-block-parsed can read/);
     expect(() => txResultsOf(context({ "chain-events": [] }))).toThrow(/has no block-parsed item core-tx-results can read/);
-    await expect(writeResultRows(w, context({}))).rejects.toThrow(/the block at height 8 has no tx-results item core-tx-results can write/);
+    expect(() => txResultsItemOf(context({}))).toThrow(/the block at height 8 has no tx-results item core-tx-results provides/);
     const regular = zswapOutputTransaction(RAW.v9);
     const { events } = block(8n, [], [ev.systemApplied(0, fill(1), regular)]);
     const items = {

@@ -114,6 +114,33 @@ const FINAL: Readonly<Record<string, Expected>> = {
     ],
     indexes: [],
   },
+  "core_block_parsed.transactions": {
+    columns: [
+      "height bigint NOT NULL",
+      "tx_index integer NOT NULL",
+      "size integer NOT NULL",
+      "event_index integer",
+      "phase_index integer",
+      "tx_hash bytea NOT NULL",
+      "kind text NOT NULL",
+      "outcome text NOT NULL",
+    ],
+    constraints: [
+      "CHECK (((event_index IS NOT NULL) OR (height = 0)))",
+      "CHECK (((phase_index IS NOT NULL) OR (kind = 'system'::text) OR (height = 0)))",
+      "CHECK (((phase_index IS NULL) OR (event_index IS NOT NULL)))",
+      "CHECK ((event_index >= 0))",
+      "CHECK ((height >= 0))",
+      "CHECK ((kind = ANY (ARRAY['regular'::text, 'system'::text])))",
+      "CHECK ((octet_length(tx_hash) = 32))",
+      "CHECK ((outcome = ANY (ARRAY['success'::text, 'partial'::text, 'failure'::text])))",
+      "CHECK ((phase_index >= 0))",
+      "CHECK ((size > 0))",
+      "CHECK ((tx_index >= 0))",
+      "PRIMARY KEY (height, tx_index)",
+    ],
+    indexes: [],
+  },
   "core_chain.config": {
     columns: [
       "entry_id text NOT NULL",
@@ -452,42 +479,6 @@ const FINAL: Readonly<Record<string, Expected>> = {
   },
 };
 
-/** Replaced by the chain events change: the outcome on `transactions`, and no `core_tx_results` table. */
-const REPLACED_BY_CHAIN_EVENTS: Readonly<Record<string, Expected>> = {
-  "core_block_parsed.transactions": {
-    columns: [
-      "height bigint NOT NULL",
-      "tx_index integer NOT NULL",
-      "tx_hash bytea NOT NULL",
-      "kind text NOT NULL",
-      "size integer NOT NULL",
-    ],
-    constraints: [
-      "CHECK ((height >= 0))",
-      "CHECK ((kind = ANY (ARRAY['regular'::text, 'system'::text])))",
-      "CHECK ((octet_length(tx_hash) = 32))",
-      "CHECK ((size > 0))",
-      "CHECK ((tx_index >= 0))",
-      "PRIMARY KEY (height, tx_index)",
-    ],
-    indexes: [],
-  },
-  "core_tx_results.results": {
-    columns: [
-      "height bigint NOT NULL",
-      "tx_index integer NOT NULL",
-      "outcome text NOT NULL",
-    ],
-    constraints: [
-      "CHECK ((height >= 0))",
-      "CHECK ((outcome = ANY (ARRAY['success'::text, 'partial'::text, 'failure'::text])))",
-      "CHECK ((tx_index >= 0))",
-      "PRIMARY KEY (height, tx_index)",
-    ],
-    indexes: [],
-  },
-};
-
 /** Replaced by the ledger events change: the event tables by kind, the tree tables, the DUST tables' columns. */
 const REPLACED_BY_LEDGER_EVENTS: Readonly<Record<string, Expected>> = {
   "core_dust_generations.first_coins": {
@@ -640,7 +631,7 @@ const REPLACED_BY_LEDGER_EVENTS: Readonly<Record<string, Expected>> = {
   },
 };
 
-const EXPECTED: Readonly<Record<string, Expected>> = { ...FINAL, ...REPLACED_BY_CHAIN_EVENTS, ...REPLACED_BY_LEDGER_EVENTS };
+const EXPECTED: Readonly<Record<string, Expected>> = { ...FINAL, ...REPLACED_BY_LEDGER_EVENTS };
 
 /** Tables checked by name only: the migration records, the change-capture tables, `core_unshielded`'s. */
 const BY_NAME_ONLY = /^(core_chain\.migrations|core_digest_shadow\.t_[0-9a-f]{32}|core_unshielded\.[a-z_]+)$/;

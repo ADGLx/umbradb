@@ -1,8 +1,8 @@
 /**
  * The core module `core-block-parsed`. It parses every block's Midnight transactions once, with the ledger package of
  * the block's ledger version, and provides them as the `block` item `block-parsed` and as one row per transaction in
- * `core_block_parsed.transactions`. It is off by default, and it may start mid-chain, since each block's transactions
- * are its own.
+ * `core_block_parsed.transactions`, with its outcome and the chain event that placed it. It is off by default, and it
+ * may start mid-chain, since each block's transactions are its own.
  *
  * **At `on-parse`** ({@link coreBlockParsedOnParse}) it:
  * - places the block's transactions in the order the ledger applied them (`./placement.ts`, from `block-body`,
@@ -16,12 +16,12 @@
  *   ledger hash other than the chain's refuses the block;
  * - puts `block-parsed` ({@link BlockParsed}), frozen: the ledger version and, per transaction, the ledger's plain data
  *   (`ParsedTransaction`: its index, hash, kind, size, bytes and segments) with where the chain put it (its phase,
- *   phase index and event index).
+ *   phase index and event index) and its outcome, read from that event (`./outcomes.ts`).
  *
  * A block without a transaction loads no ledger package.
  *
- * **At `on-db-write`** it writes one row per transaction in one statement. **The table** and every statement are in
- * `./sql.ts`.
+ * **At `on-db-write`** it writes one row per transaction in one statement, with its outcome, event index and phase
+ * index; block 0's have no event, so both indexes are null there. **The table** and every statement are in `./sql.ts`.
  *
  * **The worker's parses** are released once their block has committed, by the worker's host when the engine tells it
  * the `COMMIT` answered (`../../ledger/worker/host.ts`), and by this module when a queued best block is dropped
@@ -35,13 +35,14 @@
 import { z } from "zod";
 import { UMBRADB_VERSION } from "../../config/build.js";
 import type { BlockWriteHandle } from "../../db/api.js";
-import type { ParsedTransaction } from "../../ledger/types.js";
+import type { ChainOutcome, ParsedTransaction } from "../../ledger/types.js";
 import type { LedgerHost } from "../../ledger/worker/host.js";
 import { type BlockContext, defineModule, type ItemSink, type ProcessContext } from "../../modules/declaration.js";
 import { ledgerVersionOf } from "../core-block-commit/core-block-commit.js";
 import type { BlockBody } from "../core-block-fetch/items.js";
 import { chainEventsItemOf, metadataView, runtimeMetadataOf } from "../core-chain-events/core-chain-events.js";
 import type { ChainEvent, EventPhase } from "../core-chain-events/events.js";
+import { outcomeOf } from "./outcomes.js";
 import { inThreadParser, type TransactionParser, workerParser } from "./parser.js";
 import { MIDNIGHT, MIDNIGHT_SYSTEM, placeTransactions } from "./placement.js";
 import { CORE_BLOCK_PARSED_MIGRATIONS, insertTransactionRows } from "./sql.js";
@@ -63,6 +64,8 @@ export interface BlockTransaction extends ParsedTransaction {
   readonly phaseIndex: number | null;
   /** The chain event that applied or failed it (an index into `chain-events`); null at block 0, which has none. */
   readonly eventIndex: number | null;
+  /** Its outcome, from that event (`./outcomes.ts`); block 0's are all `success`. */
+  readonly outcome: ChainOutcome;
 }
 
 /** The `block-parsed` item (see the module comment). */
@@ -178,6 +181,7 @@ export async function blockParsedOf(b: BlockContext, options: BlockParsedOptions
       phase: transaction.phase,
       phaseIndex: transaction.phaseIndex,
       eventIndex: transaction.eventIndex,
+      outcome: outcomeOf(b.height, { index, eventIndex: transaction.eventIndex }, events),
     });
   });
   return Object.freeze({ ledger, transactions: Object.freeze(transactions) });

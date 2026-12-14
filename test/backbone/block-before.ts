@@ -325,7 +325,7 @@ export interface BeforeRun {
 }
 
 /** The schemas whose every row a run compares: the backbone's and the ledger modules'. */
-const ROW_SCHEMAS = ["core_block_commit", "core_ledger_state", "core_digest", "core_chain_events", "core_block_parsed", "core_tx_results"];
+const ROW_SCHEMAS = ["core_block_commit", "core_ledger_state", "core_digest", "core_chain_events", "core_block_parsed"];
 
 /**
  * Every row of the tables of {@link ROW_SCHEMAS} through `read`, by table: the MD5 of the rows' text in order, `nodes`

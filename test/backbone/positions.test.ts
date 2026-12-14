@@ -106,6 +106,17 @@ const ledgerEvent = (transaction: number) => ({
   ciphertext: null,
   dust: null,
 });
+/** A transaction row of `core_block_parsed.transactions`: index 0 placed by event 0 under extrinsic 0, unless given. */
+const transaction = (given: Partial<Parameters<typeof insertTransactionRows>[2][number]>) => ({
+  index: 0,
+  size: 1,
+  eventIndex: 0,
+  phaseIndex: 0,
+  hash: BYTES32,
+  kind: "regular" as const,
+  outcome: "success" as const,
+  ...given,
+});
 /** `sample` at `index`, under `phase` when given: a chain event its table takes, or `other_events` takes. */
 const chainEvent = (sample: ChainEvent, index: number, phase?: Phase): ChainEvent => ({ ...sample, ...phase, index });
 const REMARKED: ChainEvent = { ...VALID.success, pallet: "System", name: "Remarked", fields: [] };
@@ -149,7 +160,15 @@ const site = (transaction: number, index: number) => ({
 const CASES: readonly PositionCase[] = [
   {
     column: "core_block_parsed.transactions.tx_index",
-    write: (tx, h, p) => insertTransactionRows(tx, h, [{ index: p, hash: BYTES32, kind: "regular", size: 1, bytes: Uint8Array.of(1), segments: [] }]),
+    write: (tx, h, p) => insertTransactionRows(tx, h, [transaction({ index: p })]),
+  },
+  {
+    column: "core_block_parsed.transactions.event_index",
+    write: (tx, h, p) => insertTransactionRows(tx, h, [transaction({ eventIndex: p })]),
+  },
+  {
+    column: "core_block_parsed.transactions.phase_index",
+    write: (tx, h, p) => insertTransactionRows(tx, h, [transaction({ phaseIndex: p })]),
   },
   ...CHAIN_EVENT_CASES.flatMap(([table, sample, phase]): PositionCase[] => [
     {

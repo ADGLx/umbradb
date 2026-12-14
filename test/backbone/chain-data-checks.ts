@@ -172,13 +172,20 @@ async function parsedRows(db: ProcessDatabase): Promise<Record<string, unknown>[
   }));
 }
 
-/** `core_tx_results.results`' rows, by height and index. */
-async function resultRows(db: ProcessDatabase): Promise<Record<string, unknown>[]> {
-  const results = await db.query(
-    "SELECT height::text AS height, tx_index::text AS tx_index, outcome FROM core_tx_results.results AS r " +
-      "ORDER BY r.height, r.tx_index",
+/** `core_block_parsed.transactions`' outcomes and placing events, by height and index. */
+async function outcomeRows(db: ProcessDatabase): Promise<Record<string, unknown>[]> {
+  const rows = await db.query(
+    "SELECT height::text AS height, tx_index::text AS tx_index, outcome, event_index::text AS event_index, " +
+      "phase_index::text AS phase_index FROM core_block_parsed.transactions AS t ORDER BY t.height, t.tx_index",
   );
-  return results.map((row) => ({ height: BigInt(row.height as string), tx_index: BigInt(row.tx_index as string), outcome: row.outcome }));
+  const position = (value: unknown): number | null => (value === null ? null : Number(value));
+  return rows.map((row) => ({
+    height: BigInt(row.height as string),
+    tx_index: BigInt(row.tx_index as string),
+    outcome: row.outcome,
+    event_index: position(row.event_index),
+    phase_index: position(row.phase_index),
+  }));
 }
 
 /**
@@ -201,11 +208,25 @@ export async function a92Problems(db: ProcessDatabase, scenario: Scenario, deser
   return problems;
 }
 
-/** `core_tx_results.results` holds each transaction's outcome, as its chain event gives it. */
+/**
+ * `core_block_parsed.transactions` holds each transaction's outcome, as its chain event gives it, and, where the
+ * scenario gives it, that event's index and `ApplyExtrinsic` index.
+ */
 export async function a93Problems(db: ProcessDatabase, scenario: Scenario): Promise<string[]> {
-  const results = await resultRows(db);
-  const want = scenario.transactions.map((t) => ({ height: t.height, tx_index: BigInt(t.index), outcome: t.outcome }));
-  return text(results) === text(want) ? [] : [`core_tx_results.results holds ${text(results)}, expected ${text(want)}`];
+  const rows = await outcomeRows(db);
+  const placed = (row: Record<string, unknown> | undefined, given: boolean) => {
+    if (row === undefined || given) return row;
+    const { event_index: _event, phase_index: _phase, ...rest } = row;
+    return rest;
+  };
+  const have = rows.map((row, i) => placed(row, scenario.transactions[i]?.placement !== undefined));
+  const want = scenario.transactions.map((t) => ({
+    height: t.height,
+    tx_index: BigInt(t.index),
+    outcome: t.outcome,
+    ...(t.placement === undefined ? {} : { event_index: t.placement.eventIndex, phase_index: t.placement.phaseIndex }),
+  }));
+  return text(have) === text(want) ? [] : [`core_block_parsed.transactions' outcomes are ${text(have)}, expected ${text(want)}`];
 }
 
 /** The JSON value's text, for messages. */

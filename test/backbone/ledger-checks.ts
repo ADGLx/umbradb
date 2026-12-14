@@ -234,7 +234,6 @@ const PER_HEIGHT = [
   "core_chain_events.sessions",
   "core_chain_events.other_events",
   "core_block_parsed.transactions",
-  "core_tx_results.results",
   "core_ledger_state.states",
   "core_ledger_state.segment_results",
   "core_ledger_state.events",
@@ -261,14 +260,16 @@ export async function a106Problems(db: ProcessDatabase, status: ProcessStatus, b
   return problems;
 }
 
-/** The rows of `core_block_parsed.transactions` and `core_tx_results.results` at block 0, in body order. */
+/** The rows of `core_block_parsed.transactions` at block 0, in body order: all `success`, placed by no event. */
 export async function blockZeroProblems(db: ProcessDatabase, scenario: LedgerScenario): Promise<string[]> {
   const rows = await db.query(
-    `SELECT t.tx_index::text, t.kind, encode(t.tx_hash, 'hex') AS hash, r.outcome FROM core_block_parsed.transactions t
-     JOIN core_tx_results.results r USING (height, tx_index) WHERE t.height = 0 ORDER BY t.tx_index`,
+    `SELECT t.tx_index::text, t.kind, encode(t.tx_hash, 'hex') AS hash, t.outcome, t.event_index, t.phase_index
+     FROM core_block_parsed.transactions t WHERE t.height = 0 ORDER BY t.tx_index`,
   );
   const expected = scenario.transactions
     .filter((t) => t.height === 0n)
-    .map((t) => text({ tx_index: `${t.index}`, kind: t.kind, hash: hex(t.hash).slice(2), outcome: "success" }));
+    .map((t) =>
+      text({ tx_index: `${t.index}`, kind: t.kind, hash: hex(t.hash).slice(2), outcome: "success", event_index: null, phase_index: null }),
+    );
   return rowProblems("block 0's transactions", rows.map(text), expected);
 }

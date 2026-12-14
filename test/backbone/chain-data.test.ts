@@ -15,6 +15,7 @@ import {
   a92Scenario,
   a93Scenario,
   E,
+  initializationSystemScenario,
   ledgerTransactions,
   type Scenario,
   transactionSpec,
@@ -169,8 +170,14 @@ describe.each(PROCESS_BACKENDS)("chain data through the process on $name", (back
     ];
     const scenario = { start: 1n, head: 2n, records, transactions: [] } as unknown as Scenario;
     const { db, seen, process, deserialized } = await run(scenario);
-    const expected = { transactions: [transactionSpec(2n, 0, "regular", r), transactionSpec(2n, 1, "system", s)] } as unknown as Scenario;
+    const expected = {
+      transactions: [
+        transactionSpec(2n, 0, "regular", r, "success", { eventIndex: 1, phaseIndex: 1 }),
+        transactionSpec(2n, 1, "system", s, "success", { eventIndex: 3, phaseIndex: null }),
+      ],
+    } as unknown as Scenario;
     expect(await a92Problems(db, expected, deserialized)).toEqual([]);
+    expect(await a93Problems(db, expected)).toEqual([]);
     expect(process.seen.queue).toEqual([`best 2 ${block(2).hex.slice(0, 10)}`]);
     expect(process.node.count("chain_getBlock", [block(2).hex])).toBe(1);
     expect(seen.results.get(2n)).toEqual(["success", "success"]);
@@ -189,6 +196,19 @@ describe.each(PROCESS_BACKENDS)("chain data through the process on $name", (back
     expect(seen.results.get(0n)).toEqual(["success", "success", "success"]);
     expect(await a93Problems(db, scenario)).toEqual([]);
     expect((await storedEvents(db)).filter((event) => event.height === 0n)).toEqual([]);
+  }, PATIENCE_MS * 2);
+
+  it("a system transaction applied under initialization has no phase index, and its event is in other_events", async () => {
+    const scenario = initializationSystemScenario();
+    const { db, seen, deserialized } = await run(scenario);
+    expect(await a92Problems(db, scenario, deserialized)).toEqual([]);
+    expect(await a93Problems(db, scenario)).toEqual([]);
+    expect(await a91Problems(db, scenario)).toEqual([]);
+    expect(seen.parsed.get(1n)?.transactions.map((t) => [t.kind, t.phase, t.phaseIndex, t.eventIndex])).toEqual([
+      ["system", "initialization", null, 0],
+    ]);
+    const [other] = await db.query("SELECT phase, phase_index FROM core_chain_events.other_events WHERE height = 1");
+    expect(other).toEqual({ phase: "initialization", phase_index: null });
   }, PATIENCE_MS * 2);
 
   it("TxApplied, TxPartialSuccess and ExtrinsicFailed give success, partial and failure, matched by phase", async () => {

@@ -116,7 +116,7 @@ describe("the browser build in headless Chrome", () => {
         { height: "4", n: 2 },
         { height: "6", n: 3 },
       ]);
-      const results = await readOf(tab, "core", "SELECT count(*)::int AS n FROM core_tx_results.results WHERE outcome = 'success'");
+      const results = await readOf(tab, "core", "SELECT count(*)::int AS n FROM core_block_parsed.transactions WHERE outcome = 'success'");
       expect(results.rows).toEqual([{ n: 5 }]);
       // The admin endpoints, as calls on the worker's channel: live while the worker's heartbeat ticks, ready.
       const live = await call<{ status: number; body: { live: boolean; heartbeatAgeMs: number } }>(tab, "core", "admin", "/health/live");

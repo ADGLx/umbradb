@@ -188,8 +188,8 @@ const pairOrder = (requests: readonly LoggedRequest[]): string[] =>
 async function everyRow(db: ProcessDatabase): Promise<Record<string, string>> {
   const tables = await db.query(
     `SELECT n.nspname || '.' || c.relname AS t FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-     WHERE n.nspname IN ('core_block_commit', 'core_ledger_state', 'core_digest', 'core_chain_events', 'core_block_parsed',
-       'core_tx_results') AND c.relkind IN ('r', 'p') AND NOT c.relispartition ORDER BY 1`,
+     WHERE n.nspname IN ('core_block_commit', 'core_ledger_state', 'core_digest', 'core_chain_events', 'core_block_parsed')
+       AND c.relkind IN ('r', 'p') AND NOT c.relispartition ORDER BY 1`,
   );
   const rows: Record<string, string> = {};
   for (const { t } of tables) {

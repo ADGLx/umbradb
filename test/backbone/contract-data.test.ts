@@ -288,7 +288,7 @@ describe("core-contract-states, core-contract-logs-full and core-contract-logs-f
     expect([CORE_CONTRACT_STATES, CORE_CONTRACT_LOGS_FULL, CORE_CONTRACT_LOGS_FAST].map((m) => [m.id, m.requires, m.startsMidChain, m.developmentOnly === true])).toEqual([
       ["core-contract-states", ["ledger-state"], false, false],
       ["core-contract-logs-full", ["vm-logs"], false, false],
-      ["core-contract-logs-fast", ["chain-events", "block-parsed"], true, true],
+      ["core-contract-logs-fast", ["block-parsed"], true, true],
     ]);
     expect(CORE_CONTRACT_STATES.provides).toEqual([
       { name: "contract-states", lifetimes: ["block", "table"], table: { schema: "core_contract_states", tables: ["states"], kind: "append-only" } },

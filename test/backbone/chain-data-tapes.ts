@@ -174,7 +174,13 @@ export const E = Object.freeze({
   }),
 });
 
-/** A transaction a tape's block holds, with its rows in `core_block_parsed.transactions` and `core_tx_results.results`. */
+/** The chain event that placed a transaction: its index in the block, and its `ApplyExtrinsic` index (null outside). */
+export interface PlacementSpec {
+  readonly eventIndex: number | null;
+  readonly phaseIndex: number | null;
+}
+
+/** A transaction a tape's block holds, with its row in `core_block_parsed.transactions`. */
 export interface TransactionSpec {
   readonly height: bigint;
   readonly index: number;
@@ -182,6 +188,8 @@ export interface TransactionSpec {
   readonly bytes: Uint8Array;
   readonly hash: Uint8Array;
   readonly outcome: "success" | "partial" | "failure";
+  /** Where its row says the chain placed it; not checked when absent. */
+  readonly placement?: PlacementSpec;
 }
 
 /** A tape and what the database must hold after it. */
@@ -253,14 +261,21 @@ export function ledgerTransactions(regular: number, system: number): { regular: 
   return { regular: r, system: s };
 }
 
-/** A transaction's expected rows: its height and index, kind, bytes, the ledger's hash (SHA-256 of the bytes), outcome. */
+/**
+ * A transaction's expected row: its height and index, kind, bytes, the ledger's hash (SHA-256 of the bytes), outcome
+ * and, when given, its placing event.
+ */
 export const transactionSpec = (
   height: bigint,
   index: number,
   kind: "regular" | "system",
   bytes: Uint8Array,
   outcome: TransactionSpec["outcome"] = "success",
-): TransactionSpec => Object.freeze({ height, index, kind, bytes, hash: sha(bytes), outcome });
+  placement?: PlacementSpec,
+): TransactionSpec =>
+  Object.freeze({ height, index, kind, bytes, hash: sha(bytes), outcome, ...(placement === undefined ? {} : { placement }) });
+/** The placement of a transaction whose event `eventIndex` is under `ApplyExtrinsic(phaseIndex)`, or another phase. */
+const at = (eventIndex: number | null, phaseIndex: number | null): PlacementSpec => ({ eventIndex, phaseIndex });
 const transaction = transactionSpec;
 
 /**
@@ -343,7 +358,11 @@ export function a92Scenario(): Scenario {
       },
       { events: [E.success(0)] },
     ],
-    [transaction(1n, 0, "regular", r1), transaction(1n, 1, "system", s), transaction(1n, 2, "regular", r2)],
+    [
+      transaction(1n, 0, "regular", r1, "success", at(1, 1)),
+      transaction(1n, 1, "system", s, "success", at(3, 2)),
+      transaction(1n, 2, "regular", r2, "success", at(5, 3)),
+    ],
   );
 }
 
@@ -359,7 +378,26 @@ export function a92GenesisScenario(): Scenario {
       { timestamp: false, extrinsics: [systemExtrinsic(s0), ledgerTransaction([...ra]), remarkExtrinsic(), ledgerTransaction([...rb])], events: null },
       { events: [E.success(0)] },
     ],
-    [transaction(0n, 0, "system", s0), transaction(0n, 1, "regular", ra), transaction(0n, 2, "regular", rb)],
+    // Block 0 has no events: no placing event, and no phase index, though the item gives each one's body index.
+    [
+      transaction(0n, 0, "system", s0, "success", at(null, null)),
+      transaction(0n, 1, "regular", ra, "success", at(null, null)),
+      transaction(0n, 2, "regular", rb, "success", at(null, null)),
+    ],
+  );
+}
+
+/**
+ * A system transaction applied under initialization (as a runtime migration may apply one): block 1 holds it and no
+ * Midnight extrinsic. It is placed by its event, which no extrinsic's phase stamped, so its row has no phase index, and
+ * the event, of no typed table's shape there, is in `other_events` with the phase `initialization`.
+ */
+export function initializationSystemScenario(): Scenario {
+  const s = ledgerTransactions(0, 1).system[0] as Uint8Array;
+  return scenario(
+    1n,
+    [{ events: null }, { events: [E.systemApplied("initialization", s), E.success(0)] }, { events: [E.success(0)] }],
+    [transaction(1n, 0, "system", s, "success", at(0, null))],
   );
 }
 
@@ -391,10 +429,11 @@ export function a93Scenario(): Scenario {
       { events: [E.success(0)] },
     ],
     [
-      transaction(1n, 0, "regular", a, "success"),
-      transaction(1n, 1, "regular", b, "partial"),
-      transaction(1n, 2, "regular", c, "failure"),
-      transaction(1n, 3, "system", s, "success"),
+      transaction(1n, 0, "regular", a, "success", at(1, 1)),
+      transaction(1n, 1, "regular", b, "partial", at(4, 3)),
+      transaction(1n, 2, "regular", c, "failure", at(6, 4)),
+      // Applied at finalization: placed by its event, which no extrinsic's phase stamped.
+      transaction(1n, 3, "system", s, "success", at(7, null)),
     ],
   );
 }
