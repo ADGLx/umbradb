@@ -22,7 +22,7 @@ export interface AssetMetadata {
 
 /** One asset a session's credential holds. */
 export interface Holding {
-  /** The asset, namespaced by the source: `oz-cft:0x<contract>`, `native:0x<color>`. */
+  /** The asset, namespaced by the source: `oz-cft:0x<contract>`, `shielded:0x<color>`, `unshielded:0x<color>`. */
   readonly asset: string;
   /** The contract the holding is read from, `0x` and lowercase hex. */
   readonly contract: string;

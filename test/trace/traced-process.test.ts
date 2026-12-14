@@ -12,7 +12,7 @@ import { type DagRun, runDag, runProblems } from "../backbone/refcount-process.j
 import { BACKUP_BACKENDS, type BackupBackend } from "../backup/backup-fixtures.js";
 import { fileTraceSink } from "../../src/trace/file-sink.js";
 import { startTrace, stopTrace, type TraceSink } from "../../src/trace/trace.js";
-import { addingUpProblems, sumOf, unaccountedMs, unaccountedOfBusy, type WorkerLine } from "./worker-time.js";
+import { addingUpProblems, sumOf, UNACCOUNTED_SHARE, unaccountedMs, unaccountedOfBusy, type WorkerLine } from "./worker-time.js";
 
 /**
  * The block trace through the real process (`src/trace/trace.ts`), on PostgreSQL 18: the extended DAG fixture of
@@ -240,7 +240,8 @@ describe("the block trace through the process, on PostgreSQL", () => {
     }
 
     // The worker's whole time: each line's requests and idle time add up to its span, in both traced runs.
-    for (const trace of traces) expect(addingUpProblems(trace.worker())).toEqual([]);
+    // A 5 ms floor: a loaded runner's GC or scheduler stall goes untraced and broke 5% of a 50 ms entry.
+    for (const trace of traces) expect(addingUpProblems(trace.worker(), UNACCOUNTED_SHARE, 5)).toEqual([]);
     // This worker waits for the main thread most of the time, so its lines are also held to the time it was not idle:
     // over the run, under a tenth of that is unaccounted. Negative control: with a request type (the apply) left out
     // of the lines, far more is.

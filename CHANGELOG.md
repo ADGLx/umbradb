@@ -31,6 +31,10 @@ adheres to [Semantic Versioning](https://semver.org/).
   filtered by address ([docs/mod-unshielded.md](docs/mod-unshielded.md), module guide §9, operator guide).
   An address is Midnight's Bech32m text of the configured network, `mn_addr1…` or `mn_addr_<network>1…`
   (`src/helpers/bech32m.ts`, over `@scure/base`, a new runtime dependency).
+- `mayUse` in a module declaration: items a module reads only when some part provides them. Where a provider
+  is active the item counts as required (order, cycles, mid-chain starts, process items); where none is, startup
+  accepts the module and the item is absent, and an index it declares on the item is built only once some part
+  provides it (module guide §13). `p.provided(item)` says whether one is.
 - Topic filters: a topic declares the top-level fields of its message a subscriber may filter by,
   `defineTopic(name, schema, { filter, indexBy })`, and a `subscribe` gives `topics` as an object from a topic id to a
   filter. A subscriber then gets only the messages whose fields share a value with each field its filter names; the
@@ -46,7 +50,10 @@ adheres to [Semantic Versioning](https://semver.org/).
   with no ledger package, for wallets to reuse. `holdings-passport` (`HOLDINGS_PASSPORT`) reads a Passport account's
   shielded coins from its inbox with the account's X25519 secret (or several, across key rotations), matched against the chain's outputs and spends
   through a `tableIndexes` index, and its unshielded balances; `src/standards/passport/` opens inbox entries and
-  derives the coins' commitments and nullifiers with no ledger package.
+  derives the coins' commitments and nullifiers with no ledger package. `holdings-evm-rpc` (`HOLDINGS_EVM_RPC`) shows a
+  session's holdings in MetaMask: an Ethereum JSON-RPC network whose ERC-20 tokens are the session's assets, with
+  routes that bind the session to an EVM address and list its tokens, and Multicall3 at its usual address, through
+  which MetaMask reads the balances. Its ABI is encoded with `ox`, a new dependency.
 - `native/ipir-sp/`: a Cargo workspace holding five crates of IPIR+SP (`valargroup/ipir-sp` at `791b528`, `MIT OR
   Apache-2.0`; one file holds code of YPIR, MIT, named in `NOTICE` with its licence), copied unchanged into
   `vendor/ipir-sp/` with `vendor/ORIGIN.md`, the licence texts, `vendor/check-copy.sh`, which compares every path of

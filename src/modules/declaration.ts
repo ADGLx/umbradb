@@ -110,11 +110,12 @@ export interface ItemDeclaration {
 }
 
 /**
- * An index on a table of an item the module requires. UmbraDB builds it as the table's owner, names it, and shares it
- * with every module declaring the same one (`src/db/table-indexes.ts`).
+ * An index on a table of an item the module requires or may use. UmbraDB builds it as the table's owner, names it, and
+ * shares it with every module declaring the same one (`src/db/table-indexes.ts`); on a `mayUse` item, only while a
+ * module provides the item.
  */
 export interface TableIndexDeclaration {
-  /** A `table` item the module requires. */
+  /** A `table` item the module requires or may use. */
   item: string;
   /** One of the item's tables. */
   table: string;
@@ -136,6 +137,11 @@ export interface ModuleDeclaration {
   side: "public" | "private";
   /** The names of the items it needs: at least one, except for backbone parts, which may need none. */
   requires: string[];
+  /**
+   * Items it reads only when some part provides them. Where a provider is active the item counts as required; where
+   * none is, startup accepts the module and the item is absent (no process item, no table to read).
+   */
+  mayUse?: string[];
   provides: ItemDeclaration[];
   /** Whether the module can start at a height after genesis, without the blocks before it. */
   startsMidChain: boolean;
@@ -166,9 +172,15 @@ export interface ModuleDeclaration {
   ledgerTasks?: readonly LedgerTask[];
   /** The topics the module publishes to from `on-db-write` (`./topic.ts`). */
   topics?: readonly Topic[];
-  /** Indexes it needs on tables of items it requires. */
+  /** Indexes it needs on tables of items it requires or may use. */
   tableIndexes?: readonly TableIndexDeclaration[];
   points: Partial<PointCallbacks>;
+}
+
+/** Every item a module may read: `requires`, then `mayUse`. */
+export function requirementsOf(declaration: Pick<ModuleDeclaration, "requires" | "mayUse">): readonly string[] {
+  const optional = declaration.mayUse ?? [];
+  return optional.length === 0 ? declaration.requires : [...declaration.requires, ...optional];
 }
 
 /** One revision of the calling module's configuration entry: its heights, version and settings. */
@@ -187,6 +199,8 @@ export interface ProcessContext {
   revisions: readonly Revision[];
   /** Publishes a `process` item the module provides. Call it once, from `on-start-db`. */
   publish(item: string, value: unknown): void;
+  /** Whether some part this process may run provides `item`: how a module tells whether a `mayUse` item is there. */
+  provided(item: string): boolean;
 }
 
 /** A block header from the block source: either announced as the best block, or dropped in a rollback. */

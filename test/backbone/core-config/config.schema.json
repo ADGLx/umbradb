@@ -443,6 +443,7 @@
         "side",
         "origin",
         "requires",
+        "mayUse",
         "provides",
         "startsMidChain",
         "developmentOnly",
@@ -475,6 +476,13 @@
           ]
         },
         "requires": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "mayUse": {
           "type": "array",
           "items": {
             "type": "string",

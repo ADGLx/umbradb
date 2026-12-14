@@ -385,6 +385,52 @@ describe("process contexts, without a database", () => {
     expect(() => contexts.seal()).not.toThrow();
   });
 
+  it("shows an optional process item its provider published, and nothing when no provider is enabled", async () => {
+    const reader = declaration("reader", { mayUse: ["client"], provides: [], migrations: [] });
+    const graph = graphOf([publisher(), reader]);
+    const contexts = new ProcessContexts({ graph });
+    await setUp(contexts, graph);
+    contexts.seal();
+    expect(contexts.of("reader").items.get("client")).toBe(VALUE);
+
+    const alone = graphOf([reader]);
+    const quiet = new ProcessContexts({ graph: alone });
+    await setUp(quiet, alone);
+    expect(() => quiet.seal()).not.toThrow();
+    expect(quiet.of("reader").items.has("client")).toBe(false);
+  });
+
+  it("says whether an item it may use is provided, from the graph and before the seal", () => {
+    const reader = declaration("reader", { mayUse: ["client"], provides: [], migrations: [] });
+    expect(new ProcessContexts({ graph: graphOf([publisher(), reader]) }).of("reader").provided("client")).toBe(true);
+    expect(new ProcessContexts({ graph: graphOf([reader]) }).of("reader").provided("client")).toBe(false);
+    // A process item the process has none of is not provided, as items.get has none.
+    expect(new ProcessContexts({ graph: graphOf([publisher(), reader]), absent: ["client"] }).of("reader").provided("client")).toBe(false);
+  });
+
+  it("counts a private process's public items as provided", () => {
+    const reader = declaration("reader", { mayUse: ["client"], provides: [], migrations: [] });
+    const range = { range: { from: 0n, to: null }, order: [reader], writeOrder: [reader], providerOf: new Map(), publicItems: new Set(["client"]) };
+    expect(new ProcessContexts({ graph: { modules: [reader], ranges: [range] } as never }).of("reader").provided("client")).toBe(true);
+  });
+
+  it("answers provided for any item, required or not", () => {
+    const contexts = new ProcessContexts({ graph: graphOf([publisher(), consumer({})]) });
+    expect(contexts.of("consumer").provided("client")).toBe(true);
+    expect(contexts.of("consumer").provided("late")).toBe(true);
+    expect(contexts.of("consumer").provided("nowhere")).toBe(false);
+  });
+
+  it("refuses with process-item-missing an optional item whose enabled provider did not publish it", async () => {
+    const reader = declaration("reader", { mayUse: ["client"], provides: [], migrations: [] });
+    const graph = graphOf([provider({}), reader]);
+    const contexts = new ProcessContexts({ graph });
+    await setUp(contexts, graph);
+    const error = thrown(() => contexts.seal()) as UmbraError;
+    expect(error.code).toBe("process-item-missing");
+    expect(error.details).toEqual({ item: "client", modules: ["reader"], providers: ["provider"] });
+  });
+
   it("refuses to seal twice, and gives no on-start-db to a part that registers none", async () => {
     const graph = graphOf([publisher(), consumer({})]);
     const contexts = new ProcessContexts({ graph });

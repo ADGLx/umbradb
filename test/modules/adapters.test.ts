@@ -29,6 +29,7 @@ function context(revisions: ProcessContext["revisions"] = []): ProcessContext & 
     items: new Map([["config", { network: "preview" }]]),
     revisions,
     publish: (item, value) => void published.push([item, value]),
+    provided: () => false,
     published,
   };
 }

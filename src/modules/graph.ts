@@ -39,6 +39,10 @@
  * by the builds that processed those heights. The exception is the union graph: startup orders every part by the union
  * of all ranges' requirements, past ranges included, so a cycle in it is refused wherever it lies.
  *
+ * **Items a module may use** (`mayUse`). In a range where a part provides the item, it is a requirement like any
+ * other: it orders the module after its provider, and the cycle and mid-chain checks see it. Where none does, it
+ * is ignored: `item-no-provider` and `item-not-available` look at `requires` only.
+ *
  * **Order.** In each range: the backbone parts present, in the fixed order {@link BACKBONE_ORDER}; then the other
  * active modules by Kahn's algorithm, picking among the ready modules the one whose id is smallest in UTF-8 bytes
  * ({@link utf8Order}). At `on-db-write` and `on-settle`, `core-digest` runs last. Startup (each part's migrations and
@@ -62,7 +66,7 @@
  */
 
 import { type ErrorCode, UmbraError } from "../db/errors.js";
-import type { ModuleDeclaration } from "./declaration.js";
+import { type ModuleDeclaration, requirementsOf } from "./declaration.js";
 import type { DeclarationOrigin, DeclarationSet } from "./validation.js";
 
 /**
@@ -626,10 +630,10 @@ interface Edge {
   readonly provider: string;
 }
 
-/** The requirements of a range's active parts: one edge per required item and active provider. */
+/** The requirements of a range's active parts: one edge per required (or optional) item and active provider. */
 function edgesOf(range: RangeFacts): Edge[] {
   return range.active.flatMap(({ declaration }) =>
-    declaration.requires.flatMap((item) =>
+    requirementsOf(declaration).flatMap((item) =>
       (range.providers.get(item) ?? []).map((part) => ({ module: declaration.id, item, provider: part.declaration.id })),
     ),
   );
@@ -668,7 +672,8 @@ function kahn(
 /**
  * One cycle among `left` (each waits for another of them): walk from the smallest id to its smallest provider until a
  * module repeats; the cycle starts at its smallest id. Returns its edges, in cycle order, each named by the first item
- * of the module's `requires` that the provider gives it (the sort is stable, and edges follow `requires`).
+ * of the module's requirements that the provider gives it (the sort is stable, and edges follow `requires`, then
+ * `mayUse`).
  */
 function cycleOf(left: readonly string[], edges: readonly Edge[]): Edge[] {
   const remaining = new Set(left);
@@ -825,7 +830,7 @@ const cannotStartMidChain: GraphRule = {
         }
         const at = facts.ranges.find((range) => contains(range.range, segment.from)) as RangeFacts;
         const before = segment.from - 1n;
-        for (const item of declaration.requires) {
+        for (const item of requirementsOf(declaration)) {
           // A provider active at h − 1 has run without a gap, so it holds its data from h on. Segments start at S, so
           // at a start at S no provider qualifies: the database holds no height before S.
           const slow = byId(at.providers.get(item) ?? []).find(
@@ -881,7 +886,7 @@ function checkBackbone(range: RangeFacts): void {
   const backbone = range.active.filter((part) => part.origin === "backbone").map((part) => part.declaration.id);
   backbone.forEach((id, place) => {
     const part = range.active.find((candidate) => candidate.declaration.id === id) as GraphPart;
-    for (const item of part.declaration.requires) {
+    for (const item of requirementsOf(part.declaration)) {
       for (const provider of range.providers.get(item) ?? []) {
         if (backbone.indexOf(provider.declaration.id) >= 0 && backbone.indexOf(provider.declaration.id) < place) continue;
         throw new Error(

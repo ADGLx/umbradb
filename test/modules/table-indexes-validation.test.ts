@@ -4,8 +4,8 @@ import { tableIndexRequests } from "../../src/modules/adapters.js";
 import { validateDeclarations } from "../../src/modules/validation.js";
 import { declaration, userModules } from "./declarations.js";
 
-// A module's `tableIndexes`: each names an item the module requires, one or more distinct columns, and a `where` whose
-// `$n` are all given. Each refusal is `invalid-declaration`, naming the field. The item's table is resolved against
+// A module's `tableIndexes`: each names an item the module requires or may use, one or more distinct columns, and a
+// `where` whose `$n` are all given. Each refusal is `invalid-declaration`, naming the field. The item's table is resolved against
 // the database's providers when startup builds the index.
 
 const INDEX = { item: "block-header", table: "headers", columns: ["height"] };
@@ -92,5 +92,16 @@ describe("tableIndexRequests", () => {
       expect((error as UmbraError).details).toMatchObject({ module: "requester", field: "tableIndexes[0]" });
       expect((error as UmbraError).message).toContain(says);
     }
+  });
+
+  it("leaves out an index on a mayUse item no module provides, and resolves it once one does", () => {
+    const user = declaration("user", { mayUse: ["provider-rows"], tableIndexes: [{ item: "provider-rows", table: "rows", columns: ["height"] }] });
+    expect(validateDeclarations(userModules([user])).user).toEqual([user]);
+    expect(tableIndexRequests(user, [])).toEqual([]);
+    expect(tableIndexRequests(user, [provider])).toEqual([{ schema: "provider", table: "rows", columns: ["height"] }]);
+    // A public item in a private process is still refused, provided or not.
+    expect(() => tableIndexRequests(user, [], new Set(["provider-rows"]))).toThrow(/provider-rows is a public item/);
+    // Negative control: the same index on a required item with no provider is refused.
+    expect(() => tableIndexRequests(requester({}), [])).toThrow(/no module of this database provides provider-rows/);
   });
 });

@@ -160,7 +160,7 @@ describe("withLedgerTasks' points", () => {
     const put: [string, unknown][] = [];
     return { put, sink: { put: (name: string, value: unknown) => put.push([name, value]) } as ItemSink };
   };
-  const context = (): ProcessContext => ({ items: new Map(), revisions: [], publish() {} });
+  const context = (): ProcessContext => ({ items: new Map(), revisions: [], publish() {}, provided: () => false });
   const task = (name: string, needsState: boolean): LedgerTask => ({ name, needsState, run: () => null });
   const declaration = (tasks: readonly LedgerTask[], points: ModuleDeclaration["points"] = {}): ModuleDeclaration =>
     ({ id: "m", version: "1", side: "public", requires: [], provides: [], ledgerTasks: tasks, points }) as unknown as ModuleDeclaration;

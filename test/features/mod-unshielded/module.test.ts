@@ -38,6 +38,7 @@ const context = (network: string, settings: Record<string, unknown> = {}): Proce
   items: new Map<string, unknown>([["config", { entries: [{ id: "core", buildVersion: true, settings: { network } }] }]]),
   revisions: [{ start: 0n, stop: null, version: UMBRADB_VERSION, settings }],
   publish: () => undefined,
+  provided: () => false,
 });
 const change = (kind: "created" | "spent", owner: Uint8Array, id: number, txIndex: number, value = 5n): UnshieldedBlockChange => ({
   kind, intentHash: hash(id), outputNo: 0, owner, tokenType: new Uint8Array(32), value, txIndex, seq: kind === "created" ? 0 : null,

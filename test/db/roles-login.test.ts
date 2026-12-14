@@ -239,7 +239,7 @@ describe("a CREATEROLE login on PostgreSQL 18", () => {
     const db = await loginOn(database, "writer_digest", "CREATEROLE", true);
     const module = { ...tableModule("dig-a"), version: "1.0.0" };
     const part = { ...module, migrations: [{ id: "001", sql: "CREATE TABLE dig_a.t (k bigint PRIMARY KEY, n numeric)" }] };
-    const digest = migrationPart(CORE_DIGEST, { items: new Map(), revisions: [], publish: () => undefined });
+    const digest = migrationPart(CORE_DIGEST, { items: new Map(), revisions: [], publish: () => undefined, provided: () => false });
     const plan = planSchemas([module]);
     await startDatabase(db, { plan, parts: [digest, part], committedVersions: new Map(), handles: { height: null } });
     const block = (n: string) =>

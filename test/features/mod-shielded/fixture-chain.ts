@@ -140,8 +140,9 @@ export async function fixtureChain(): Promise<FixtureChain> {
     const out = raw.ZswapOutput.newContractOwned(raw.createShieldedCoinInfo(token, 5n), 0, hex(contract.address));
     received.contract.push(out.commitment);
     const offer = raw.ZswapOffer.fromOutput(out, token, 5n);
+    // The ledger refuses an atom with trailing zero bytes; a random commitment ends in one 1 time in 256.
     const bytesAtom = (bytes: Uint8Array, length: number) => ({
-      value: [bytes],
+      value: [bytes.subarray(0, bytes.findLastIndex((byte) => byte !== 0) + 1)],
       alignment: [{ tag: "atom" as const, value: { tag: "bytes" as const, length } }],
     });
     const program = [
