@@ -11,13 +11,13 @@
  * - `commitment`: the new coin's commitment, 32 bytes as `nullifier`;
  * - `commitment_index`: the new coin's position in the Dust commitment tree.
  *
- * It is append-only and range-partitioned by height (`../height-partitions.ts`).
+ * It is append-only.
  */
 
+import { checkedPositions } from "../positions.js";
 import type { BlockWriteHandle } from "../../db/api.js";
 import type { DustRow } from "../dust-events.js";
 import type { DustSpend } from "../../ledger/types.js";
-import { heightPartitionsSql } from "../height-partitions.js";
 
 /** Its table: one row per Dust spend. */
 export const SPENDS_TABLE = "core_dust_spends.spends";
@@ -31,23 +31,22 @@ export const DUST_SPENDS_MIGRATIONS: readonly { readonly id: string; readonly sq
     id: "001",
     sql: `CREATE TABLE ${SPENDS_TABLE} (
   height bigint NOT NULL CHECK (height >= 0),
-  tx_index bigint NOT NULL CHECK (tx_index >= 0),
-  event_index bigint NOT NULL CHECK (event_index >= 0),
+  tx_index integer NOT NULL CHECK (tx_index >= 0),
+  event_index integer NOT NULL CHECK (event_index >= 0),
   nullifier bytea NOT NULL CHECK (octet_length(nullifier) = 32),
   declared_time bigint NOT NULL CHECK (declared_time >= 0),
   fee numeric NOT NULL CHECK (fee >= 0 AND fee < ${U128_LIMIT}),
   commitment bytea NOT NULL CHECK (octet_length(commitment) = 32),
   commitment_index bigint NOT NULL CHECK (commitment_index >= 0),
   PRIMARY KEY (height, tx_index, event_index)
-) PARTITION BY RANGE (height);
-${heightPartitionsSql(SPENDS_TABLE)}`,
+);`,
   },
 ]);
 
 const INSERT_SQL = `INSERT INTO ${SPENDS_TABLE} (height, tx_index, event_index, nullifier, declared_time, fee, commitment,
     commitment_index)
   SELECT $1::bigint, r.tx_index, r.event_index, r.nullifier, r.declared_time, r.fee, r.commitment, r.commitment_index
-  FROM unnest($2::bigint[], $3::bigint[], $4::bytea[], $5::bigint[], $6::numeric[], $7::bytea[], $8::bigint[])
+  FROM unnest($2::integer[], $3::integer[], $4::bytea[], $5::bigint[], $6::numeric[], $7::bytea[], $8::bigint[])
     AS r (tx_index, event_index, nullifier, declared_time, fee, commitment, commitment_index)`;
 
 /** Inserts `rows`, block `height`'s, in one statement. */
@@ -58,8 +57,8 @@ export async function insertSpendRows(
 ): Promise<void> {
   await w.execute(INSERT_SQL, [
     height,
-    rows.map((row) => BigInt(row.transaction)),
-    rows.map((row) => BigInt(row.eventIndex)),
+    checkedPositions(`${SPENDS_TABLE}.tx_index`, rows.map((row) => row.transaction)),
+    checkedPositions(`${SPENDS_TABLE}.event_index`, rows.map((row) => row.eventIndex)),
     rows.map((row) => row.nullifier),
     rows.map((row) => row.declaredTime),
     rows.map((row) => row.fee),

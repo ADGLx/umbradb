@@ -24,7 +24,7 @@ export interface StoredEvent {
   readonly bytes: Uint8Array;
   readonly commitment: Uint8Array | null;
   readonly treeIndex: bigint | null;
-  /** `core_block_commit.blocks.ledger_version` of its block. */
+  /** The ledger version of its block: its `core_block_commit.runtimes` row's, the last at or below its height. */
   readonly ledger: string;
 }
 

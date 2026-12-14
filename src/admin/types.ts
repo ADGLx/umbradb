@@ -212,8 +212,8 @@ export interface ChainView {
   readonly genesisHash: string | null;
   /** S, decimal text. */
   readonly start: string;
-  /** The hash of block S, `0x` hex; null until block S commits. */
-  readonly anchorHash: string | null;
+  /** The hash of block S, `0x` hex, from its row of `core_block_commit.blocks`; null until block S commits. */
+  readonly startHash: string | null;
 }
 
 /** The configuration as the admin endpoints show it: null where nothing is known yet. */

@@ -283,11 +283,11 @@ describe("the manifest's facts of a database", () => {
       await db.transaction(async (tx) => {
         for (const sql of [
           "CREATE SCHEMA core_block_commit",
-          "CREATE TABLE core_block_commit.blocks (height bigint PRIMARY KEY, hash bytea NOT NULL, parent_hash bytea NOT NULL)",
-          `INSERT INTO core_block_commit.blocks VALUES (7, ${hash(7)}, ${hash(6)})`,
+          "CREATE TABLE core_block_commit.blocks (height bigint PRIMARY KEY, hash bytea NOT NULL UNIQUE)",
+          `INSERT INTO core_block_commit.blocks VALUES (5, ${hash(5)}), (6, ${hash(6)}), (7, ${hash(7)})`,
           "CREATE SCHEMA core_chain",
-          "CREATE TABLE core_chain.identity (id smallint PRIMARY KEY, genesis_hash bytea NOT NULL, start_height bigint NOT NULL, anchor_hash bytea)",
-          `INSERT INTO core_chain.identity VALUES (1, ${hash(0)}, 5, NULL)`,
+          "CREATE TABLE core_chain.identity (id smallint PRIMARY KEY, genesis_hash bytea NOT NULL, start_height bigint NOT NULL, start_parent_hash bytea)",
+          `INSERT INTO core_chain.identity VALUES (1, ${hash(0)}, 5, ${hash(4)})`,
           "CREATE TABLE core_chain.config (entry_id text NOT NULL, start bigint NOT NULL, stop bigint, version text NOT NULL, " +
             "data jsonb, data_hash bytea, provides text[], PRIMARY KEY (entry_id, start))",
           `INSERT INTO core_chain.config VALUES ('m', 5, 9, '1.0.0', NULL, NULL, NULL), ('m', 10, NULL, '1.1.0', '{"a": 1}', ${hash(1)}, '{x}')`,
@@ -332,11 +332,11 @@ describe("pglite-tools' pg_dump of another major version", () => {
     try {
       await db.transaction(async (tx) => {
         await tx.execute("CREATE SCHEMA core_block_commit");
-        await tx.execute("CREATE TABLE core_block_commit.blocks (height bigint PRIMARY KEY, hash bytea NOT NULL, parent_hash bytea NOT NULL)");
-        await tx.execute(`INSERT INTO core_block_commit.blocks VALUES (1, '\\x${"01".repeat(32)}', '\\x${"00".repeat(32)}')`);
+        await tx.execute("CREATE TABLE core_block_commit.blocks (height bigint PRIMARY KEY, hash bytea NOT NULL UNIQUE)");
+        await tx.execute(`INSERT INTO core_block_commit.blocks VALUES (1, '\\x${"01".repeat(32)}')`);
         await tx.execute("CREATE SCHEMA core_chain");
-        await tx.execute("CREATE TABLE core_chain.identity (id smallint PRIMARY KEY, genesis_hash bytea NOT NULL, start_height bigint NOT NULL, anchor_hash bytea)");
-        await tx.execute(`INSERT INTO core_chain.identity VALUES (1, '\\x${"00".repeat(32)}', 1, NULL)`);
+        await tx.execute("CREATE TABLE core_chain.identity (id smallint PRIMARY KEY, genesis_hash bytea NOT NULL, start_height bigint NOT NULL, start_parent_hash bytea)");
+        await tx.execute(`INSERT INTO core_chain.identity VALUES (1, '\\x${"00".repeat(32)}', 1, '\\x${"00".repeat(32)}')`);
       });
       const input = { db, target: { backend: "pglite" as const }, out };
       await expect(writeBackup(input, { pgliteTools: fake })).rejects.toMatchObject({

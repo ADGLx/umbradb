@@ -3,12 +3,12 @@
  * block's transactions with.
  *
  * **The table** `core_block_parsed.transactions (height, tx_index) → tx_hash, kind, size` has one row per
- * transaction. It is append-only and range-partitioned by height (`../height-partitions.ts`).
+ * transaction. It is append-only.
  */
 
+import { checkedPositions } from "../positions.js";
 import type { BlockWriteHandle } from "../../db/api.js";
 import type { ParsedTransaction } from "../../ledger/types.js";
-import { heightPartitionsSql } from "../height-partitions.js";
 
 /** Its table: one row per transaction. */
 export const TRANSACTIONS_TABLE = "core_block_parsed.transactions";
@@ -19,19 +19,18 @@ export const CORE_BLOCK_PARSED_MIGRATIONS: readonly { readonly id: string; reado
     id: "001",
     sql: `CREATE TABLE ${TRANSACTIONS_TABLE} (
   height bigint NOT NULL CHECK (height >= 0),
-  tx_index bigint NOT NULL CHECK (tx_index >= 0),
+  tx_index integer NOT NULL CHECK (tx_index >= 0),
   tx_hash bytea NOT NULL CHECK (octet_length(tx_hash) = 32),
   kind text NOT NULL CHECK (kind IN ('regular', 'system')),
   size integer NOT NULL CHECK (size > 0),
   PRIMARY KEY (height, tx_index)
-) PARTITION BY RANGE (height);
-${heightPartitionsSql(TRANSACTIONS_TABLE)}`,
+);`,
   },
 ]);
 
 const INSERT_SQL = `INSERT INTO ${TRANSACTIONS_TABLE} (height, tx_index, tx_hash, kind, size)
   SELECT $1::bigint, t.tx_index, t.tx_hash, t.kind, t.size
-  FROM unnest($2::bigint[], $3::bytea[], $4::text[], $5::integer[]) AS t (tx_index, tx_hash, kind, size)`;
+  FROM unnest($2::integer[], $3::bytea[], $4::text[], $5::integer[]) AS t (tx_index, tx_hash, kind, size)`;
 
 /** Inserts `transactions`, block `height`'s, as rows of the transactions table, in one statement. */
 export async function insertTransactionRows(
@@ -41,7 +40,7 @@ export async function insertTransactionRows(
 ): Promise<void> {
   await w.execute(INSERT_SQL, [
     height,
-    transactions.map((transaction) => BigInt(transaction.index)),
+    checkedPositions(`${TRANSACTIONS_TABLE}.tx_index`, transactions.map((transaction) => transaction.index)),
     transactions.map((transaction) => transaction.hash),
     transactions.map((transaction) => transaction.kind),
     transactions.map((transaction) => transaction.size),

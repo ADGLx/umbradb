@@ -47,7 +47,8 @@ async function storedTrees(db: ProcessDatabase): Promise<Map<bigint, Record<Tree
 async function storedEvents(db: ProcessDatabase): Promise<StoredEvent[]> {
   const kinds = TREE_EVENT_KINDS.map((kind) => `'${kind}'`).join(", ");
   const rows = await db.query(
-    `SELECT e.height::text AS height, e.kind, e.bytes, e.commitment, e.tree_index::text AS tree_index, b.ledger_version AS ledger
+    `SELECT e.height::text AS height, e.kind, e.bytes, e.commitment, e.tree_index::text AS tree_index,
+       (SELECT r.ledger_version FROM core_block_commit.runtimes r WHERE r.height <= b.height ORDER BY r.height DESC LIMIT 1) AS ledger
      FROM core_ledger_state.events e JOIN core_block_commit.blocks b USING (height)
      WHERE e.kind IN (${kinds}) ORDER BY e.height, e.tx_index, e.event_index`,
   );
@@ -76,7 +77,12 @@ async function rootsAtEveryHeight(found: FoundTape, to: bigint, settings: Readon
     const stored = await storedTrees(db);
     const events = await storedEvents(db);
     const ledgers = new Map(
-      (await db.query("SELECT height::text AS height, ledger_version FROM core_block_commit.blocks ORDER BY height")).map((row) => [
+      (
+        await db.query(
+          "SELECT b.height::text AS height, (SELECT r.ledger_version FROM core_block_commit.runtimes r WHERE r.height <= b.height ORDER BY r.height DESC LIMIT 1) AS ledger_version " +
+            "FROM core_block_commit.blocks b ORDER BY b.height",
+        )
+      ).map((row) => [
         BigInt(row.height as string),
         row.ledger_version as string,
       ]),

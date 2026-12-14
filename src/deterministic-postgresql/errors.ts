@@ -185,6 +185,12 @@ export const ERROR_CODES = [
   "duplicate-block-hash",
   "parent-mismatch",
   /**
+   * A position a core module writes (a transaction's, an event's, a log site's or an extrinsic's index) is outside the
+   * 0 to 2^31 − 1 of its `integer` column (`src/backbone/positions.ts`); `details { column, value }`. Processing halts
+   * at the block, with nothing of it stored. Not retryable.
+   */
+  "position-out-of-range",
+  /**
    * A finalized-head notification names another block at a height whose finalized block the indexer already knows
    * (the database's, or a finalized hash it read) (`src/backbone/core-block-fetch/`). Processing halts.
    */

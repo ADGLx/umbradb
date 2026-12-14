@@ -549,7 +549,7 @@
         "network",
         "genesisHash",
         "start",
-        "anchorHash"
+        "startHash"
       ],
       "properties": {
         "network": {
@@ -574,7 +574,7 @@
         "start": {
           "$ref": "#/$defs/height"
         },
-        "anchorHash": {
+        "startHash": {
           "oneOf": [
             {
               "type": "null"

@@ -42,7 +42,9 @@ async function rootProblems(db: ProcessDatabase, status: ProcessStatus, scenario
  */
 export async function a100Problems(db: ProcessDatabase, status: ProcessStatus, scenario: LedgerScenario, f: bigint): Promise<string[]> {
   const problems = await rootProblems(db, status, scenario);
-  const ledgers = await db.query("SELECT height::text AS h, ledger_version AS l FROM core_block_commit.blocks ORDER BY height");
+  const ledgers = await db.query(
+    "SELECT b.height::text AS h, (SELECT r.ledger_version FROM core_block_commit.runtimes r WHERE r.height <= b.height ORDER BY r.height DESC LIMIT 1) AS l FROM core_block_commit.blocks b ORDER BY b.height",
+  );
   const wrong = ledgers.filter((row) => (BigInt(row.h as string) < f ? "v8" : "v9") !== row.l).map((row) => row.h);
   if (wrong.length > 0) problems.push(`the blocks at ${wrong.join(", ")} carry another ledger than the upgrade at ${f} gives`);
   return problems;

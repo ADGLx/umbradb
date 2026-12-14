@@ -27,7 +27,7 @@ export const FAMILIES: readonly { readonly name: string; readonly is: (statement
   {
     name: "the head read",
     is: (statement: string) =>
-      statement === "SELECT height, hash, parent_hash FROM core_block_commit.blocks ORDER BY height DESC LIMIT 1",
+      statement === "SELECT height, hash FROM core_block_commit.blocks ORDER BY height DESC LIMIT 1",
   },
   {
     name: "the queue read",

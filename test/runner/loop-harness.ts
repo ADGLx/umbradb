@@ -13,7 +13,8 @@ import { FinalizedLoop, type LoopInput } from "../../src/runner/loop.js";
 import { blockFetchStandIn } from "../backbone/block-fetch-stand-in.js";
 import { startPgliteServer, type PgliteTestServer } from "../db/pglite-server.js";
 import { startPostgresServer, type PostgresTestServer } from "../db/postgres-server.js";
-import { CORE_CHAIN, CORE_DIGEST } from "../modules/graph-fixtures.js";
+import { CORE_DIGEST } from "../modules/graph-fixtures.js";
+import { CORE_CHAIN_STAND_IN } from "../backbone/core-chain-stand-in.js";
 import { Contexts } from "./fixtures.js";
 
 /**
@@ -93,17 +94,18 @@ export const RUNNER_BACKENDS: readonly RunnerBackend[] = [postgresRunner(), pgli
 
 /**
  * The test backbone (`test/modules/graph-fixtures.ts`) with the real blocks table, `core-block-commit`
- * (`src/backbone/core-block-commit/`): `core-chain` (its items, no points), the stand-in `core-block-fetch` of
+ * (`src/backbone/core-block-commit/`): the stand-in `core-chain` of `test/backbone/core-chain-stand-in.ts` (its items,
+ * the real identity table and block S's row of it), the stand-in `core-block-fetch` of
  * `test/backbone/block-fetch-stand-in.ts` (it puts the `block-header` and `ledger-version` items the blocks table's
  * row needs), the blocks table and `core-digest` (its schema, no points), in the backbone's fixed order.
  */
-export const LOOP_BACKBONE: readonly ModuleDeclaration[] = [CORE_CHAIN, blockFetchStandIn(), CORE_BLOCK_COMMIT, CORE_DIGEST];
+export const LOOP_BACKBONE: readonly ModuleDeclaration[] = [CORE_CHAIN_STAND_IN, blockFetchStandIn(), CORE_BLOCK_COMMIT, CORE_DIGEST];
 
 /**
  * {@link LOOP_BACKBONE} with the real `core-digest` (`src/backbone/core-digest/`): every module table's changes captured
  * and digested in each block, and checkpointed at the checkpoint heights.
  */
-export const DIGEST_BACKBONE: readonly ModuleDeclaration[] = [CORE_CHAIN, blockFetchStandIn(), CORE_BLOCK_COMMIT, DIGESTS];
+export const DIGEST_BACKBONE: readonly ModuleDeclaration[] = [CORE_CHAIN_STAND_IN, blockFetchStandIn(), CORE_BLOCK_COMMIT, DIGESTS];
 
 /** A database started as the runner starts one, and what the loop is given. */
 export interface Started {

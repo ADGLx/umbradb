@@ -13,9 +13,8 @@ import type { ModuleDeclaration } from "../../src/modules/declaration.js";
  *   reset, its budget, its grey picker or its three tables ({@link SWEEP_NAMES}, as whole words);
  * - the `ledger-state` item's tables are exactly `nodes`, `root_counts`, `states`, `ref_counts`, `unreferenced`;
  * - every part UmbraDB declares, on either side, that has migrations has exactly one, `001` — but the providers of the
- *   shared item `contract-logs`, whose `002` adds the unresolved log sites' table, and `core-ledger-state`, whose `002`
- *   adds the zswap outputs' evidence ({@link LATER_MIGRATIONS}) — and the parts that have none
- *   ({@link WITHOUT_MIGRATIONS}) still have none.
+ *   shared item `contract-logs`, whose `002` adds the unresolved log sites' table ({@link LATER_MIGRATIONS}) — and the
+ *   parts that have none ({@link WITHOUT_MIGRATIONS}) still have none.
  */
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -34,14 +33,10 @@ const SWEEP_NAMES: readonly string[] = [
 /** The parts with no migration, on either side: the block source and the three admin parts. */
 const WITHOUT_MIGRATIONS: readonly string[] = ["core-block-fetch", "core-config", "core-health", "core-status"];
 
-/**
- * The parts with migrations after `001`, and theirs: `contract-logs`' `002`, the unresolved log sites' table, and
- * `core-ledger-state`'s `002`, a zswap output's evidence kind and ciphertext in `core_ledger_state.events`.
- */
+/** The parts with migrations after `001`, and theirs: `contract-logs`' `002`, the unresolved log sites' table. */
 const LATER_MIGRATIONS: Readonly<Record<string, readonly string[]>> = {
   "core-contract-logs-full": ["001", "002"],
   "core-contract-logs-fast": ["001", "002"],
-  "core-ledger-state": ["001", "002"],
 };
 
 /** The files under `src/`, relative to the repository, with `/` separators. */

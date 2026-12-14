@@ -12,9 +12,9 @@
  * - `parameters`: the parameters after that height's block, in the ledger's tagged serialization;
  * - `fee_prices_offset`: where its 80 bytes of fee prices start.
  *
- * **`core_ledger_parameters.fee_prices (height)`**: one row for every height, the 80 bytes of the fee prices after
- * its block as the parameters serialize them (five `FixedPoint`s, each an `i128` little-endian). Range-partitioned by
- * height (`../height-partitions.ts`).
+ * **`core_ledger_parameters.fee_prices (height)`**: one row for the first height stored and for each height whose fee
+ * prices differ from the height before's: the 80 bytes of the fee prices after its block as the parameters serialize
+ * them (five `FixedPoint`s, each an `i128` little-endian). The fee prices at a height are its last row at or below it.
  *
  * Both are append-only. The parameters at a height are the last change at or below it with that height's fee prices
  * in place of its own.
@@ -22,7 +22,6 @@
 
 import type { BlockWriteHandle, ReadHandle } from "../../db/api.js";
 import { FEE_PRICES_BYTES } from "../../ledger/types.js";
-import { heightPartitionsSql } from "../height-partitions.js";
 
 /** The schema's tables. */
 export const CHANGES_TABLE = "core_ledger_parameters.changes";
@@ -51,8 +50,7 @@ CREATE TABLE ${FEE_PRICES_TABLE} (
   height bigint NOT NULL CHECK (height >= 0),
   fee_prices bytea NOT NULL CHECK (octet_length(fee_prices) = ${FEE_PRICES_BYTES}),
   PRIMARY KEY (height)
-) PARTITION BY RANGE (height);
-${heightPartitionsSql(FEE_PRICES_TABLE)}`,
+);`,
   },
 ]);
 
@@ -80,7 +78,8 @@ const SELECT_CHANGES_SQL = `SELECT height::text AS height, global_ttl::text AS g
     generation_decay_rate::text AS generation_decay_rate, dust_grace_period::text AS dust_grace_period, parameters,
     fee_prices_offset FROM ${CHANGES_TABLE} c ORDER BY c.height`;
 
-const SELECT_FEE_PRICES_SQL = `SELECT fee_prices FROM ${FEE_PRICES_TABLE} WHERE height = $1::bigint`;
+const SELECT_FEE_PRICES_SQL = `SELECT fee_prices FROM ${FEE_PRICES_TABLE} WHERE height <= $1::bigint
+  ORDER BY height DESC LIMIT 1`;
 
 /** Inserts `row`. */
 export async function insertChange(w: Pick<BlockWriteHandle, "execute">, row: ChangeRow): Promise<void> {
@@ -116,7 +115,7 @@ export async function selectChanges(read: Pick<ReadHandle, "query">): Promise<Ch
   }));
 }
 
-/** The fee prices stored for `height`, or null when none are. */
+/** The fee prices in force at `height`: those of the last row at or below it, or null when no row is. */
 export async function selectFeePrices(read: Pick<ReadHandle, "query">, height: bigint): Promise<Uint8Array | null> {
   const [row] = await read.query(SELECT_FEE_PRICES_SQL, [height]);
   return row === undefined ? null : Uint8Array.from(row.fee_prices as Uint8Array);

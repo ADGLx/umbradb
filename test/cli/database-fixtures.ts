@@ -64,14 +64,14 @@ const TABLES_SQL = `SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relnam
 const rowsSql = (table: string) => `SELECT row_to_json(t)::text || ' xmin ' || t.xmin::text AS row FROM ${table} t`;
 
 /**
- * Commits the blocks 0 to `cursor` into `core_block_commit.blocks` (hash and parent hash from the height; the
- * `spec_version`, `ledger_version` and `block_time` columns fixed).
+ * Commits the blocks 0 to `cursor` into `core_block_commit.blocks` (the hash from the height, the time fixed), with
+ * the runtimes row of block 0.
  */
 const blocksSql = (cursor: bigint) =>
-  `INSERT INTO core_block_commit.blocks (height, hash, parent_hash, spec_version, ledger_version, block_time)
-   SELECT g, decode(lpad(to_hex(g + 1), 64, '0'), 'hex'), decode(lpad(to_hex(g), 64, '0'), 'hex'), 2000000, 'v9',
-     timestamptz '2025-06-15T15:06:40Z' + g * interval '6 seconds'
+  `INSERT INTO core_block_commit.blocks (height, hash, block_time)
+   SELECT g, decode(lpad(to_hex(g + 1), 64, '0'), 'hex'), timestamptz '2025-06-15T15:06:40Z' + g * interval '6 seconds'
    FROM generate_series(0, ${cursor}) AS g`;
+const runtimesSql = "INSERT INTO core_block_commit.runtimes (height, spec_version, ledger_version) VALUES (0, 2000000, 'v9')";
 
 /** The snapshot through `query`, which runs one statement outside the API and returns its rows. */
 async function snapshotWith(query: (sql: string) => Promise<Record<string, unknown>[]>): Promise<Snapshot> {
@@ -92,6 +92,7 @@ async function record(db: Database, entries: readonly unknown[], cursor: bigint 
   if (cursor === null) return;
   await db.transaction(async (tx) => {
     await tx.execute(blocksSql(cursor));
+    await tx.execute(runtimesSql);
   });
 }
 

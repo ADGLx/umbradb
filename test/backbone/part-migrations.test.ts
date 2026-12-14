@@ -69,10 +69,9 @@ async function startOn(db: ProcessDatabase, records: readonly TapeRecord[], head
 }
 
 describe("the parts that had two migrations", () => {
-  it("core-chain and core-ledger-state each declare one migration, 001, and core-ledger-state a later 002", () => {
+  it("core-chain and core-ledger-state each declare one migration, 001", () => {
     expect(THIS_BUILD["core-chain"].map((row) => row.id)).toEqual(["001"]);
-    // 002 adds a zswap output's evidence kind and ciphertext to core_ledger_state.events; 001 is the folded one.
-    expect(THIS_BUILD["core-ledger-state"].map((row) => row.id)).toEqual(["001", "002"]);
+    expect(THIS_BUILD["core-ledger-state"].map((row) => row.id)).toEqual(["001"]);
   });
 });
 

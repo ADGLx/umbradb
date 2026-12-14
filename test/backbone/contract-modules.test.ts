@@ -447,7 +447,7 @@ describe("core-contract-states' rows", () => {
     await writeLogRows(w, 4n, [{ transaction: 2, index: 0, address: ADDRESS, entryPoint: utf8("emit"), logicalSegment: 0, ...item(1) }]);
     expect(statements).toHaveLength(2);
     expect(statements[0]![1]).toEqual([4n, [ADDRESS], [ADDRESS], [ADDRESS]]);
-    expect(statements[1]![1]).toEqual([4n, [2n], [0n], [ADDRESS], [utf8("emit")], [0], [1n], ["Misc"], [Uint8Array.of(1)]]);
+    expect(statements[1]![1]).toEqual([4n, [2], [0], [ADDRESS], [utf8("emit")], [0], [1n], ["Misc"], [Uint8Array.of(1)]]);
     await writeUnresolvedRows(w, 4n, []);
     expect(statements).toHaveLength(2);
     await writeUnresolvedRows(w, 4n, [
@@ -455,7 +455,7 @@ describe("core-contract-states' rows", () => {
     ]);
     expect(statements).toHaveLength(3);
     expect(statements[2]![0]).toMatch(/^INSERT INTO contract_logs\.unresolved /);
-    expect(statements[2]![1]).toEqual([4n, [3n], [1n], [ADDRESS], [utf8("emit")], ["conditional"], [2], [true], [1n], [4n]]);
+    expect(statements[2]![1]).toEqual([4n, [3], [1], [ADDRESS], [utf8("emit")], ["conditional"], [2], [true], [1n], [4n]]);
   });
 });
 

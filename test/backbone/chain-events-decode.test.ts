@@ -532,7 +532,7 @@ describe("core-chain-events' module functions", () => {
     const [event] = decodeChainEvents(readRuntimeMetadata(midnightMetadata(V2_0)), eventsValue([ev.success(0)]), 7n);
     const far = { ...(event as ChainEvent), extrinsicIndex: 2_147_483_648 };
     await expect(writeEventRows(w, block({ "chain-events": [far] }))).rejects.toThrow(
-      /event 0 of block 7 is under the extrinsic index 2147483648, above the 2147483647 the column extrinsic_index holds/,
+      /core_chain_events\.events\.extrinsic_index would be 2147483648, outside the 0 to 2147483647 its integer column holds/,
     );
     await writeEventRows(w, block({ "chain-events": [{ ...(event as ChainEvent), extrinsicIndex: 2_147_483_647 }] }));
     expect((statements[0]?.[1] as unknown[])[3]).toEqual([2_147_483_647]);

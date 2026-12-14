@@ -276,17 +276,26 @@ describe.each(PROCESS_BACKENDS)("ingest over the node source on $name", (backend
     }
     expect(a89Problems(run.seen, upgrade, expected)).toEqual([]);
     const rows = await db.query(
-      "SELECT height::int AS h, spec_version AS s, ledger_version AS l, to_char(block_time AT TIME ZONE 'UTC', " +
-        "'YYYY-MM-DD\"T\"HH24:MI:SS.MS') AS t FROM core_block_commit.blocks ORDER BY height",
+      "SELECT b.height::int AS h, r.spec_version AS s, r.ledger_version AS l, to_char(b.block_time AT TIME ZONE 'UTC', " +
+        "'YYYY-MM-DD\"T\"HH24:MI:SS.MS') AS t FROM core_block_commit.blocks b CROSS JOIN LATERAL " +
+        "(SELECT spec_version, ledger_version FROM core_block_commit.runtimes x WHERE x.height <= b.height " +
+        "ORDER BY x.height DESC LIMIT 1) r ORDER BY b.height",
     );
-    expect(rows).toEqual(
-      upgrade.slice(1).map((block) => ({
-        h: Number(block.height),
-        s: block.specVersion,
-        l: block.height <= 3n ? "v8" : "v9",
-        t: new Date(Number(block.timestampMs)).toISOString().slice(0, 23),
-      })),
-    );
+    const versions = upgrade.slice(1).map((block) => ({
+      h: Number(block.height),
+      s: block.specVersion,
+      l: block.height <= 3n ? "v8" : "v9",
+      t: new Date(Number(block.timestampMs)).toISOString().slice(0, 23),
+    }));
+    expect(rows).toEqual(versions);
+    // The runtimes rows: at S and where the spec or the ledger version changes, nowhere else.
+    const changes = versions
+      .filter((row, index) => index === 0 || row.s !== versions[index - 1]?.s || row.l !== versions[index - 1]?.l)
+      .map(({ h, s, l }) => ({ h, s, l }));
+    expect(changes.length).toBeLessThan(versions.length);
+    expect(
+      await db.query("SELECT height::int AS h, spec_version AS s, ledger_version AS l FROM core_block_commit.runtimes ORDER BY height"),
+    ).toEqual(changes);
   }, PATIENCE_MS * 2);
 
   // ── Block 0's fetch path ────────────────────────────────────────────────────────────────────────────────
@@ -311,14 +320,16 @@ describe.each(PROCESS_BACKENDS)("ingest over the node source on $name", (backend
       await run.close();
     }
     const [zero] = await db.query(
-      "SELECT encode(hash, 'hex') AS hash, encode(parent_hash, 'hex') AS parent, spec_version AS s, ledger_version AS l, " +
-        "to_char(block_time AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS') AS t FROM core_block_commit.blocks WHERE height = 0",
+      "SELECT encode(b.hash, 'hex') AS hash, r.spec_version AS s, r.ledger_version AS l, " +
+        "to_char(b.block_time AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS') AS t FROM core_block_commit.blocks b " +
+        "JOIN core_block_commit.runtimes r ON r.height = b.height WHERE b.height = 0",
     );
-    expect(zero).toEqual({ hash: g.hex.slice(2), parent: "00".repeat(32), s: 2_000_000, l: "v9", t: text });
+    expect(zero).toEqual({ hash: g.hex.slice(2), s: 2_000_000, l: "v9", t: text });
     const [identity] = await db.query(
-      "SELECT encode(genesis_hash, 'hex') AS g, start_height::int AS s, encode(anchor_hash, 'hex') AS a FROM core_chain.identity",
+      "SELECT encode(genesis_hash, 'hex') AS g, start_height::int AS s, encode(start_parent_hash, 'hex') AS p FROM core_chain.identity",
     );
-    expect(identity).toEqual({ g: g.hex.slice(2), s: 0, a: g.hex.slice(2) });
+    // At S = 0 the parent hash of block S is the genesis block's, as the node gives it.
+    expect(identity).toEqual({ g: g.hex.slice(2), s: 0, p: "00".repeat(32) });
     // Block 0's runtime and metadata at block 0 itself (`contentStateOf`); blocks 1 and 2 take the version block 0
     // confirmed, asking nothing.
     expect(run.node.calls.filter((c) => c.method === "state_getMetadata").map((c) => c.params)).toEqual([[g.hex]]);

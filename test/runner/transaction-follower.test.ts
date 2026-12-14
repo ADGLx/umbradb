@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { writeBlockRow, writeHashRow } from "../../src/backbone/core-block-commit/core-block-commit.js";
+import { writeBlockRow } from "../../src/backbone/core-block-commit/core-block-commit.js";
 import type { BlockWriteHandle, Database, Transaction } from "../../src/db/api.js";
 import { UmbraError } from "../../src/db/errors.js";
 import type { BlockContext, ModuleDeclaration } from "../../src/modules/declaration.js";
@@ -241,7 +241,6 @@ describe.each(RUNNER_BACKENDS)("what the loop tells the transaction's follower o
       // Another writer, while the connection was away: the cursor is neither h nor h − 1.
       await raw.transaction(async (tx) => {
         if (how === "lost") {
-          await tx.execute(`DELETE FROM core_block_commit.hashes WHERE height = ${H - 1n}`);
           await tx.execute(`DELETE FROM core_block_commit.blocks WHERE height = ${H - 1n}`);
         } else {
           await tx.execute(`UPDATE core_block_commit.blocks SET hash = $1 WHERE height = ${H}`, [new Uint8Array(32).fill(7)]);
@@ -265,7 +264,6 @@ describe.each(RUNNER_BACKENDS)("what the loop tells the transaction's follower o
               async "on-db-write"(_p: unknown, b: BlockContext, w: BlockWriteHandle) {
                 const block = b.height === H ? { ...b, hash: new Uint8Array(32).fill(9) } : b;
                 await writeBlockRow(w, block);
-                await writeHashRow(w, block);
               },
             },
           } as ModuleDeclaration),
