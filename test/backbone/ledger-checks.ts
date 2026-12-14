@@ -138,7 +138,7 @@ function eventRows(height: bigint, output: ApplyOutput, table: (typeof EVENT_TAB
 const STATES_SQL = `SELECT height::text, encode(state_key, 'hex') AS state_key, encode(state_root, 'hex') AS state_root
   FROM core_ledger_state.states ORDER BY height`;
 const treeSql = (table: string): string =>
-  `SELECT height::text, first_free::text, encode(root, 'hex') AS root FROM core_ledger_state.${table} ORDER BY height`;
+  `SELECT t.height::text, t.first_free::text, encode(t.root, 'hex') AS root FROM core_ledger_state.${table} t ORDER BY t.height`;
 const SEGMENTS_SQL = `SELECT height::text, tx_index::text, segment, success FROM core_ledger_state.segment_results
   ORDER BY height, tx_index, segment`;
 const eventsSql = (table: (typeof EVENT_TABLES)[number]): string =>

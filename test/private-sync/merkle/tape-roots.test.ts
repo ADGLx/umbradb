@@ -45,7 +45,8 @@ async function storedTrees(db: ProcessDatabase, to: bigint): Promise<{ trees: Ma
   const problems: string[] = [];
   const rows = {} as Record<TreeName, { height: bigint; tree: StoredTree }[]>;
   for (const [name, table] of Object.entries(TABLES) as [TreeName, string][]) {
-    rows[name] = (await db.query(`SELECT height::text AS height, first_free::text AS size, root FROM ${table} ORDER BY height`)).map((row) => ({
+    // Ordered by the column, not by its text output (which would put 117 before 7).
+    rows[name] = (await db.query(`SELECT t.height::text AS height, t.first_free::text AS size, t.root FROM ${table} t ORDER BY t.height`)).map((row) => ({
       height: BigInt(row.height as string),
       tree: { size: BigInt(row.size as string), root: Uint8Array.from(row.root as Uint8Array) },
     }));
