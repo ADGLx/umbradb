@@ -230,7 +230,7 @@ describe("placing a block's transactions", () => {
 
 describe("each transaction's chain outcome", () => {
   const transaction = (index: number, eventIndex: number | null): BlockTransaction =>
-    ({ index, eventIndex, phase: "apply-extrinsic", extrinsicIndex: 0, hash: fill(0), kind: "regular", size: 1, bytes: tx(0), segments: [] }) as BlockTransaction;
+    ({ index, eventIndex, phase: "apply-extrinsic", extrinsicIndex: 0, hash: fill(0), kind: "regular", size: 1, bytes: tx(0), segments: [], unshielded: [] }) as BlockTransaction;
 
   it("gives TxApplied success, TxPartialSuccess partial, ExtrinsicFailed failure and SystemTransactionApplied success", () => {
     const { events } = block(2n, [], [ev.txApplied(1, fill(1)), ev.txPartial(2, fill(2)), ev.failed(3), ev.systemApplied(4, fill(4), tx(4))]);

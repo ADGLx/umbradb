@@ -57,7 +57,7 @@
  *
  * **What a block gives** ({@link AppliedState}):
  * - the state's key and root; the main thread compares the root with the node's;
- * - its summary;
+ * - its summary, and the totals of its set of unspent unshielded outputs;
  * - the adapter's output: results, events, logs, parameters;
  * - the batch the block writes: the new state's key persisted; the keys {@link ApplyBlock.release} names released
  *   (the retention window, which the main thread computes; the state before the block when none is given); and the

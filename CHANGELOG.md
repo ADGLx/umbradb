@@ -16,8 +16,21 @@ adheres to [Semantic Versioning](https://semver.org/).
   database synced by an earlier build must be synced again: `002` refuses one whose `core_ledger_state.events` holds
   any row, with a message that says so, so startup does not complete (`migration-failed`). The four vendored ledger
   packages are rebuilt with one more patch each, so their identities and the core version change.
+- The four vendored ledger packages are rebuilt with one more patch each, which gives a claim's output hash
+  (`claimIntentHash`; it reads and changes nothing), so their identities change again. `ParsedTransaction` has a new
+  required field, `unshielded`.
 
 ### Added
+- Unshielded outputs by address, in two modules. `core-unshielded` (`CORE_UNSHIELDED`, a core module, off by default,
+  from height 0 only) keeps one row per unshielded output in `core_unshielded.outputs`, inserted when the output is
+  created and updated once when it is spent, and refuses a block whose spend matches no unspent row or whose created
+  output is stored already. `mod-unshielded` (`MOD_UNSHIELDED`, a feature
+  module without state) serves the table: `GET /mod-unshielded/v1/outputs` (every output of an address) and
+  `GET /mod-unshielded/v1/changes` (those created or spent above a height; one created and spent above it is given
+  twice), and the topic `mod-unshielded.changes`,
+  filtered by address ([docs/mod-unshielded.md](docs/mod-unshielded.md), module guide §9, operator guide).
+  An address is Midnight's Bech32m text of the configured network, `mn_addr1…` or `mn_addr_<network>1…`
+  (`src/helpers/bech32m.ts`, over `@scure/base`, a new runtime dependency).
 - `mayUse` in a module declaration: items a module reads only when some part provides them. Where a provider
   is active the item counts as required (order, cycles, mid-chain starts, process items); where none is, startup
   accepts the module and the item is absent, and an index it declares on the item is built only once some part

@@ -740,6 +740,7 @@ describe("the table items a revision's row records (core_chain.config.provides)"
     expect(tableItemsOf(build, "core-dust-generations")).toEqual(["dust-generations"]);
     expect(tableItemsOf(build, "core-dust-spends")).toEqual(["dust-spends"]);
     expect(tableItemsOf(build, "core-ledger-parameters")).toEqual(["ledger-parameters"]);
+    expect(tableItemsOf(build, "core-unshielded")).toEqual(["unshielded-outputs"]);
     // By UTF-8 bytes, not UTF-16 code units: U+FF5E (EF BD 9E) before U+1F600 (F0 9F 98 80, a surrogate pair D83D DE00).
     const items = ["zz", "aa", "Zz", "é", "aa", "\u{1F600}", "\uFF5E"].map((name) => ({
       name,

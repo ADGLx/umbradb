@@ -24,16 +24,16 @@ export const EXPORTED_SURFACE: Surface = Object.freeze({
   values: Object.freeze([
     "CONFIDENTIAL_HOLDINGS", "CORE_BLOCK_PARSED", "CORE_CHAIN_EVENTS", "CORE_CONTRACT_LOGS_FAST", "CORE_CONTRACT_LOGS_FULL",
     "CORE_CONTRACT_STATES", "CORE_DUST_GENERATIONS", "CORE_DUST_SPENDS", "CORE_LEDGER_PARAMETERS",
-    "CORE_LEDGER_STATE", "CORE_TX_RESULTS", "ContractStateReader", "HOLDINGS_EVM_RPC", "HOLDINGS_OZ_CFT", "HOLDINGS_PASSPORT", "HOLDINGS_REST_API", "InMemoryBlockSource", "MOD_DUST", "MOD_DUST_FIRST_COINS",
+    "CORE_LEDGER_STATE", "CORE_TX_RESULTS", "CORE_UNSHIELDED", "ContractStateReader", "HOLDINGS_EVM_RPC", "HOLDINGS_OZ_CFT", "HOLDINGS_PASSPORT", "HOLDINGS_REST_API", "InMemoryBlockSource", "MOD_DUST", "MOD_DUST_FIRST_COINS",
     "MOD_DUST_GENERATION_PATHS", "MOD_DUST_PATHS", "MOD_DUST_SPENDS", "MOD_SHIELDED", "MOD_SHIELDED_COMMITMENTS",
-    "MOD_SHIELDED_NULLIFIERS", "MOD_SHIELDED_OUTPUTS", "MOD_SHIELDED_PATHS", "POINTS", "RouteError",
+    "MOD_SHIELDED_NULLIFIERS", "MOD_SHIELDED_OUTPUTS", "MOD_SHIELDED_PATHS", "MOD_UNSHIELDED", "POINTS", "RouteError",
     "TOKEN_METADATA", "TOKEN_METADATA_API", "TokenMetadataRevisionGap", "TokenMetadataStartAfterDatabase",
     "UmbraError", "answerChainData", "bigintText", "binaryData", "chainDataHeaders", "contentsHash",
     "contractLogsItemOf", "coreEntry", "cursorTable", "defineBinaryQueryRoute", "defineBinaryRoute", "defineConfig",
     "defineModule", "defineRoute", "defineTopic", "dustGenerationsItemOf", "dustSpendsItemOf", "encodeCanonical",
     "encodeRow", "finalizedHeight", "heightVersionedTable", "hexBytes", "invalidRequest", "ledgerParameterReaderOf",
     "ledgerParametersItemOf", "pageCursor", "readChainDataView", "readContractState", "retainedStatesOf",
-    "sharedContractStateReader", "startUmbraDB", "uintText", "unresolvedLogSitesOf", "versionEntry", "withViewExtensions",
+    "sharedContractStateReader", "startUmbraDB", "uintText", "unresolvedLogSitesOf", "unshieldedChangesItemOf", "versionEntry", "withViewExtensions",
   ]),
   types: Object.freeze([
     "Address", "ApiRegistry", "BinaryFile", "BinaryQueryRoute", "BinaryRoute", "BlockContext", "BlockRef",
@@ -46,7 +46,8 @@ export const EXPORTED_SURFACE: Surface = Object.freeze({
     "ProcessContext", "ReadHandle", "Revision", "Route", "RouteContext", "RouteErrorHttp", "RouteErrorKind",
     "SchemaWriteHandle", "TableIndexDeclaration", "TableIndexParam", "Topic", "TopicSink", "UmbraConfig", "UmbraDBBackup", "UmbraDBCondition", "UmbraDBEnd",
     "UmbraDBHandle", "UmbraDBNetwork", "UmbraDBOptions", "UmbraDBReason", "UmbraDBStarted", "UmbraDBStatus",
-    "UnreadDustFields", "UnresolvedLogSite", "ZswapEvidence",
+    "UnreadDustFields", "UnreadUnshieldedChanges", "UnresolvedLogSite", "UnshieldedBlockChange", "UnshieldedChange",
+    "ZswapEvidence",
   ]),
 });
 
@@ -138,6 +139,7 @@ export const CORE_MODULE_EXPORTS: Readonly<Record<string, string>> = Object.free
   CORE_DUST_GENERATIONS: "core-dust-generations",
   CORE_DUST_SPENDS: "core-dust-spends",
   CORE_LEDGER_PARAMETERS: "core-ledger-parameters",
+  CORE_UNSHIELDED: "core-unshielded",
 });
 
 /**
