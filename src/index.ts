@@ -36,7 +36,6 @@ export {
 } from "./backbone/contract-logs/contract-logs.js";
 export { CORE_BLOCK_PARSED } from "./backbone/core-block-parsed/core-block-parsed.js";
 export { CORE_CHAIN_EVENTS } from "./backbone/core-chain-events/core-chain-events.js";
-export { CORE_CONTRACT_LOGS_FAST } from "./backbone/core-contract-logs-fast/core-contract-logs-fast.js";
 export { CORE_CONTRACT_LOGS_FULL } from "./backbone/core-contract-logs-full/core-contract-logs-full.js";
 export { CORE_CONTRACT_STATES } from "./backbone/core-contract-states/core-contract-states.js";
 export {

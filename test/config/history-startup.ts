@@ -100,6 +100,8 @@ export interface StartupOptions {
   readonly versionCheckAfterMigrations?: boolean;
   /** More backbone parts, after the stand-ins (some tests add `core-block-commit`, whose table holds the cursor). */
   readonly backbone?: readonly ModuleDeclaration[];
+  /** The build's core modules (ids starting with `core-`); none unless given. */
+  readonly core?: readonly ModuleDeclaration[];
 }
 
 /** What a startup that was accepted gives. */
@@ -116,7 +118,7 @@ export interface Started {
 export async function startup(db: Database, options: StartupOptions): Promise<Started> {
   const holder: Holder = {};
   const backbone = [coreChain(holder), BLOCK_FETCH, ...(options.backbone ?? [])];
-  const declarations = validateDeclarations({ backbone, core: [], user: options.user });
+  const declarations = validateDeclarations({ backbone, core: options.core ?? [], user: options.user });
   const config = validateConfig({ config: { file: FILE, data: plainData({ entries: options.entries }) }, declarations });
   const all = options.rules ?? HISTORY_RULES;
   const rules = options.versionCheckAfterMigrations === true ? all.filter((rule) => rule.name !== "build-version") : all;

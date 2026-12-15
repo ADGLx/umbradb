@@ -35,12 +35,12 @@ const SWEEP_NAMES: readonly string[] = [
 const WITHOUT_MIGRATIONS: readonly string[] = ["core-block-fetch", "core-config", "core-health", "core-status"];
 
 /**
- * The parts with migrations after `001`, and theirs: `contract-logs`' `002`, the unresolved log sites' table, and
+ * The parts with migrations after `001`, and theirs: `contract-logs`' `002`, the unresolved log sites' table, and `003`,
+ * its narrowed reasons, and
  * `core-ledger-state`'s `002`, a zswap output's evidence kind and ciphertext in `core_ledger_state.events`.
  */
 const LATER_MIGRATIONS: Readonly<Record<string, readonly string[]>> = {
-  "core-contract-logs-full": ["001", "002"],
-  "core-contract-logs-fast": ["001", "002"],
+  "core-contract-logs-full": ["001", "002", "003"],
   "core-ledger-state": ["001", "002"],
 };
 

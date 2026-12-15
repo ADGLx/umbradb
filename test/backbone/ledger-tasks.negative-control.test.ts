@@ -1,11 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { coreContractLogsFast } from "../../src/backbone/core-contract-logs-fast/core-contract-logs-fast.js";
+import { coreContractLogsFull } from "../../src/backbone/core-contract-logs-full/core-contract-logs-full.js";
 import { inThreadLedger } from "../../src/ledger/worker/host.js";
 import { callArgsModule, FAULT_AT, modules, nativeLeakModule, readerModule, taskSeen } from "../ledger/fixtures/task-modules.js";
 import { CORE_LEDGER_TASK_MODULES } from "../../src/backbone/ledger-tasks.js";
 import { PROCESS_BACKENDS, type ProcessBackend } from "../runner/process-backends.js";
 import { PATIENCE_MS } from "./ingest-harness.js";
-import { LEDGER_CORE } from "./ledger-restart.js";
 import { PARSE_CORE, plainWatchModule, runTasks, tasksScenario, transactionsOf } from "./ledger-tasks-checks.js";
 import { mainThreadLogReader } from "./main-thread-log-reader.js";
 
@@ -17,8 +16,8 @@ import { mainThreadLogReader } from "./main-thread-log-reader.js";
  *   result). A task's WebAssembly-backed object is no longer refused, so the check that it fails the block with
  *   `callback-error` fails. The object reaches the module's callback, where the oracle (a structured-clone round trip
  *   of each block item) catches it.
- * - **`-fast` reading on the main thread again**, a second parse (its `reader` seam given
- *   `./main-thread-log-reader.ts`). Each calling transaction is parsed twice, so the check that the package's parse
+ * - **`core-contract-logs-full` reading the transcripts on the main thread again**, without `core-ledger-state`, a
+ *   second parse (its `reader` seam given `./main-thread-log-reader.ts`). Each calling transaction is parsed twice, so the check that the package's parse
  *   function runs once per transaction fails.
  */
 
@@ -41,11 +40,11 @@ describe.each(PROCESS_BACKENDS)("negative controls on $name", (backend: ProcessB
     expect(seen.notPlain.join("\n")).toMatch(/LedgerState/);
   }, PATIENCE_MS * 2);
 
-  it("control: -fast reading on the main thread again parses each calling transaction a second time", async () => {
+  it("control: core-contract-logs-full reading the transcripts on the main thread again parses each calling transaction a second time", async () => {
     const expected = await tasksScenario();
-    const fastOnMain = coreContractLogsFast({ reader: mainThreadLogReader() });
+    const logsOnMain = coreContractLogsFull({ reader: mainThreadLogReader() });
     const run = await runTasks(await backend.database(), expected, {
-      core: [...LEDGER_CORE, fastOnMain],
+      core: [...PARSE_CORE, logsOnMain],
       user: [callArgsModule(), readerModule("reader-a"), readerModule("reader-b"), readerModule("reader-c")],
     });
     expect(run.status).toMatchObject({ cursor: expected.scenario.head, reason: null });

@@ -7,7 +7,7 @@ import { selectLedgerVersion } from "../../src/ledger/version-table.js";
 import { toHex } from "../../src/node/decode.js";
 import { type ConnectSocket, connectWebSocket, NodeClient } from "../../src/node/index.js";
 import { type TapeRecord, TapeNode } from "../../tools/tape/index.js";
-import { FAST_CORE, FULL_CORE } from "../backbone/contract-data-checks.js";
+import { TRANSCRIPT_CORE, FULL_CORE } from "../backbone/contract-data-checks.js";
 import { committed, type Ingest, ingest } from "../backbone/ingest-harness.js";
 import { PROCESS_BACKENDS, type ProcessBackend } from "../runner/process-backends.js";
 import { type FoundTape, tapeTest } from "../tape/real/real-tapes.js";
@@ -20,7 +20,7 @@ import { type FoundTape, tapeTest } from "../tape/real/real-tapes.js";
  * - `preview-0-2000-v8-v9` from genesis with the ledger core and `core-contract-logs-full` commits every height
  *   (`core-ledger-state` checks each state root against the node's), across an earlier-form upgrade (556) and a
  *   delayed one (F = 1,572).
- * - `mainnet-3346039-3346239` and `preprod-3348334-3348534` with `core-contract-logs-fast`'s core, from the
+ * - `mainnet-3346039-3346239` and `preprod-3348334-3348534` with `core-contract-logs-full` reading the transcripts, from the
  *   tape's first block + 1, commit every height across their delayed upgrade (F = 3,346,139 and 3,348,434), and F's
  *   chain events decode with the new runtime's metadata. Startup asks for the genesis hash and header, which a
  *   mid-chain tape does not hold: they come from `test/ledger/fixtures/networks/<network>.json`, the node's own answers.
@@ -106,7 +106,7 @@ const runtimeReads = (run: Ingest): string[] =>
     .sort();
 
 /** Replays `delayed` on `backend` with `core` to the tape's last height, then checks the runtime reads and F's events. */
-async function replay(backend: ProcessBackend, found: FoundTape, delayed: DelayedTape, core: typeof FAST_CORE): Promise<void> {
+async function replay(backend: ProcessBackend, found: FoundTape, delayed: DelayedTape, core: typeof TRANSCRIPT_CORE): Promise<void> {
   const records = recordsOf(found, delayed);
   const last = lastOf(found);
   const db = await backend.database();
@@ -151,11 +151,11 @@ describe.each(PROCESS_BACKENDS)("delayed runtime upgrades on the networks' tapes
   for (const delayed of [MAINNET, PREPROD]) {
     tapeTest(
       delayed.tape,
-      `${delayed.network} with core-contract-logs-fast's core commits every height across its delayed upgrade's first block ${delayed.f}`,
+      `${delayed.network} with core-contract-logs-full reading the transcripts commits every height across its delayed upgrade's first block ${delayed.f}`,
       async (found) => {
         await backend.start();
         try {
-          await replay(backend, found, delayed, FAST_CORE);
+          await replay(backend, found, delayed, TRANSCRIPT_CORE);
         } finally {
           await backend.stop();
         }

@@ -19,6 +19,17 @@ adheres to [Semantic Versioning](https://semver.org/).
 - The four vendored ledger packages are rebuilt with one more patch each, which gives a claim's output hash
   (`claimIntentHash`; it reads and changes nothing), so their identities change again. `ParsedTransaction` has a new
   required field, `unshielded`.
+- `core-contract-logs-fast` is merged into `core-contract-logs-full`, which may now use `vm-logs`: with
+  `core-ledger-state` it stores the ledger's logs, and without it reads them from the transcripts and starts at any
+  height. Read from the transcripts, a partially successful transaction's fallible logs are taken as failed, also
+  those of a segment that applied (best effort): `contract_logs` migration `003` deletes the `partial-transaction`
+  unresolved sites and narrows `reason` to `not-a-literal` and `conditional`. A database that ran
+  `core-contract-logs-fast` is refused at startup and must be synced again; one that ran `core-contract-logs-full`
+  applies `003` in place.
+
+### Changed
+- The transcript reading of `core-contract-logs-full` is linear in a program's length (one pass), where it scanned the
+  operations before each `log`.
 
 ### Added
 - Unshielded outputs by address, in two modules. `core-unshielded` (`CORE_UNSHIELDED`, a core module, off by default,

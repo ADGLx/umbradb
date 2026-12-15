@@ -82,7 +82,7 @@ describe("umbradb run's ledger worker", () => {
       const named = (module: string, task: string) => ({ ...block, parentHash: new Uint8Array(32).fill(7), ledger: "v9" as const, transactions: 0, module, tasks: [task] });
       await host.parse("v9", block, []);
       expect(await host.tasks(named("file-tasks", "file-item"))).toEqual({ "file-item": { from: "the configuration file", height: 7n, transactions: 0 } });
-      expect(await host.tasks(named("core-contract-logs-fast", "contract-log-sites"))).toEqual({ "contract-log-sites": [] });
+      expect(await host.tasks(named("core-contract-logs-full", "contract-log-sites"))).toEqual({ "contract-log-sites": [] });
       await expect(host.tasks(named("stats", "stats-rows"))).rejects.toThrow(/is not one the ledger worker has/);
     } finally {
       await host.close();

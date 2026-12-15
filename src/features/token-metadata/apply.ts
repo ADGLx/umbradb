@@ -80,7 +80,7 @@ export function candidatesOf(
   height: bigint,
   logs: readonly ContractLog[],
   reader: LogReader = miscAtom,
-  /** This is only for core-contract-logs-fast */
+  /** None when `core-contract-logs-full` reads `vm-logs`. */
   unresolved: readonly UnresolvedLogSite[] = [],
 ): Candidate[] {
   const first = new Map<number, number>();
@@ -145,7 +145,7 @@ export async function writeTokenMetadata(
   height: bigint,
   logs: readonly ContractLog[],
   reader: LogReader = miscAtom,
-  /** This is only for core-contract-logs-fast */
+  /** None when `core-contract-logs-full` reads `vm-logs`. */
   unresolved: readonly UnresolvedLogSite[] = [],
 ): Promise<number> {
   let applied = 0;

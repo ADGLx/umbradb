@@ -3,13 +3,14 @@
  * module, not one of the core's: a configuration enables it with `TOKEN_METADATA.entry(...)`. It creates, fills and
  * guards the tables; `token-metadata-api` (`../token-metadata-api/`) serves them.
  *
- * - **Requires** `contract-logs` only, so it runs with either logs provider (`core-contract-logs-full`, or the
- *   development-only `core-contract-logs-fast` from any height). It has no ledger task, so it loads in the browser
- *   build like any user module.
- * - **Starts every new database early enough** to hold every MIP-0018 event: its `latestStarts` are
+ * - **Requires** `contract-logs` only (`core-contract-logs-full`'s, from any height when `core-ledger-state` is
+ *   off). It has no ledger task, so it loads in the browser build like any user module.
+ * - **Starts every new database before the first MIP-0018 event**: its `latestStarts` are
  *   {@link FIRST_CONTRACT_LOG_HEIGHTS}, so a new database on mainnet, preprod, preview or undeployed configured above
  *   that height starts there (the core's resolver moves S and the entries starting with it) and backfills from the
- *   chain; any start at or below it gives the same rows. A custom network is not moved.
+ *   chain; any start at or below it gives the same rows for the same logs source. With `core-ledger-state` that is
+ *   every event; from the transcripts it is best effort (an applied fallible segment of a partly successful
+ *   transaction loses its logs). A custom network is not moved.
  * - **Starts with its database, or later when that loses nothing**. Its rows are materialized state, so they depend
  *   on where it started: it declares `startsMidChain: true`, so a database started at any S accepts it. Added to a
  *   database that already ran (a first entry above S), it starts only when the stored contract logs show that no
@@ -24,7 +25,8 @@
  *   data and not the tables.
  * - **Per block** it writes in `on-db-write` (`./apply.ts`): its accepted events' effect on `tokens` and `fields`,
  *   in chain order, reading its own rows inside the block transaction. A rejected event changes nothing and leaves
- *   nothing, and neither does a log site `core-contract-logs-fast` could not read. A v8 block has no contract logs,
+ *   nothing, and neither does a log site `core-contract-logs-full` could not read from the
+ *   transcripts. A v8 block has no contract logs,
  *   so nothing.
  * - **Files by role**: `./schema.ts` the tables (migration `001`) and items, `./sql.ts` every statement the write path
  *   sends, `./apply.ts` the write path, `./log-reader.ts` a log's bytes, `./codec/` the MIP-0018 event codec,
@@ -111,9 +113,12 @@ const EVENT_NAME_BYTES = new TextEncoder().encode(EVENT_NAME_TEXT);
 /**
  * Why the module may not start at `entryStart`, above its database's first height `start`, or undefined when that
  * start loses nothing: the module then holds what a run from `start` would hold. It loses nothing when
- * - `contract-logs` was provided at every height from `start` to `entryStart` - 1, so every earlier log is stored;
+ * - `contract-logs` was provided at every height from `start` to `entryStart` - 1, so every earlier log its provider
+ *   gave is stored (without `core-ledger-state` that is best effort: an applied fallible segment of a partly successful
+ *   transaction gave none, with no mark, and this check cannot see it);
  * - none of those stored logs is a MIP-0018 event the module would have applied (a rejected one changes nothing);
- * - and no log site of those heights is unresolved (`core-contract-logs-fast`): such a site may have been one.
+ * - and no log site of those heights is unresolved (`core-contract-logs-full` without `core-ledger-state`): such a
+ *   site may have been one.
  */
 export async function laterStartRefusal(
   read: Pick<SchemaWriteHandle, "query">,
@@ -124,7 +129,7 @@ export async function laterStartRefusal(
   const missing = firstUncovered(await providerRevisions(read, CONTRACT_LOGS_ITEM), start, entryStart - 1n);
   if (missing !== undefined) return `the database stored no contract logs at height ${missing} (no provider of ${CONTRACT_LOGS_ITEM} was configured there)`;
   const unresolved = await earlierUnresolvedSite(read, entryStart);
-  if (unresolved !== null) return `height ${unresolved} has a log site core-contract-logs-fast could not read, which may be a MIP-0018 event`;
+  if (unresolved !== null) return `height ${unresolved} has a log site core-contract-logs-full could not read, which may be a MIP-0018 event`;
   for await (const stored of earlierNamedLogs(read, entryStart, EVENT_NAME_BYTES)) {
     const where = `the stored log ${stored.index} of transaction ${stored.transaction} at height ${stored.height}`;
     let atom: Uint8Array | null;
@@ -144,13 +149,12 @@ export async function laterStartRefusal(
 }
 
 /**
- * This is only for core-contract-logs-fast.
- *
  * The first block with contract logs on each official network: the first block of ledger v9 (runtime 2,001,100), the
  * delayed upgrade's first block (mainnet 3,346,139, preprod 3,348,434; preview 1,572 after its restart from genesis);
  * and 0 on `undeployed`, the local standalone network, whose chains each start anew. No MIP-0018 event exists before
- * it, so a database started at or before it holds every one, and every such database the same rows: the module's
- * latest start on each network.
+ * it, so a database started at or before it holds every event its logs source gives (every one with
+ * `core-ledger-state`, best effort without it), and every such database with the same source the same rows: the
+ * module's latest start on each network.
  */
 export const FIRST_CONTRACT_LOG_HEIGHTS: Readonly<Record<string, number>> = Object.freeze({
   mainnet: 3_346_139,
@@ -177,9 +181,7 @@ export function tokenMetadataWith(reader: LogReader, latestStarts: Readonly<Reco
       },
       { name: TOKEN_METADATA_LOOKUP_ITEM, lifetimes: ["process"] },
     ],
-    /** This is only for core-contract-logs-fast */
     startsMidChain: true,
-    /** This is only for core-contract-logs-fast */
     latestStarts,
     configSchema: z.object({}),
     migrations: MIGRATIONS.map(({ id, sql }) => ({ id, sql })),

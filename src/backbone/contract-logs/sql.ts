@@ -1,15 +1,15 @@
 /**
- * The SQL of the shared item `contract-logs` (`./contract-logs.ts`): its schema and tables, its migrations, and the
- * statements its providers write each block's logs and unresolved log sites with.
+ * The SQL of the item `contract-logs` (`./contract-logs.ts`): its schema and tables, its migrations, and the
+ * statements `core-contract-logs-full` writes each block's logs and unresolved log sites with.
  *
  * **The tables**, both append-only and range-partitioned by height, are keyed by `(height, tx_index, log_index)`, where
  * `log_index` is the number of the log site in the block (`./contract-logs.ts`):
  * - `contract_logs.logs` (migration `001`): one row per log. Each row holds the contract's address, the entry point,
  *   the logical segment, the log's version and event type, and its data in the ledger's tagged serialization.
- * - `contract_logs.unresolved` (migration `002`): one row per unresolved log site, which only `core-contract-logs-fast`
- *   writes. Each row holds the contract's address, the entry point, the reason, and where the site is in its
- *   transaction: its intent's segment, whether it is in the fallible section, the call's place among the intent's
- *   actions and the `log` op's place in the transcript's program.
+ * - `contract_logs.unresolved` (migration `002`, its reasons narrowed by `003`): one row per unresolved log site, which
+ *   only the transcript reading writes. Each row holds the contract's address, the entry point, the reason, and where
+ *   the site is in its transaction: its intent's segment, whether it is in the fallible section, the call's place among
+ *   the intent's actions and the `log` op's place in the transcript's program.
  */
 
 import type { BlockWriteHandle } from "../../db/api.js";
@@ -23,11 +23,7 @@ export const CONTRACT_LOGS_SCHEMA = "contract_logs";
 /** Its table: one row per log. */
 export const LOGS_TABLE = "contract_logs.logs";
 
-/**
- * This is only for core-contract-logs-fast.
- *
- * Its table of unresolved log sites: one row per site `core-contract-logs-fast` cannot read exactly.
- */
+/** Its table of unresolved log sites: one row per site the transcript reading cannot read exactly. */
 export const UNRESOLVED_TABLE = "contract_logs.unresolved";
 
 /** The event types of a MIP-0002 log, as the ledger names them. */
@@ -46,30 +42,29 @@ export const LOG_EVENT_TYPES: readonly LogEventType[] = Object.freeze([
 ] as const);
 
 /**
- * This is only for core-contract-logs-fast.
- *
  * Why a log site is unresolved (`./contract-logs.ts`):
  * - `not-a-literal`: the value it logs is not a literal the transcript pushes right before it (read from the
  *   contract's state, or computed);
- * - `conditional`: a branch or jump before it may skip it or its push;
- * - `partial-transaction`: it is in a fallible segment of a partially successful transaction, and the chain does not
- *   say which fallible segments failed.
+ * - `conditional`: a branch or jump before it may skip it or its push.
  */
-export const UNRESOLVED_REASONS = Object.freeze(["not-a-literal", "conditional", "partial-transaction"] as const);
+export const UNRESOLVED_REASONS = Object.freeze(["not-a-literal", "conditional"] as const);
 
-/**
- * This is only for core-contract-logs-fast.
- *
- * One of {@link UNRESOLVED_REASONS}.
- */
+/** One of {@link UNRESOLVED_REASONS}. */
 export type UnresolvedReason = (typeof UNRESOLVED_REASONS)[number];
 
 const types = LOG_EVENT_TYPES.map((type) => `'${type}'`).join(", ");
 const reasons = UNRESOLVED_REASONS.map((reason) => `'${reason}'`).join(", ");
 
 /**
- * The item's migrations, the same for both providers. They are recorded under the item's name, applied once and never
- * changed; `002` is applied at the next start of a database that has `001` only.
+ * The reasons migration `002` allowed: today's and `partial-transaction` (a fallible site of a partially successful
+ * transaction, now taken as failed and not recorded). Kept as `002` applied them, so its checksum does not change.
+ */
+const REASONS_002 = "'not-a-literal', 'conditional', 'partial-transaction'";
+
+/**
+ * The item's migrations. They are recorded under the item's name, applied once and never changed; a database applies
+ * the ones it lacks at its next start. `003` deletes the `partial-transaction` sites and narrows `reason` to
+ * {@link UNRESOLVED_REASONS}.
  */
 export const CONTRACT_LOGS_MIGRATIONS: readonly { readonly id: string; readonly sql: string }[] = Object.freeze([
   {
@@ -88,7 +83,6 @@ export const CONTRACT_LOGS_MIGRATIONS: readonly { readonly id: string; readonly 
 ) PARTITION BY RANGE (height);
 ${heightPartitionsSql(LOGS_TABLE)}`,
   },
-  /** This is only for core-contract-logs-fast */
   {
     id: "002",
     sql: `CREATE TABLE ${UNRESOLVED_TABLE} (
@@ -97,7 +91,7 @@ ${heightPartitionsSql(LOGS_TABLE)}`,
   log_index bigint NOT NULL CHECK (log_index >= 0),
   contract_address bytea NOT NULL CHECK (octet_length(contract_address) = 32),
   entry_point bytea NOT NULL,
-  reason text NOT NULL CHECK (reason IN (${reasons})),
+  reason text NOT NULL CHECK (reason IN (${REASONS_002})),
   segment integer NOT NULL CHECK (segment >= 0 AND segment <= 65535),
   fallible boolean NOT NULL,
   call_index bigint NOT NULL CHECK (call_index >= 0),
@@ -105,6 +99,12 @@ ${heightPartitionsSql(LOGS_TABLE)}`,
   PRIMARY KEY (height, tx_index, log_index)
 ) PARTITION BY RANGE (height);
 ${heightPartitionsSql(UNRESOLVED_TABLE)}`,
+  },
+  {
+    id: "003",
+    sql: `DELETE FROM ${UNRESOLVED_TABLE} WHERE reason = 'partial-transaction';
+ALTER TABLE ${UNRESOLVED_TABLE} DROP CONSTRAINT unresolved_reason_check;
+ALTER TABLE ${UNRESOLVED_TABLE} ADD CONSTRAINT unresolved_reason_check CHECK (reason IN (${reasons}));`,
   },
 ]);
 
@@ -134,7 +134,6 @@ export async function insertLogRows(
   ]);
 }
 
-/** This is only for core-contract-logs-fast */
 const INSERT_UNRESOLVED_SQL = `INSERT INTO ${UNRESOLVED_TABLE} (height, tx_index, log_index, contract_address, entry_point,
   reason, segment, fallible, call_index, op_index)
   SELECT $1::bigint, u.tx_index, u.log_index, u.contract_address, u.entry_point, u.reason, u.segment, u.fallible,
@@ -144,8 +143,6 @@ const INSERT_UNRESOLVED_SQL = `INSERT INTO ${UNRESOLVED_TABLE} (height, tx_index
     AS u (tx_index, log_index, contract_address, entry_point, reason, segment, fallible, call_index, op_index)`;
 
 /**
- * This is only for core-contract-logs-fast.
- *
  * Inserts `sites`, block `height`'s unresolved log sites, as rows of the unresolved table, in one statement.
  */
 export async function insertUnresolvedRows(

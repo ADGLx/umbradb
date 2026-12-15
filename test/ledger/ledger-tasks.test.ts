@@ -178,8 +178,8 @@ describe("ledger tasks in a worker thread", () => {
     const { transactions, expected } = await calling();
     await host.parse("v9", at(1n), transactions);
     expect(await host.tasks(run(1n, 4, "call-args", ["call-arguments"]))).toEqual({ "call-arguments": expected });
-    // UmbraDB's core module's task: -fast's log sites (its calls pop what they push: no log).
-    expect(await host.tasks(run(1n, 4, "core-contract-logs-fast", ["contract-log-sites"]))).toEqual({ "contract-log-sites": [[], [], [], []] });
+    // UmbraDB's core module's task: core-contract-logs-full's log sites (its calls pop what they push: no log).
+    expect(await host.tasks(run(1n, 4, "core-contract-logs-full", ["contract-log-sites"]))).toEqual({ "contract-log-sites": [[], [], [], []] });
     // Its failure crosses as plain data, its name kept; no trap, so the worker goes on.
     await host.parse("v9", at(FAULT_AT), []);
     await expect(host.tasks(run(FAULT_AT, 0, "native-leak", ["leaked-object"]))).rejects.toMatchObject({ name: LEDGER_TASK_FAILED });
@@ -219,9 +219,9 @@ describe("ledger tasks in a worker thread", () => {
     hosts.push(own, core);
     for (const host of [own, core]) await host.parse("v9", at(1n), []);
     expect(await own.tasks(run(1n, 0, "call-args", ["call-arguments"]))).toEqual({ "call-arguments": { calls: [], stateGiven: false } });
-    expect(await own.tasks(run(1n, 0, "core-contract-logs-fast", ["contract-log-sites"]))).toEqual({ "contract-log-sites": [] });
+    expect(await own.tasks(run(1n, 0, "core-contract-logs-full", ["contract-log-sites"]))).toEqual({ "contract-log-sites": [] });
     await expect(core.tasks(run(1n, 0, "call-args", ["call-arguments"]))).rejects.toThrow(/is not one the ledger worker has/);
-    expect(await core.tasks(run(1n, 0, "core-contract-logs-fast", ["contract-log-sites"]))).toEqual({ "contract-log-sites": [] });
+    expect(await core.tasks(run(1n, 0, "core-contract-logs-full", ["contract-log-sites"]))).toEqual({ "contract-log-sites": [] });
     // A trap in a task ends the worker, as an apply's does: that request and every later one fail.
     const trapping = startLedgerWorker({ entry: typeScriptEntry(TASK_ENTRY) });
     hosts.push(trapping);
@@ -232,7 +232,7 @@ describe("ledger tasks in a worker thread", () => {
     await expect(runLedgerWorker([])).rejects.toThrow(/runs in the ledger worker's thread/);
     expect(() => ledgerTasksOf([null as never])).toThrow(TypeError);
     expect([...ledgerTasksOf([...CORE_LEDGER_TASK_MODULES, { id: "x" }]).entries()].map(([id, tasks]) => [id, tasks.length])).toEqual([
-      ["core-contract-logs-fast", 1],
+      ["core-contract-logs-full", 1],
       ["x", 0],
     ]);
   });

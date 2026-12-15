@@ -441,7 +441,6 @@ describe("modules: the build's, or a host program's", () => {
       "core-ledger-state",
       "core-contract-states",
       "core-contract-logs-full",
-      "core-contract-logs-fast",
       "core-dust-generations",
       "core-dust-spends",
       "core-ledger-parameters",

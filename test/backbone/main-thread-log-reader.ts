@@ -1,12 +1,12 @@
-import type { FastLogReader } from "../../src/backbone/core-contract-logs-fast/core-contract-logs-fast.js";
-import { LEDGERS_WITHOUT_LOGS } from "../../src/backbone/core-contract-logs-fast/task.js";
-import { logSitesOf } from "../../src/backbone/core-contract-logs-fast/transcripts.js";
+import type { TranscriptLogReader } from "../../src/backbone/core-contract-logs-full/core-contract-logs-full.js";
+import { LEDGERS_WITHOUT_LOGS } from "../../src/backbone/core-contract-logs-full/task.js";
+import { logSitesOf } from "../../src/backbone/core-contract-logs-full/transcripts.js";
 import { loadLedgerPackage } from "../../src/ledger/load.js";
 import type { LedgerName, LedgerPackage, LedgerPackageOptions } from "../../src/ledger/types.js";
 
 /**
- * `core-contract-logs-fast`'s reading in the calling thread, as the module did it before its reading moved into its
- * ledger task (`src/backbone/core-contract-logs-fast/task.ts`):
+ * `core-contract-logs-full`'s reading in the calling thread, as the module did it before its reading moved into its
+ * ledger task (`src/backbone/core-contract-logs-full/task.ts`):
  * - the adapter of the block's ledger is loaded here once (and again after a failed load);
  * - each calling transaction is deserialized here a second time, and its native objects are freed once read;
  * - a ledger without logs (v8) reads none.
@@ -19,7 +19,7 @@ import type { LedgerName, LedgerPackage, LedgerPackageOptions } from "../../src/
 export type LoadAdapter = (ledger: LedgerName, options: LedgerPackageOptions) => Promise<LedgerPackage>;
 
 /** A reader over adapters loaded in the calling thread, once per ledger version (see the module comment). */
-export function mainThreadLogReader(load: LoadAdapter = loadLedgerPackage): FastLogReader {
+export function mainThreadLogReader(load: LoadAdapter = loadLedgerPackage): TranscriptLogReader {
   const adapters = new Map<string, Promise<LedgerPackage>>();
   return Object.freeze({
     async read(ledger: string, transactions: readonly Uint8Array[]) {

@@ -913,24 +913,24 @@ configSchema: z.object({
   `at(height, read)` for a committed height. Its route `GET /core-ledger-parameters/v1/parameters` (`?height=`, the
   latest by default) is in [`private-sync/common/parameters.md`](private-sync/common/parameters.md). It fails a block
   whose parameters the adapter did not read, naming why; a server without it applies such a block.
-- **Contract logs.** Require `contract-logs`, not a provider: the operator picks one, and one may hand over to the
-  other at a height. `core-contract-logs-full` (needs `vm-logs`; from 0 or a restored backup) stores the logs the ledger
-  emitted while applying the block. `core-contract-logs-fast` (development only; any start height) reads them from the
-  transcripts. A log site it cannot read that way is an **unresolved site**, never a log: a `log` of a value the
-  transcript does not push right before it (`not-a-literal`: read from the contract's state, or computed), one a
-  `branch` or `jmp` may skip (`conditional`), and one in a fallible segment of a partially successful transaction,
-  since the chain does not say which fallible segments failed (`partial-transaction`; the guaranteed section's logs are
-  read as usual). Both fill `contract_logs.logs`: `height`, `tx_index`, `log_index`, `contract_address`, `entry_point`,
-  `logical_segment`, `log_version`, `event_type`, `data`. Only `-fast` writes `contract_logs.unresolved`: `height`,
-  `tx_index`, `log_index`, `contract_address`, `entry_point`, `reason`, `segment`, `fallible`, `call_index`,
-  `op_index` (where the `log` op is in the transaction). `log_index` numbers the block's logs and unresolved sites
-  together in emission order, so a block without unresolved sites has the same rows with either provider, and in a
-  block with some, each `-fast` log keeps the number its site gives it. The `block` item, read from `on-compute` on, is
-  `{ logs, unresolved }`, read with `contractLogsItemOf(block, id)` and `unresolvedLogSitesOf(block, id)` (exported, with
-  the types `ContractLog` and `UnresolvedLogSite`): `logs`, each `{ transaction, index, address, entryPoint,
-  logicalSegment, version, eventType, data }`, and `unresolved`, each `{ transaction, index, address, entryPoint,
-  reason, segment, fallible, call, op }`;
-  `-full`'s has none. A module
+- **Contract logs.** Require `contract-logs`, which `core-contract-logs-full` gives. It may use `vm-logs`: with
+  `core-ledger-state` (from 0 or a restored backup) it stores the logs the ledger emitted while applying the block;
+  without it, it reads them from the transcripts and may start at any height. Read from the transcripts, a log site it
+  cannot read is an **unresolved site**, never a log: a `log` of a value the transcript does not push right before it
+  (`not-a-literal`: read from the contract's state, or computed), or one a `branch` or `jmp` may skip (`conditional`).
+  A partially successful transaction's fallible logs are taken as failed and give nothing, since the chain does not say
+  which fallible segments failed; its guaranteed logs are read as usual. So the transcript reading is best effort: the
+  logs of a fallible segment that applied are missing, with no mark. Both ways fill `contract_logs.logs`: `height`,
+  `tx_index`, `log_index`, `contract_address`, `entry_point`, `logical_segment`, `log_version`, `event_type`, `data`.
+  Only the transcript reading writes `contract_logs.unresolved`: `height`, `tx_index`, `log_index`,
+  `contract_address`, `entry_point`, `reason`, `segment`, `fallible`, `call_index`, `op_index` (where the `log` op is
+  in the transaction). `log_index` numbers the block's logs and unresolved sites together in emission order, so each
+  log keeps the number its site gives it. The numbers depend on the source where the two do not match site for site:
+  after a fallible log taken as failed, or after a `conditional` site the ledger skipped at run time. The `block` item, read from `on-compute` on, is `{ logs, unresolved }`, read
+  with `contractLogsItemOf(block, id)` and `unresolvedLogSitesOf(block, id)` (exported, with the types `ContractLog` and
+  `UnresolvedLogSite`): `logs`, each `{ transaction, index, address, entryPoint, logicalSegment, version, eventType,
+  data }`, and `unresolved`, each `{ transaction, index, address, entryPoint, reason, segment, fallible, call, op }`;
+  with `core-ledger-state` it has none. A module
   that derives state from logs should treat a contract with unresolved sites as not fully known. With the vendored v9
   ledger, `logical_segment` is 0 for every log, whichever segment emitted it: the ledger labels a fallible segment's
   contract events with the guaranteed segment, so the column cannot tell a guaranteed log from a fallible one.
@@ -961,7 +961,7 @@ configSchema: z.object({
     transaction's changes. The halt is a `callback-error` whose message names the block and what differs.
 
 Their entries are written as for the others: `CORE_LEDGER_STATE.entry({ start: 0, config: {} })`,
-`CORE_CONTRACT_STATES`, `CORE_CONTRACT_LOGS_FULL`, `CORE_CONTRACT_LOGS_FAST`, `CORE_DUST_GENERATIONS`,
+`CORE_CONTRACT_STATES`, `CORE_CONTRACT_LOGS_FULL`, `CORE_DUST_GENERATIONS`,
 `CORE_DUST_SPENDS`, `CORE_LEDGER_PARAMETERS`, `CORE_UNSHIELDED`.
 
 ## 10. Ready-made tables: cursor and height-versioned
@@ -1347,11 +1347,11 @@ UmbraDB's package carries two modules that are not core modules, for the token m
 Both are modules written as this guide describes; read them as a larger example, and the pair as a pattern: one module
 owns and fills the tables, another reads them. Any module can require the two items to read the tables its own way.
 
-- **What they require:** the indexer `contract-logs` (either provider); the API the indexer's two items. A configuration enables them with their entries, and lists them in `modules`
+- **What they require:** the indexer `contract-logs` (`core-contract-logs-full`'s); the API the indexer's two items. A configuration enables them with their entries, and lists them in `modules`
   as any user module:
 
 ```ts
-import { CORE_BLOCK_PARSED, CORE_CHAIN_EVENTS, CORE_CONTRACT_LOGS_FAST, coreEntry, defineConfig, TOKEN_METADATA, TOKEN_METADATA_API } from "umbradb";
+import { CORE_BLOCK_PARSED, CORE_CHAIN_EVENTS, CORE_CONTRACT_LOGS_FULL, coreEntry, defineConfig, TOKEN_METADATA, TOKEN_METADATA_API } from "umbradb";
 
 export const modules = [TOKEN_METADATA, TOKEN_METADATA_API];
 
@@ -1362,17 +1362,20 @@ export default defineConfig({
     coreEntry({ start, config: { network: "preview", node: "wss://rpc.preview.midnight.network", database: { kind: "pglite", path: "data/preview" }, developmentOptIn: true } }),
     CORE_CHAIN_EVENTS.entry({ start, config: {} }),
     CORE_BLOCK_PARSED.entry({ start, config: {} }),
-    CORE_CONTRACT_LOGS_FAST.entry({ start, config: {} }),
+    CORE_CONTRACT_LOGS_FULL.entry({ start, config: {} }),
     TOKEN_METADATA.entry({ start, config: {} }),
     TOKEN_METADATA_API.entry({ start, config: {} }),
   ],
 });
 ```
 
-- **Every new database holds every event.** No MIP-0018 event exists before a network's first block with contract logs
-  (the first block of ledger v9: mainnet 3,346,139, preprod 3,348,434, preview 1,572), so the indexer declares those
-  heights as its `latestStarts` (§11): a new database configured above one starts there and backfills from the chain,
-  and every database started at or below it, on any machine, holds the same rows (`FIRST_CONTRACT_LOG_HEIGHTS`). The
+- **Every new database starts before the first event.** No MIP-0018 event exists before a network's first block with
+  contract logs (the first block of ledger v9: mainnet 3,346,139, preprod 3,348,434, preview 1,572), so the indexer
+  declares those heights as its `latestStarts` (§11): a new database configured above one starts there and backfills
+  from the chain, and every database started at or below it with the same logs source, on any machine, holds the same
+  rows (`FIRST_CONTRACT_LOG_HEIGHTS`). With `core-ledger-state` it holds every event; without it the logs come from the
+  transcripts, best effort: an applied fallible segment of a partly successful transaction loses its logs with no
+  mark, so a metadata change made there is missed. The
   node must serve those blocks and the state at their parents (an archive node, or one that kept that state).
 - **The indexer starts with its database, or later when that loses nothing.** Its rows are materialized state — each
   token's current fields — so they depend on where it started. It may start at any S (`startsMidChain: true`). A

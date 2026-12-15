@@ -733,9 +733,8 @@ describe("the table items a revision's row records (core_chain.config.provides)"
     const build = resolveDeclarations({ userModules: [] });
     expect(tableItemsOf(build, "core")).toEqual(["blocks", "chain-identity", "digest-checkpoints", "digest-tables"]);
     expect(tableItemsOf(build, "core-ledger-state")).toEqual(["ledger-events", "ledger-state", "segment-results"]);
-    // Both providers of the shared contract-logs record it.
+    // contract-log-sites is a block item only, so the logs module records contract-logs alone.
     expect(tableItemsOf(build, "core-contract-logs-full")).toEqual(["contract-logs"]);
-    expect(tableItemsOf(build, "core-contract-logs-fast")).toEqual(["contract-logs"]);
     expect(tableItemsOf(build, "core-contract-states")).toEqual(["contract-states"]);
     expect(tableItemsOf(build, "core-dust-generations")).toEqual(["dust-generations"]);
     expect(tableItemsOf(build, "core-dust-spends")).toEqual(["dust-spends"]);
