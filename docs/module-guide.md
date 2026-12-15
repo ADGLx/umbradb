@@ -1433,6 +1433,16 @@ export default defineConfig({
 - **Its values are untrusted.** Everything it serves is what a contract published: show text as text, never follow a
   URI without your own checks. The module itself never fetches anything.
 
+### `mod-chain`: transactions, blocks and the head
+
+`mod-chain` (`src/features/mod-chain/`) serves core tables on three routes: `GET /mod-chain/v1/transaction?hash=`
+(every stored transaction with a hash, by height), `GET /mod-chain/v1/block?height=` or `?hash=` (a block's header
+and transactions) and `GET /mod-chain/v1/head` ([docs/mod-chain.md](mod-chain.md)). It requires `blocks`,
+`chain-identity` and `block-parsed` (so `core-block-parsed` runs where it runs), and may use `segment-results`
+(`core-ledger-state`): without it every `segments` is null. It owns no table and declares one index on a core table,
+`core_block_parsed.transactions (tx_hash)` (`tableIndexes`, §7), not unique. Start it at `core-block-parsed`'s first
+height: below its own first height it answers a block with no transaction row with `transactions: null`.
+
 ### `mod-shielded`: private shielded sync
 
 `mod-shielded` (`src/features/mod-shielded/`) serves shielded sync to wallets without learning what they read: a
