@@ -71,6 +71,7 @@ pub mod device;
 mod error;
 #[cfg(feature = "wgpu")]
 pub mod gpu;
+mod hints;
 mod lane;
 #[cfg(all(feature = "metal", target_os = "macos"))]
 pub mod metal;
@@ -89,6 +90,7 @@ pub use backend::{
 #[doc(hidden)]
 pub use cpu::Packing as CpuPacking;
 pub use error::{Error, ErrorKind};
+pub use hints::{HintsInfo, CANDIDATES as HINT_CANDIDATES, CROSSOVER as HINT_CROSSOVER, HINTS_ENV};
 pub use past::{CellBefore, PastBlock, PastCall, PastInfo, PastState};
 pub use pools::{Pool, PoolStatus};
 pub use priority::Priority;

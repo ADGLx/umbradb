@@ -11,8 +11,10 @@
 //! The arithmetic. q is a power of two no larger than 2^64, so sums wrap in 64 bits and are masked once. A request's
 //! word w = lo + 2^32 hi is kept as two 32-bit halves, and a product with a 32-bit factor v is two accumulators,
 //!
-//!     a += v * lo      (32 x 32 -> 64 bits)
-//!     b += v * hi      (32 bits: b has weight 2^32, so only its low 32 bits reach a sum modulo 2^64)
+//! ```text
+//! a += v * lo      (32 x 32 -> 64 bits)
+//! b += v * hi      (32 bits: b has weight 2^32, so only its low 32 bits reach a sum modulo 2^64)
+//! ```
 //!
 //! which the compiler turns into SIMD multiplies on NEON, AVX2 and AVX-512 (a 64 x 64 multiply has no SIMD form on the
 //! first two). A signed matrix entry h is read as the unsigned h + 2^31 (its sign bit flipped) and 2^31 times the sum
