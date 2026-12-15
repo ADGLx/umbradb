@@ -408,6 +408,48 @@ export interface AppliedBlock {
   output: ApplyOutput;
 }
 
+/**
+ * One change a transaction makes to the ledger's set of unspent unshielded outputs when the part of it that holds the
+ * change applies: an output created, or an output spent. It names the output as the ledger's set does (`Utxo`:
+ * intent hash, output number, owner, token type, value), so a `spent` change names exactly one `created` change of an
+ * earlier transaction, or of an earlier change of its own block.
+ *
+ * - **An offer's change** (`source` `offer`) comes from an intent's unshielded offer. A guaranteed offer's changes are
+ *   decided by segment 0, a fallible offer's by its intent's own segment. A created output's intent hash is its
+ *   intent's hash for that segment and its output number its place in the offer's outputs, as the ledger computes
+ *   them (`UtxoState::apply_offer`). A spent output's owner is the address of the spend's key; its other fields are
+ *   the spend's own.
+ * - **A claim's change** (`source` `claim`) is the one output a claim of block rewards or of bridged NIGHT creates:
+ *   NIGHT, the claim's value, owned by the address of the claim's key, output number 0, with the intent hash the
+ *   ledger derives from the value, the address and the claim's nonce (`claim_unshielded`). The ledger applies a
+ *   claim whole, under segment 0, and the transaction's outcome decides it.
+ */
+export interface UnshieldedChange {
+  readonly kind: "created" | "spent";
+  readonly source: "offer" | "claim";
+  /** The output's intent hash (32 bytes). */
+  readonly intentHash: Uint8Array;
+  /** The output's number among the outputs of its offer, from 0; a claim's is 0. */
+  readonly outputNo: number;
+  /** The owner's address (32 bytes). */
+  readonly owner: Uint8Array;
+  /** The token type (32 bytes); NIGHT is 32 zero bytes. */
+  readonly tokenType: Uint8Array;
+  /** The value, in the token's smallest unit (a `u128`). */
+  readonly value: bigint;
+  /** The segment whose success decides the change: 0, the guaranteed one, or a fallible one. */
+  readonly segment: number;
+}
+
+/**
+ * A transaction's unshielded changes the adapter did not read, and why: a field the package gives in another form
+ * than the one the adapter reads (the reason names it). Parsing the block does not fail on it; a module that stores
+ * the unshielded outputs refuses the block with the reason.
+ */
+export interface UnreadUnshieldedChanges {
+  readonly unread: string;
+}
+
 /** What modules on the main thread receive as `block-parsed`: plain, structured-cloneable data. */
 export interface ParsedTransaction {
   /** Application order. */
@@ -421,6 +463,13 @@ export interface ParsedTransaction {
     calls: { address: Uint8Array; entryPoint: Uint8Array }[];
     deploys: { address: Uint8Array }[];
   }[];
+  /**
+   * Its unshielded changes ({@link UnshieldedChange}), in the order the ledger applies them: segment 0 first, with the
+   * intents ascending by segment and each guaranteed offer's inputs before its outputs; then each fallible segment
+   * ascending, its offer's inputs before its outputs. A claim has its one created output; a system transaction has
+   * none. When a field is not in the form the adapter reads, {@link UnreadUnshieldedChanges} with the reason.
+   */
+  unshielded: readonly UnshieldedChange[] | UnreadUnshieldedChanges;
 }
 
 /**

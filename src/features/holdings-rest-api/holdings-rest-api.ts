@@ -42,7 +42,7 @@ const holdingOutput = z.strictObject({
   amount: uintText(256),
   confidence: z.enum(["exact", "lower-bound"]),
   parts: z.record(z.string(), uintText(256)),
-  metadata: z.strictObject({ name: z.string(), symbol: z.string(), decimals: z.int() }).nullable(),
+  metadata: z.strictObject({ name: z.string().nullable(), symbol: z.string().nullable(), decimals: z.int().nullable() }).nullable(),
 });
 
 function routes(hub: HoldingsHub): AnyRoute[] {

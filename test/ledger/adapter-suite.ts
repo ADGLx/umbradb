@@ -189,6 +189,7 @@ export function describeLedgerPackage(subject: AdapterSubject): void {
         size: contract.deploy.length,
         bytes: contract.deploy,
         segments: [{ segment: 1, calls: [], deploys: [{ address: contract.address }] }],
+        unshielded: [],
       });
       expect(hex(parsed.hash)).toBe(hex(sha256(contract.deploy)));
       expect(plainEverywhere(parsed)).toBe(true);

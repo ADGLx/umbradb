@@ -8161,6 +8161,20 @@ export function childRefs(children) {
 }
 
 /**
+ * The intent hash of the output a claim creates when it applies, its 32 bytes: the ledger's own
+ * derivation (`ledger/src/semantics.rs` `claim_unshielded`: `OutputInstructionUnshielded {
+ * amount, target_address, nonce }.mk_intent_hash(NIGHT)`). The output is NIGHT, of the claim's
+ * value, owned by the address of the claim's key, with output number 0.
+ * @param {ClaimRewardsTransaction} claim
+ * @returns {Uint8Array}
+ */
+export function claimIntentHash(claim) {
+    _assertClass(claim, ClaimRewardsTransaction);
+    const ret = wasm.claimIntentHash(claim.__wbg_ptr);
+    return ret;
+}
+
+/**
  * @param {any} coin
  * @param {string} coin_public_key
  * @returns {string}

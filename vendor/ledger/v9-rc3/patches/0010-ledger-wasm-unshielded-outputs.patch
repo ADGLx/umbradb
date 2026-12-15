@@ -1,0 +1,69 @@
+diff --git a/ledger-wasm/ledger-v9.template.d.ts b/ledger-wasm/ledger-v9.template.d.ts
+index de12827..67190dc 100644
+--- a/ledger-wasm/ledger-v9.template.d.ts
++++ b/ledger-wasm/ledger-v9.template.d.ts
+@@ -2379,3 +2379,12 @@ export interface StateTrees {
+ 
+ /** LG-16's tree values of `state`. */
+ export function stateTrees(state: LedgerState): StateTrees;
++
++// UmbraDB additions: unshielded outputs.
++
++/**
++ * The intent hash of the output `claim` creates when it applies (32 bytes), as the ledger derives
++ * it from the claim's value, its owner's address and its nonce. The output is NIGHT, of the
++ * claim's value, owned by `addressFromKey(claim.owner)`, with output number 0.
++ */
++export function claimIntentHash(claim: ClaimRewardsTransaction<Signaturish>): Uint8Array;
+diff --git a/ledger-wasm/src/umbradb.rs b/ledger-wasm/src/umbradb.rs
+index 28d3822..975fdd3 100644
+--- a/ledger-wasm/src/umbradb.rs
++++ b/ledger-wasm/src/umbradb.rs
+@@ -24,13 +24,15 @@
+ use crate::conversions::{from_value, js_date_to_seconds, to_value};
+ use crate::onchain_runtime::StateValue as WasmStateValue;
+ use crate::state::LedgerState;
+-use crate::tx::SystemTransaction;
++use crate::tx::{ClaimRewardsTransaction, ClaimRewardsTransactionTypes, SystemTransaction};
+ use crate::zswap_wasm::LedgerParameters;
+ use base_crypto::cost_model::{FixedPoint, NormalizedCost, SyntheticCost};
+ use base_crypto::hash::HashOutput;
+ use base_crypto::time::Timestamp;
++use coin_structure::coin::{NIGHT, UserAddress};
+ use coin_structure::contract::ContractAddress;
+ use js_sys::{Array, BigInt, Date, Function, Object, Reflect, Uint8Array};
++use ledger::structure::OutputInstructionUnshielded;
+ use onchain_runtime::ops::LogEventType;
+ use onchain_runtime::state::{ContractState, StateValue};
+ use serialize::{Deserializable, Serializable, tagged_deserialize, tagged_serialize};
+@@ -595,3 +597,30 @@ pub fn state_trees(state: &LedgerState) -> Result<JsValue, JsError> {
+     )?;
+     Ok(result.into())
+ }
++
++// Unshielded outputs: what the ledger derives or holds of them and the published package does not
++// give. It reads only; it changes no state and no transaction.
++
++/// The intent hash of the output a claim creates when it applies, its 32 bytes: the ledger's own
++/// derivation (`ledger/src/semantics.rs` `claim_unshielded`: `OutputInstructionUnshielded {
++/// amount, target_address, nonce }.mk_intent_hash(NIGHT)`). The output is NIGHT, of the claim's
++/// value, owned by the address of the claim's key, with output number 0.
++#[wasm_bindgen(js_name = "claimIntentHash")]
++pub fn claim_intent_hash(claim: &ClaimRewardsTransaction) -> Uint8Array {
++    report_panics();
++    let (value, owner, nonce) = match &claim.0 {
++        ClaimRewardsTransactionTypes::SignatureClaimRewards(val) => {
++            (val.value, val.owner.clone(), val.nonce)
++        }
++        ClaimRewardsTransactionTypes::SignatureErasedClaimRewards(val) => {
++            (val.value, val.owner.clone(), val.nonce)
++        }
++    };
++    let hash = OutputInstructionUnshielded {
++        amount: value,
++        target_address: UserAddress::from(owner),
++        nonce,
++    }
++    .mk_intent_hash(NIGHT);
++    Uint8Array::from(&hash.0.0[..])
++}

@@ -72,7 +72,10 @@ Its patches are v9's where they apply:
   passes, as that node calls it;
 - `0006-ledger-wasm-state-trees.patch` — the tree values, as v8's `0005-…` and v9's `0007-…` (below);
 - `0007-midnight-circuits-poseidon-pre-computation-kept.patch` — as v8's `0006-…` and v9's `0008-…` (below);
-- `0008-ledger-wasm-zswap-output-evidence.patch` — a zswap output's preimage evidence, as v9's `0009-…` (below).
+- `0008-ledger-wasm-zswap-output-evidence.patch` — a zswap output's preimage evidence, as v9's `0009-…` (below);
+- `0009-ledger-wasm-load-contract-state.patch` — a contract's state by its key, as v9's `0010-…` (below);
+- `0010-ledger-wasm-unshielded-outputs.patch` — a claim's output hash, as v9's `0011-…`
+  (below).
 
 v9's `0004-…` (the translation's timers) and `0005-…` (the conversion) do not apply: `midnight-node` 2.0.0-rc.4 carries
 no v8 → v9 translation, and the rc.3 package has no `convertFromV8`. The build takes about three minutes on this
@@ -244,6 +247,19 @@ lines in each). `loadContractState(stateKey, store)` loads the contract state st
 gave, reading nodes from `store` as `loadState` does, and returns its tagged serialization: the bytes the published
 `ContractState.serialize` gives. `readContractState` (`src/backbone/core-contract-states/read.ts`) serves them at
 request time. The v8 package does not have it, so contract states stored below the v8 → v9 fork are not served.
+
+Unshielded outputs (`v8/patches/0008-…`, `v9-rc3/patches/0010-…`, `v9-rc5/patches/0011-…`, `v9/patches/0011-…`, the
+same lines in each). The published packages give a transaction's unshielded offers (each spend and output with its
+value, owner, token type, intent hash and output number) and a claim's value, owner and nonce (`Transaction.rewards`),
+but not the hash the ledger gives the output a claim creates. One function reads it, changing nothing:
+
+- `claimIntentHash(claim)`: the 32-byte intent hash of the output `claim` creates when it applies: the ledger's own
+  derivation (`ledger/src/semantics.rs` `claim_unshielded`), `OutputInstructionUnshielded { amount, target_address,
+  nonce }.mk_intent_hash(NIGHT)`. The output is NIGHT, number 0, of the claim's value and owner.
+
+The adapter derives each transaction's unshielded changes from it and the offers (`src/ledger/adapter.ts`).
+`test/ledger/unshielded-changes.test.ts` checks them, in each package, against the set the package's own
+`LedgerState.utxo` gives.
 
 The v8 package has no `decodeLogItem`: v8 contract logs are not MIP-0002 events, and the v8 adapter returns null for
 them. The owner proposes these patches upstream, as a few pull requests, once `midnight-ledger`

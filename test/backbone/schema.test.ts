@@ -13,8 +13,8 @@ import { coreTables, type TableShape } from "./schema-catalog.js";
  * two sets of core modules, the backbone alone and every core module with the full contract log provider. Then, read
  * from PostgreSQL's catalog (`./schema-catalog.ts`):
  * - the tables of the core schemas (`core_*`, `contract_logs`) are exactly the expected ones for that set, none extra
- *   and none missing; `core_chain.migrations`, the change-capture tables `core_digest_shadow.t_*` and
- *   `core_unshielded`'s tables are checked by name only;
+ *   and none missing; `core_chain.migrations` and the change-capture tables `core_digest_shadow.t_*` are checked by
+ *   their names' form only, and `core_unshielded`'s tables by name only (their columns are not compared);
  * - each expected table has exactly its columns (name, type, `NOT NULL`), its constraints (primary key, unique,
  *   checks, foreign keys) and its other indexes;
  * - no table of a core schema is partitioned or a partition, and no relation there is named as a partition is
@@ -633,8 +633,11 @@ const REPLACED_BY_LEDGER_EVENTS: Readonly<Record<string, Expected>> = {
 
 const EXPECTED: Readonly<Record<string, Expected>> = { ...FINAL, ...REPLACED_BY_LEDGER_EVENTS };
 
-/** Tables checked by name only: the migration records, the change-capture tables, `core_unshielded`'s. */
-const BY_NAME_ONLY = /^(core_chain\.migrations|core_digest_shadow\.t_[0-9a-f]{32}|core_unshielded\.[a-z_]+)$/;
+/** Tables the runtime creates, neither expected nor refused: the migration records and the change-capture tables. */
+const RUNTIME_TABLES = /^(core_chain\.migrations|core_digest_shadow\.t_[0-9a-f]{32})$/;
+
+/** `core-unshielded`'s tables, expected by name only where that module runs: their columns are the module's own. */
+const UNSHIELDED_TABLES = ["core_unshielded.outputs"];
 
 /** The tables of the backbone alone. */
 const BACKBONE_TABLES = ["core_block_commit.blocks", "core_block_commit.runtimes", "core_chain.config", "core_chain.identity", "core_digest.checkpoints", "core_digest.tables"];
@@ -652,7 +655,7 @@ async function problems(db: ProcessDatabase, expected: readonly string[]): Promi
   for (const [name, shape] of tables) {
     if (shape.kind !== "r" || shape.partition) found.push(`${name} is ${shape.kind === "p" ? "partitioned" : "a partition"}`);
   }
-  const named = [...tables.keys()].filter((name) => !BY_NAME_ONLY.test(name));
+  const named = [...tables.keys()].filter((name) => !RUNTIME_TABLES.test(name));
   for (const name of named) if (!expected.includes(name)) found.push(`${name} is not expected`);
   for (const name of expected) if (!tables.has(name)) found.push(`${name} is missing`);
   for (const name of named) {
@@ -679,7 +682,7 @@ describe("the core schemas on PostgreSQL 18", () => {
 
   it.each([
     ["the backbone alone", [] as readonly ModuleDeclaration[], BACKBONE_TABLES],
-    ["every core module with the full contract log provider", EVERY_CORE, Object.keys(EXPECTED)],
+    ["every core module with the full contract log provider", EVERY_CORE, [...Object.keys(EXPECTED), ...UNSHIELDED_TABLES]],
   ])("%s: exactly the expected tables, each with its columns, constraints and indexes; none partitioned", async (_name, core, expected) => {
     const scenario = await a109Scenario();
     const db = await postgres.database();

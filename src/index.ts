@@ -69,6 +69,7 @@ export {
 } from "./backbone/core-ledger-parameters/core-ledger-parameters.js";
 export { CORE_LEDGER_STATE, retainedStatesOf } from "./backbone/core-ledger-state/core-ledger-state.js";
 export { CORE_TX_RESULTS } from "./backbone/core-tx-results/core-tx-results.js";
+export { CORE_UNSHIELDED, type UnshieldedBlockChange, unshieldedChangesItemOf } from "./backbone/core-unshielded/core-unshielded.js";
 export type { CoreVersion } from "./config/build.js";
 export { TOKEN_METADATA, TokenMetadataRevisionGap, TokenMetadataStartAfterDatabase } from "./features/token-metadata/token-metadata.js";
 export { TOKEN_METADATA_API } from "./features/token-metadata-api/token-metadata-api.js";
@@ -87,6 +88,7 @@ export { MOD_DUST_SPENDS } from "./features/mod-dust-spends/mod-dust-spends.js";
 export { MOD_DUST_FIRST_COINS } from "./features/mod-dust-first-coins/mod-dust-first-coins.js";
 export { MOD_DUST_PATHS } from "./features/mod-dust-paths/mod-dust-paths.js";
 export { MOD_DUST_GENERATION_PATHS } from "./features/mod-dust-generation-paths/mod-dust-generation-paths.js";
+export { MOD_UNSHIELDED } from "./features/mod-unshielded/mod-unshielded.js";
 export { hexBytes } from "./config/core-settings.js";
 export { coreEntry, defineConfig, type Entry, type UmbraConfig, versionEntry } from "./config/entries.js";
 export type { BlockWriteHandle, ReadHandle, SchemaWriteHandle } from "./db/api.js";
@@ -109,6 +111,8 @@ export type {
   LedgerTask,
   ParsedTransaction,
   UnreadDustFields,
+  UnreadUnshieldedChanges,
+  UnshieldedChange,
   ZswapEvidence,
 } from "./ledger/types.js";
 export { finalizedHeight } from "./library/finalized-height.js";

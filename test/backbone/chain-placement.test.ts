@@ -274,6 +274,7 @@ describe("each transaction's chain outcome", () => {
     size: 1,
     bytes: tx(0),
     segments: [],
+    unshielded: [],
     outcome,
   });
 

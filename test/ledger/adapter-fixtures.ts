@@ -213,10 +213,22 @@ export function callTransaction(
   ttlMs: number = T0 + 60_000,
   entryPoint: string | Uint8Array = "emit",
 ): Uint8Array {
+  const intent = raw.Intent.new(new Date(ttlMs)).addCall(emitCall(raw, contract, guaranteed, fallible, entryPoint));
+  return raw.Transaction.fromParts(NETWORK_ID, undefined, undefined, intent).eraseProofs().serialize();
+}
+
+/** The call of `emit` on `contract` that {@link callTransaction} holds, for an intent built elsewhere. */
+export function emitCall(
+  raw: RawPackage,
+  contract: ContractFixture,
+  guaranteed: v9.Op<v9.AlignedValue>[] | undefined,
+  fallible?: v9.Op<v9.AlignedValue>[],
+  entryPoint: string | Uint8Array = "emit",
+): v9.ContractCallPrototype {
   const transcript = (program: v9.Op<v9.AlignedValue>[] | undefined): v9.Transcript<v9.AlignedValue> | undefined =>
     program === undefined ? undefined : { gas: fixtureGas(raw), effects: EMPTY_EFFECTS, program };
   const empty = { value: [], alignment: [] };
-  const call = new raw.ContractCallPrototype(
+  return new raw.ContractCallPrototype(
     hex(contract.address),
     entryPoint,
     emitOperation(raw),
@@ -228,8 +240,6 @@ export function callTransaction(
     raw.communicationCommitmentRandomness(),
     "emit",
   );
-  const intent = raw.Intent.new(new Date(ttlMs)).addCall(call);
-  return raw.Transaction.fromParts(NETWORK_ID, undefined, undefined, intent).eraseProofs().serialize();
 }
 
 /** A proof-erased transaction with only a guaranteed zswap output of 10 units of the shielded native token. */

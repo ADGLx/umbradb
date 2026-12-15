@@ -214,6 +214,7 @@ describe("apply: a transaction whose cost the package cannot compute", () => {
             serialize: () => transaction.serialize(),
             intents: transaction.intents,
             fallibleOffer: transaction.fallibleOffer,
+            rewards: transaction.rewards,
           };
           return wrapped;
         },
@@ -332,7 +333,7 @@ function fakePackage(
         const n = bytes[bytes.length - 1]!;
         const spec = transactions[n]!;
         const keys = (segments: number[] | undefined) =>
-          segments === undefined ? undefined : new Map(segments.map((segment) => [segment, { actions: [] }]));
+          segments === undefined ? undefined : new Map(segments.map((segment) => [segment, { actions: [], guaranteedUnshieldedOffer: undefined, fallibleUnshieldedOffer: undefined, intentHash: () => "" }]));
         return {
           wellFormed(state: RawState, strictness: object, tblock: Date) {
             const flags = { ...(strictness as Strictness) } as unknown as Record<string, boolean>;
@@ -347,6 +348,7 @@ function fakePackage(
           serialize: () => bytes,
           intents: keys(spec.intents ?? [1]),
           fallibleOffer: keys(spec.fallibleOffer),
+          rewards: undefined,
         };
       },
     },

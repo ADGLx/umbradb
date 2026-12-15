@@ -55,6 +55,12 @@ describe("dependency pins", () => {
     },
   );
 
+  it("pins @scure/base 2.4.0 exactly as a runtime dependency (Bech32m, as the wallet SDK's address package uses it)", () => {
+    expect(manifest.dependencies["@scure/base"]).toBe("2.4.0");
+    expect(locked("@scure/base")).toMatchObject({ version: "2.4.0" });
+    expect(locked("@scure/base")?.dev).toBeUndefined();
+  });
+
   it("has typescript as a runtime dependency only", () => {
     expect(manifest.dependencies["typescript"]).toBeDefined();
     expect(manifest.devDependencies["typescript"]).toBeUndefined();

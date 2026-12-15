@@ -238,6 +238,7 @@ export const CORE_CONTRACT_STATES_ID = "core-contract-states";
 export const LEDGER_STATE_ITEM = "ledger-state";
 export const LEDGER_EVENTS_ITEM = "ledger-events";
 export const SEGMENT_RESULTS_ITEM = "segment-results";
+/** A `block` item only: the totals of the unspent unshielded outputs after the block (see the module comment). */
 /** A `block` item only: the logs' table, `contract_logs.logs`, belongs to the `core-contract-logs-*` modules. */
 export const VM_LOGS_ITEM = "vm-logs";
 
