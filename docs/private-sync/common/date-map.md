@@ -118,4 +118,20 @@ pointers they decode to, and lookups (`[date, day, first, second]`):
   module, read from an UmbraDB database by
   [`recorded-chain.sql`](../../../test/private-sync/vectors/date-map/recorded-chain.sql). Their blocks are those a
   writer needs: the first, the block before and the block at each day's start, and the last; their pointers are the
-  database's own count.
+  database's own count. Each file's `source` names the database, the heights and the kinds it was read with; the
+  database was synced by an earlier build, which kept every ledger event in one table, and the query then read that
+  table.
+
+`recorded-chain.sql` reads a database of this build. It counts four kinds of event, each in the table that stores it:
+
+| Kind | Table | Heights it counts |
+|---|---|---|
+| `zswap-output` (commitments) | `core_ledger_state.zswap_outputs` | Any `core-ledger-state` stored |
+| `zswap-input` (nullifiers) | `core_ledger_state.zswap_inputs` | Any `core-ledger-state` stored |
+| `dust-spend-processed` (spends) | `core_dust_spends.spends` | Ledger 9 and later, where `core-dust-spends` ran |
+| `dust-initial-utxo` (first coins) | `core_dust_generations.first_coins` | Ledger 9 and later, where `core-dust-generations` ran |
+
+It refuses, with an error and no row, any other kind; a kind whose table the database lacks; a range with a height
+that no configuration entry of the kind's module covers; a range with a ledger 8 height for a Dust kind, since no table
+holds ledger 8's Dust events; and a first or last height with no stored block. So `mod-shielded`'s counters are read
+from genesis, and `mod-dust`'s from the first block of the ledger 9 era, as the two Mainnet files are.

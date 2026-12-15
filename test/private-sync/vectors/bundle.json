@@ -336,8 +336,8 @@
         },
         {
           "path": "recorded-chain.sql",
-          "bytes": 4049,
-          "sha256": "c5e4797d3472de4c0229565daa618044d1e694f59072902b47a4e405fe028644"
+          "bytes": 7848,
+          "sha256": "70daa83cd6e943de00307d826a87dbd927efddb4786bf8a9d1420d9cf51db602"
         },
         {
           "path": "small.json",
