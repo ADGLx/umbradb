@@ -187,6 +187,16 @@ function singleAtom(data: Uint8Array): Uint8Array | null {
  * not the tagged state-value serialization.
  */
 export function miscAtom(data: Uint8Array): Uint8Array | null {
+  const bytes = cellAtom(data);
+  return bytes === null || bytes.length > MISC_DATA_SIZE ? null : bytes;
+}
+
+/**
+ * The bytes of `data`'s logged value when it is a cell of one atom, of any length (the atom in normal form: trailing
+ * zero bytes stripped), else `null`; throws {@link UnknownLogSerialization} when `data` is not the tagged state-value
+ * serialization. {@link miscAtom} with no bound on the atom's length.
+ */
+export function cellAtom(data: Uint8Array): Uint8Array | null {
   const { tag, body } = tagOf(data);
   if (!STATE_VALUE_TAGS.has(tag)) throw new UnknownLogSerialization(tag);
   try {
@@ -198,7 +208,7 @@ export function miscAtom(data: Uint8Array): Uint8Array | null {
     const cellNode = reader.take(reader.compact());
     if (!reader.done || cellNode.length !== 1 || cellNode[0] !== CELL) return null;
     const bytes = singleAtom(valueNode);
-    return bytes === null || bytes.length > MISC_DATA_SIZE ? null : Uint8Array.from(bytes);
+    return bytes === null ? null : Uint8Array.from(bytes);
   } catch (error) {
     if (error instanceof NotACell) return null;
     throw error;
