@@ -35,7 +35,7 @@ const Block = z.strictObject({ height: height(), hash: bytes32(), protocolVersio
 
 /**
  * `getState`'s answer: the committed height and block hash read at; the asked block; the contract's state after the
- * last block at or below it that touched the contract, with that block's height and protocol version; and the ledger
+ * last block at or below it that touched the contract, with that block's height, hash and protocol version; and the ledger
  * parameters in force after the asked block.
  */
 export const StateResponse = z.strictObject({
@@ -45,6 +45,7 @@ export const StateResponse = z.strictObject({
   state: z
     .strictObject({
       height: height().describe("the last block at or below the asked one that touched the contract"),
+      hash: bytes32().describe("that block's hash"),
       protocolVersion: protocolVersion(),
       bytes: hexBytes().describe("the contract's state as ContractState.serialize gives it, for ContractState.deserialize"),
     })

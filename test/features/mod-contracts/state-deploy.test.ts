@@ -178,7 +178,7 @@ describe.each(BACKENDS)("mod-contracts' getState and getDeploy on $name", (backe
       height: "12",
       hash: hex(blockHash(12n)),
       block: { height: "12", hash: hex(blockHash(12n)), protocolVersion: SPEC_UP },
-      state: { height: "11", protocolVersion: SPEC_UP, bytes: "0x6d0b" },
+      state: { height: "11", hash: hex(blockHash(11n)), protocolVersion: SPEC_UP, bytes: "0x6d0b" },
       parameters: "0x6d0c",
     });
     // A read at a lower committed height answers that height's.
@@ -196,13 +196,13 @@ describe.each(BACKENDS)("mod-contracts' getState and getDeploy on $name", (backe
       height: "12",
       hash: hex(blockHash(12n)),
       block: { height: "6", hash: hex(blockHash(6n)), protocolVersion: SPEC_F },
-      state: { height: "6", protocolVersion: SPEC_F, bytes: "0x6d06" },
+      state: { height: "6", hash: hex(blockHash(6n)), protocolVersion: SPEC_F, bytes: "0x6d06" },
       parameters: "0x6d06",
     });
     // Recorded at 8, before the runtime upgrade at 10, read at 10.
     expect(await ask(getState, { address: hex(C1), height: 10 })).toMatchObject({
       block: { height: "10", protocolVersion: SPEC_UP },
-      state: { height: "8", protocolVersion: SPEC_F },
+      state: { height: "8", hash: hex(blockHash(8n)), protocolVersion: SPEC_F },
       parameters: "0x6d0a",
     });
     // Two contracts read at one height name the same block.

@@ -3,7 +3,7 @@
  * read at (`height`, `hash`), and reads nothing above that height.
  *
  * **`getState`** reads, at the asked height (the committed one without it):
- * 1. the asked block's hash and protocol version (`./sql.ts`);
+ * 1. the asked block's hash and protocol version (`./sql.ts`), and those of the block the state was recorded at;
  * 2. where the contract's state is (`ContractStateReader.locate`): the last `core_contract_states` row at or below the
  *    height, with its ledger version. None is `contract-not-found`. A ledger 8 state is `ledger-8-state`, decided
  *    before any node is read: ledger 8's package cannot load a contract state;
@@ -83,7 +83,7 @@ export async function selectState(states: StateSource, parametersAt: ParametersA
     height: context.height,
     hash: context.hash,
     block: { height: at, hash: hex0x(block.hash), protocolVersion: block.specVersion },
-    state: { height: ref.height, protocolVersion: recorded.specVersion, bytes: hex0x(bytes) },
+    state: { height: ref.height, hash: hex0x(recorded.hash), protocolVersion: recorded.specVersion, bytes: hex0x(bytes) },
     parameters: hex0x(parameters.parameters),
   };
 }

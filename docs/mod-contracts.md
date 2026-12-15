@@ -48,7 +48,7 @@ GET /mod-contracts/v1/state?address=0x5c1f…e2a0&height=3650112
   "height": "3705915",                          // the committed height the request was read at, and its hash
   "hash": "0x9a…41",
   "block": { "height": "3705915", "hash": "0x9a…41", "protocolVersion": 2001100 },   // the asked block
-  "state": { "height": "3705012", "protocolVersion": 2001100, "bytes": "0x6d69646e696768743a…" },
+  "state": { "height": "3705012", "hash": "0x51…c8", "protocolVersion": 2001100, "bytes": "0x6d69646e696768743a…" },
   "parameters": "0x6d69646e696768743a…"
 }
 ```
@@ -56,7 +56,7 @@ GET /mod-contracts/v1/state?address=0x5c1f…e2a0&height=3650112
 - `block`: the asked height, its hash, and its protocol version: the runtime's spec version in force there. A page
   builds its call on `block.hash`.
 - `state.height`: the last block at or below the asked one that touched the contract (called it, deployed it, or
-  maintained it), and `state.protocolVersion` that block's. `state.bytes`: the contract's state after that block, as
+  maintained it); `state.hash` and `state.protocolVersion` are that block's. `state.bytes`: the contract's state after that block, as
   `ContractState.serialize` gives it, for `ContractState.deserialize`. Two transactions of one block that touch a
   contract give one state, the one after both.
 - `parameters`: the ledger parameters in force after the asked block, in the ledger's tagged serialization, for
