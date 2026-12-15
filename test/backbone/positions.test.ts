@@ -6,6 +6,7 @@ import { CORE_CHAIN_EVENTS_MIGRATIONS, insertChainEvents } from "../../src/backb
 import { DUST_GENERATIONS_MIGRATIONS, insertFirstCoinRows, insertUpdateRows } from "../../src/backbone/core-dust-generations/sql.js";
 import { DUST_SPENDS_MIGRATIONS, insertSpendRows } from "../../src/backbone/core-dust-spends/sql.js";
 import { CORE_LEDGER_STATE_MIGRATIONS, insertEvents, insertSegmentResults } from "../../src/backbone/core-ledger-state/sql.js";
+import { UNSHIELDED_MIGRATIONS, type UnshieldedBlockChange, writeUnshieldedBlock } from "../../src/backbone/core-unshielded/index.js";
 import { checkedPosition, checkedPositions, MAX_POSITION } from "../../src/backbone/positions.js";
 import type { ChainEvent } from "../../src/backbone/core-chain-events/events.js";
 import type { ScaleValue } from "../../src/backbone/core-chain-events/scale-value.js";
@@ -23,8 +24,10 @@ import { halted, ingest, PATIENCE_MS } from "./ingest-harness.js";
  *
  * - `checkedPosition` takes an integer from 0 to 2^31 − 1, as a number or a bigint, and refuses anything else with
  *   `position-out-of-range`, naming the column in its message and details.
+ * - Each position column is `integer`, as the database's catalog gives it.
  * - Each core writer stores a position of 2^31 − 1, and refuses 2^31 and −1 with `position-out-of-range` naming its
- *   column, before any statement is sent, so its table holds nothing of the refused block.
+ *   column, before the statement that would store it is sent, so its table holds nothing of the refused block.
+ *   `core-unshielded`'s writer is called whole: its spend cases create the output they spend in the same block.
  * - Through the process, a chain event under `ApplyExtrinsic(2^31)` (a valid `u32` phase index) halts the block with
  *   `position-out-of-range` at `core-chain-events`' `on-db-write`; the block before it, whose event is under
  *   `ApplyExtrinsic(2^31 − 1)`, is stored.
@@ -42,6 +45,7 @@ const SETUP = (
     ["core_dust_spends", DUST_SPENDS_MIGRATIONS],
     ["core_dust_generations", DUST_GENERATIONS_MIGRATIONS],
     ["contract_logs", CONTRACT_LOGS_MIGRATIONS],
+    ["core_unshielded", UNSHIELDED_MIGRATIONS],
   ] as const
 )
   .map(([schema, migrations]) => [`CREATE SCHEMA ${schema};`, ...migrations.map((m) => m.sql)].join("\n"))
@@ -157,6 +161,13 @@ const site = (transaction: number, index: number) => ({
   op: 0,
 });
 
+/** An unshielded output created at `height` by transaction `txIndex`; its intent hash is the height's, so one per height. */
+const unshieldedOutput = (height: bigint, txIndex: number): UnshieldedBlockChange => {
+  const intentHash = new Uint8Array(32);
+  new DataView(intentHash.buffer).setBigUint64(24, height);
+  return { kind: "created", intentHash, outputNo: 0, owner: BYTES32, tokenType: new Uint8Array(32), value: 1n, txIndex, seq: 0 };
+};
+
 const CASES: readonly PositionCase[] = [
   {
     column: "core_block_parsed.transactions.tx_index",
@@ -206,6 +217,14 @@ const CASES: readonly PositionCase[] = [
   { column: "contract_logs.logs.log_index", write: (tx, h, p) => insertLogRows(tx, h, [log(0, p)]) },
   { column: "contract_logs.unresolved.tx_index", write: (tx, h, p) => insertUnresolvedRows(tx, h, [site(p, 0)]) },
   { column: "contract_logs.unresolved.log_index", write: (tx, h, p) => insertUnresolvedRows(tx, h, [site(0, p)]) },
+  { column: "core_unshielded.outputs.tx_index", write: (tx, h, p) => writeUnshieldedBlock(tx, h, [unshieldedOutput(h, p)]) },
+  {
+    column: "core_unshielded.outputs.spent_tx_index",
+    write: (tx, h, p) => {
+      const output = unshieldedOutput(h, 0);
+      return writeUnshieldedBlock(tx, h, [output, { ...output, kind: "spent", txIndex: p, seq: null }]);
+    },
+  },
 ];
 
 /** `schema.table` and the column of a case's `schema.table.column`. */
@@ -277,6 +296,8 @@ describe.each(BACKENDS)("each core writer's positions on $name", (backend) => {
     const refusing = c.refused === undefined ? "2^31 and −1" : "2^31";
     it(`${c.column}: stores 2^31 − 1, refuses ${refusing} with position-out-of-range naming the column, storing nothing`, async () => {
       const { table, name } = split(c.column);
+      const type = "SELECT format_type(a.atttypid, a.atttypmod) AS type FROM pg_catalog.pg_attribute a WHERE a.attrelid = $1::regclass AND a.attname = $2";
+      expect(await db.read((read) => read.query(type, [table, name]))).toEqual([{ type: "integer" }]);
       const stored = BigInt(3 * index + 1);
       await db.transaction((tx) => c.write(tx, stored, MAX_POSITION));
       expect(await db.read((read) => read.query(`SELECT ${name}::text AS v FROM ${table} WHERE height = $1`, [stored]))).toEqual([

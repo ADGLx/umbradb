@@ -27,8 +27,9 @@ adheres to [Semantic Versioning](https://semver.org/).
     the ledger version changes, in place of `blocks.spec_version` and `ledger_version` on every row;
   - `core_ledger_parameters.fee_prices` holds a row where the fee prices change, not one a height. The parameters
     route answers `height-not-stored` for a height after the module's stop, as below its start;
-  - transaction, event, log and extrinsic positions are `integer`. A writer given one outside 0 to 2^31 − 1 halts the
-    block with the new halt `position-out-of-range`, naming the column and the value.
+  - transaction, event, log and extrinsic positions are `integer`, `core_unshielded.outputs`' `tx_index` and
+    `spent_tx_index` included. A writer given one outside 0 to 2^31 − 1 halts the block with the new halt
+    `position-out-of-range`, naming the column and the value.
 - The admin configuration's `anchorHash` is renamed `startHash`: block S's hash, read from `core_block_commit.blocks`.
 - The four vendored ledger packages are rebuilt with one more patch each, which gives a claim's output hash
   (`claimIntentHash`; it reads and changes nothing), so their identities change again. `ParsedTransaction` has a new
