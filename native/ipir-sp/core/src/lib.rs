@@ -80,6 +80,7 @@ mod priority;
 pub mod probe;
 mod request;
 mod table;
+mod together;
 
 pub use backend::{
     backend, backends, encode_answers, AnswerBackend, AnswerFailure, Ask, CpuBackend, Encoded,

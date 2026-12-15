@@ -46,7 +46,7 @@ static NEXT_PREPARED: AtomicU64 = AtomicU64::new(1);
 pub struct Table {
     number: u64,
     /// Shared with the blocks a serve replaced ([`PastBlock`]), which store and read their state under it.
-    setup: Arc<NativePublicSetup>,
+    pub(crate) setup: Arc<NativePublicSetup>,
     growable: bool,
     capacity: usize,
     context: HintContext,
@@ -56,6 +56,8 @@ pub struct Table {
     preparing: Arc<AtomicUsize>,
     /// The table's block work, one piece after another ([`Table::queue_block_work`]).
     lane: Arc<Lane>,
+    /// The calls waiting for the CPU's next pass over the table ([`Table::respond_merged`]).
+    pub(crate) together: crate::together::Together,
     /// The pool whose threads built it ([`pools::current`] when it was built).
     built_on: Pool,
     /// Why the device did not compile a block of the build (the CPU did).
@@ -710,6 +712,7 @@ impl Table {
             placed: RwLock::new(placed),
             preparing: Arc::new(AtomicUsize::new(0)),
             lane: Lane::new(),
+            together: Default::default(),
             built_on: pools::current(),
             build_warnings: built.warnings,
             state: RwLock::new(State {
@@ -1627,6 +1630,100 @@ impl Table {
             device_ms: encoded.device_ms,
             placement: (!placement.is_empty()).then(|| placement.join("; ")),
         })
+    }
+
+    /// Whether the CPU answers this table's calls now, with no step pending that places it on a device again.
+    pub(crate) fn cpu_answers(&self) -> bool {
+        let placed = self.read_placed();
+        placed.backend.name() == CPU && !(placed.again && placed.home.is_some())
+    }
+
+    /// Answers several calls made against the same served blocks (`snapshot`), each as [`Table::respond_at`] answers
+    /// it alone: the same bytes, generation, backend and warnings, and a call the scheme refuses is refused alone.
+    /// When the CPU answers the table, all the calls' requests go through one pass over it ([`crate::cpu`]), so the
+    /// table is read from memory once for all of them; the calls may hold more than [`crate::CALL_REQUESTS`] requests
+    /// together. Otherwise, and for fewer than two calls to answer, each call is answered alone, one after another.
+    pub fn respond_together(
+        &self,
+        snapshot: &Snapshot,
+        calls: &[&[u8]],
+    ) -> Vec<Result<Answers, Error>> {
+        let alone = || -> Vec<Result<Answers, Error>> {
+            calls
+                .iter()
+                .map(|call| self.respond_at(snapshot, call))
+                .collect()
+        };
+        if calls.len() < 2 || snapshot.table != self.number || !self.cpu_answers() {
+            return alone();
+        }
+        let mut checked: Vec<Result<Vec<CheckedRequest>, Error>> = calls
+            .par_iter()
+            .map(|call| request::check_call(&self.setup, call))
+            .collect();
+        if checked.iter().filter(|call| call.is_ok()).count() < 2 {
+            return alone();
+        }
+        let view = TableView {
+            table: self,
+            generation: snapshot.generation,
+            blocks: snapshot.blocks.clone(),
+        };
+        let body_len = packed_len(view.cols(), self.setup.profile().response_bits());
+        // A table whose backend failed is answered by the CPU, and every answer says so.
+        let warnings: Vec<String> = self.read_placed().failed.clone().into_iter().collect();
+        let mut counts = Vec::with_capacity(calls.len());
+        let mut requests = Vec::new();
+        for call in &mut checked {
+            if let Ok(call) = call {
+                counts.push(call.len());
+                requests.append(call);
+            } else {
+                counts.push(0);
+            }
+        }
+        let bodies = catch_unwind(AssertUnwindSafe(|| {
+            CpuBackend.answer_encoded(&view, &requests)
+        }))
+        .unwrap_or_else(|_| Err(crate::AnswerFailure("it panicked".to_string())))
+        .and_then(|encoded| {
+            if encoded.bodies.len() == requests.len() * body_len {
+                Ok(encoded.bodies)
+            } else {
+                Err(crate::AnswerFailure(
+                    "it gave answers of the wrong shape".to_string(),
+                ))
+            }
+        })
+        .map_err(|failure| Error::failed(format!("the CPU's answer failed: {failure}")));
+        let mut first = 0;
+        checked
+            .into_iter()
+            .zip(counts)
+            .map(|(call, count)| {
+                call?;
+                let bodies = bodies.as_ref().map_err(Clone::clone)?;
+                let mut bytes = Vec::with_capacity(count * (36 + 32 + body_len));
+                for (request, body) in requests[first..first + count].iter().zip(
+                    bodies[first * body_len..(first + count) * body_len].chunks_exact(body_len),
+                ) {
+                    bytes.extend(ANSWER_MAGIC);
+                    bytes.extend(self.setup.id());
+                    bytes.extend(request.digest());
+                    bytes.extend(body);
+                }
+                first += count;
+                Ok(Answers {
+                    bytes,
+                    count,
+                    generation: snapshot.generation,
+                    backend: CPU.to_string(),
+                    warnings: warnings.clone(),
+                    device_ms: None,
+                    placement: None,
+                })
+            })
+            .collect()
     }
 
     /// Keeps a compiled block this table served and a serve or a compile replaced ([`ServedSet::previous`],

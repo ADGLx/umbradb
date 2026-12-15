@@ -91,6 +91,11 @@ pub fn point(work: Work) {
     }
 }
 
+/// Whether any kind of work is held or made to panic: false outside tests.
+pub fn any() -> bool {
+    SET.load(Ordering::SeqCst)
+}
+
 /// Counts one piece of `work` ended on the pool.
 pub fn done(work: Work) {
     kinds()[work as usize].done += 1;
