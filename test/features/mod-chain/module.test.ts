@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { UMBRADB_VERSION } from "../../../src/config/build.js";
+import { once } from "node:events";
+import { WebSocket } from "ws";
+import { answerGraphql } from "../../../src/features/mod-chain/graphql.js";
 import { MOD_CHAIN } from "../../../src/features/mod-chain/mod-chain.js";
+import { GRAPHQL_REFUSAL_TEXT } from "../../../src/runner/graphql-refusal.js";
 import { startUmbraDB } from "../../../src/library/start-umbradb.js";
 import type { ModuleDeclaration, ProcessContext } from "../../../src/modules/declaration.js";
 import { inMemoryBlock, InMemoryBlockSource } from "../../../src/runner/in-memory-source.js";
@@ -15,7 +19,7 @@ import { PROCESS_BACKENDS } from "../../runner/process-backends.js";
  * - the process (`startUmbraDB`, PostgreSQL and PGlite) with `core-chain-events`, `core-block-parsed` and `mod-chain`
  *   from S = 20 on in-memory blocks: the routes over HTTP give the head, a block by height and by hash with its
  *   parent, a transaction hash not stored as an empty list, the refusals with their statuses and codes, and the
- *   routes in `/openapi.json`.
+ *   routes in `/openapi.json`; the GraphQL path's refusal over HTTP, and the core's close of a GraphQL WebSocket client.
  */
 
 const hex = (bytes: Uint8Array): string => `0x${Buffer.from(bytes).toString("hex")}`;
@@ -51,16 +55,36 @@ describe("mod-chain's declaration", () => {
   it("registers its three routes at on-start-api, with segments only where a part provides segment-results", async () => {
     const register = async (p: ProcessContext) => {
       const routes: { name: string; http?: unknown; handle: unknown }[] = [];
-      await MOD_CHAIN.points["on-start-api"]?.(p, { route: (route: { name: string; http?: unknown; handle: unknown }) => routes.push(route) } as never);
-      return routes;
+      const raw: [string, string][] = [];
+      await MOD_CHAIN.points["on-start-api"]?.(p, {
+        route: (route: { name: string; http?: unknown; handle: unknown }) => routes.push(route),
+        http: (method: string, path: string) => raw.push([method, path]),
+      } as never);
+      return { routes, raw };
     };
-    const routes = await register(context(5n, true));
+    const { routes, raw } = await register(context(5n, true));
     expect(routes.map((route) => [route.name, route.http])).toEqual([
       ["getTransaction", { method: "GET", path: "/v1/transaction" }],
       ["getBlock", { method: "GET", path: "/v1/block" }],
       ["getHead", { method: "GET", path: "/v1/head" }],
     ]);
-    expect((await register(context(0n, false))).map((route) => route.name)).toEqual(["getTransaction", "getBlock", "getHead"]);
+    // The GraphQL path, at the official indexer's place, any version.
+    expect(raw).toEqual([["POST", "/api/:version/graphql"], ["GET", "/api/:version/graphql"]]);
+    expect((await register(context(0n, false))).routes.map((route) => route.name)).toEqual(["getTransaction", "getBlock", "getHead"]);
+  });
+
+  it("answers every GraphQL request with status 200 and one GraphQL error carrying the core's text and code, reading nothing", async () => {
+    const read = new Proxy({}, { get: () => { throw new Error("the GraphQL handler read"); } });
+    const requests: { params: Record<string, string>; body: unknown }[] = [
+      { params: { version: "v4" }, body: { query: "query { block { protocolVersion } }" } },
+      { params: { version: "v3", query: "{ block { height } }" }, body: undefined },
+      { params: { version: "v4" }, body: { query: "subscription { blocks { height } }", variables: { a: 1 }, operationName: "X" } },
+    ];
+    for (const request of requests) {
+      const answer = await answerGraphql(request, read as never);
+      expect(answer).toEqual({ status: 200, body: { errors: [{ message: GRAPHQL_REFUSAL_TEXT, extensions: { code: "UMBRADB_GRAPHQL_NOT_IMPLEMENTED" } }] } });
+      expect("data" in (answer.body as object)).toBe(false);
+    }
   });
 });
 
@@ -128,6 +152,25 @@ describe.each(PROCESS_BACKENDS)("mod-chain in the process on $name", (backend) =
       expect(await refused("/mod-chain/v1/block?height=19")).toEqual([404, "no-block"]);
       expect(await refused(`/mod-chain/v1/block?hash=${hashOf(25n)}`)).toEqual([404, "no-block"]);
       expect(await refused("/mod-chain/v1/head?height=1")).toEqual([400, "invalid-request"]);
+
+      // The GraphQL path: one POST or GET, status 200, one GraphQL error and no data, at v4 and its alias v3.
+      const refusal = { errors: [{ message: GRAPHQL_REFUSAL_TEXT, extensions: { code: "UMBRADB_GRAPHQL_NOT_IMPLEMENTED" } }] };
+      for (const [path, init] of [
+        ["/api/v4/graphql", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ query: "query { block { protocolVersion } }" }) }],
+        ["/api/v3/graphql", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ query: "{ transactions(offset: { hash: \"00\" }) { hash } }", variables: {} }) }],
+        ["/api/v4/graphql?query=%7B%20block%20%7B%20height%20%7D%20%7D", { method: "GET" }],
+      ] as const) {
+        const answer = await fetch(`${origin}${path}`, init);
+        expect([path, answer.status, answer.headers.get("content-type")]).toEqual([path, 200, "application/json; charset=utf-8"]);
+        expect(await answer.json()).toEqual(refusal);
+      }
+      // A GraphQL WebSocket client, with midnight-js's offer: completed with graphql-transport-ws, then closed 4400.
+      const socket = new WebSocket(`${origin.replace("http", "ws")}/api/v4/graphql/ws`, ["graphql-transport-ws+deflate", "graphql-transport-ws"]);
+      const closed = once(socket, "close");
+      await once(socket, "open");
+      expect(socket.protocol).toBe("graphql-transport-ws");
+      const [code, reason] = await closed;
+      expect([code, String(reason)]).toEqual([4400, GRAPHQL_REFUSAL_TEXT]);
 
       const openapi = await get("/openapi.json");
       expect(openapi.status).toBe(200);
