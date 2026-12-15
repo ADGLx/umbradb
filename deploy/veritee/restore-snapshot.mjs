@@ -104,10 +104,13 @@ async function get(href) {
   const proxy = proxyFor(url);
   const socket = proxy === null ? null : await tunnel(proxy, url);
   return new Promise((resolve, reject) => {
+    // Node uses createConnection only when there is no agent: with `agent: false` it makes an agent of its own,
+    // which resolves the host and connects directly, and on a network with no DNS or route out (the VM's) that fails.
+    // With no agent, Node does not know https's default port either and sends `Host: <host>:80`, which a signed link
+    // (the download's) refuses: defaultPort keeps the Host header the URL's.
     const request = https.get(url, {
-      agent: false,
       timeout: 60_000,
-      ...(socket === null ? {} : { createConnection: () => socket }),
+      ...(socket === null ? { agent: false } : { createConnection: () => socket, defaultPort: 443 }),
     });
     request.on("response", (response) => {
       if (response.statusCode !== 200) {
