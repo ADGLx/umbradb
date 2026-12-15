@@ -11,12 +11,17 @@
  *   transaction created, so `(height, tx_index, seq)` is creation order;
  * - `spent_height`, `spent_tx_index`: the block and the transaction that spent it, both null while unspent.
  *
+ * `tx_index` and `spent_tx_index` are positions, `integer` like the other core tables' positions: the writer passes
+ * each through `checkedPosition` (`../positions.ts`), so a transaction index outside 0 to 2^31 − 1 stops the block with
+ * `position-out-of-range`, naming the column, before the statement that would store it is sent.
+ *
  * It is not partitioned by height: its key is the output, which is unique across the chain, and a spend updates a row
  * of any earlier height. Its two indexes serve reads by owner: every output in creation order, and the spent ones by
  * where they were spent.
  */
 
 import type { BlockWriteHandle, ReadHandle } from "../../db/api.js";
+import { checkedPositions } from "../positions.js";
 
 /** One row per unshielded output. */
 export const OUTPUTS_TABLE = "core_unshielded.outputs";
@@ -35,10 +40,10 @@ export const UNSHIELDED_MIGRATIONS: readonly { readonly id: string; readonly sql
   token_type bytea NOT NULL CHECK (octet_length(token_type) = 32),
   value numeric NOT NULL CHECK (value >= 0 AND value < ${U128_LIMIT}),
   height bigint NOT NULL CHECK (height >= 0),
-  tx_index bigint NOT NULL CHECK (tx_index >= 0),
+  tx_index integer NOT NULL CHECK (tx_index >= 0),
   seq integer NOT NULL CHECK (seq >= 0),
   spent_height bigint CHECK (spent_height >= height),
-  spent_tx_index bigint CHECK (spent_tx_index >= 0),
+  spent_tx_index integer CHECK (spent_tx_index >= 0),
   CHECK ((spent_height IS NULL) = (spent_tx_index IS NULL)),
   PRIMARY KEY (intent_hash, output_no)
 );
@@ -71,7 +76,7 @@ export interface SpentRow {
 // A key stored already is left as it is and not counted, so the caller sees it in the count.
 const INSERT_SQL = `INSERT INTO ${OUTPUTS_TABLE} (intent_hash, output_no, owner, token_type, value, height, tx_index, seq)
   SELECT r.intent_hash, r.output_no, r.owner, r.token_type, r.value, $1::bigint, r.tx_index, r.seq
-  FROM unnest($2::bytea[], $3::integer[], $4::bytea[], $5::bytea[], $6::numeric[], $7::bigint[], $8::integer[])
+  FROM unnest($2::bytea[], $3::integer[], $4::bytea[], $5::bytea[], $6::numeric[], $7::integer[], $8::integer[])
     AS r (intent_hash, output_no, owner, token_type, value, tx_index, seq)
   ON CONFLICT (intent_hash, output_no) DO NOTHING`;
 
@@ -84,7 +89,7 @@ export function insertOutputs(w: Pick<BlockWriteHandle, "execute">, height: bigi
     rows.map((row) => row.owner),
     rows.map((row) => row.tokenType),
     rows.map((row) => row.value),
-    rows.map((row) => BigInt(row.txIndex)),
+    checkedPositions(`${OUTPUTS_TABLE}.tx_index`, rows.map((row) => row.txIndex)),
     rows.map((row) => row.seq),
   ]);
 }
@@ -92,7 +97,7 @@ export function insertOutputs(w: Pick<BlockWriteHandle, "execute">, height: bigi
 // A spend marks the one unspent row that is its output in every field.
 const SPEND_SQL = `UPDATE ${OUTPUTS_TABLE} o
    SET spent_height = $1::bigint, spent_tx_index = s.tx_index
-  FROM unnest($2::bytea[], $3::integer[], $4::bytea[], $5::bytea[], $6::numeric[], $7::bigint[])
+  FROM unnest($2::bytea[], $3::integer[], $4::bytea[], $5::bytea[], $6::numeric[], $7::integer[])
        AS s (intent_hash, output_no, owner, token_type, value, tx_index)
  WHERE o.intent_hash = s.intent_hash AND o.output_no = s.output_no
    AND o.owner = s.owner AND o.token_type = s.token_type AND o.value = s.value
@@ -105,7 +110,7 @@ const spendParams = (height: bigint, rows: readonly SpentRow[]): unknown[] => [
   rows.map((row) => row.owner),
   rows.map((row) => row.tokenType),
   rows.map((row) => row.value),
-  rows.map((row) => BigInt(row.txIndex)),
+  checkedPositions(`${OUTPUTS_TABLE}.spent_tx_index`, rows.map((row) => row.txIndex)),
 ];
 
 /** Marks `rows`, block `height`'s spends, in one statement, and returns how many rows it marked. */
@@ -150,7 +155,7 @@ export interface UnmatchedSpend {
 // After the marking: a spend is unmatched when its key has no row, a row of other fields, or a row another block spent.
 const UNMATCHED_SQL = `SELECT s.at, o.height::text AS height, o.spent_height::text AS spent_height,
        (o.owner = s.owner AND o.token_type = s.token_type AND o.value = s.value) AS same_fields
-  FROM unnest($2::bytea[], $3::integer[], $4::bytea[], $5::bytea[], $6::numeric[], $7::bigint[])
+  FROM unnest($2::bytea[], $3::integer[], $4::bytea[], $5::bytea[], $6::numeric[], $7::integer[])
        WITH ORDINALITY AS s (intent_hash, output_no, owner, token_type, value, tx_index, at)
   LEFT JOIN ${OUTPUTS_TABLE} o ON o.intent_hash = s.intent_hash AND o.output_no = s.output_no
  WHERE o.intent_hash IS NULL

@@ -20,6 +20,8 @@
  * - a transaction's changes were not read (the adapter gives the reason);
  * - a created output's intent hash and output number are stored already, or two of the block's are the same;
  * - a spend does not match exactly one unspent row with its intent hash, output number, owner, token type and value.
+ * A transaction index outside 0 to 2^31 − 1, which its `integer` column cannot hold, halts the block with
+ * `position-out-of-range` instead, naming `tx_index` or `spent_tx_index` (`./sql.ts`).
  *
  * It requires `block-parsed`, `tx-results` and `segment-results`, so it is off by default and
  * cannot start mid-chain (`core-ledger-state` cannot): the table covers the chain from height 0. Its points run for
