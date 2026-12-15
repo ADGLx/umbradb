@@ -89,6 +89,7 @@ export { MOD_DUST_FIRST_COINS } from "./features/mod-dust-first-coins/mod-dust-f
 export { MOD_DUST_PATHS } from "./features/mod-dust-paths/mod-dust-paths.js";
 export { MOD_DUST_GENERATION_PATHS } from "./features/mod-dust-generation-paths/mod-dust-generation-paths.js";
 export { MOD_UNSHIELDED } from "./features/mod-unshielded/mod-unshielded.js";
+export { MOD_CHAIN } from "./features/mod-chain/mod-chain.js";
 export { hexBytes } from "./config/core-settings.js";
 export { coreEntry, defineConfig, type Entry, type UmbraConfig, versionEntry } from "./config/entries.js";
 export type { BlockWriteHandle, ReadHandle, SchemaWriteHandle } from "./db/api.js";

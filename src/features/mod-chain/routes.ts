@@ -1,0 +1,49 @@
+/**
+ * The routes of `mod-chain` (`../../modules/route.ts`): each an operation with a name, its input and output schemas
+ * (`./schemas.ts`) and its handler (`./handlers.ts`), and no transport. The module registers them with the core from
+ * `on-start-api` (`api.route`); `http` only says where HTTP serves each, under `/mod-chain`.
+ *
+ * They are made for one process ({@link routesOf}): whether a part provides `segment-results`, and the first height
+ * of the module's own entry.
+ */
+
+import { defineRoute } from "../../modules/route.js";
+import { type ChainRouteOptions, selectBlock, selectHead, selectTransaction } from "./handlers.js";
+import { BlockRequest, BlockResponse, HeadRequest, HeadResponse, TransactionRequest, TransactionResponse } from "./schemas.js";
+
+/** The module's routes for `options`. */
+export function routesOf(options: ChainRouteOptions) {
+  /** `mod-chain.getTransaction`, over HTTP `GET /mod-chain/v1/transaction?hash=`. */
+  const getTransaction = defineRoute({
+    name: "getTransaction",
+    description:
+      "Every stored transaction with a hash, by height then index, each with its block, protocol version, kind, size, outcome and segment results; an empty list when none is stored. With the committed height and block hash read.",
+    input: TransactionRequest,
+    output: TransactionResponse,
+    http: { method: "GET", path: "/v1/transaction" },
+    handle: (input, context) => selectTransaction(options, input, context),
+  });
+
+  /** `mod-chain.getBlock`, over HTTP `GET /mod-chain/v1/block?height=` or `?hash=`. */
+  const getBlock = defineRoute({
+    name: "getBlock",
+    description:
+      "A block by its height or by its hash (exactly one): its hash, parent hash, time, protocol version and transactions by index, with the committed height and block hash read.",
+    input: BlockRequest,
+    output: BlockResponse,
+    http: { method: "GET", path: "/v1/block" },
+    handle: (input, context) => selectBlock(options, input, context),
+  });
+
+  /** `mod-chain.getHead`, over HTTP `GET /mod-chain/v1/head`. */
+  const getHead = defineRoute({
+    name: "getHead",
+    description: "The committed height a read sees, with its block hash, time and protocol version.",
+    input: HeadRequest,
+    output: HeadResponse,
+    http: { method: "GET", path: "/v1/head" },
+    handle: (_input, context) => selectHead(context),
+  });
+
+  return { getTransaction, getBlock, getHead } as const;
+}
