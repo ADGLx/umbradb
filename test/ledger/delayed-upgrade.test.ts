@@ -126,8 +126,9 @@ async function replay(backend: ProcessBackend, found: FoundTape, delayed: Delaye
   } finally {
     await run.close();
   }
-  // F's chain events decoded with the new runtime's metadata, and every height committed.
-  const [events] = await db.query(`SELECT count(*)::int AS n FROM core_chain_events.events WHERE height = ${delayed.f}`);
+  // F's chain events decoded with the new runtime's metadata (its timestamp extrinsic's result among them), and every
+  // height committed.
+  const [events] = await db.query(`SELECT count(*)::int AS n FROM core_chain_events.extrinsics WHERE height = ${delayed.f}`);
   expect(events?.n).toBeGreaterThan(0);
   const [blocks] = await db.query("SELECT count(*)::int AS n, min(height)::text AS lo, max(height)::text AS hi FROM core_block_commit.blocks");
   expect(blocks).toEqual({ n: last - delayed.start + 1, lo: String(delayed.start), hi: String(last) });

@@ -127,6 +127,13 @@ blocks of a version are decoded with its cached metadata. A block whose extrinsi
 metadata is checked against the node in full before the error is reported, so a block that was not built by the runtime
 its header names still halts with `metadata-mismatch`.
 
+A runtime upgrade may change a chain event's fields. Storing events never halts: `core-chain-events` stores an event of
+a shape it does not know in `core_chain_events.other_events`. A module that reads the event's fields halts the block,
+with nothing of it stored, with `chain-event-shape`: `core-block-parsed` for `Midnight::TxApplied`, `TxPartialSuccess`
+and `MidnightSystem::SystemTransactionApplied`, `core-ledger-state` for `Midnight::ContractMaintain` (whose contract
+address must carry the `[v2]` tag). Its details hold the height, the event's index and its `Pallet::Name`. A build that
+knows the new shape is needed; restarting the same build halts at the same block.
+
 The process publishes what `/status` shows at least once a second, and at once when the connection's state changes.
 
 ### Batches

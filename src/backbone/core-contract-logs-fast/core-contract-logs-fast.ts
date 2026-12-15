@@ -12,7 +12,7 @@
  * (`src/ledger/tasks.ts`).
  *
  * **At `on-parse`** (after `core-block-parsed`'s, whose item it requires) it takes those sites, and each transaction's
- * chain outcome from the event that placed it (`chain-events`, read as `core-tx-results` reads it: `outcomeOf`). Then,
+ * chain outcome from that item (read from the event that placed it: `../core-block-parsed/outcomes.ts`). Then,
  * for each transaction, in the block's order ({@link fastLogsFrom}):
  * - a chain failure: nothing, since the ledger never ran it and `-full` has no log of it;
  * - a full success: each site in emission order. A literal gives its log (from `decodeLogItem`); an oversized literal
@@ -52,8 +52,6 @@ import {
   writeUnresolvedRows,
 } from "../contract-logs/contract-logs.js";
 import { type BlockTransaction, blockParsedItemOf } from "../core-block-parsed/core-block-parsed.js";
-import { chainEventsItemOf } from "../core-chain-events/core-chain-events.js";
-import { outcomeOf } from "../core-tx-results/core-tx-results.js";
 import { CONTRACT_LOG_SITES_ITEM, CONTRACT_LOG_SITES_TASK, CORE_CONTRACT_LOGS_FAST_ID } from "./task.js";
 import type { LogSite } from "./transcripts.js";
 
@@ -144,22 +142,21 @@ async function sitesOf(b: BlockContext, transactions: readonly BlockTransaction[
 /** Block `b`'s logs and unresolved log sites (see the module comment). */
 export async function fastLogsOf(b: BlockContext, options: CoreContractLogsFastOptions = {}): Promise<ContractLogsBlock> {
   const { ledger, transactions } = blockParsedItemOf(b, CORE_CONTRACT_LOGS_FAST_ID);
-  const events = chainEventsItemOf(b, CORE_CONTRACT_LOGS_FAST_ID);
-  const outcomes = transactions.map((transaction) => outcomeOf(b.height, transaction, events));
+  const outcomes = transactions.map((transaction) => transaction.outcome);
   const sites = await sitesOf(b, transactions, ledger, options.reader);
   return (options.rule ?? fastLogsFrom)(b.height, transactions, outcomes, sites);
 }
 
 /**
  * `core-contract-logs-fast` with `options` (see the module comment): a development-only core module that requires
- * `chain-events` and `block-parsed`, provides the shared `contract-logs` and its ledger task's `contract-log-sites`, and
- * may start mid-chain.
+ * `block-parsed`, provides the shared `contract-logs` and its ledger task's `contract-log-sites`, and may start
+ * mid-chain.
  */
 export function coreContractLogsFast(options: CoreContractLogsFastOptions = {}): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: CORE_CONTRACT_LOGS_FAST_ID,
     version: UMBRADB_VERSION,
-    requires: ["chain-events", "block-parsed"],
+    requires: ["block-parsed"],
     provides: [contractLogsItem(), { name: CONTRACT_LOG_SITES_ITEM, lifetimes: ["block"] }],
     startsMidChain: true,
     developmentOnly: true,

@@ -17,6 +17,7 @@
 
 export * from "./boundaries.js";
 export { isWebSocketUrl, TapeBuilder, type TapeBuilderOptions } from "./builder.js";
+export * from "./chain-events.js";
 export * from "./command.js";
 export * from "./completeness.js";
 export * from "./errors.js";

@@ -266,9 +266,15 @@ export async function nodeProblems(db: ProcessDatabase): Promise<string[]> {
 /** The tables holding a row per height, with each one's height column. */
 const PER_HEIGHT = [
   "core_block_commit.blocks",
-  "core_chain_events.events",
+  "core_chain_events.extrinsics",
+  "core_chain_events.contract_actions",
+  "core_chain_events.system_transactions",
+  "core_chain_events.cnight_transactions",
+  "core_chain_events.cnight_observations",
+  "core_chain_events.authority_sets",
+  "core_chain_events.sessions",
+  "core_chain_events.other_events",
   "core_block_parsed.transactions",
-  "core_tx_results.results",
   "core_ledger_state.states",
   "core_ledger_state.segment_results",
   "core_ledger_state.zswap_tree",
@@ -301,14 +307,16 @@ export async function a106Problems(db: ProcessDatabase, status: ProcessStatus, b
   return problems;
 }
 
-/** The rows of `core_block_parsed.transactions` and `core_tx_results.results` at block 0, in body order. */
+/** The rows of `core_block_parsed.transactions` at block 0, in body order: all `success`, placed by no event. */
 export async function blockZeroProblems(db: ProcessDatabase, scenario: LedgerScenario): Promise<string[]> {
   const rows = await db.query(
-    `SELECT t.tx_index::text, t.kind, encode(t.tx_hash, 'hex') AS hash, r.outcome FROM core_block_parsed.transactions t
-     JOIN core_tx_results.results r USING (height, tx_index) WHERE t.height = 0 ORDER BY t.tx_index`,
+    `SELECT t.tx_index::text, t.kind, encode(t.tx_hash, 'hex') AS hash, t.outcome, t.event_index, t.phase_index
+     FROM core_block_parsed.transactions t WHERE t.height = 0 ORDER BY t.tx_index`,
   );
   const expected = scenario.transactions
     .filter((t) => t.height === 0n)
-    .map((t) => text({ tx_index: `${t.index}`, kind: t.kind, hash: hex(t.hash).slice(2), outcome: "success" }));
+    .map((t) =>
+      text({ tx_index: `${t.index}`, kind: t.kind, hash: hex(t.hash).slice(2), outcome: "success", event_index: null, phase_index: null }),
+    );
   return rowProblems("block 0's transactions", rows.map(text), expected);
 }

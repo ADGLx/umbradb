@@ -22,8 +22,7 @@ import { coreTables, type TableShape } from "./schema-catalog.js";
  *
  * The expected tables are data, written from the specification's schema. The `CHECK`s on `numeric` and `jsonb`
  * columns that call `core_chain.numeric_ok` and `core_chain.jsonb_numbers_ok` are the determinism rules' (added at
- * startup, `src/deterministic-postgresql/checks.ts`), not a migration's. Tables whose shape is to change keep their
- * present shape here, in the sections marked for the change that replaces them.
+ * startup, `src/deterministic-postgresql/checks.ts`), not a migration's.
  */
 
 const postgres = PROCESS_BACKENDS.find((backend) => backend.kind === "postgres") as ProcessBackend;
@@ -114,6 +113,33 @@ const FINAL: Readonly<Record<string, Expected>> = {
     ],
     indexes: [],
   },
+  "core_block_parsed.transactions": {
+    columns: [
+      "height bigint NOT NULL",
+      "tx_index integer NOT NULL",
+      "size integer NOT NULL",
+      "event_index integer",
+      "phase_index integer",
+      "tx_hash bytea NOT NULL",
+      "kind text NOT NULL",
+      "outcome text NOT NULL",
+    ],
+    constraints: [
+      "CHECK (((event_index IS NOT NULL) OR (height = 0)))",
+      "CHECK (((phase_index IS NOT NULL) OR (kind = 'system'::text) OR (height = 0)))",
+      "CHECK (((phase_index IS NULL) OR (event_index IS NOT NULL)))",
+      "CHECK ((event_index >= 0))",
+      "CHECK ((height >= 0))",
+      "CHECK ((kind = ANY (ARRAY['regular'::text, 'system'::text])))",
+      "CHECK ((octet_length(tx_hash) = 32))",
+      "CHECK ((outcome = ANY (ARRAY['success'::text, 'partial'::text, 'failure'::text])))",
+      "CHECK ((phase_index >= 0))",
+      "CHECK ((size > 0))",
+      "CHECK ((tx_index >= 0))",
+      "PRIMARY KEY (height, tx_index)",
+    ],
+    indexes: [],
+  },
   "core_chain.config": {
     columns: [
       "entry_id text NOT NULL",
@@ -146,6 +172,168 @@ const FINAL: Readonly<Record<string, Expected>> = {
       "CHECK ((octet_length(start_parent_hash) = 32))",
       "CHECK ((start_height >= 0))",
       "PRIMARY KEY (id)",
+    ],
+    indexes: [],
+  },
+  "core_chain_events.authority_sets": {
+    columns: [
+      "height bigint NOT NULL",
+      "event_index integer NOT NULL",
+      "authorities bytea[] NOT NULL",
+      "weights numeric[] NOT NULL",
+    ],
+    constraints: [
+      "CHECK ((cardinality(authorities) = cardinality(weights)))",
+      "CHECK ((event_index >= 0))",
+      "CHECK ((height >= 0))",
+      "CHECK (core_chain.numeric_ok(weights))",
+      "PRIMARY KEY (height, event_index)",
+    ],
+    indexes: [],
+  },
+  "core_chain_events.cnight_observations": {
+    columns: [
+      "height bigint NOT NULL",
+      "event_index integer NOT NULL",
+      "phase_index integer NOT NULL",
+      "kind text NOT NULL",
+      "dust_public_key bytea NOT NULL",
+      "cardano_reward_address bytea NOT NULL",
+      "utxo_tx_hash bytea",
+      "utxo_index integer",
+    ],
+    constraints: [
+      "CHECK (((kind = ANY (ARRAY['mapping-added'::text, 'mapping-removed'::text])) = (utxo_tx_hash IS NOT NULL)))",
+      "CHECK (((utxo_tx_hash IS NULL) = (utxo_index IS NULL)))",
+      "CHECK ((event_index >= 0))",
+      "CHECK ((height >= 0))",
+      "CHECK ((kind = ANY (ARRAY['registration'::text, 'deregistration'::text, 'mapping-added'::text, 'mapping-removed'::text])))",
+      "CHECK ((octet_length(utxo_tx_hash) = 32))",
+      "CHECK ((phase_index >= 0))",
+      "CHECK ((utxo_index >= 0))",
+      "PRIMARY KEY (height, event_index)",
+    ],
+    indexes: [],
+  },
+  "core_chain_events.cnight_transactions": {
+    columns: [
+      "height bigint NOT NULL",
+      "event_index integer NOT NULL",
+      "phase_index integer NOT NULL",
+      "tx_hash bytea NOT NULL",
+      "cardano_block_hash bytea NOT NULL",
+      "cardano_tx_index bigint NOT NULL",
+      "utxo_offset integer",
+    ],
+    constraints: [
+      "CHECK (((cardano_tx_index >= 0) AND (cardano_tx_index < '4294967296'::bigint)))",
+      "CHECK ((event_index >= 0))",
+      "CHECK ((height >= 0))",
+      "CHECK ((octet_length(cardano_block_hash) = 32))",
+      "CHECK ((octet_length(tx_hash) = 32))",
+      "CHECK ((phase_index >= 0))",
+      "CHECK ((utxo_offset >= 0))",
+      "PRIMARY KEY (height, event_index)",
+    ],
+    indexes: [],
+  },
+  "core_chain_events.contract_actions": {
+    columns: [
+      "height bigint NOT NULL",
+      "event_index integer NOT NULL",
+      "phase_index integer NOT NULL",
+      "tx_hash bytea NOT NULL",
+      "kind text NOT NULL",
+      "contract_address bytea NOT NULL",
+    ],
+    constraints: [
+      "CHECK ((event_index >= 0))",
+      "CHECK ((height >= 0))",
+      "CHECK ((kind = ANY (ARRAY['call'::text, 'maintain'::text, 'deploy'::text])))",
+      "CHECK ((octet_length(contract_address) = 32))",
+      "CHECK ((octet_length(tx_hash) = 32))",
+      "CHECK ((phase_index >= 0))",
+      "PRIMARY KEY (height, event_index)",
+    ],
+    indexes: [],
+  },
+  "core_chain_events.extrinsics": {
+    columns: [
+      "height bigint NOT NULL",
+      "event_index integer NOT NULL",
+      "extrinsic_index integer NOT NULL",
+      "class text NOT NULL",
+      "pays_fee boolean NOT NULL",
+      "ref_time numeric NOT NULL",
+      "proof_size numeric NOT NULL",
+      "error jsonb",
+    ],
+    constraints: [
+      "CHECK (((proof_size >= (0)::numeric) AND (proof_size < '18446744073709551616'::numeric)))",
+      "CHECK (((ref_time >= (0)::numeric) AND (ref_time < '18446744073709551616'::numeric)))",
+      "CHECK ((class = ANY (ARRAY['normal'::text, 'operational'::text, 'mandatory'::text])))",
+      "CHECK ((event_index >= 0))",
+      "CHECK ((extrinsic_index >= 0))",
+      "CHECK ((height >= 0))",
+      "CHECK (core_chain.jsonb_numbers_ok(error))",
+      "CHECK (core_chain.numeric_ok(proof_size))",
+      "CHECK (core_chain.numeric_ok(ref_time))",
+      "PRIMARY KEY (height, event_index)",
+    ],
+    indexes: [],
+  },
+  "core_chain_events.other_events": {
+    columns: [
+      "height bigint NOT NULL",
+      "event_index integer NOT NULL",
+      "phase text NOT NULL",
+      "phase_index integer",
+      "pallet text NOT NULL",
+      "name text NOT NULL",
+      "fields jsonb NOT NULL",
+      "topics bytea[] NOT NULL",
+    ],
+    constraints: [
+      "CHECK (((phase = 'apply-extrinsic'::text) = (phase_index IS NOT NULL)))",
+      "CHECK ((event_index >= 0))",
+      "CHECK ((height >= 0))",
+      "CHECK ((name <> ''::text))",
+      "CHECK ((pallet <> ''::text))",
+      "CHECK ((phase = ANY (ARRAY['initialization'::text, 'apply-extrinsic'::text, 'finalization'::text])))",
+      "CHECK ((phase_index >= 0))",
+      "CHECK (core_chain.jsonb_numbers_ok(fields))",
+      "PRIMARY KEY (height, event_index)",
+    ],
+    indexes: [],
+  },
+  "core_chain_events.sessions": {
+    columns: [
+      "height bigint NOT NULL",
+      "event_index integer NOT NULL",
+      "session_index bigint NOT NULL",
+    ],
+    constraints: [
+      "CHECK ((event_index >= 0))",
+      "CHECK ((height >= 0))",
+      "CHECK ((session_index >= 0))",
+      "PRIMARY KEY (height, event_index)",
+    ],
+    indexes: [],
+  },
+  "core_chain_events.system_transactions": {
+    columns: [
+      "height bigint NOT NULL",
+      "event_index integer NOT NULL",
+      "phase_index integer NOT NULL",
+      "tx_hash bytea NOT NULL",
+      "body bytea NOT NULL",
+    ],
+    constraints: [
+      "CHECK ((event_index >= 0))",
+      "CHECK ((height >= 0))",
+      "CHECK ((octet_length(tx_hash) = 32))",
+      "CHECK ((phase_index >= 0))",
+      "PRIMARY KEY (height, event_index)",
     ],
     indexes: [],
   },
@@ -531,67 +719,7 @@ const FINAL: Readonly<Record<string, Expected>> = {
   },
 };
 
-/** Replaced by the chain events change: the typed chain event tables, and the outcome on `transactions`. */
-const REPLACED_BY_CHAIN_EVENTS: Readonly<Record<string, Expected>> = {
-  "core_block_parsed.transactions": {
-    columns: [
-      "height bigint NOT NULL",
-      "tx_index integer NOT NULL",
-      "tx_hash bytea NOT NULL",
-      "kind text NOT NULL",
-      "size integer NOT NULL",
-    ],
-    constraints: [
-      "CHECK ((height >= 0))",
-      "CHECK ((kind = ANY (ARRAY['regular'::text, 'system'::text])))",
-      "CHECK ((octet_length(tx_hash) = 32))",
-      "CHECK ((size > 0))",
-      "CHECK ((tx_index >= 0))",
-      "PRIMARY KEY (height, tx_index)",
-    ],
-    indexes: [],
-  },
-  "core_chain_events.events": {
-    columns: [
-      "height bigint NOT NULL",
-      "event_index integer NOT NULL",
-      "phase text NOT NULL",
-      "extrinsic_index integer",
-      "pallet text NOT NULL",
-      "name text NOT NULL",
-      "bytes bytea NOT NULL",
-      "fields jsonb NOT NULL",
-    ],
-    constraints: [
-      "CHECK (((phase = 'apply-extrinsic'::text) = (extrinsic_index IS NOT NULL)))",
-      "CHECK ((event_index >= 0))",
-      "CHECK ((extrinsic_index >= 0))",
-      "CHECK ((height >= 0))",
-      "CHECK ((name <> ''::text))",
-      "CHECK ((pallet <> ''::text))",
-      "CHECK ((phase = ANY (ARRAY['initialization'::text, 'apply-extrinsic'::text, 'finalization'::text])))",
-      "CHECK (core_chain.jsonb_numbers_ok(fields))",
-      "PRIMARY KEY (height, event_index)",
-    ],
-    indexes: [],
-  },
-  "core_tx_results.results": {
-    columns: [
-      "height bigint NOT NULL",
-      "tx_index integer NOT NULL",
-      "outcome text NOT NULL",
-    ],
-    constraints: [
-      "CHECK ((height >= 0))",
-      "CHECK ((outcome = ANY (ARRAY['success'::text, 'partial'::text, 'failure'::text])))",
-      "CHECK ((tx_index >= 0))",
-      "PRIMARY KEY (height, tx_index)",
-    ],
-    indexes: [],
-  },
-};
-
-const EXPECTED: Readonly<Record<string, Expected>> = { ...FINAL, ...REPLACED_BY_CHAIN_EVENTS };
+const EXPECTED: Readonly<Record<string, Expected>> = FINAL;
 
 /** Tables the runtime creates, neither expected nor refused: the migration records and the change-capture tables. */
 const RUNTIME_TABLES = /^(core_chain\.migrations|core_digest_shadow\.t_[0-9a-f]{32})$/;

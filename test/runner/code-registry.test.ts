@@ -22,7 +22,7 @@ describe("the refusal and halt registry", () => {
     expect(refusal).toHaveLength(47);
     // The backup and restore codes.
     expect(backup).toHaveLength(8);
-    expect(halt).toHaveLength(18);
+    expect(halt).toHaveLength(19);
     for (const list of [refusal, backup, halt]) expect(new Set(list).size).toBe(list.length);
     for (const word of ["refused", "halted", ...POINTS]) expect([...refusal, ...backup, ...halt]).not.toContain(word);
     // The codes reasons keep are the lists' codes that are UmbraError codes; the one halt code no UmbraError carries is

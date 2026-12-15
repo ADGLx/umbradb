@@ -35,6 +35,32 @@ adheres to [Semantic Versioning](https://semver.org/).
 - The four vendored ledger packages are rebuilt with one more patch each, which gives a claim's output hash
   (`claimIntentHash`; it reads and changes nothing), so their identities change again. `ParsedTransaction` has a new
   required field, `unshielded`.
+- Chain events are stored in typed tables, and each transaction's outcome on its own row. A database synced by an
+  earlier build must be synced again, as above (`core-chain-events`' migration `001` changed):
+  - `core_chain_events.events` is replaced by one table per kind of event, a column per field: `extrinsics`
+    (`System::ExtrinsicSuccess` and `ExtrinsicFailed`), `contract_actions`, `system_transactions`,
+    `cnight_transactions`, `cnight_observations`, `authority_sets` and `sessions`. An event takes its table only with
+    exactly the shape the protocol defines (every field with its type and no other, no topic, its usual phase, a
+    contract address with the `[v2]` tag);
+  - every other event, of a name no table takes or of another shape, goes to `other_events` with its phase, pallet,
+    name, fields as JSON and topics, so a runtime upgrade never stops storage. A reader of an event reads its table and
+    `other_events`;
+  - `Midnight::TxApplied`, `TxPartialSuccess` and `UnshieldedTokens` of the expected shape are not stored as events
+    (with `core-unshielded`, `core_unshielded.outputs` holds each output `UnshieldedTokens` reports);
+  - `core_block_parsed.transactions` holds each transaction's `outcome` and the `event_index` and `phase_index` of the
+    chain event that placed it (null at block 0, and `phase_index` null for a system transaction applied outside an
+    extrinsic). `core_tx_results.results` is removed: `core-tx-results` provides `tx-results` from `block-parsed`
+    and has no table, and without `core-block-parsed` no outcome is stored. `core-contract-logs-fast` requires only
+    `block-parsed`;
+  - an event's index under `apply-extrinsic` is `phaseIndex` (`phase_index`; only `extrinsics` has
+    `extrinsic_index`): the `chain-events` item's `extrinsicIndex` and `bytes` are removed, and `block-parsed`'s
+    transactions have `phaseIndex` and `outcome`;
+  - `cnight_transactions.utxo_offset` is an `integer`: a value above 2^31 − 1 halts the block with
+    `position-out-of-range`.
+- `core-block-parsed` and `core-ledger-state` read `TxApplied`, `TxPartialSuccess`, `SystemTransactionApplied` and
+  `ContractMaintain` only in the protocol's exact shape (a contract address only with the `[v2]` tag), and halt the
+  block on any other with the new halt `chain-event-shape`, whose details hold the height, the event's index and its
+  `Pallet::Name` (operator guide). `taggedAddress` is no longer exported, and `MIDNIGHT_SYSTEM` has no `bytes` key.
 - `core-ledger-state` stores the ledger events by kind and each tree only where it changes, and the Dust tables drop
   the columns another row holds. `core-ledger-state`'s, `core-dust-spends`' and `core-dust-generations`' migration
   `001` change, so a database synced by an earlier build is refused at start with `migration-checksum-changed` and

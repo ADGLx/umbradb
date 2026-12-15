@@ -107,6 +107,8 @@ export const HALT_CODES: readonly ErrorCode[] = Object.freeze([
   "bad-version-digest",
   "pin-mismatch",
   "metadata-mismatch",
+  // A chain event of a shape a reading core module does not know: a runtime upgrade, not a module's bug.
+  "chain-event-shape",
   "writer-lock-lost",
   "truncate-not-allowed",
   "root-mismatch",
