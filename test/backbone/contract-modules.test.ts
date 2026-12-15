@@ -118,17 +118,19 @@ describe("core-contract-logs-full's transcript literal rule (a literal pushed by
     fastest(large); // warm-up
     expect(fastest(large) / fastest(small)).toBeLessThanOrEqual(15);
     // Control: literalAt at each log (the scan before FR-008) grows with the square of the length and fails the bound.
+    // It runs on 300 and 3,000 logs, the same tenfold step: at 10,000 its scan alone takes over a minute on a CI runner.
     const quadratic = (p: unknown[]) => () => p.forEach((o, at) => o === "log" && literalAt(p, at));
     const timed = (run: () => void) => {
       let best = Infinity;
-      for (let n = 0; n < 5; n++) {
+      for (let n = 0; n < 3; n++) {
         const start = performance.now();
         run();
         best = Math.min(best, performance.now() - start);
       }
       return best;
     };
-    expect(timed(quadratic(large)) / timed(quadratic(small))).toBeGreaterThan(15);
+    timed(quadratic(program(3_000))); // warm-up
+    expect(timed(quadratic(program(3_000))) / timed(quadratic(program(300)))).toBeGreaterThan(15);
   });
 
   it("logSitesOf, the reading the ledger task runs, reads a transaction of 10,000 logs in at most 15 times the time of 1,000 (FR-008)", async () => {
