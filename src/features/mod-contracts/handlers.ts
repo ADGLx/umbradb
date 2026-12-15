@@ -14,14 +14,40 @@
  * **`getDeploy`** reads the `contract_deploys` row of the address at or below the committed height, with its block
  * and its transaction. None is `contract-not-found`. It gives no state: `getState` at the deploy's height gives the
  * state after the deploy's block.
+ *
+ * **`getEvents`** reads a contract's `contract_logs.logs` rows a page at a time ({@link selectEvents}), each with its
+ * data decoded into its type's fields (`./decode.ts`).
  */
 
 import type { ContractStateRef } from "../../backbone/core-contract-states/read.js";
 import type { LedgerParametersAt } from "../../backbone/core-ledger-parameters/core-ledger-parameters.js";
 import type { ReadHandle } from "../../db/api.js";
+import { pageCursor } from "../../helpers/page-cursor.js";
+import type { LogEventType } from "../../ledger/types.js";
 import { type RouteContext, RouteError } from "../../modules/route.js";
-import type { DeployRequest, DeployResponse, StateRequest, StateResponse } from "./schemas.js";
-import { blockAt, deployOf } from "./sql.js";
+import { decodeEventFields } from "./decode.js";
+import {
+  DEFAULT_EVENTS_LIMIT,
+  type DeployRequest,
+  type DeployResponse,
+  type Event,
+  EventsCursor,
+  type EventsRequest,
+  type EventsResponse,
+  type StateRequest,
+  type StateResponse,
+} from "./schemas.js";
+import {
+  beforeHeight,
+  blockAt,
+  deployOf,
+  type EventPosition,
+  type EventRow,
+  eventsOf,
+  type SitePosition,
+  throughHeight,
+  unresolvedSitesBetween,
+} from "./sql.js";
 
 /** Bytes as a route writes them: `0x` and lowercase hex. */
 export const hex0x = (bytes: Uint8Array): string => `0x${Buffer.from(bytes).toString("hex")}`;
@@ -104,5 +130,111 @@ export async function selectDeploy(input: DeployRequest, context: RouteContext):
       outcome: deploy.outcome,
       segment: deploy.segment,
     },
+  };
+}
+
+const eventsCursors = pageCursor(EventsCursor);
+
+/** `cursor-mismatch`: a cursor given with another address, or beside a selection it carries. */
+const cursorMismatch = (message: string): RouteError => new RouteError("invalid-argument", "cursor-mismatch", message);
+
+/** An entry point's bytes as an answer gives them: hex, and the text when they are UTF-8. */
+function entryPointJson(bytes: Uint8Array): { hex: string; utf8: string | null } {
+  let utf8: string | null;
+  try {
+    utf8 = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    utf8 = null;
+  }
+  return { hex: hex0x(bytes), utf8 };
+}
+
+/** A stored log as an answer gives it, its data decoded (`./decode.ts`). */
+export function eventJson(row: EventRow): Event {
+  const decoded = decodeEventFields(row.eventType as LogEventType, row.version, row.data);
+  return {
+    height: row.height,
+    txIndex: row.txIndex,
+    logIndex: row.logIndex,
+    txHash: hex0x(row.txHash),
+    blockHash: hex0x(row.blockHash),
+    protocolVersion: row.specVersion,
+    entryPoint: entryPointJson(row.entryPoint),
+    segment: row.segment,
+    version: row.version,
+    eventType: row.eventType as LogEventType,
+    fields: decoded.fields,
+    ...(decoded.fields === null ? { fieldsError: decoded.fieldsError } : {}),
+    data: hex0x(row.data),
+  };
+}
+
+/** What a page selects: the types, the heights and the pass's committed height, and the position to read after. */
+interface EventsPass {
+  readonly types: LogEventType[] | null;
+  readonly from: bigint;
+  readonly to: bigint;
+  readonly at: bigint;
+  readonly after: EventPosition | undefined;
+}
+
+/** The selection of a first page, or the one a later page's cursor carries (see {@link selectEvents}). */
+function passOf(input: EventsRequest, committed: bigint): EventsPass {
+  if (input.cursor === undefined) {
+    const from = input.fromHeight ?? 0n;
+    if (input.toHeight !== undefined && from > input.toHeight) throw new RouteError("invalid-argument", "empty-range", "fromHeight is above toHeight");
+    const to = input.toHeight === undefined || input.toHeight > committed ? committed : input.toHeight;
+    return { types: input.types ?? null, from, to, at: committed, after: undefined };
+  }
+  if (input.types !== undefined || input.fromHeight !== undefined || input.toHeight !== undefined) {
+    throw cursorMismatch("cursor: types, fromHeight and toHeight travel in the cursor and are not given beside it");
+  }
+  let cursor: EventsCursor;
+  try {
+    cursor = eventsCursors.decode(input.cursor);
+  } catch {
+    throw new RouteError("invalid-argument", "invalid-cursor", "cursor: not a cursor of this route");
+  }
+  if (cursor.a !== input.address) throw cursorMismatch("cursor: not a cursor this route gave for this address");
+  if (cursor.h > committed) throw heightAhead("the cursor's pass");
+  return { types: cursor.t, from: cursor.f, to: cursor.u, at: cursor.h, after: cursor.k };
+}
+
+/**
+ * The handler of `getEvents`: a contract's events with a height from `fromHeight` to `toHeight` and a type of `types`,
+ * in `(height, txIndex, logIndex)` order, a page at a time.
+ *
+ * - **A first page** takes `types` (every type without it), `fromHeight` (0 without it) and `toHeight` (the committed
+ *   height without it; one above it is taken as the committed height). `fromHeight` above `toHeight` as given is
+ *   `empty-range`; a `fromHeight` above the committed height gives an empty page.
+ * - **A later page** gives the same `address` and the `cursor`, which carries the selection and the committed height
+ *   of the pass's first page: every page of a pass shows no event above that height, while `height` and `hash` are
+ *   each request's own read. A selection beside a cursor, or another address, is `cursor-mismatch`; text that is not a
+ *   cursor of this route is `invalid-cursor`; a cursor whose pass is above this database's committed height (another
+ *   server's) is `height-ahead`.
+ * - **Unresolved sites**: the count of the contract's `contract_logs.unresolved` sites after the previous page's last
+ *   position (from `fromHeight` on a first page) through this page's last event (through the pass's highest height on
+ *   the last page), whatever the types: a pass counts each site once. Logs and sites share one numbering of a block's
+ *   log sites, so `(height, logIndex)` orders both.
+ */
+export async function selectEvents(input: EventsRequest, context: RouteContext): Promise<EventsResponse> {
+  const limit = input.limit ?? DEFAULT_EVENTS_LIMIT;
+  const pass = passOf(input, context.height);
+  const address = bytesOf(input.address);
+  const rows = pass.from > pass.to ? [] : await eventsOf(context.read, address, pass.after, pass.from, pass.to, pass.types, limit + 1);
+  const page = rows.slice(0, limit);
+  const last = page.at(-1);
+  const more = rows.length > limit && last !== undefined;
+  const after: SitePosition = pass.after === undefined ? beforeHeight(pass.from) : [pass.after[0], pass.after[2]];
+  const through: SitePosition = more ? [last.height, last.logIndex] : throughHeight(pass.to);
+  const unresolvedSites = pass.from > pass.to ? 0 : await unresolvedSitesBetween(context.read, address, after, through);
+  return {
+    height: context.height,
+    hash: context.hash,
+    events: page.map(eventJson),
+    nextCursor: more
+      ? eventsCursors.encode({ a: input.address, t: pass.types, f: pass.from, u: pass.to, h: pass.at, k: [last.height, last.txIndex, last.logIndex] })
+      : null,
+    unresolvedSites,
   };
 }

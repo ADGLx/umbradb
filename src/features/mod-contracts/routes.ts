@@ -8,8 +8,8 @@
  */
 
 import { defineRoute } from "../../modules/route.js";
-import { type ParametersAt, selectDeploy, selectState, type StateSource } from "./handlers.js";
-import { DeployRequest, DeployResponse, StateRequest, StateResponse } from "./schemas.js";
+import { type ParametersAt, selectDeploy, selectEvents, selectState, type StateSource } from "./handlers.js";
+import { DeployRequest, DeployResponse, EventsRequest, EventsResponse, StateRequest, StateResponse } from "./schemas.js";
 
 /** What the routes read beside their tables: a contract's state, and the ledger parameters at a height. */
 export interface RouteSources {
@@ -40,5 +40,16 @@ export function routesOf(sources: RouteSources) {
     handle: selectDeploy,
   });
 
-  return { getState, getDeploy } as const;
+  /** `mod-contracts.getEvents`, over HTTP `GET /mod-contracts/v1/events`, its input in the query. */
+  const getEvents = defineRoute({
+    name: "getEvents",
+    description:
+      "A contract's MIP-0002 events in (height, txIndex, logIndex) order, optionally of some types and within heights, a page at a time, each with its fields decoded. height × 2^21 + logIndex is one number that orders them.",
+    input: EventsRequest,
+    output: EventsResponse,
+    http: { method: "GET", path: "/v1/events" },
+    handle: selectEvents,
+  });
+
+  return { getState, getDeploy, getEvents } as const;
 }

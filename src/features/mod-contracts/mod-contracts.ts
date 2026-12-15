@@ -7,7 +7,11 @@
  *   their zod schemas (`./schemas.ts`):
  *   - `getState`, `GET /mod-contracts/v1/state`: a contract's state at a height, with the block it was recorded at,
  *     the asked block's hash and protocol version, and the ledger parameters in force after it;
- *   - `getDeploy`, `GET /mod-contracts/v1/deploy`: where a contract was deployed.
+ *   - `getDeploy`, `GET /mod-contracts/v1/deploy`: where a contract was deployed;
+ *   - `getEvents`, `GET /mod-contracts/v1/events`: a contract's MIP-0002 events a page at a time, each with its data
+ *     decoded into its type's fields (`./decode.ts`).
+ * - **One index** on a core table, `contract_logs.logs (contract_address, height, tx_index, log_index)` ({@link
+ *   EVENTS_INDEX}), which UmbraDB builds at startup. The deploy and state reads use the tables' own keys.
  * - **Requires** `contract-states` (`core_contract_states.states`), `ledger-state` (the stored nodes a state is read
  *   from), `ledger-parameters` (its process item), `ledger-events` (`contract_deploys`), `contract-logs`,
  *   `block-parsed` (each transaction's hash and outcome) and `blocks` (hashes, times and the runtimes). Startup
@@ -19,7 +23,7 @@
  * - **Holds no state**: no table and no migration, and no callback but `on-start-api`. It may start at any height.
  *   Its routes only read, and it holds no admission, queueing or retry rule.
  * - **Files by role**: `./schemas.ts` the request and answer schemas, `./routes.ts` the routes, `./handlers.ts` what
- *   each route answers, and `./sql.ts` the statements it sends.
+ *   each route answers, `./sql.ts` the statements it sends, and `./decode.ts` the decoder of an event's fields.
  */
 
 import { z } from "zod";
@@ -50,6 +54,9 @@ export function settingsOf(p: ProcessContext): ModContractsSettings {
   return settingsSchema.parse(p.revisions.at(-1)?.settings ?? {});
 }
 
+/** The index `getEvents` reads a contract's logs in order with: `contract_logs.logs (contract_address, height, tx_index, log_index)`. */
+export const EVENTS_INDEX = Object.freeze({ item: CONTRACT_LOGS_ITEM, table: "logs", columns: ["contract_address", "height", "tx_index", "log_index"] });
+
 /** The `mod-contracts` module. */
 export const MOD_CONTRACTS = defineModule({
   id: MOD_CONTRACTS_ID,
@@ -59,15 +66,17 @@ export const MOD_CONTRACTS = defineModule({
   startsMidChain: true,
   configSchema: settingsSchema,
   migrations: [],
+  tableIndexes: [EVENTS_INDEX],
   points: {
     async "on-start-api"(p, api) {
       const states = new ContractStateReader({ maxBytes: settingsOf(p).maxStateBytes });
-      const { getState, getDeploy } = routesOf({
+      const { getState, getDeploy, getEvents } = routesOf({
         states,
         parametersAt: (height, read) => ledgerParameterReaderOf(p).at(height, read),
       });
       api.route(getState);
       api.route(getDeploy);
+      api.route(getEvents);
     },
   },
 });
