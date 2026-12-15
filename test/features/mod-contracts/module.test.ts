@@ -3,6 +3,8 @@ import { UMBRADB_VERSION } from "../../../src/config/build.js";
 import { UmbraError } from "../../../src/db/errors.js";
 import { DEFAULT_MAX_STATE_BYTES, MOD_CONTRACTS } from "../../../src/features/mod-contracts/mod-contracts.js";
 import type { ProcessContext } from "../../../src/modules/declaration.js";
+import type { AnyRoute } from "../../../src/modules/route.js";
+import { bindInput, bindRoute } from "../../../src/runner/route-http.js";
 import { resolveGraph } from "../../../src/modules/graph.js";
 import { resolveDeclarations } from "../../../src/runner/resolve.js";
 
@@ -54,13 +56,27 @@ describe("mod-contracts' declaration", () => {
     for (const maxStateBytes of [0, -1, 1.5, "16"]) expect(MOD_CONTRACTS.configSchema.safeParse({ maxStateBytes }).success, String(maxStateBytes)).toBe(false);
   });
 
-  it("registers getState and getDeploy from on-start-api", async () => {
-    const routes: { name: string; http?: unknown }[] = [];
-    await MOD_CONTRACTS.points["on-start-api"]?.(context({ maxStateBytes: 1024 }), { route: (route: { name: string; http?: unknown }) => routes.push(route) } as never);
+  it("registers getState, getDeploy and getEvents from on-start-api, each a route the core binds", async () => {
+    const routes: AnyRoute[] = [];
+    await MOD_CONTRACTS.points["on-start-api"]?.(context({ maxStateBytes: 1024 }), { route: (route: AnyRoute) => routes.push(route) } as never);
     expect(routes.map((route) => [route.name, route.http])).toEqual([
       ["getState", { method: "GET", path: "/v1/state" }],
       ["getDeploy", { method: "GET", path: "/v1/deploy" }],
+      ["getEvents", { method: "GET", path: "/v1/events" }],
     ]);
+    // Their schemas are JSON the core can describe, and a GET's text parameters read as the schema asks.
+    for (const route of routes) expect(() => bindRoute("mod-contracts", route)).not.toThrow();
+    const events = bindInput("mod-contracts", routes[2] as AnyRoute, "POST");
+    expect(events.inputOf({ params: { address: `0x${"ab".repeat(32)}`, types: "Misc", limit: "5", toHeight: "9" }, body: undefined })).toEqual({
+      address: `0x${"ab".repeat(32)}`,
+      types: ["Misc"],
+      limit: 5,
+      toHeight: 9n,
+    });
+  });
+
+  it("declares one index, contract_logs.logs (contract_address, height, tx_index, log_index), on the item contract-logs", () => {
+    expect(MOD_CONTRACTS.tableIndexes).toEqual([{ item: "contract-logs", table: "logs", columns: ["contract_address", "height", "tx_index", "log_index"] }]);
   });
 });
 
