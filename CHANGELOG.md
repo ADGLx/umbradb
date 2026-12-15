@@ -43,7 +43,8 @@ adheres to [Semantic Versioning](https://semver.org/).
   - every other event, of a name no table takes or of another shape, goes to `other_events` with its phase, pallet,
     name, fields as JSON and topics, so a runtime upgrade never stops storage. A reader of an event reads its table and
     `other_events`;
-  - `Midnight::TxApplied`, `TxPartialSuccess` and `UnshieldedTokens` of the expected shape are not stored as events;
+  - `Midnight::TxApplied`, `TxPartialSuccess` and `UnshieldedTokens` of the expected shape are not stored as events
+    (with `core-unshielded`, `core_unshielded.outputs` holds each output `UnshieldedTokens` reports);
   - `core_block_parsed.transactions` holds each transaction's `outcome` and the `event_index` and `phase_index` of the
     chain event that placed it (null at block 0, and `phase_index` null for a system transaction applied outside an
     extrinsic). `core_tx_results.results` is removed: `core-tx-results` provides `tx-results` from `block-parsed`

@@ -547,19 +547,19 @@ counts and queue (after a restart, for one).
   `{ <variant>: <fields> }`.
 - **The event tables.** An event with exactly the shape the protocol defines (every field present with its type, no
   other field, no topic, its usual phase) is a row of its typed table in `core_chain_events`: `extrinsics`
-  (`System::ExtrinsicSuccess` and `ExtrinsicFailed`), `contract_actions`, `system_transactions`,
-  `cnight_transactions`, `cnight_observations`, `authority_sets` and `sessions`. `Midnight::TxApplied` and
-  `TxPartialSuccess` of that shape are not stored as events (each transaction's outcome and placing event are on its
-  `core_block_parsed.transactions` row), nor is `Midnight::UnshieldedTokens`. Every other event, of a name no table
-  takes or of another shape, is a row of `other_events` with its phase, pallet, name, topics and fields as JSON (wide
-  integers as text, bytes as `0x` hex), so a runtime upgrade never stops storage. A reader of an event reads its typed
-  table and `other_events`. The modules that read event fields, `core-block-parsed` and `core-ledger-state`, take only
-  the exact shape, and halt the block on any other with `chain-event-shape` (its details: `height`, `eventIndex` and
-  `event` as `Pallet::Name`).
+  (`System::ExtrinsicSuccess` and `ExtrinsicFailed`), `contract_actions`, `system_transactions`, `cnight_transactions`,
+  `cnight_observations`, `authority_sets` and `sessions`. `Midnight::TxApplied` and `TxPartialSuccess` of that shape are
+  not stored as events (each transaction's outcome and placing event are on its `core_block_parsed.transactions` row),
+  nor is `Midnight::UnshieldedTokens` (with `core-unshielded`, `core_unshielded.outputs` holds each output it reports,
+  §9; without it none is stored). Every other event, of a name no table takes or of another shape, is a row of
+  `other_events` with its phase, pallet, name, topics and fields as JSON (wide integers as text, bytes as `0x` hex), so
+  a runtime upgrade never stops storage. A reader of an event reads its typed table and `other_events`. The modules that
+  read event fields, `core-block-parsed` and `core-ledger-state`, take only the exact shape, and halt the block on any
+  other with `chain-event-shape` (its details: `height`, `eventIndex` and `event` as `Pallet::Name`).
 - **`block-parsed`** is `{ ledger, transactions }`, in the order the ledger applied them; each transaction (the
-  package's `ParsedTransaction` type) has `index`, `hash`, `kind` (`regular` or `system`), `size`, `bytes` and
-  `segments` (each one's calls and deploys), where the chain put it (`phase`, `phaseIndex`, `eventIndex`: null at block
-  0) and its `outcome`. Use these; do not parse the bytes again.
+  package's `ParsedTransaction` type) has `index`, `hash`, `kind` (`regular` or `system`), `size`, `bytes`,
+  `segments` (each one's calls and deploys) and `unshielded` (its unshielded changes, §9), where the chain put it
+  (`phase`, `phaseIndex`, `eventIndex`: null at block 0) and its `outcome`. Use these; do not parse the bytes again.
 - **`tx-results`** is `success`, `partial` or `failure` per transaction, `block-parsed`'s outcomes in its order; which
   segment failed is in `segment-results` (§9). A block whose events do not account for its transactions halts
   processing.
