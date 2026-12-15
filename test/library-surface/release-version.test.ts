@@ -45,7 +45,7 @@ const BUILD_IDS = [
   "core-chain", "core-block-fetch", "core-block-commit", "core-digest", "core-health",
   "core-status", "core-config", "core-chain-events", "core-block-parsed", "core-tx-results", "core-ledger-state",
   "core-contract-states", "core-contract-logs-full", "core-contract-logs-fast", "core-dust-generations",
-  "core-dust-spends", "core-ledger-parameters",
+  "core-dust-spends", "core-ledger-parameters", "core-unshielded",
 ];
 
 const pkg = JSON.parse(read("package.json")) as { version: string };

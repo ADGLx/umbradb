@@ -761,8 +761,8 @@ counts and queue (after a restart, for one).
   its message a subscriber may filter by, and you write no filtering code: the emit is the same call.
 
   ```ts
-  const bytes32Hex = z.string().regex(/^0x[0-9a-f]{64}$/);
-  const Changes = z.strictObject({ address: bytes32Hex, spent: z.array(Output), created: z.array(Output) });
+  const addressText = z.string().regex(/^mn_addr(_[a-z0-9-]+)?1[a-z0-9]+$/); // an unshielded address, Bech32m
+  const Changes = z.strictObject({ address: addressText, spent: z.array(Output), created: z.array(Output) });
 
   const changes = defineTopic("changes", Changes, {
     filter: { address: { max: 256 } },   // a field of Changes: required, 1 to 256 values, typed as the field is
@@ -774,9 +774,9 @@ counts and queue (after a restart, for one).
   ```
 
   ```text
-  → {"type":"subscribe","topics":{"mod-unshielded.changes":{"address":["0x1f…a2","0x77…0c"]}}}
+  → {"type":"subscribe","topics":{"mod-unshielded.changes":{"address":["mn_addr_preprod1q…7k","mn_addr_preprod1w…3e"]}}}
   ← {"type":"subscribed","topics":["mod-unshielded.changes"],"height":"3672992"}
-  ← {"type":"height","height":"3672993","hash":"0x…","messages":[{"topic":"mod-unshielded.changes","value":{"address":"0x1f…a2","spent":[…],"created":[…]}}]}
+  ← {"type":"height","height":"3672993","hash":"0x…","messages":[{"topic":"mod-unshielded.changes","value":{"address":"mn_addr_preprod1q…7k","spent":[…],"created":[…]}}]}
   ← {"type":"height","height":"3672994","hash":"0x…","messages":[]}
   ```
 
@@ -958,9 +958,34 @@ configSchema: z.object({
   ledger, `logical_segment` is 0 for every log, whichever segment emitted it: the ledger labels a fallible segment's
   contract events with the guaranteed segment, so the column cannot tell a guaranteed log from a fallible one.
 
+- **Unshielded outputs.** `core-unshielded` (a core module; needs `core-block-parsed`, `core-tx-results` and
+  `core-ledger-state`; from 0 only) keeps one row per unshielded output the chain created in
+  `core_unshielded.outputs`, its `table` item `unshielded-outputs`: `intent_hash` and `output_no` (the primary key, as
+  the ledger names an output), `owner` (the address, 32 bytes), `token_type` (32 bytes; NIGHT is 32 zero bytes),
+  `value`, `height`, `tx_index` and `seq` (where it was created: the block, the transaction, and its number among the
+  outputs that transaction created), and `spent_height` and `spent_tx_index`, both null while it is unspent. A row is
+  inserted when its output is created and updated once, when it is spent; none is deleted. The table is `mutable` and
+  not partitioned by height, so a reader takes an address's unspent outputs with `spent_height IS NULL`. Indexes: `(owner, height, tx_index, seq)` and
+  `(owner, spent_height, spent_tx_index)` over the spent rows. The feature module `mod-unshielded`
+  (`src/features/mod-unshielded/`) requires both items and serves them by address: two routes and one topic with a
+  filter on the address ([docs/mod-unshielded.md](mod-unshielded.md)). It owns no table, and takes and gives an
+  address as Midnight's Bech32m text (`mn_addr…`, `src/helpers/bech32m.ts`).
+  - What a transaction changes comes from the ledger adapter, read with the block's package
+    (`ParsedTransaction.unshielded`): every spend and output of its unshielded offers, and the one NIGHT output a claim
+    of block rewards or of bridged NIGHT creates. An offer's change counts when the segment that decides it succeeded
+    (`segment-results`: segment 0 for every guaranteed offer, the intent's own segment for its fallible offer), a
+    claim's when the transaction's outcome is `success` (`tx-results`). A transaction that failed changes nothing, and
+    neither does a system transaction.
+  - Its `block` item `unshielded-changes`, from `on-compute` on, is the block's applied changes in the ledger's order,
+    read with `unshieldedChangesItemOf(block)` (exported, with the type `UnshieldedBlockChange`): each `{ kind
+    ('created' or 'spent'), intentHash, outputNo, owner, tokenType, value, txIndex, seq }`, `seq` null for a spend.
+  - It refuses a block, storing nothing of it, when a created output's key is stored already, when a spend does not
+    match exactly one unspent row with its key, owner, token type and value, and when the adapter did not read a
+    transaction's changes. The halt is a `callback-error` whose message names the block and what differs.
+
 Their entries are written as for the others: `CORE_LEDGER_STATE.entry({ start: 0, config: {} })`,
 `CORE_CONTRACT_STATES`, `CORE_CONTRACT_LOGS_FULL`, `CORE_CONTRACT_LOGS_FAST`, `CORE_DUST_GENERATIONS`,
-`CORE_DUST_SPENDS`, `CORE_LEDGER_PARAMETERS`.
+`CORE_DUST_SPENDS`, `CORE_LEDGER_PARAMETERS`, `CORE_UNSHIELDED`.
 
 ## 10. Ready-made tables: cursor and height-versioned
 
@@ -1335,7 +1360,9 @@ UmbraDB's package carries two modules that are not core modules, for the token m
 [MIP-0018](https://github.com/midnightntwrk/midnight-improvement-proposals/blob/eb94bc182221cd937a84ed66a5f903b060f165ab/mips/mip-0018-on-chain-token-metadata.md):
 
 - `token-metadata` reads the `contract-logs` item (§9) and keeps each token's current metadata fields in its tables,
-  which it provides as one `table` item (§13), `token-metadata-state` (`src/features/token-metadata/`).
+  which it provides as one `table` item (§13), `token-metadata-state` (`src/features/token-metadata/`). It also
+  publishes the process item `token-metadata-lookup`: a function giving ledger tokens' usable name, symbol and
+  decimals, for modules that want the data and not the tables.
 - `token-metadata-api` requires `token-metadata-state` and serves its tables on one route, `GET /token-metadata-api/v1/tokens`
   ([docs/token-metadata-api.md](token-metadata-api.md)), the route `getTokens`, registered with the core (§7), with zod schemas of its input and output (`src/features/token-metadata-api/`). It holds no state:
   no tables, no migrations, only `on-start-api`.
@@ -1533,7 +1560,8 @@ frontend modules call at request time. A client opens a session with a credentia
 account each source opened for it until it is closed, with no expiry (in memory only for now, so a restart closes it).
 A frontend keeps its own data with a session (`attach`, `attachment`) under a kind it registers at `on-start-api`,
 named after its module, with a codec (`encode` to bytes, `decode`) for when sessions are stored: what the codec leaves
-out is a cache. It goes when the session closes.
+out is a cache. It goes when the session closes. Where `token-metadata` runs (`mayUse`), the hub fills each of a
+ledger token's name, symbol and decimals its source left null from `token-metadata-lookup`.
 A source also returns a cache per account, which the hub drops when it is unused for `cacheIdleSeconds` or more than
 `maxCachedAccounts` are kept; the source rebuilds it from the account, unseen by the client. Its settings (all
 operational): `maxSessions`, `maxCredentials`, `cacheIdleSeconds` and `maxCachedAccounts`.
@@ -1572,9 +1600,8 @@ answers the network to add (`rpcUrl` or `rpcPath`, `chainId`, `chainName`, `nati
 only a URL, so this one token is in a path. Each asset is one token at the last 20 bytes of
 `SHA-256("umbradb:holdings-evm-rpc:token:v1" ‖ asset)`, its balance the session's amount of that asset, for the
 bound address only. Block numbers are heights, and `balanceOf` reads at the call's block. A token stays listed once
-seen, so a watched one reads 0 when emptied. Name, symbol and decimals are the source's, else NIGHT's for
-`unshielded:` and the zero color, else a placeholder naming the form and color (decimals 0) until token metadata is
-read. MetaMask reads balances through Multicall3 even on a custom network, so its address
+seen, so a watched one reads 0 when emptied. Each of name, symbol and decimals is the source's, else NIGHT's for
+`unshielded:` and the zero color, else a placeholder naming the form and color (decimals 0). MetaMask reads balances through Multicall3 even on a custom network, so its address
 (`0xcA11bde05977b3631167028862bE2a173976CA11`) answers `aggregate3`, `tryAggregate`, `aggregate` and `getEthBalance`
 (always 0), each inner call answered as a direct `eth_call` would be. ox encodes and decodes the ABI. The network is
 read-only. Settings (operational): `chainId`, `chainName`, `nativeCurrency` and `publicUrl`.

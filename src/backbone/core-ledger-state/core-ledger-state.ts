@@ -245,6 +245,7 @@ export const CORE_CONTRACT_STATES_ID = "core-contract-states";
 export const LEDGER_STATE_ITEM = "ledger-state";
 export const LEDGER_EVENTS_ITEM = "ledger-events";
 export const SEGMENT_RESULTS_ITEM = "segment-results";
+/** A `block` item only: the totals of the unspent unshielded outputs after the block (see the module comment). */
 /** A `block` item only: the logs' table, `contract_logs.logs`, belongs to the `core-contract-logs-*` modules. */
 export const VM_LOGS_ITEM = "vm-logs";
 
@@ -1192,7 +1193,7 @@ export function retainedStatesOf(p: ProcessContext): RetainedStates {
 
 /**
  * `core-ledger-state` with `options`' rules (see the module comment): a core module that requires `block-header`,
- * `ledger-version` (`core-block-fetch`'s), `block-parsed`, `tx-results` and `config` (`core-chain`'s), provides its four
+ * `ledger-version` (`core-block-fetch`'s), `block-parsed`, `tx-results` and `config` (`core-chain`'s), provides its five
  * items (`ledger-state` also as a `process` item), and cannot start mid-chain.
  */
 export function coreLedgerState(options: CoreLedgerStateOptions = {}): DefinedModule<ModuleDeclaration> {

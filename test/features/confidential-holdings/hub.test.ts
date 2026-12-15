@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ReadHandle } from "../../../src/db/api.js";
 import { HoldingsHub } from "../../../src/features/confidential-holdings/hub.js";
-import { HoldingsRefusal } from "../../../src/features/confidential-holdings/source.js";
+import { defineHoldingsSource, type Holding, HoldingsRefusal } from "../../../src/features/confidential-holdings/source.js";
+import type { LedgerToken } from "../../../src/features/token-metadata-lookup/lookup.js";
 import { fakeSource } from "./fake-source.js";
 
 const READ = {} as ReadHandle;
@@ -121,5 +122,70 @@ describe("the holdings hub", () => {
     expect(() => h.register(fakeSource("Bad_Name"))).toThrow("lowercase letters");
     expect(h.sources()).toEqual(["oz-cft"]);
     expect(() => h.register(fakeSource("late"))).toThrow("after the first request");
+  });
+});
+
+describe("the hub's metadata lookup", () => {
+  const color = (byte: number) => `0x${byte.toString(16).padStart(2, "0").repeat(32)}`;
+  const own = { name: "Own", symbol: "OWN", decimals: 2 };
+  const holdings: Holding[] = [
+    { asset: `shielded:${color(1)}`, contract: "0x00", kind: "shielded", amount: 1n, confidence: "exact", parts: {}, metadata: null },
+    { asset: `unshielded:${color(1)}`, contract: "0x00", kind: "unshielded", amount: 2n, confidence: "lower-bound", parts: {}, metadata: null },
+    { asset: `shielded:${color(2)}`, contract: "0x00", kind: "shielded", amount: 3n, confidence: "exact", parts: {}, metadata: own },
+    { asset: `shielded:${color(3)}`, contract: "0x00", kind: "shielded", amount: 4n, confidence: "exact", parts: {}, metadata: null },
+    { asset: `shielded:${color(4)}`, contract: "0x00", kind: "shielded", amount: 5n, confidence: "exact", parts: {}, metadata: null },
+    { asset: `shielded:${color(5)}`, contract: "0x00", kind: "shielded", amount: 7n, confidence: "exact", parts: {}, metadata: { name: "Mine", symbol: null, decimals: null } },
+    { asset: "other:x", contract: "0x00", kind: "confidential", amount: 6n, confidence: "exact", parts: {}, metadata: null },
+  ];
+  const ledger = defineHoldingsSource<string, null, null>({
+    name: "ledger",
+    parseCredential: (c) => (typeof c === "string" ? c : null),
+    open: async () => ({ account: null, cache: null }),
+    holdings: async () => ({ account: null, cache: null, holdings }),
+  });
+
+  it("fills each ledger token's metadata fields its source left null, asking once per asset", async () => {
+    const asked: LedgerToken[][] = [];
+    const h = new HoldingsHub(LIMITS);
+    h.register(ledger);
+    h.useMetadata(async (_read, tokens) => {
+      asked.push([...tokens]);
+      return tokens.map(({ color: c, kind }) => {
+        if (c[0] === 1 && kind === 1) return { name: "Acme", symbol: "ACM", decimals: 6n };
+        if (c[0] === 1) return { name: "Acme U", symbol: null, decimals: 6n };
+        if (c[0] === 3) return { name: "Wide", symbol: "WD", decimals: 300n };
+        if (c[0] === 5) return { name: "Theirs", symbol: "TH", decimals: 4n };
+        return null;
+      });
+    });
+    const { token } = await h.open([{ source: "ledger", credential: "a" }], READ, 1n);
+    const read = await h.holdings(token, READ, 1n);
+    expect(read.map((x) => [x.asset, x.metadata])).toEqual([
+      [`shielded:${color(1)}`, { name: "Acme", symbol: "ACM", decimals: 6 }],
+      [`unshielded:${color(1)}`, { name: "Acme U", symbol: null, decimals: 6 }],
+      [`shielded:${color(2)}`, own],
+      // Decimals past a uint8 are left out.
+      [`shielded:${color(3)}`, { name: "Wide", symbol: "WD", decimals: null }],
+      [`shielded:${color(4)}`, null],
+      // The source's own field wins.
+      [`shielded:${color(5)}`, { name: "Mine", symbol: "TH", decimals: 4 }],
+      ["other:x", null],
+    ]);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.map((t) => [t.color[0], t.kind])).toEqual([
+      [1, 1],
+      [1, 2],
+      [3, 1],
+      [4, 1],
+      [5, 1],
+    ]);
+  });
+
+  it("leaves holdings as their sources gave them without a lookup, and takes one only before the first request", async () => {
+    const h = new HoldingsHub(LIMITS);
+    h.register(ledger);
+    const { token } = await h.open([{ source: "ledger", credential: "a" }], READ, 1n);
+    expect((await h.holdings(token, READ, 1n)).map((x) => x.metadata)).toEqual(holdings.map((x) => x.metadata));
+    expect(() => h.useMetadata(async () => [])).toThrow("after the first request");
   });
 });
