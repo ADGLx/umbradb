@@ -37,7 +37,13 @@
  *
  * **WebSocket subscriptions**, at any path: the protocol of `./api-session.ts`, each message a text frame of at most the
  * message limit (`ws`'s `maxPayload`: a larger one closes the connection 1009); a slow subscriber's socket is
- * destroyed.
+ * destroyed. An upgrade that offers subprotocols is answered with the first it offers, as `ws` does by default.
+ *
+ * **A GraphQL client**, at any path: an upgrade whose `Sec-WebSocket-Protocol` offers `graphql-transport-ws` or
+ * `graphql-ws` is completed with the first of those it offers (not the first token offered: midnight-js offers
+ * `graphql-transport-ws+deflate` first), then closed at once with code 4400 and the core's text
+ * (`./graphql-refusal.ts`). It gets no subscription session and reads nothing; a client that does not answer the close
+ * is disconnected {@link CLOSE_TIMEOUT_MS} later.
  *
  * **Closing** the handlers closes every WebSocket connection they opened (1001, going away; its end unsubscribes its
  * subscriptions) and takes no upgrade after. Closing the listener also stops accepting connections, ends every HTTP
@@ -76,6 +82,7 @@ import {
   type ServedConnection,
   SubscriptionConnection,
 } from "./api-session.js";
+import { GRAPHQL_CLOSE_CODE, GRAPHQL_REFUSAL_TEXT, graphqlSubprotocolOf } from "./graphql-refusal.js";
 import type { ApiResponse, ModuleApi } from "./module-api.js";
 
 /** What {@link moduleApiHandlers} takes besides the module API. */
@@ -221,6 +228,24 @@ function socketConnection(socket: WebSocket, api: ModuleApi, rules: ConnectionRu
 }
 
 /**
+ * Closes a GraphQL client's connection at once (see the module comment): code 4400 and the core's text, and nothing
+ * else. A client that does not answer the close is disconnected {@link CLOSE_TIMEOUT_MS} later.
+ */
+function refuseGraphql(socket: WebSocket): void {
+  socket.on("error", () => undefined);
+  const timer = setTimeout(() => socket.terminate(), CLOSE_TIMEOUT_MS);
+  timer.unref();
+  socket.once("close", () => clearTimeout(timer));
+  socket.close(GRAPHQL_CLOSE_CODE, GRAPHQL_REFUSAL_TEXT);
+}
+
+/**
+ * The subprotocol an upgrade is answered with, among those it `offered` (in order): the first GraphQL one, so a GraphQL
+ * client is told by the subprotocol it asked for; else the first offered, as `ws` does without this rule.
+ */
+const subprotocolOf = (offered: Set<string>): string | false => graphqlSubprotocolOf(offered) ?? offered.values().next().value ?? false;
+
+/**
  * The body of `request`, read up to `max` bytes: its bytes when `bytes`, else its text; or the answer refusing it (see
  * the module comment).
  */
@@ -322,7 +347,11 @@ export function moduleApiHandlers(api: ModuleApi, options: ModuleApiHandlerOptio
       ? (headers: Readonly<Record<string, string>>) => withCoreHeaders(headers, core)
       : (headers: Readonly<Record<string, string>>) => headers;
   const connections = new Set<ServedConnection>();
-  const sockets = new WebSocketServer({ noServer: true, maxPayload: options.maxMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES });
+  const sockets = new WebSocketServer({
+    noServer: true,
+    maxPayload: options.maxMessageBytes ?? DEFAULT_MAX_MESSAGE_BYTES,
+    handleProtocols: subprotocolOf,
+  });
   // The upgrade's 101 as ws writes it, and ws's refusals, with the core's headers (see the module comment).
   sockets.on("headers", (headers) => headers.push(...core.map(([name, value]) => `${name}: ${value}`)));
   sockets.on("wsClientError", (error, socket, request) => refuseUpgrade(socket, request, error.message, core));
@@ -338,6 +367,11 @@ export function moduleApiHandlers(api: ModuleApi, options: ModuleApiHandlerOptio
         // An upgrade completed after the close: the connection ends at once.
         if (closed) {
           ws.terminate();
+          return;
+        }
+        // A GraphQL client: closed with the core's text, with no subscription session.
+        if (graphqlSubprotocolOf([ws.protocol]) !== undefined) {
+          refuseGraphql(ws);
           return;
         }
         const connection = socketConnection(ws, api, rules);
