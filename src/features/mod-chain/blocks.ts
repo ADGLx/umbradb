@@ -11,9 +11,10 @@
  *   after the block, from its last row at or below it) and `unshielded` (the outputs created and spent, owners as
  *   Bech32m addresses of the instance's network). For `skip=empty`, `zswap-root` has nothing at a block where the tree
  *   has no row of its own.
- * - **The byte bound**: the blocks are written in height order, and the answer stops after the block with which the
- *   UTF-8 length of the blocks written so far, as the output schema writes them, reaches `range.bytes`. It holds at
- *   least one block.
+ * - **The byte bound**: the blocks are written in height order, and the answer stops after the block with which its
+ *   UTF-8 length reaches `range.bytes`: the whole answer as the output schema writes it, ending at that block (its
+ *   `height`, `hash`, `from`, `to`, `next`, the blocks and the commas between them). So an answer passes `range.bytes`
+ *   by at most its last block, and it holds at least one block.
  * - **`skip=empty`** leaves out each block with no transaction and nothing in the requested parts, except the span's
  *   last block; the byte bound counts only the blocks given.
  * - **`to`** is the last height given, and **`next`** the height after it, or null when `to` is the request's `to`
@@ -33,7 +34,7 @@ import {
   BLOCK_PARTS,
   type BlockPart,
   type BlocksRequest,
-  type BlocksResponse,
+  BlocksResponse,
   MAX_CONTRACT_FILTER,
   RangeBlock,
   type SegmentResult,
@@ -165,8 +166,8 @@ async function unshieldedSpan(read: RouteContext["read"], from: bigint, end: big
   };
 }
 
-/** The UTF-8 length of `block` as the output schema writes it. */
-const writtenLength = (block: RangeBlock): number => Buffer.byteLength(JSON.stringify(z.encode(RangeBlock, block)), "utf8");
+/** The UTF-8 length of `value` as `schema` writes it, in JSON with no whitespace. */
+const writtenLength = (schema: z.ZodType, value: unknown): number => Buffer.byteLength(JSON.stringify(z.encode(schema, value as never)), "utf8");
 
 /** `rows` grouped by height. */
 function byHeight<T extends { readonly height: bigint }>(rows: readonly T[]): Map<bigint, T[]> {
@@ -226,8 +227,17 @@ export async function selectBlocks(options: ChainRouteOptions, input: BlocksRequ
     unshielded = await unshieldedSpan(read, from, end, options.addressPrefix);
   }
 
+  /** The answer that ends at block `to`, its blocks left out: `[]` holds them, with a comma between two. */
+  const answerEndingAt = (to: bigint, blocks: RangeBlock[]): BlocksResponse => ({
+    height: committed,
+    hash: context.hash,
+    from,
+    to,
+    next: to === asked ? null : to + 1n,
+    blocks,
+  });
   const given: RangeBlock[] = [];
-  let bytes = 0;
+  let blockBytes = 0;
   let parentHash = parentOfFirst;
   for (const block of blocks) {
     const rows: readonly TransactionRow[] = transactions.get(block.height) ?? [];
@@ -259,10 +269,10 @@ export async function selectBlocks(options: ChainRouteOptions, input: BlocksRequ
     const empty = rows.length === 0 && [zswap, unshielded, zswapRoot].every((part) => part === undefined || part.empty(block.height));
     if (input.skip === "empty" && empty && block.height !== end) continue;
     given.push(written);
-    bytes += writtenLength(written);
-    if (bytes >= range.bytes) break;
+    blockBytes += writtenLength(RangeBlock, written);
+    const answerBytes = writtenLength(BlocksResponse, answerEndingAt(block.height, [])) + blockBytes + (given.length - 1);
+    if (answerBytes >= range.bytes) break;
   }
 
-  const to = (given.at(-1) as RangeBlock).height;
-  return { height: committed, hash: context.hash, from, to, next: to === asked ? null : to + 1n, blocks: given };
+  return answerEndingAt((given.at(-1) as RangeBlock).height, given);
 }
