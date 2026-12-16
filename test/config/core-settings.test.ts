@@ -14,6 +14,7 @@ import { buildCoreVersion } from "../../src/config/build.js";
 import type { CoreSettings } from "../../src/config/entries.js";
 import { fieldKinds } from "../../src/config/validate.js";
 import { MAX_READ_TIMEOUT_MS } from "../../src/db/read-options.js";
+import { DEFAULT_RANGE_BYTES, DEFAULT_RANGE_HEIGHTS, MIN_RANGE_BYTES } from "../../src/modules/route.js";
 import { builtInLedgerTable } from "../../src/ledger/networks.js";
 import { validateDeclarations } from "../../src/modules/validation.js";
 import { declaration } from "../modules/declarations.js";
@@ -52,6 +53,9 @@ const TABLE: Readonly<Record<string, readonly [string, Absent]>> = {
   backupOnSignal: ["operational", "absent"],
   livenessTimeoutMs: ["operational", { default: 30_000 }],
   apiReadTimeoutMs: ["operational", { default: 30_000 }],
+  // The bounds of one answer of a route that serves a range of heights.
+  apiRangeHeights: ["operational", { default: 1_000 }],
+  apiRangeBytes: ["operational", { default: 16_777_216 }],
   apiDocs: ["operational", { default: "off" }],
   // The module API listener's cross-origin answers: none unless given.
   apiCorsOrigins: ["operational", "absent"],
@@ -103,6 +107,18 @@ describe("the core entry's fields, kinds and defaults", () => {
     const read = (value: unknown) => CORE_SCHEMA.safeParse({ ...REQUIRED, apiReadTimeoutMs: value }).success;
     expect([1, 30_000, MAX_READ_TIMEOUT_MS].map(read)).toEqual([true, true, true]);
     expect([0, MAX_READ_TIMEOUT_MS + 1, 1.5, "1000"].map(read)).toEqual([false, false, false, false]);
+  });
+
+  it("FR-001: apiRangeHeights is a whole number of at least 1 (1,000), apiRangeBytes one of at least 65,536 (16,777,216)", () => {
+    expect([DEFAULT_RANGE_HEIGHTS, DEFAULT_RANGE_BYTES, MIN_RANGE_BYTES]).toEqual([1_000, 16_777_216, 65_536]);
+    const heights = (value: unknown) => CORE_SCHEMA.safeParse({ ...REQUIRED, apiRangeHeights: value }).success;
+    expect([1, 10, 1_000, Number.MAX_SAFE_INTEGER].map(heights)).toEqual([true, true, true, true]);
+    expect([0, -1, 1.5, "10"].map(heights)).toEqual([false, false, false, false]);
+    const bytes = (value: unknown) => CORE_SCHEMA.safeParse({ ...REQUIRED, apiRangeBytes: value }).success;
+    expect([65_536, 16_777_216, 1 << 30].map(bytes)).toEqual([true, true, true]);
+    expect([65_535, 0, 65_536.5, "65536"].map(bytes)).toEqual([false, false, false, false]);
+    const parsed = CORE_SCHEMA.parse({ ...REQUIRED, apiRangeHeights: 10, apiRangeBytes: 65_536 }) as Record<string, unknown>;
+    expect([parsed.apiRangeHeights, parsed.apiRangeBytes]).toEqual([10, 65_536]);
   });
 
   it('apiCorsOrigins is "*" or a list of origins as a browser sends them in Origin, never empty', () => {
