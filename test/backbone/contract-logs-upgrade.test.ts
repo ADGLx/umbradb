@@ -20,11 +20,11 @@ import { migrationRows, rejection, startup } from "../config/history-startup.js"
  * `[CI]`, on PostgreSQL 18 and PGlite (the spec's User Story 4, FR-010 to FR-013): a database an earlier build wrote
  * starts with this one, through the real startup steps and migration runner (`../config/history-startup.ts`: the
  * configuration and history checks, then `startDatabase`).
- * - A database of the earlier `core-contract-logs-full` (the item's migrations `001` and `002`) applies `003`: its
- *   unresolved rows of the reason `partial-transaction` go, the others stay, the check refuses a new one, and a second
+ * - A database with the item's migrations `001` and `002` applies `003`: its unresolved rows of the reason `partial-transaction` go, the others stay, the check refuses a new one, and a second
  *   startup applies nothing.
- * - A database whose history records `core-contract-logs-fast` is refused before any migration: with `missing-entry`
- *   when the configuration names `core-contract-logs-full` instead, and as an unknown id while it still names `-fast`.
+ * - A database whose history records `core-contract-logs-full` or `core-contract-logs-fast`, the two modules
+ *   `core-contract-logs` replaces, is refused before any migration: with `missing-entry` when the configuration names
+ *   `core-contract-logs` instead, and as an unknown id while it still names the earlier one.
  *
  * The modules are stand-ins that provide the real `contract-logs` item with its real migrations (the earlier build's
  * two, or all three), so the item's tables and its migration records are those of the real module.
@@ -55,9 +55,11 @@ describe("contract-logs migrations 001 and 002", () => {
   });
 });
 
+/** The merged module before `003`. */
+const EARLIER = logsProvider("core-contract-logs", 2);
 const EARLIER_FULL = logsProvider("core-contract-logs-full", 2);
 const EARLIER_FAST = logsProvider("core-contract-logs-fast", 2);
-const MERGED = logsProvider("core-contract-logs-full", 3);
+const MERGED = logsProvider("core-contract-logs", 3);
 
 /** One unresolved row of `reason` at height 5, log `index`. */
 const UNRESOLVED_SQL = `INSERT INTO contract_logs.unresolved
@@ -73,15 +75,15 @@ async function reasons(db: Database): Promise<string[]> {
   return rows.map((row) => row.reason as string);
 }
 
-describe.each(BACKENDS)("contract-logs migration 003 and databases of core-contract-logs-fast, on $name", (backend) => {
+describe.each(BACKENDS)("contract-logs migration 003 and databases of the two earlier log modules, on $name", (backend) => {
   beforeAll(() => backend.start(), 180_000);
   afterAll(() => backend.stop());
 
   const fresh = async (): Promise<Database> => (await backend.database("SELECT 1")).db;
 
-  it("an earlier core-contract-logs-full database applies 003: partial-transaction rows go, the others stay, the check refuses a new one, a restart applies nothing", async () => {
+  it("a database with 001 and 002 applies 003: partial-transaction rows go, the others stay, the check refuses a new one, a restart applies nothing", async () => {
     const db = await fresh();
-    const earlier = await startup(db, { entries: [CORE, EARLIER_FULL.entry({ start: 0, config: {} })], user: [], core: [EARLIER_FULL], cursor: null });
+    const earlier = await startup(db, { entries: [CORE, EARLIER.entry({ start: 0, config: {} })], user: [], core: [EARLIER], cursor: null });
     expect(earlier.applied.filter((row) => row.module === CONTRACT_LOGS_ITEM).map((row) => row.migration)).toEqual(["001", "002"]);
     await insertUnresolved(db, 0, "not-a-literal");
     await insertUnresolved(db, 1, "partial-transaction");
@@ -103,21 +105,21 @@ describe.each(BACKENDS)("contract-logs migration 003 and databases of core-contr
     ]);
   });
 
-  it("a database whose history records core-contract-logs-fast is refused before any migration: missing-entry, or an unknown id while the configuration names it", async () => {
+  it.each([EARLIER_FULL, EARLIER_FAST])("a database whose history records $id is refused before any migration: missing-entry, or an unknown id while the configuration names it", async (earlier) => {
     const db = await fresh();
-    await startup(db, { entries: [CORE, EARLIER_FAST.entry({ start: 0, config: {} })], user: [], core: [EARLIER_FAST], cursor: null });
+    await startup(db, { entries: [CORE, earlier.entry({ start: 0, config: {} })], user: [], core: [earlier], cursor: null });
     await insertUnresolved(db, 0, "partial-transaction");
     const before = await migrationRows(db);
 
     const renamed = await rejection(startup(db, { entries: [CORE, MERGED.entry({ start: 0, config: {} })], user: [], core: [MERGED], cursor: 10n }));
     expect((renamed as UmbraError).code).toBe("missing-entry");
-    expect((renamed as UmbraError).details.missing).toEqual([{ id: "core-contract-logs-fast", start: 0 }]);
+    expect((renamed as UmbraError).details.missing).toEqual([{ id: earlier.id, start: 0 }]);
 
-    const named = await rejection(startup(db, { entries: [CORE, EARLIER_FAST.entry({ start: 0, config: {} })], user: [], core: [MERGED], cursor: 10n }));
+    const named = await rejection(startup(db, { entries: [CORE, earlier.entry({ start: 0, config: {} })], user: [], core: [MERGED], cursor: 10n }));
     expect((named as UmbraError).code).toBe("invalid-configuration");
     const findings = (named as UmbraError).details.findings as readonly { rule: string; message: string }[];
     expect(findings.map((finding) => finding.rule)).toEqual(["entry-id"]);
-    expect(findings[0]?.message).toMatch(/core-contract-logs-fast/);
+    expect(findings[0]?.message).toContain(earlier.id);
 
     // Neither ran a migration: 003 is not recorded, and the partial-transaction row is still there.
     expect(await migrationRows(db)).toEqual(before);
@@ -126,8 +128,8 @@ describe.each(BACKENDS)("contract-logs migration 003 and databases of core-contr
 
   it("an entry of core-contract-logs-fast that starts above the cursor may be left out, and 003 then applies", async () => {
     const db = await fresh();
-    const entries = [CORE, EARLIER_FULL.entry({ start: 0, stop: 49, config: {} }), EARLIER_FAST.entry({ start: 50, config: {} })];
-    await startup(db, { entries, user: [], core: [EARLIER_FULL, EARLIER_FAST], cursor: null });
+    const entries = [CORE, EARLIER.entry({ start: 0, stop: 49, config: {} }), EARLIER_FAST.entry({ start: 50, config: {} })];
+    await startup(db, { entries, user: [], core: [EARLIER, EARLIER_FAST], cursor: null });
     const merged = await startup(db, { entries: [CORE, MERGED.entry({ start: 0, config: {} })], user: [], core: [MERGED], cursor: 10n });
     expect(merged.applied).toEqual([{ module: CONTRACT_LOGS_ITEM, migration: "003", position: 3 }]);
   });

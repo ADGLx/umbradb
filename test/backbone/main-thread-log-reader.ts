@@ -1,12 +1,12 @@
-import type { TranscriptLogReader } from "../../src/backbone/core-contract-logs-full/core-contract-logs-full.js";
-import { LEDGERS_WITHOUT_LOGS } from "../../src/backbone/core-contract-logs-full/task.js";
-import { logSitesOf } from "../../src/backbone/core-contract-logs-full/transcripts.js";
+import type { TranscriptLogReader } from "../../src/backbone/core-contract-logs/core-contract-logs.js";
+import { LEDGERS_WITHOUT_LOGS } from "../../src/backbone/core-contract-logs/task.js";
+import { logSitesOf } from "../../src/backbone/core-contract-logs/transcripts.js";
 import { loadLedgerPackage } from "../../src/ledger/load.js";
 import type { LedgerName, LedgerPackage, LedgerPackageOptions } from "../../src/ledger/types.js";
 
 /**
- * `core-contract-logs-full`'s reading in the calling thread, as the module did it before its reading moved into its
- * ledger task (`src/backbone/core-contract-logs-full/task.ts`):
+ * `core-contract-logs`'s reading in the calling thread, as the module did it before its reading moved into its
+ * ledger task (`src/backbone/core-contract-logs/task.ts`):
  * - the adapter of the block's ledger is loaded here once (and again after a failed load);
  * - each calling transaction is deserialized here a second time, and its native objects are freed once read;
  * - a ledger without logs (v8) reads none.

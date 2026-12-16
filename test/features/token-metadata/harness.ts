@@ -130,8 +130,8 @@ export function blockLogs(
   return logs.map(([transaction, address, data, type], index) => log(transaction, index, address, data, type ?? "Misc"));
 }
 
-/** The core modules that give `contract-logs` without the ledger's state: `core-contract-logs-full` and what it requires. */
-export const TRANSCRIPT_CORE = Object.freeze(["core-chain-events", "core-block-parsed", "core-contract-logs-full"]);
+/** The core modules that give `contract-logs` without the ledger's state: `core-contract-logs` and what it requires. */
+export const TRANSCRIPT_CORE = Object.freeze(["core-chain-events", "core-block-parsed", "core-contract-logs"]);
 
 /** What a run gives: the handle (stopped) and its database. */
 export interface Run {
@@ -146,14 +146,14 @@ export interface RunOptions {
   /** The in-memory chain's finalized head: the run processes up to it, then stops. */
   readonly head: number;
   readonly logs?: ReadonlyMap<bigint, readonly ContractLog[]>;
-  /** The test provider's unresolved log sites per height (as `core-contract-logs-full` gives them). */
+  /** The test provider's unresolved log sites per height (as `core-contract-logs` gives them). */
   readonly unresolved?: ReadonlyMap<bigint, readonly UnresolvedLogSite[]>;
   /** The modules besides the provider (default: `token-metadata` and `token-metadata-api`). */
   readonly modules?: readonly ModuleDeclaration[];
   /** Each module's entry start (default: `start`). */
   readonly moduleStart?: (id: string) => number;
   /**
-   * Gives `contract-logs` with UmbraDB's own `core-contract-logs-full`, without `core-ledger-state` (and the core
+   * Gives `contract-logs` with UmbraDB's own `core-contract-logs`, without `core-ledger-state` (and the core
    * modules it needs, `core-chain-events` and `core-block-parsed`), from S, in place of the test provider.
    */
   readonly transcripts?: boolean;

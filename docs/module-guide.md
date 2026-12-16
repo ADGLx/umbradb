@@ -932,7 +932,7 @@ configSchema: z.object({
   `at(height, read)` for a committed height its revisions cover. Its route
   `GET /core-ledger-parameters/v1/parameters` (`?height=`, the latest by default) is in [`private-sync/common/parameters.md`](private-sync/common/parameters.md). It fails a block
   whose parameters the adapter did not read, naming why; a server without it applies such a block.
-- **Contract logs.** Require `contract-logs`, which `core-contract-logs-full` gives. It may use `vm-logs`: with
+- **Contract logs.** Require `contract-logs`, which `core-contract-logs` gives. It may use `vm-logs`: with
   `core-ledger-state` (from 0 or a restored backup) it stores the logs the ledger emitted while applying the block;
   without it, it reads them from the transcripts and may start at any height. Read from the transcripts, a log site it
   cannot read is an **unresolved site**, never a log: a `log` of a value the transcript does not push right before it
@@ -982,7 +982,7 @@ configSchema: z.object({
     halts the block with `position-out-of-range` instead, naming the column and the value.
 
 Their entries are written as for the others: `CORE_LEDGER_STATE.entry({ start: 0, config: {} })`,
-`CORE_CONTRACT_STATES`, `CORE_CONTRACT_LOGS_FULL`, `CORE_DUST_GENERATIONS`,
+`CORE_CONTRACT_STATES`, `CORE_CONTRACT_LOGS`, `CORE_DUST_GENERATIONS`,
 `CORE_DUST_SPENDS`, `CORE_LEDGER_PARAMETERS`, `CORE_UNSHIELDED`.
 
 ## 10. Ready-made tables: cursor and height-versioned
@@ -1368,11 +1368,11 @@ UmbraDB's package carries two modules that are not core modules, for the token m
 Both are modules written as this guide describes; read them as a larger example, and the pair as a pattern: one module
 owns and fills the tables, another reads them. Any module can require the two items to read the tables its own way.
 
-- **What they require:** the indexer `contract-logs` (`core-contract-logs-full`'s); the API the indexer's two items. A configuration enables them with their entries, and lists them in `modules`
+- **What they require:** the indexer `contract-logs` (`core-contract-logs`'s); the API the indexer's two items. A configuration enables them with their entries, and lists them in `modules`
   as any user module:
 
 ```ts
-import { CORE_BLOCK_PARSED, CORE_CHAIN_EVENTS, CORE_CONTRACT_LOGS_FULL, coreEntry, defineConfig, TOKEN_METADATA, TOKEN_METADATA_API } from "umbradb";
+import { CORE_BLOCK_PARSED, CORE_CHAIN_EVENTS, CORE_CONTRACT_LOGS, coreEntry, defineConfig, TOKEN_METADATA, TOKEN_METADATA_API } from "umbradb";
 
 export const modules = [TOKEN_METADATA, TOKEN_METADATA_API];
 
@@ -1383,7 +1383,7 @@ export default defineConfig({
     coreEntry({ start, config: { network: "preview", node: "wss://rpc.preview.midnight.network", database: { kind: "pglite", path: "data/preview" }, developmentOptIn: true } }),
     CORE_CHAIN_EVENTS.entry({ start, config: {} }),
     CORE_BLOCK_PARSED.entry({ start, config: {} }),
-    CORE_CONTRACT_LOGS_FULL.entry({ start, config: {} }),
+    CORE_CONTRACT_LOGS.entry({ start, config: {} }),
     TOKEN_METADATA.entry({ start, config: {} }),
     TOKEN_METADATA_API.entry({ start, config: {} }),
   ],

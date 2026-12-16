@@ -6,10 +6,10 @@
  * modules.
  */
 
-import { CONTRACT_LOG_SITES_TASK, CORE_CONTRACT_LOGS_FULL_ID } from "./core-contract-logs-full/task.js";
+import { CONTRACT_LOG_SITES_TASK, CORE_CONTRACT_LOGS_ID } from "./core-contract-logs/task.js";
 import type { LedgerWorkerModule } from "../ledger/worker/engine.js";
 
 /** UmbraDB's core modules that declare ledger tasks, with their tasks (see the module comment). */
 export const CORE_LEDGER_TASK_MODULES: readonly LedgerWorkerModule[] = Object.freeze([
-  Object.freeze({ id: CORE_CONTRACT_LOGS_FULL_ID, ledgerTasks: Object.freeze([CONTRACT_LOG_SITES_TASK]) }),
+  Object.freeze({ id: CORE_CONTRACT_LOGS_ID, ledgerTasks: Object.freeze([CONTRACT_LOG_SITES_TASK]) }),
 ]);

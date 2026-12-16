@@ -17,10 +17,10 @@ import { type FoundTape, tapeTest } from "../tape/real/real-tapes.js";
  * of the new runtime, F, is built by it and its own state holds it, while its parent's state still holds the old one
  * (`apply_authorized_upgrade` in U only staged the code).
  *
- * - `preview-0-2000-v8-v9` from genesis with the ledger core and `core-contract-logs-full` commits every height
+ * - `preview-0-2000-v8-v9` from genesis with the ledger core and `core-contract-logs` commits every height
  *   (`core-ledger-state` checks each state root against the node's), across an earlier-form upgrade (556) and a
  *   delayed one (F = 1,572).
- * - `mainnet-3346039-3346239` and `preprod-3348334-3348534` with `core-contract-logs-full` reading the transcripts, from the
+ * - `mainnet-3346039-3346239` and `preprod-3348334-3348534` with `core-contract-logs` reading the transcripts, from the
  *   tape's first block + 1, commit every height across their delayed upgrade (F = 3,346,139 and 3,348,434), and F's
  *   chain events decode with the new runtime's metadata. Startup asks for the genesis hash and header, which a
  *   mid-chain tape does not hold: they come from `test/ledger/fixtures/networks/<network>.json`, the node's own answers.
@@ -152,7 +152,7 @@ describe.each(PROCESS_BACKENDS)("delayed runtime upgrades on the networks' tapes
   for (const delayed of [MAINNET, PREPROD]) {
     tapeTest(
       delayed.tape,
-      `${delayed.network} with core-contract-logs-full reading the transcripts commits every height across its delayed upgrade's first block ${delayed.f}`,
+      `${delayed.network} with core-contract-logs reading the transcripts commits every height across its delayed upgrade's first block ${delayed.f}`,
       async (found) => {
         await backend.start();
         try {

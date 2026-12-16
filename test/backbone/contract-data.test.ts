@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CORE_CONTRACT_LOGS_FULL } from "../../src/backbone/core-contract-logs-full/core-contract-logs-full.js";
+import { CORE_CONTRACT_LOGS } from "../../src/backbone/core-contract-logs/core-contract-logs.js";
 import { CORE_CONTRACT_STATES } from "../../src/backbone/core-contract-states/core-contract-states.js";
 import type { TapeRecord } from "../../tools/tape/index.js";
 import { cellValue } from "../ledger/adapter-fixtures.js";
@@ -43,7 +43,7 @@ import { cappedAt, LEDGER_CORE } from "./ledger-restart.js";
  *
  * - Two calls of one contract in one block give one `core_contract_states` row, with the state after both. At the
  *   v8 → v9 upgrade's F every contract gets a row with its converted keys. Every key loads from the stored nodes.
- * - `core-contract-logs-full` with `core-ledger-state` (`FULL_CORE`) stores the logs of applied segments, a successful
+ * - `core-contract-logs` with `core-ledger-state` (`FULL_CORE`) stores the logs of applied segments, a successful
  *   fallible segment's too, and none of a fallible segment that failed. It stores none on ledger v8.
  * - A range of literal logs gives identical `contract_logs.logs` with and without `core-ledger-state` (the
  *   transcripts, `TRANSCRIPT_CORE`), on both backends. The range holds well-formed wrappers, malformed ones (stored as
@@ -119,7 +119,7 @@ describeBackends("contract data through the process on $name", (backend: Process
     expect(await logProblems(transcripts, ran.status, expected)).toEqual([]);
   }, PATIENCE_MS * 3);
 
-  it("core-contract-logs-full stores the logs of applied segments, a successful fallible segment's among them, and none of a failed fallible segment", async () => {
+  it("core-contract-logs stores the logs of applied segments, a successful fallible segment's among them, and none of a failed fallible segment", async () => {
     const expected = await a109Scenario();
     const db = await backend.database();
     const ran = await runRange(db, expected.scenario.records, expected.scenario.head, { core: FULL_CORE });
@@ -219,7 +219,7 @@ describeBackends("contract data through the process on $name", (backend: Process
   }, PATIENCE_MS * 4);
 });
 
-describe("core-contract-logs-full stores identical contract_logs.logs with and without core-ledger-state, on both backends", () => {
+describe("core-contract-logs stores identical contract_logs.logs with and without core-ledger-state, on both backends", () => {
   it("a range of literal logs gives identical contract_logs.logs from vm-logs and from the transcripts, on PostgreSQL 18 and PGlite, each the range's expected rows [[contract-logs.transcripts-equal-ledger]]", async () => {
     const expected = await a110Range();
     // The range holds what the criterion names: malformed wrappers stored as version-0 Misc logs, oversized logs none.
@@ -325,22 +325,22 @@ describe("contract data on the recorded devnet (skipped by name without its tape
 });
 
 // The three modules are core modules of the build, in their recorded order.
-describe("core-contract-states and core-contract-logs-full as declared", () => {
-  it("declare the requirements, the items they may use and give, and their mid-chain starts; core-contract-logs-full gives contract-logs and its ledger task's sites", () => {
-    expect([CORE_CONTRACT_STATES, CORE_CONTRACT_LOGS_FULL].map((m) => [m.id, m.requires, m.mayUse ?? [], m.startsMidChain, m.developmentOnly === true])).toEqual([
+describe("core-contract-states and core-contract-logs as declared", () => {
+  it("declare the requirements, the items they may use and give, and their mid-chain starts; core-contract-logs gives contract-logs and its ledger task's sites", () => {
+    expect([CORE_CONTRACT_STATES, CORE_CONTRACT_LOGS].map((m) => [m.id, m.requires, m.mayUse ?? [], m.startsMidChain, m.developmentOnly === true])).toEqual([
       ["core-contract-states", ["ledger-state"], [], false, false],
-      ["core-contract-logs-full", ["block-parsed"], ["vm-logs"], true, false],
+      ["core-contract-logs", ["block-parsed"], ["vm-logs"], true, false],
     ]);
     expect(CORE_CONTRACT_STATES.provides).toEqual([
       { name: "contract-states", lifetimes: ["block", "table"], table: { schema: "core_contract_states", tables: ["states"], kind: "append-only" } },
     ]);
     // The unresolved sites' table, which only the transcript reading writes.
     const item = { name: "contract-logs", lifetimes: ["block", "table"], table: { schema: "contract_logs", tables: ["logs", "unresolved"], kind: "append-only" } };
-    expect(CORE_CONTRACT_LOGS_FULL.migrations.map((migration) => migration.id)).toEqual(["001", "002", "003"]);
+    expect(CORE_CONTRACT_LOGS.migrations.map((migration) => migration.id)).toEqual(["001", "002", "003"]);
     // Its ledger task gives its block item contract-log-sites ("in a ledger task").
-    expect(CORE_CONTRACT_LOGS_FULL.provides).toEqual([item, { name: "contract-log-sites", lifetimes: ["block"] }]);
-    expect(CORE_CONTRACT_LOGS_FULL.ledgerTasks?.map((task) => [task.name, task.needsState])).toEqual([["contract-log-sites", false]]);
-    expect(Object.keys(CORE_CONTRACT_LOGS_FULL.points).sort()).toEqual(["on-compute", "on-db-write"]);
+    expect(CORE_CONTRACT_LOGS.provides).toEqual([item, { name: "contract-log-sites", lifetimes: ["block"] }]);
+    expect(CORE_CONTRACT_LOGS.ledgerTasks?.map((task) => [task.name, task.needsState])).toEqual([["contract-log-sites", false]]);
+    expect(Object.keys(CORE_CONTRACT_LOGS.points).sort()).toEqual(["on-compute", "on-db-write"]);
     expect(Object.keys(CORE_CONTRACT_STATES.points).sort()).toEqual(["on-compute", "on-db-write"]);
     expect(LEDGER_CORE.map((m) => m.id)).not.toContain("core-contract-states");
   });

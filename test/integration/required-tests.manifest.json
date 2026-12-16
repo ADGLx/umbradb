@@ -100,7 +100,7 @@
     {
       "id": "contract-logs.transcripts-equal-ledger",
       "file": "test/backbone/contract-data.test.ts",
-      "description": "On a range of literal logs (no partial success with an applied fallible segment, no skipped conditional site), core-contract-logs-full gives identical contract logs with core-ledger-state (vm-logs) and without it (transcripts), on PostgreSQL 18 and PGlite."
+      "description": "On a range of literal logs (no partial success with an applied fallible segment, no skipped conditional site), core-contract-logs gives identical contract logs with core-ledger-state (vm-logs) and without it (transcripts), on PostgreSQL 18 and PGlite."
     },
     {
       "id": "backup.restore-equals-uninterrupted",

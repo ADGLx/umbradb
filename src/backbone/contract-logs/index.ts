@@ -1,5 +1,5 @@
 /**
- * The item `contract-logs` of `core-contract-logs-full`: its declaration, rows and writes (`./contract-logs.ts`), and
+ * The item `contract-logs` of `core-contract-logs`: its declaration, rows and writes (`./contract-logs.ts`), and
  * its tables, migrations and statements (`./sql.ts`).
  */
 

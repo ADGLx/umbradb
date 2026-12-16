@@ -13,7 +13,7 @@ import { type BlockId, LedgerEngine, ledgerTasksOf, type TaskRun } from "../../s
 import type { LedgerHost } from "../../src/ledger/worker/host.js";
 import type { BlockContext, ItemSink, ModuleDeclaration, ProcessContext } from "../../src/modules/declaration.js";
 import { NETWORK_ID, RAW, T0, zswapOutputTransaction } from "./adapter-fixtures.js";
-import { CONTRACT_LOG_SITES_TASK } from "../../src/backbone/core-contract-logs-full/task.js";
+import { CONTRACT_LOG_SITES_TASK } from "../../src/backbone/core-contract-logs/task.js";
 import { validateDeclarations } from "../../src/modules/validation.js";
 import { userModules } from "../modules/declarations.js";
 import { callArgsModule, STATE_BEFORE_TASK } from "./fixtures/task-modules.js";
@@ -282,7 +282,7 @@ describe("the vendored packages' manifest and files (the deferred pass)", () => 
 });
 
 describe("ledger tasks' declarations", () => {
-  it("lets a module declare an empty list of ledger tasks, and core-contract-logs-full's task needs no state", () => {
+  it("lets a module declare an empty list of ledger tasks, and core-contract-logs's task needs no state", () => {
     const empty = { ...callArgsModule(), ledgerTasks: [] } as unknown as ModuleDeclaration;
     expect(() => validateDeclarations(userModules([empty]))).not.toThrow();
     expect(CONTRACT_LOG_SITES_TASK.needsState).toBe(false);

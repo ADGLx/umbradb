@@ -15,7 +15,7 @@ const config = (start: number, entries: CheckedEntry[]): CheckedConfig => ({ fil
 
 const S = 5_000;
 const base = (network = "mainnet") =>
-  config(S, [entry(0, "core", S, { network }), entry(1, "core-contract-logs-full", S), entry(2, "token-metadata", S), entry(3, "later", S + 50)]);
+  config(S, [entry(0, "core", S, { network }), entry(1, "core-contract-logs", S), entry(2, "token-metadata", S), entry(3, "later", S + 50)]);
 const indexer = { id: "token-metadata", latestStarts: { mainnet: 1_200, preview: 300 } };
 
 describe("withLatestStarts", () => {
@@ -24,7 +24,7 @@ describe("withLatestStarts", () => {
     expect(got.start).toBe(1_200);
     expect(got.entries.map((e) => [e.id, e.start])).toEqual([
       ["core", 1_200],
-      ["core-contract-logs-full", 1_200],
+      ["core-contract-logs", 1_200],
       ["token-metadata", 1_200],
       ["later", S + 50],
     ]);
@@ -32,8 +32,8 @@ describe("withLatestStarts", () => {
   });
 
   it("takes the lowest latest start of the enabled modules", () => {
-    const other = { id: "core-contract-logs-full", latestStarts: { mainnet: 900 } };
-    expect(withLatestStarts(base(), [indexer, other]).lowered).toMatchObject({ to: 900, module: "core-contract-logs-full" });
+    const other = { id: "core-contract-logs", latestStarts: { mainnet: 900 } };
+    expect(withLatestStarts(base(), [indexer, other]).lowered).toMatchObject({ to: 900, module: "core-contract-logs" });
   });
 
   it("leaves the configuration as it is: a network no module names, a start at or below the latest, a module not enabled", () => {

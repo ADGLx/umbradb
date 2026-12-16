@@ -132,7 +132,7 @@ else
 }    coreEntry({ start: $LAST_START, stop: $STOP, config: CONFIG }),"
 fi
 cat > "$OUT/umbradb.config.ts" <<CONFIG_FILE
-import { CORE_CHAIN_EVENTS, CORE_BLOCK_PARSED, CORE_TX_RESULTS, CORE_LEDGER_STATE, CORE_CONTRACT_STATES, CORE_CONTRACT_LOGS_FULL, coreEntry, defineConfig, versionEntry } from "umbradb";
+import { CORE_CHAIN_EVENTS, CORE_BLOCK_PARSED, CORE_TX_RESULTS, CORE_LEDGER_STATE, CORE_CONTRACT_STATES, CORE_CONTRACT_LOGS, coreEntry, defineConfig, versionEntry } from "umbradb";
 
 // This run's core settings.
 const CONFIG = $CONFIG as const;
@@ -163,7 +163,7 @@ $CORE_ENTRIES
     CORE_TX_RESULTS.entry({ start: 0, config: {} }),
     CORE_LEDGER_STATE.entry({ start: 0, config: {} }),
     CORE_CONTRACT_STATES.entry({ start: 0, config: {} }),
-    CORE_CONTRACT_LOGS_FULL.entry({ start: 0, config: {} }),
+    CORE_CONTRACT_LOGS.entry({ start: 0, config: {} }),
   ],
 });
 CONFIG_FILE

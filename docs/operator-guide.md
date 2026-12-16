@@ -215,14 +215,14 @@ tables (schema `token_metadata`), and `token-metadata-api` serves them on the mo
 `GET /token-metadata-api/v1/tokens`, is in [token-metadata-api.md](token-metadata-api.md)). Run the indexer alone to keep the tables for your own reads, or
 both to serve the tokens route. The configuration file imports `TOKEN_METADATA` (and `TOKEN_METADATA_API`) from `umbradb`, lists
 them in its `modules` export, and adds their entries with the core modules the indexer needs:
-`core-contract-logs-full`, which needs `core-block-parsed` (and so `core-chain-events`):
+`core-contract-logs`, which needs `core-block-parsed` (and so `core-chain-events`):
 
 ```ts
 export const modules = [TOKEN_METADATA, TOKEN_METADATA_API];
 // in `entries`, each from the same start:
 CORE_CHAIN_EVENTS.entry({ start, config: {} }),
 CORE_BLOCK_PARSED.entry({ start, config: {} }),
-CORE_CONTRACT_LOGS_FULL.entry({ start, config: {} }), // with CORE_LEDGER_STATE from 0, the ledger's own logs
+CORE_CONTRACT_LOGS.entry({ start, config: {} }), // with CORE_LEDGER_STATE from 0, the ledger's own logs
 TOKEN_METADATA.entry({ start, config: {} }),
 TOKEN_METADATA_API.entry({ start, config: {} }),
 ```
@@ -252,7 +252,7 @@ TOKEN_METADATA_API.entry({ start, config: {} }),
   from such a database, start a new one with the indexer in it. A configuration that stops the indexer and starts it
   again later (a revision's `stop` below the next one's start minus one) is refused the same way:
   `callback-error` at `on-start-db`, caused by `token-metadata-revision-gap`, naming the stop and the next start.
-- **Where the logs come from.** With `core-ledger-state`, `core-contract-logs-full` gives every log from the ledger, but
+- **Where the logs come from.** With `core-ledger-state`, `core-contract-logs` gives every log from the ledger, but
   the database starts only at 0 or from a restored backup. Without it, it reads the transcripts and starts anywhere; a
   log it cannot read that way (a value from the contract's state, a log behind a branch) it records as an unresolved
   site, and a partly successful transaction's fallible logs it takes as failed. The indexer applies nothing for an
@@ -261,11 +261,10 @@ TOKEN_METADATA_API.entry({ start, config: {} }),
   there is missed, and the later-start check above cannot see it. Only a database with `core-ledger-state` holds every
   event. `core-ledger-state` may stop at a height while the logs continue from the transcripts (every module that
   requires its items stops with it); the logs above that height are then best effort too.
-- **Upgrading a database that ran `core-contract-logs-fast`.** That development-only module is merged into
-  `core-contract-logs-full` and no longer exists. A database whose history records it is refused at startup, before
-  any migration (`missing-entry`, or an unknown module id while the configuration still names it). Renaming the
-  entry is not enough: delete the database and sync it again. A database that ran `core-contract-logs-full` upgrades
-  in place (`contract_logs` migration `003`).
+- **A database that ran `core-contract-logs-full` or `core-contract-logs-fast`.** The two are now one module,
+  `core-contract-logs`. A database whose history records either is refused at startup, before any migration
+  (`missing-entry`, or an unknown module id while the configuration still names it). Renaming the entry is not
+  enough: delete the database and sync it again.
 - **The API holds no state.** It requires the indexer's tables (startup refuses it without `token-metadata`), and can be
   added to a database whose indexer already ran, from a height above the cursor like any added entry.
 - **What it stores and serves** is what contracts published: untrusted text and URIs. It fetches nothing.
@@ -1306,7 +1305,7 @@ Later changes may add keys to a line for the work they measure; the files and th
 | `rq.<type>`, `rqN.<type>` | The time the thread ran requests of that type, node waits included, and how many started. |
 | `post.<type>` | Of `rq.<type>`: the time posting the answers. |
 | `parse`, `adapterApply`, `settle` | The phases: a block's parse; the ledger package's apply, with `deserialize`, `segments`, `wellFormed`, `cost`, `stateApply`, `applySystem`, `events` and `postBlockUpdate` inside it; and what follows the apply, with `stateKey`, `stateRoot`, `summary`, `persist`, `contracts`, `release` and `flush` inside it. |
-| `task.<module>.<task>` | Of `rq.tasks`: the time a module's ledger task ran (for `core-contract-logs-full`, `task.core-contract-logs-full.contract-log-sites`, its reading of the transcripts). A task's time counts in the line of the next block applied. |
+| `task.<module>.<task>` | Of `rq.tasks`: the time a module's ledger task ran (for `core-contract-logs`, `task.core-contract-logs.contract-log-sites`, its reading of the transcripts). A task's time counts in the line of the next block applied. |
 | `nodeWaitMs`, `nodeWaits` | The time the thread was blocked while the main thread read stored nodes for it, and how many times. |
 | `nodeGets`, `nodeGot` | The nodes the package asked its store for, and the nodes the main thread's answers carried. |
 | `node.<phase>`, `node.rq.<type>` | Of `nodeWaitMs`: what fell inside that phase, and inside a request of that type. |

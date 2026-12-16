@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ContractLog } from "../../src/backbone/contract-logs/contract-logs.js";
 import { blockParsedItemOf } from "../../src/backbone/core-block-parsed/core-block-parsed.js";
-import { coreContractLogsFull, transcriptLogsFrom } from "../../src/backbone/core-contract-logs-full/core-contract-logs-full.js";
+import { coreContractLogs, transcriptLogsFrom } from "../../src/backbone/core-contract-logs/core-contract-logs.js";
 import { mainThreadLogReader as inThreadLogReader } from "./main-thread-log-reader.js";
 import { contractStatesOf, coreContractStates } from "../../src/backbone/core-contract-states/core-contract-states.js";
 import { type ContractStateRow } from "../../src/backbone/core-contract-states/sql.js";
@@ -34,7 +34,7 @@ import { cellValue } from "../ledger/adapter-fixtures.js";
  *
  * - A `core-contract-states` writing one row per call, not per contract and block, fails "one row with the state
  *   after both": the second call's row is refused by the table's key, and processing halts.
- * - A `core-contract-logs-full` that, with `core-ledger-state`, takes every literal the transcripts log, a failed
+ * - A `core-contract-logs` that, with `core-ledger-state`, takes every literal the transcripts log, a failed
  *   fallible segment's too, stores a log the ledger did not emit.
  * - One that, reading the transcripts, drops its unresolved sites stores no row for a value read from state, which the
  *   transcript oracle names as a missing unresolved row.
@@ -61,11 +61,11 @@ function perCall(b: BlockContext): ContractStateRow[] {
 }
 
 /**
- * The `core-contract-logs-full` control: every literal each transaction not failed on chain logs, whatever its segments'
+ * The `core-contract-logs` control: every literal each transaction not failed on chain logs, whatever its segments'
  * results.
  */
 async function everyLiteral(b: BlockContext): Promise<ContractLog[]> {
-  const { ledger, transactions } = blockParsedItemOf(b, "core-contract-logs-full");
+  const { ledger, transactions } = blockParsedItemOf(b, "core-contract-logs");
   const outcomes = txResultsItemOf(b);
   const sites = await inThreadLogReader().read(ledger, transactions.map((transaction) => transaction.bytes));
   const logs: ContractLog[] = [];
@@ -99,7 +99,7 @@ describe.each(PROCESS_BACKENDS)("the negative controls on $name", (backend: Proc
   it("control: with core-ledger-state, storing every literal of the transcripts stores the failed fallible segment's log, which its oracle names", async () => {
     const expected = await a109Scenario();
     const db = await backend.database();
-    const core = [...LEDGER_CORE, coreContractLogsFull({ ledgerLogs: (_logs, b) => everyLiteral(b) })];
+    const core = [...LEDGER_CORE, coreContractLogs({ ledgerLogs: (_logs, b) => everyLiteral(b) })];
     const ran = await runRange(db, expected.scenario.records, expected.scenario.head, { core });
     const problems = await logProblems(db, ran.status, expected);
     expect(problems.length).toBeGreaterThan(0);
@@ -110,7 +110,7 @@ describe.each(PROCESS_BACKENDS)("the negative controls on $name", (backend: Proc
   it("control: a transcript reading that drops its unresolved sites stores no row for the state's log, which the transcript oracle names", async () => {
     const expected = await stateLogScenario();
     const db = await backend.database();
-    const dropping = coreContractLogsFull({ rule: (...args) => ({ ...transcriptLogsFrom(...args), unresolved: [] }) });
+    const dropping = coreContractLogs({ rule: (...args) => ({ ...transcriptLogsFrom(...args), unresolved: [] }) });
     const ran = await runRange(db, expected.scenario.records, expected.scenario.head, { core: [...TRANSCRIPT_CORE.slice(0, -1), dropping] });
     expect(await transcriptProblems(db, ran.status, expected)).toEqual([expect.stringMatching(/^missing unresolved row 3 1 2 /)]);
   }, PATIENCE_MS * 2);
@@ -118,7 +118,7 @@ describe.each(PROCESS_BACKENDS)("the negative controls on $name", (backend: Proc
   it("control: a transcript reading numbering its logs alone stores the numbering scenario's later log at 3 at another number, which the transcript oracle names", async () => {
     const expected = await numberingScenario();
     const db = await backend.database();
-    const logsAlone = coreContractLogsFull({
+    const logsAlone = coreContractLogs({
       rule: (...args) => {
         const { logs, unresolved } = transcriptLogsFrom(...args);
         return { logs: logs.map((log, k) => ({ ...log, index: k })), unresolved };
@@ -132,7 +132,7 @@ describe.each(PROCESS_BACKENDS)("the negative controls on $name", (backend: Proc
   it("control: a transcript reading taking every site of a partial success as failed leaves out its guaranteed log, which the transcript oracle names", async () => {
     const expected = await a109Scenario();
     const db = await backend.database();
-    const wholeTransaction = coreContractLogsFull({
+    const wholeTransaction = coreContractLogs({
       rule: (height, transactions, outcomes, sites) =>
         transcriptLogsFrom(height, transactions, outcomes, sites.map((list, i) => (outcomes[i] === "partial" ? list.map((site) => ({ ...site, fallible: true })) : list))),
     });

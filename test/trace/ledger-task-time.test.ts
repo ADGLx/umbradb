@@ -7,7 +7,7 @@ import { PROCESS_BACKENDS, type ProcessBackend } from "../runner/process-backend
 import { type FoundTape, tapeTest } from "../tape/real/real-tapes.js";
 
 /**
- * The cost of `core-contract-logs-full`'s ledger task when `core-ledger-state` runs (spec 00090, SC-006). The module
+ * The cost of `core-contract-logs`'s ledger task when `core-ledger-state` runs (spec 00090, SC-006). The module
  * then stores the ledger's own logs, but its task, which reads the logs from the transcripts, still runs on every
  * block: its declaration's tasks are fixed. The worker's trace times each task (`task.<module>.<task>`), so a traced
  * sync of a recorded tape with the ledger state shows that the task runs and what share of the worker thread's busy
@@ -22,7 +22,7 @@ import { type FoundTape, tapeTest } from "../tape/real/real-tapes.js";
  * timed by FR-008's test (`test/backbone/contract-modules.test.ts`), which bounds its reading as linear.
  */
 
-const TASK_KEY = "task.core-contract-logs-full.contract-log-sites";
+const TASK_KEY = "task.core-contract-logs.contract-log-sites";
 const MAX_SHARE = 0.03;
 const REPLAY_MS = 3_600_000;
 

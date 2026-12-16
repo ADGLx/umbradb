@@ -1,4 +1,4 @@
-import { CORE_CONTRACT_LOGS_FULL } from "../../src/backbone/core-contract-logs-full/core-contract-logs-full.js";
+import { CORE_CONTRACT_LOGS } from "../../src/backbone/core-contract-logs/core-contract-logs.js";
 import { CORE_LEDGER_STATE_ID } from "../../src/backbone/core-ledger-state/core-ledger-state.js";
 import type { Manifest } from "../../src/backup/manifest.js";
 import type { ModuleDeclaration } from "../../src/modules/declaration.js";
@@ -26,7 +26,7 @@ import { cappedAt, LEDGER_CORE, restartAt } from "./ledger-restart.js";
 
 /**
  * The logs-source handoff (the spec's User Story 3), shared by `contract-logs-handoff.test.ts` and its negative
- * controls. `core-ledger-state`'s entry stops at h while `core-contract-logs-full`'s single entry continues, so the logs
+ * controls. `core-ledger-state`'s entry stops at h while `core-contract-logs`'s single entry continues, so the logs
  * come from `vm-logs` up to h and from the transcripts after it. Two runs:
  * - **straight through**: one process from 0 to the scenario's head;
  * - **through a backup**: the process syncs to h over a tape capped there (`./ledger-restart.ts`) and backs up there
@@ -37,8 +37,8 @@ import { cappedAt, LEDGER_CORE, restartAt } from "./ledger-restart.js";
  * transcripts an unresolved site (`not-a-literal`). So the rows tell the two sources apart on each side of h.
  */
 
-/** The build of the run: the ledger's core modules and `core-contract-logs-full`. */
-export const HANDOFF_CORE: readonly ModuleDeclaration[] = Object.freeze([...LEDGER_CORE, CORE_CONTRACT_LOGS_FULL]);
+/** The build of the run: the ledger's core modules and `core-contract-logs`. */
+export const HANDOFF_CORE: readonly ModuleDeclaration[] = Object.freeze([...LEDGER_CORE, CORE_CONTRACT_LOGS]);
 
 /** Where the handoff switches: `core-ledger-state`'s entry stops at h (its last block). */
 export const HANDOFF_H = 3n;

@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CORE_CONTRACT_LOGS_FULL_ID, coreContractLogsFull, transcriptLogsFrom, transcriptLogsOf } from "../../src/backbone/core-contract-logs-full/core-contract-logs-full.js";
+import { CORE_CONTRACT_LOGS_ID, coreContractLogs, transcriptLogsFrom, transcriptLogsOf } from "../../src/backbone/core-contract-logs/core-contract-logs.js";
 import { BACKUP_BACKENDS, type BackupBackend } from "../backup/backup-fixtures.js";
 import { HANDOFF_CORE, HANDOFF_H, handoffProblems, handoffScenario, handoffStraight, handoffThroughBackup } from "./contract-logs-handoff.js";
 import { PATIENCE_MS } from "./ingest-harness.js";
 
 /**
  * The committed negative controls of the handoff (the spec's User Story 3, FR-022). Each runs the handoff with
- * `core-contract-logs-full` given one rule replaced, through the handoff's own scenario and oracle
+ * `core-contract-logs` given one rule replaced, through the handoff's own scenario and oracle
  * (`./contract-logs-handoff.ts`), and shows the oracle failing:
  * - one that always reads the transcripts, `vm-logs` or not, stores no row for the state's log at h, where the ledger
  *   emitted one;
@@ -14,14 +14,14 @@ import { PATIENCE_MS } from "./ingest-harness.js";
  * Both run straight through, and the second also through a backup at h.
  */
 
-/** The build of `HANDOFF_CORE` with `logs` in place of `core-contract-logs-full`. */
-const buildWith = (logs: ReturnType<typeof coreContractLogsFull>) => HANDOFF_CORE.map((module) => (module.id === CORE_CONTRACT_LOGS_FULL_ID ? logs : module));
+/** The build of `HANDOFF_CORE` with `logs` in place of `core-contract-logs`. */
+const buildWith = (logs: ReturnType<typeof coreContractLogs>) => HANDOFF_CORE.map((module) => (module.id === CORE_CONTRACT_LOGS_ID ? logs : module));
 
 /** Reads the transcripts at every block, `vm-logs` or not (its unresolved sites are lost where `vm-logs` is present). */
-const alwaysTranscripts = coreContractLogsFull({ ledgerLogs: async (_logs, b) => (await transcriptLogsOf(b)).logs });
+const alwaysTranscripts = coreContractLogs({ ledgerLogs: async (_logs, b) => (await transcriptLogsOf(b)).logs });
 
 /** Gives nothing at h + 1. */
-const dropsAfterH = coreContractLogsFull({
+const dropsAfterH = coreContractLogs({
   rule: (height, ...rest) => (height === HANDOFF_H + 1n ? { logs: [], unresolved: [] } : transcriptLogsFrom(height, ...rest)),
 });
 

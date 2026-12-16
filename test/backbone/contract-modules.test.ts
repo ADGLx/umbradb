@@ -12,13 +12,13 @@ import type { BlockTransaction } from "../../src/backbone/core-block-parsed/core
 import {
   CONTRACT_LOG_SITES_TASK,
   contractLogsOf,
-  CORE_CONTRACT_LOGS_FULL_ID,
+  CORE_CONTRACT_LOGS_ID,
   ledgerLogsOf,
   transcriptLogsFrom,
   transcriptLogsOf,
-} from "../../src/backbone/core-contract-logs-full/core-contract-logs-full.js";
+} from "../../src/backbone/core-contract-logs/core-contract-logs.js";
 import { mainThreadLogReader as inThreadLogReader } from "./main-thread-log-reader.js";
-import { literalAt, logReadsOf, type LogSite, logSitesOf } from "../../src/backbone/core-contract-logs-full/transcripts.js";
+import { literalAt, logReadsOf, type LogSite, logSitesOf } from "../../src/backbone/core-contract-logs/transcripts.js";
 import { contractStatesOf, writeStateRows } from "../../src/backbone/core-contract-states/core-contract-states.js";
 import { CONTRACT_STATES_MIGRATIONS } from "../../src/backbone/core-contract-states/sql.js";
 import { loadLedgerPackage } from "../../src/ledger/load.js";
@@ -44,10 +44,10 @@ import { LOG_STATE, wrapper } from "./contract-data-checks.js";
 
 /**
  * The contract-data modules, tested in parts.
- * - `core-contract-logs-full` without `core-ledger-state`: its literal rule over a transcript's ops; its reading of a
+ * - `core-contract-logs` without `core-ledger-state`: its literal rule over a transcript's ops; its reading of a
  *   transaction's transcripts in the ledger's emission order, held to the vendored v9 package's own apply on a
  *   transaction of two intents; its rows and unresolved sites per outcome; its ledger task, on ledger v8, v9 and v9-rc3.
- * - `core-contract-logs-full` with it: its rows from `vm-logs`.
+ * - `core-contract-logs` with it: its rows from `vm-logs`.
  * - `core-contract-states`: its rows from the `ledger-state` item's keys.
  * - The shared table's columns.
  *
@@ -57,7 +57,7 @@ import { LOG_STATE, wrapper } from "./contract-data-checks.js";
 const op = (name: string, args?: Record<string, unknown>): unknown => (args === undefined ? name : { [name]: args });
 const push = (byte: number): unknown => ({ push: { storage: false, value: cellValue(Uint8Array.of(byte)) } });
 
-describe("core-contract-logs-full's transcript literal rule (a literal pushed by the transcript on an unconditional path)", () => {
+describe("core-contract-logs's transcript literal rule (a literal pushed by the transcript on an unconditional path)", () => {
   it("takes the value of a push right before the log, and only when no branch or jump before them can skip either", () => {
     const cases: [string, unknown[], number, "literal" | "not-a-literal" | "conditional"][] = [
       ["push, log", [push(1), "log"], 1, "literal"],
@@ -217,7 +217,7 @@ function parsedOf(adapter: LedgerPackage, bytes: Uint8Array, index: number, even
 const asRows = (logs: readonly VmLog[]): ContractLog[] =>
   logs.map(({ physicalSegment: _physical, ...log }) => ({ ...log }));
 
-describe("core-contract-logs-full's transcript reading of a transaction's transcripts", () => {
+describe("core-contract-logs's transcript reading of a transaction's transcripts", () => {
   it("reads every call's transcripts in the ledger's emission order — the guaranteed ones of each intent by segment, then the fallible ones — and its rows are the v9 package's own logs", async () => {
     const adapter = await loadLedgerPackage("v9", { networkId: NETWORK_ID });
     const [first, second] = [await contractFixture(RAW.v9), await contractFixture(RAW.v9)];
@@ -353,7 +353,7 @@ const shapeOf = ({ logs, unresolved }: ReturnType<typeof transcriptLogsFrom>) =>
   unresolved: unresolved.map((u) => [u.transaction, u.index, u.reason, u.op]),
 });
 
-describe("core-contract-logs-full's transcript rows and unresolved sites per outcome", () => {
+describe("core-contract-logs's transcript rows and unresolved sites per outcome", () => {
   it("stores a successful transaction's literal logs numbered in the block, skips oversized ones, and nothing of a failed transaction", () => {
     const sites = [
       [site({}, { literal: item(1) }), site({ op: 3 }, { literal: null }), site({ fallible: true, segment: 2 }, { literal: item(2) })],
@@ -441,7 +441,7 @@ describe("core-contract-logs-full's transcript rows and unresolved sites per out
   });
 });
 
-describe("core-contract-logs-full's transcript reading of a block", () => {
+describe("core-contract-logs's transcript reading of a block", () => {
   it("asks its reader for the transactions that call a contract only, and gives each its own sites; the outcomes are the chain events'", async () => {
     const calls = (n: number) => [{ segment: 1, calls: Array.from({ length: n }, () => ({ address: ADDRESS, entryPoint: utf8("emit") })), deploys: [] }];
     const parsed = (index: number, n: number, outcome: BlockTransaction["outcome"] = "success"): BlockTransaction => ({
@@ -478,7 +478,7 @@ describe("core-contract-logs-full's transcript reading of a block", () => {
   });
 });
 
-describe("core-contract-logs-full's rows with core-ledger-state", () => {
+describe("core-contract-logs's rows with core-ledger-state", () => {
   it("are the block's vm-logs as the ledger gave them, without the physical segment, and no unresolved site; without vm-logs it reads the transcripts", async () => {
     const log: VmLog = { transaction: 1, index: 0, address: ADDRESS, entryPoint: utf8("emit"), logicalSegment: 0, physicalSegment: 2, ...item(9) };
     const row = { transaction: 1, index: 0, address: ADDRESS, entryPoint: utf8("emit"), logicalSegment: 0, ...item(9) };
@@ -489,7 +489,7 @@ describe("core-contract-logs-full's rows with core-ledger-state", () => {
     expect(await contractLogsOf(b, { reader })).toEqual({ logs: [row], unresolved: [] });
     // Without vm-logs (core-ledger-state off), the transcript reading runs, and needs block-parsed.
     await expect(contractLogsOf({ height: 3n, items: new Map() } as unknown as BlockContext, { reader })).rejects.toThrow(/block-parsed/);
-    expect(() => contractLogsItemOf({ height: 3n, items: new Map() } as unknown as BlockContext, CORE_CONTRACT_LOGS_FULL_ID)).toThrow(/no contract-logs item/);
+    expect(() => contractLogsItemOf({ height: 3n, items: new Map() } as unknown as BlockContext, CORE_CONTRACT_LOGS_ID)).toThrow(/no contract-logs item/);
   });
 });
 

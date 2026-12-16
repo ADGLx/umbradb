@@ -18,7 +18,7 @@ import {
  * Ledger tasks, on PostgreSQL 18 and PGlite 0.5.10, through the real process (`./ledger-tasks-checks.ts`):
  * - A test module's ledger task decodes each contract call's arguments in the ledger worker, with the native parsed
  *   objects and `rawPackages()`. Its `on-compute` receives them as its `block` item.
- * - With that task, `core-contract-logs-full`'s task (which reads the transcripts) and three modules reading
+ * - With that task, `core-contract-logs`'s task (which reads the transcripts) and three modules reading
  *   `block-parsed`, the
  *   package's parse function runs once per transaction: in the worker, never on the main thread.
  * - A task that returns a WebAssembly-backed object, or throws, fails the block with `callback-error` naming the
@@ -57,7 +57,7 @@ describe.each(PROCESS_BACKENDS)("ledger tasks through the process on $name", (ba
     for (const reader of ["reader-a", "reader-b", "reader-c"]) {
       expect(seen.readers.get(reader), reader).toEqual(expected.scenario.heights.map((height, h) => [BigInt(h), height.types.length]));
     }
-    // core-contract-logs-full stored every log of the range (from vm-logs), and its task still ran at every height,
+    // core-contract-logs stored every log of the range (from vm-logs), and its task still ran at every height,
     // with core-ledger-state, and gave the range's log sites.
     expect(await logLines(db)).toEqual(linesBetween(expected.logs, 0n, expected.scenario.head));
     expect([...seen.logSites.keys()]).toEqual(expected.scenario.heights.map((_height, h) => BigInt(h)));

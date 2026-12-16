@@ -1,6 +1,6 @@
 /**
  * The item `contract-logs`: the MIP-0002 events of a block, that is, the contract logs of the applied segments, as the
- * ledger emits them. `core-contract-logs-full` gives it, from `core-ledger-state`'s `vm-logs` when that module runs,
+ * ledger emits them. `core-contract-logs` gives it, from `core-ledger-state`'s `vm-logs` when that module runs,
  * else from the transcripts, without state. Read from the transcripts, a log site whose log is not known from the
  * transcript and the chain alone is an **unresolved site** instead of a log.
  *
@@ -32,7 +32,7 @@ import {
   type UnresolvedReason,
 } from "./sql.js";
 
-/** The item `core-contract-logs-full` gives. */
+/** The item `core-contract-logs` gives. */
 export const CONTRACT_LOGS_ITEM = "contract-logs";
 
 /** A MIP-0002 event of a block: a contract log of an applied segment. */
@@ -114,7 +114,7 @@ function blockItemOf(b: BlockContext, module: string): ContractLogsBlock {
   if (item === undefined || item === null || !Array.isArray(item.logs) || !Array.isArray(item.unresolved)) {
     throw new TypeError(
       `the block at height ${b.height} has no contract-logs item ${module} can read: its provider puts it before ` +
-        "on-db-write (core-contract-logs-full at on-compute)",
+        "on-db-write (core-contract-logs at on-compute)",
     );
   }
   return item as ContractLogsBlock;

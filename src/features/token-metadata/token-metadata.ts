@@ -3,7 +3,7 @@
  * module, not one of the core's: a configuration enables it with `TOKEN_METADATA.entry(...)`. It creates, fills and
  * guards the tables; `token-metadata-api` (`../token-metadata-api/`) serves them.
  *
- * - **Requires** `contract-logs` only (`core-contract-logs-full`'s, from any height when `core-ledger-state` is
+ * - **Requires** `contract-logs` only (`core-contract-logs`'s, from any height when `core-ledger-state` is
  *   off). It has no ledger task, so it loads in the browser build like any user module.
  * - **Starts every new database before the first MIP-0018 event**: its `latestStarts` are
  *   {@link FIRST_CONTRACT_LOG_HEIGHTS}, so a new database on mainnet, preprod, preview or undeployed configured above
@@ -25,7 +25,7 @@
  *   data and not the tables.
  * - **Per block** it writes in `on-db-write` (`./apply.ts`): its accepted events' effect on `tokens` and `fields`,
  *   in chain order, reading its own rows inside the block transaction. A rejected event changes nothing and leaves
- *   nothing, and neither does a log site `core-contract-logs-full` could not read from the
+ *   nothing, and neither does a log site `core-contract-logs` could not read from the
  *   transcripts. A v8 block has no contract logs,
  *   so nothing.
  * - **Files by role**: `./schema.ts` the tables (migration `001`) and items, `./sql.ts` every statement the write path
@@ -117,7 +117,7 @@ const EVENT_NAME_BYTES = new TextEncoder().encode(EVENT_NAME_TEXT);
  *   gave is stored (without `core-ledger-state` that is best effort: an applied fallible segment of a partly successful
  *   transaction gave none, with no mark, and this check cannot see it);
  * - none of those stored logs is a MIP-0018 event the module would have applied (a rejected one changes nothing);
- * - and no log site of those heights is unresolved (`core-contract-logs-full` without `core-ledger-state`): such a
+ * - and no log site of those heights is unresolved (`core-contract-logs` without `core-ledger-state`): such a
  *   site may have been one.
  */
 export async function laterStartRefusal(
@@ -129,7 +129,7 @@ export async function laterStartRefusal(
   const missing = firstUncovered(await providerRevisions(read, CONTRACT_LOGS_ITEM), start, entryStart - 1n);
   if (missing !== undefined) return `the database stored no contract logs at height ${missing} (no provider of ${CONTRACT_LOGS_ITEM} was configured there)`;
   const unresolved = await earlierUnresolvedSite(read, entryStart);
-  if (unresolved !== null) return `height ${unresolved} has a log site core-contract-logs-full could not read, which may be a MIP-0018 event`;
+  if (unresolved !== null) return `height ${unresolved} has a log site core-contract-logs could not read, which may be a MIP-0018 event`;
   for await (const stored of earlierNamedLogs(read, entryStart, EVENT_NAME_BYTES)) {
     const where = `the stored log ${stored.index} of transaction ${stored.transaction} at height ${stored.height}`;
     let atom: Uint8Array | null;

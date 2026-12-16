@@ -1,5 +1,5 @@
 /**
- * The core module `core-contract-logs-full`: the MIP-0002 events of every block, as the shared item `contract-logs`
+ * The core module `core-contract-logs`: the MIP-0002 events of every block, as the shared item `contract-logs`
  * (`../contract-logs/`) and its tables `contract_logs.logs` and `contract_logs.unresolved`. It takes them one of two
  * ways, chosen by whether `core-ledger-state` runs at the block:
  *
@@ -40,8 +40,8 @@
  *
  * **At `on-db-write`** it writes the item's logs and its unresolved sites, one statement each (none for none).
  *
- * The declaration ({@link CORE_CONTRACT_LOGS_FULL}) is a constant over its readers and rule; a negative control's build
- * composes its own with {@link coreContractLogsFull}.
+ * The declaration ({@link CORE_CONTRACT_LOGS}) is a constant over its readers and rule; a negative control's build
+ * composes its own with {@link coreContractLogs}.
  */
 
 import { z } from "zod";
@@ -63,10 +63,10 @@ import {
 } from "../contract-logs/contract-logs.js";
 import { type BlockTransaction, blockParsedItemOf } from "../core-block-parsed/core-block-parsed.js";
 import { VM_LOGS_ITEM } from "../core-ledger-state/core-ledger-state.js";
-import { CONTRACT_LOG_SITES_ITEM, CONTRACT_LOG_SITES_TASK, CORE_CONTRACT_LOGS_FULL_ID } from "./task.js";
+import { CONTRACT_LOG_SITES_ITEM, CONTRACT_LOG_SITES_TASK, CORE_CONTRACT_LOGS_ID } from "./task.js";
 import type { LogSite } from "./transcripts.js";
 
-export { CONTRACT_LOG_SITES_ITEM, CONTRACT_LOG_SITES_TASK, CORE_CONTRACT_LOGS_FULL_ID, LEDGERS_WITHOUT_LOGS } from "./task.js";
+export { CONTRACT_LOG_SITES_ITEM, CONTRACT_LOG_SITES_TASK, CORE_CONTRACT_LOGS_ID, LEDGERS_WITHOUT_LOGS } from "./task.js";
 
 /** Block `b`'s `vm-logs` (from `core-ledger-state`), or undefined when `core-ledger-state` does not run at it. */
 export function vmLogsOf(b: BlockContext): readonly VmLog[] | undefined {
@@ -149,8 +149,8 @@ export function transcriptLogsFrom(
   return { logs, unresolved };
 }
 
-/** What {@link coreContractLogsFull} reads with, and its rules a negative control may replace. */
-export interface CoreContractLogsFullOptions {
+/** What {@link coreContractLogs} reads with, and its rules a negative control may replace. */
+export interface CoreContractLogsOptions {
   /** The block's logs from `vm-logs`: {@link ledgerLogsOf} unless given. */
   readonly ledgerLogs?: (logs: readonly VmLog[], b: BlockContext) => readonly ContractLog[] | Promise<readonly ContractLog[]>;
   /** Where the transcripts are read: the module's ledger task (its `contract-log-sites` item) unless given. */
@@ -163,7 +163,7 @@ export interface CoreContractLogsFullOptions {
 async function sitesOf(b: BlockContext, transactions: readonly BlockTransaction[], ledger: string, reader?: TranscriptLogReader): Promise<readonly (readonly LogSite[])[]> {
   if (reader === undefined) {
     const sites = b.items.get(CONTRACT_LOG_SITES_ITEM) as readonly (readonly LogSite[])[] | undefined;
-    if (sites === undefined) throw new Error(`block ${b.height}: ${CORE_CONTRACT_LOGS_FULL_ID} has no ${CONTRACT_LOG_SITES_ITEM} item, its ledger task's`);
+    if (sites === undefined) throw new Error(`block ${b.height}: ${CORE_CONTRACT_LOGS_ID} has no ${CONTRACT_LOG_SITES_ITEM} item, its ledger task's`);
     return sites;
   }
   const calling = transactions.filter((transaction) => transaction.segments.some((segment) => segment.calls.length > 0));
@@ -174,28 +174,28 @@ async function sitesOf(b: BlockContext, transactions: readonly BlockTransaction[
 }
 
 /** Block `b`'s logs and unresolved log sites from its transcripts (see the module comment). */
-export async function transcriptLogsOf(b: BlockContext, options: CoreContractLogsFullOptions = {}): Promise<ContractLogsBlock> {
-  const { ledger, transactions } = blockParsedItemOf(b, CORE_CONTRACT_LOGS_FULL_ID);
+export async function transcriptLogsOf(b: BlockContext, options: CoreContractLogsOptions = {}): Promise<ContractLogsBlock> {
+  const { ledger, transactions } = blockParsedItemOf(b, CORE_CONTRACT_LOGS_ID);
   const outcomes = transactions.map((transaction) => transaction.outcome);
   const sites = await sitesOf(b, transactions, ledger, options.reader);
   return (options.rule ?? transcriptLogsFrom)(b.height, transactions, outcomes, sites);
 }
 
 /** Block `b`'s `contract-logs` item: from `vm-logs` when `core-ledger-state` runs at it, else from its transcripts. */
-export async function contractLogsOf(b: BlockContext, options: CoreContractLogsFullOptions = {}): Promise<ContractLogsBlock> {
+export async function contractLogsOf(b: BlockContext, options: CoreContractLogsOptions = {}): Promise<ContractLogsBlock> {
   const vmLogs = vmLogsOf(b);
   if (vmLogs === undefined) return transcriptLogsOf(b, options);
   return { logs: await (options.ledgerLogs ?? ledgerLogsOf)(vmLogs, b), unresolved: [] };
 }
 
 /**
- * `core-contract-logs-full` with `options` (see the module comment): a core module that requires `block-parsed`,
+ * `core-contract-logs` with `options` (see the module comment): a core module that requires `block-parsed`,
  * may use `vm-logs` (`core-ledger-state`'s), provides the shared `contract-logs` and its ledger task's
  * `contract-log-sites`, and may start mid-chain.
  */
-export function coreContractLogsFull(options: CoreContractLogsFullOptions = {}): DefinedModule<ModuleDeclaration> {
+export function coreContractLogs(options: CoreContractLogsOptions = {}): DefinedModule<ModuleDeclaration> {
   return defineModule({
-    id: CORE_CONTRACT_LOGS_FULL_ID,
+    id: CORE_CONTRACT_LOGS_ID,
     version: UMBRADB_VERSION,
     requires: ["block-parsed"],
     mayUse: [VM_LOGS_ITEM],
@@ -210,12 +210,12 @@ export function coreContractLogsFull(options: CoreContractLogsFullOptions = {}):
         out.put(CONTRACT_LOGS_ITEM, contractLogsBlock(logs, unresolved));
       },
       async "on-db-write"(_p, b, w) {
-        await writeLogRows(w, b.height, contractLogsItemOf(b, CORE_CONTRACT_LOGS_FULL_ID));
-        await writeUnresolvedRows(w, b.height, unresolvedLogSitesOf(b, CORE_CONTRACT_LOGS_FULL_ID));
+        await writeLogRows(w, b.height, contractLogsItemOf(b, CORE_CONTRACT_LOGS_ID));
+        await writeUnresolvedRows(w, b.height, unresolvedLogSitesOf(b, CORE_CONTRACT_LOGS_ID));
       },
     },
   });
 }
 
-/** `core-contract-logs-full` (see the module comment). */
-export const CORE_CONTRACT_LOGS_FULL = coreContractLogsFull();
+/** `core-contract-logs` (see the module comment). */
+export const CORE_CONTRACT_LOGS = coreContractLogs();

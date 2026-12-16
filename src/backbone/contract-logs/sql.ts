@@ -1,6 +1,6 @@
 /**
  * The SQL of the item `contract-logs` (`./contract-logs.ts`): its schema and tables, its migrations, and the
- * statements `core-contract-logs-full` writes each block's logs and unresolved log sites with.
+ * statements `core-contract-logs` writes each block's logs and unresolved log sites with.
  *
  * **The tables**, both append-only, are keyed by `(height, tx_index, log_index)`, where
  * `log_index` is the number of the log site in the block (`./contract-logs.ts`):

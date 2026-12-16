@@ -34,13 +34,13 @@ adheres to [Semantic Versioning](https://semver.org/).
 - The four vendored ledger packages are rebuilt with one more patch each, which gives a claim's output hash
   (`claimIntentHash`; it reads and changes nothing), so their identities change again. `ParsedTransaction` has a new
   required field, `unshielded`.
-- `core-contract-logs-fast` is merged into `core-contract-logs-full`, which may now use `vm-logs`: with
+- `core-contract-logs-full` and `core-contract-logs-fast` are one module, `core-contract-logs` (`CORE_CONTRACT_LOGS`,
+  in place of `CORE_CONTRACT_LOGS_FULL` and `CORE_CONTRACT_LOGS_FAST`), which may use `vm-logs`: with
   `core-ledger-state` it stores the ledger's logs, and without it reads them from the transcripts and starts at any
   height. Read from the transcripts, a partially successful transaction's fallible logs are taken as failed, also
   those of a segment that applied (best effort): `contract_logs` migration `003` deletes the `partial-transaction`
   unresolved sites and narrows `reason` to `not-a-literal` and `conditional`. A database that ran
-  `core-contract-logs-fast` is refused at startup and must be synced again; one that ran `core-contract-logs-full`
-  applies `003` in place.
+  either earlier module is refused at startup and must be synced again.
 - Chain events are stored in typed tables, and each transaction's outcome on its own row. A database synced by an
   earlier build must be synced again, as above (`core-chain-events`' migration `001` changed):
   - `core_chain_events.events` is replaced by one table per kind of event, a column per field: `extrinsics`
@@ -68,7 +68,7 @@ adheres to [Semantic Versioning](https://semver.org/).
   `Pallet::Name` (operator guide). `taggedAddress` is no longer exported, and `MIDNIGHT_SYSTEM` has no `bytes` key.
 
 ### Changed
-- The transcript reading of `core-contract-logs-full` is linear in a program's length (one pass), where it scanned the
+- The transcript reading of `core-contract-logs` is linear in a program's length (one pass), where it scanned the
   operations before each `log`.
 
 ### Added

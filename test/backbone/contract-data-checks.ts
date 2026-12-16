@@ -1,6 +1,6 @@
 import { CORE_BLOCK_PARSED } from "../../src/backbone/core-block-parsed/core-block-parsed.js";
 import { CORE_CHAIN_EVENTS } from "../../src/backbone/core-chain-events/core-chain-events.js";
-import { CORE_CONTRACT_LOGS_FULL } from "../../src/backbone/core-contract-logs-full/core-contract-logs-full.js";
+import { CORE_CONTRACT_LOGS } from "../../src/backbone/core-contract-logs/core-contract-logs.js";
 import { CORE_CONTRACT_STATES } from "../../src/backbone/core-contract-states/core-contract-states.js";
 import type { ChainOutcome } from "../../src/ledger/types.js";
 import type { ModuleDeclaration } from "../../src/modules/declaration.js";
@@ -452,11 +452,11 @@ export async function stateProblems(db: ProcessDatabase, status: ProcessStatus, 
   return problems;
 }
 
-/** `core-ledger-state` and the modules it requires, with `core-contract-states` and `core-contract-logs-full`. */
-export const FULL_CORE: readonly ModuleDeclaration[] = Object.freeze([...LEDGER_CORE, CORE_CONTRACT_STATES, CORE_CONTRACT_LOGS_FULL]);
+/** `core-ledger-state` and the modules it requires, with `core-contract-states` and `core-contract-logs`. */
+export const FULL_CORE: readonly ModuleDeclaration[] = Object.freeze([...LEDGER_CORE, CORE_CONTRACT_STATES, CORE_CONTRACT_LOGS]);
 
-/** `core-contract-logs-full` without `core-ledger-state`: the chain's core modules it requires, and it. */
-export const TRANSCRIPT_CORE: readonly ModuleDeclaration[] = Object.freeze([CORE_CHAIN_EVENTS, CORE_BLOCK_PARSED, CORE_CONTRACT_LOGS_FULL]);
+/** `core-contract-logs` without `core-ledger-state`: the chain's core modules it requires, and it. */
+export const TRANSCRIPT_CORE: readonly ModuleDeclaration[] = Object.freeze([CORE_CHAIN_EVENTS, CORE_BLOCK_PARSED, CORE_CONTRACT_LOGS]);
 
 /** What a run gave: the status when it settled, the log lines, and the halt's or refusal's line where it stopped. */
 export interface Ran {

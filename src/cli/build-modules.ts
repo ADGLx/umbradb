@@ -18,7 +18,7 @@
  *   `core-digest`, and the admin parts `core-health`, `core-status`, `core-config`.
  * - The core modules, each off unless a configuration enables it, in the fixed order of the core modules:
  *   `core-chain-events`, `core-block-parsed`, `core-tx-results`, `core-ledger-state`, `core-contract-states`,
- *   `core-contract-logs-full`, `core-dust-generations`,
+ *   `core-contract-logs`, `core-dust-generations`,
  *   `core-dust-spends`, `core-ledger-parameters` and `core-unshielded`.
  */
 
@@ -28,7 +28,7 @@ import { CORE_BLOCK_PARSED } from "../backbone/core-block-parsed/core-block-pars
 import { CORE_CHAIN } from "../backbone/core-chain/index.js";
 import { CORE_CHAIN_EVENTS } from "../backbone/core-chain-events/core-chain-events.js";
 import { CORE_CONFIG } from "../backbone/core-config/core-config.js";
-import { CORE_CONTRACT_LOGS_FULL } from "../backbone/core-contract-logs-full/core-contract-logs-full.js";
+import { CORE_CONTRACT_LOGS } from "../backbone/core-contract-logs/core-contract-logs.js";
 import { CORE_CONTRACT_STATES } from "../backbone/core-contract-states/core-contract-states.js";
 import { CORE_DIGEST } from "../backbone/core-digest/index.js";
 import { CORE_DUST_GENERATIONS } from "../backbone/core-dust-generations/core-dust-generations.js";
@@ -60,7 +60,7 @@ export const CORE_MODULES: readonly ModuleDeclaration[] = Object.freeze([
   CORE_TX_RESULTS,
   CORE_LEDGER_STATE,
   CORE_CONTRACT_STATES,
-  CORE_CONTRACT_LOGS_FULL,
+  CORE_CONTRACT_LOGS,
   CORE_DUST_GENERATIONS,
   CORE_DUST_SPENDS,
   CORE_LEDGER_PARAMETERS,

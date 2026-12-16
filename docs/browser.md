@@ -93,19 +93,19 @@ export default configuration;
   modules yet.
 - **`token-metadata` and `token-metadata-api`:** the MIP-0018 modules the package ships run in the page like user
   modules: add `TOKEN_METADATA` and `TOKEN_METADATA_API` to `modules`, and their entries, `core-chain-events`',
-  `core-block-parsed`'s and `core-contract-logs-full`'s to `data.entries`, each from `run.start`. The indexer starts with
+  `core-block-parsed`'s and `core-contract-logs`'s to `data.entries`, each from `run.start`. The indexer starts with
   its database, and a new database starts no later than the network's first block with contract logs: the page's S is
   the node's finalized head, but with `token-metadata` the page starts at that block and backfills every block since
   (the log says so); a database that ran without it takes it only when its stored contract logs hold no earlier
-  MIP-0018 event. `core-contract-logs-full` gives the ledger's own logs when `core-ledger-state` runs; the page has no
+  MIP-0018 event. `core-contract-logs` gives the ledger's own logs when `core-ledger-state` runs; the page has no
   `core-ledger-state`, so it reads the logs from the transcripts, which is best effort: a partly successful
   transaction's fallible logs are taken as failed, also those of a fallible segment that applied, with no mark, so a
   metadata change made there is missed. The API's tokens route
   ([token-metadata-api.md](token-metadata-api.md)) answers through the page's `api` calls.
   `test/features/token-metadata-api/fixtures/browser-configuration.ts` is a complete configuration.
-- **A page database that ran `core-contract-logs-fast`** (an earlier build's development-only module) is refused at
-  startup: its history records that module, which this build does not have. Renaming the entry to
-  `core-contract-logs-full` is not enough. Delete the page's storage (its OPFS directory) and let it sync again.
+- **A page database that ran `core-contract-logs-fast`** (an earlier build's module) is refused at startup: its
+  history records that module, which this build does not have. Renaming the entry to `core-contract-logs` is not
+  enough. Delete the page's storage (its OPFS directory) and let it sync again.
 - **Nothing listens:** a configuration that writes `listen.api` is refused (`network-address-conflict`, `unused`).
   `test/browser/fixtures/configuration.ts` is a complete example with a user module.
 - **Imports:** the default and the tests' configuration import UmbraDB from the repository's `src/` and

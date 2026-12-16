@@ -1,5 +1,5 @@
 /**
- * What `core-contract-logs-full` reads in a transaction's transcripts when `core-ledger-state` is off: each `log`
+ * What `core-contract-logs` reads in a transaction's transcripts when `core-ledger-state` is off: each `log`
  * operation of each contract call, in the order the ledger would run them, with the value it logs when the transcript
  * itself fixes it, or else the reason it does not. The native transaction and the package go in; plain data comes out.
  *

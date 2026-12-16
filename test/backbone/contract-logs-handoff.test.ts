@@ -8,7 +8,7 @@ import { PATIENCE_MS } from "./ingest-harness.js";
 
 /**
  * `[CI]`, on PostgreSQL 18 and PGlite 0.5.10 (the spec's User Story 3): `core-ledger-state` stops at h while
- * `core-contract-logs-full`'s single entry continues, straight through and through a backup at h. The log of the
+ * `core-contract-logs`'s single entry continues, straight through and through a backup at h. The log of the
  * contract's state is a log row at h (from `vm-logs`) and an unresolved site at h + 1 (from the transcripts), and every
  * height has its rows once. A configuration that stops `core-ledger-state` at h but not `core-contract-states` is
  * refused at startup.
@@ -61,10 +61,10 @@ describe.each(BACKUP_BACKENDS)("the contract-logs handoff from vm-logs to the tr
       expect(new Set((await logLines(db)).map((line) => line.split(" ")[0]))).toEqual(new Set(["2", "3", "4", "5"]));
       expect((await unresolvedLines(db)).map((line) => line.split(" ")[0])).toEqual(["4"]);
       const history = await db.query(
-        "SELECT entry_id AS id, start::text AS start, stop::text AS stop FROM core_chain.config WHERE entry_id IN ('core-contract-logs-full', 'core-ledger-state') ORDER BY entry_id",
+        "SELECT entry_id AS id, start::text AS start, stop::text AS stop FROM core_chain.config WHERE entry_id IN ('core-contract-logs', 'core-ledger-state') ORDER BY entry_id",
       );
       expect(history).toEqual([
-        { id: "core-contract-logs-full", start: "0", stop: null },
+        { id: "core-contract-logs", start: "0", stop: null },
         { id: "core-ledger-state", start: "0", stop: String(HANDOFF_H) },
       ]);
     },

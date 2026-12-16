@@ -22,7 +22,7 @@ import { blockLogs, causes, contract, domain, eventData, getTokens, log, miscDat
  * - A `Misc` log with an unknown tag halts the block with `callback-error` naming height, transaction, log
  *   and tag; the negative control, a reader that skips unknown tags, lets the block commit.
  * - S7: of two candidates in one transaction, one malformed, the malformed one leaves nothing and the other is
- *   applied; and an unresolved log site (as `core-contract-logs-full` gives one) is never applied and leaves nothing,
+ *   applied; and an unresolved log site (as `core-contract-logs` gives one) is never applied and leaves nothing,
  *   while it still counts among its transaction's sites.
  *   **Negative control:** numbering a transaction's events from its first log alone, as before unresolved sites, moves
  *   the valid event onto the site's position.
@@ -62,7 +62,7 @@ const D2 = domain(0x22);
 const otherValid = eventData(D2, 1, commonRecords({ name: "Beta", symbol: "BETA" }));
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");
 
-/** An unresolved log site of contract `A`, as `core-contract-logs-full` gives one from the transcripts. */
+/** An unresolved log site of contract `A`, as `core-contract-logs` gives one from the transcripts. */
 const site = (transaction: number, index: number, reason: UnresolvedLogSite["reason"]): UnresolvedLogSite => ({
   transaction,
   index,

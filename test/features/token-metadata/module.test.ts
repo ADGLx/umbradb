@@ -41,7 +41,7 @@ describe.each(PROCESS_BACKENDS)("token-metadata's start on $name", (backend: Pro
     ]);
   }, 240_000);
 
-  it("a new database at S = 1,000,000 with core-contract-logs-full and the module from S starts (a new database at the tip)", async () => {
+  it("a new database at S = 1,000,000 with core-contract-logs and the module from S starts (a new database at the tip)", async () => {
     const db = await backend.database();
     await runTo(db, { start: 1_000_000, head: 1_000_002, transcripts: true });
     expect(await db.query("SELECT count(*)::int AS n FROM token_metadata.tokens")).toEqual([{ n: 0 }]);
@@ -107,7 +107,7 @@ describe.each(PROCESS_BACKENDS)("token-metadata's start on $name", (backend: Pro
   it("refuses it when a log site below its start is unresolved, since that site may be an event", async () => {
     const site = { transaction: 0, index: 0, address: contract(1), entryPoint: new Uint8Array(), reason: "not-a-literal" as const, segment: 0, fallible: false, call: 0, op: 0 };
     const run = await addedLater({ start: 0, head: 5, unresolved: new Map([[2n, [site]]]) });
-    refused(run, /^height 2 has a log site core-contract-logs-full could not read/);
+    refused(run, /^height 2 has a log site core-contract-logs could not read/);
   }, 240_000);
 
   it("refuses it when contract logs were not stored from S: the provider started at 4", async () => {

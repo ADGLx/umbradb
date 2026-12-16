@@ -19,7 +19,7 @@ import { findTape } from "../../tape/real/real-tapes.js";
 
 /**
  * The browser build in headless Chrome, served the preprod tape `preprod-3348334-3348534` by a tape node, with a
- * configuration listing `core-contract-logs-full`, `token-metadata` and `token-metadata-api`
+ * configuration listing `core-contract-logs`, `token-metadata` and `token-metadata-api`
  * (`./fixtures/browser-configuration.ts`). The page asks to start above preprod's first block with contract logs (as a
  * page starting at the node's finalized head would), so the database starts at that block, the indexer's latest start,
  * and backfills from it (its database records that block as its start); it then answers the tokens route as the server does:
@@ -42,7 +42,7 @@ const BODIES = [{ contract: `0x${"00".repeat(32)}` }, { colors: [`0x${"00".repea
 
 const PRESENT = findTape(TAPE).found;
 
-/** With `core-contract-logs-full` reading the transcripts: the page has no `core-ledger-state`. */
+/** With `core-contract-logs` reading the transcripts: the page has no `core-ledger-state`. */
 (PRESENT ? describe : describe.skip)("token-metadata in the browser build", () => {
   let server: PageServer;
   let node: TapeNode;

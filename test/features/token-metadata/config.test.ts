@@ -5,13 +5,13 @@ import { type InstalledProject, installedProject, runNode } from "../../examples
 
 /**
  * Task 4.3: a configuration file of an installed project that imports `TOKEN_METADATA` from `umbradb`, lists it in its
- * `modules` and writes its entry with `TOKEN_METADATA.entry(...)`, with `core-contract-logs-full` and the core modules it
+ * `modules` and writes its entry with `TOKEN_METADATA.entry(...)`, with `core-contract-logs` and the core modules it
  * and the module require, passes `umbradb config check`. **Negative control:** the same file with the entry but without
  * the module in its `modules` fails it. (`config check` does not resolve the modules' items; a missing provider is
  * refused at startup.)
  */
 
-const config = (listed: boolean) => `import { CORE_BLOCK_PARSED, CORE_CHAIN_EVENTS, CORE_CONTRACT_LOGS_FULL, coreEntry, defineConfig, TOKEN_METADATA, TOKEN_METADATA_API } from "umbradb";
+const config = (listed: boolean) => `import { CORE_BLOCK_PARSED, CORE_CHAIN_EVENTS, CORE_CONTRACT_LOGS, coreEntry, defineConfig, TOKEN_METADATA, TOKEN_METADATA_API } from "umbradb";
 
 export const modules = [${listed ? "TOKEN_METADATA, TOKEN_METADATA_API" : ""}];
 
@@ -30,7 +30,7 @@ export default defineConfig({
     }),
     CORE_CHAIN_EVENTS.entry({ start, config: {} }),
     CORE_BLOCK_PARSED.entry({ start, config: {} }),
-    CORE_CONTRACT_LOGS_FULL.entry({ start, config: {} }),
+    CORE_CONTRACT_LOGS.entry({ start, config: {} }),
     TOKEN_METADATA.entry({ start, config: {} }),
     TOKEN_METADATA_API.entry({ start, config: {} }),
   ],

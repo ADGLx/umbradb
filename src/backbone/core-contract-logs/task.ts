@@ -1,5 +1,5 @@
 /**
- * `core-contract-logs-full`'s ledger task, which reads the logs without needing the ledger state. It runs in the ledger
+ * `core-contract-logs`'s ledger task, which reads the logs without needing the ledger state. It runs in the ledger
  * worker on the block's one parse (`nativeTransaction` of the kept arrays) and gives each transaction's `log` sites
  * (`./transcripts.ts`) as plain data.
  *
@@ -15,7 +15,7 @@ import type { LedgerTask, LedgerTaskBlock } from "../../ledger/types.js";
 import { type LogSite, logSitesOf } from "./transcripts.js";
 
 /** The module's id. */
-export const CORE_CONTRACT_LOGS_FULL_ID = "core-contract-logs-full";
+export const CORE_CONTRACT_LOGS_ID = "core-contract-logs";
 
 /** The `block` item the task's result becomes: each transaction's `log` sites, in `block-parsed`'s order. */
 export const CONTRACT_LOG_SITES_ITEM = "contract-log-sites";

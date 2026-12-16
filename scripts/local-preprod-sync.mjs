@@ -101,7 +101,7 @@ const ADMIN_ANSWERS_MS = 600_000;
 /** The chain, ledger and contract core modules, from 0. */
 const CORE_MODULES = Object.freeze([
   "CORE_CHAIN_EVENTS", "CORE_BLOCK_PARSED", "CORE_TX_RESULTS", "CORE_LEDGER_STATE", "CORE_CONTRACT_STATES",
-  "CORE_CONTRACT_LOGS_FULL",
+  "CORE_CONTRACT_LOGS",
 ]);
 /** The stored node count and the height it is read at, in one statement, so one snapshot. */
 const NODE_COUNT_SQL =
