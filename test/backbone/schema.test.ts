@@ -353,6 +353,22 @@ const FINAL: Readonly<Record<string, Expected>> = {
     ],
     indexes: [],
   },
+  "core_contract_tx_states.states": {
+    columns: [
+      "contract_address bytea NOT NULL",
+      "height bigint NOT NULL",
+      "tx_index integer NOT NULL",
+      "state_key bytea NOT NULL",
+    ],
+    constraints: [
+      "CHECK ((height >= 0))",
+      "CHECK ((octet_length(contract_address) = 32))",
+      "CHECK ((octet_length(state_key) = 32))",
+      "CHECK ((tx_index >= 0))",
+      "PRIMARY KEY (contract_address, height, tx_index)",
+    ],
+    indexes: [],
+  },
   "core_digest.checkpoints": {
     columns: [
       "height bigint NOT NULL",
