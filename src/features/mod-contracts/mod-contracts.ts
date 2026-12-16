@@ -82,7 +82,8 @@ export const EVENTS_INDEX = Object.freeze({ item: CONTRACT_LOGS_ITEM, table: "lo
 
 /** The topic `mod-contracts.states`: its message, and its filter on the message's `address`, which a subscription must give. */
 export const MOD_CONTRACTS_STATES = defineTopic("states", StateMessage, {
-  description: "A contract whose state the block recorded, with the state's key, for the contracts a subscription names.",
+  description:
+    "A contract whose state the block recorded, with the state's key, for the contracts a subscription names. To catch up from S, the last height applied, read getStates with since=S, keep the rows at or below H, the height of the subscribed answer, and apply frames from H + 1 only.",
   filter: { address: { max: MAX_FILTER_ADDRESSES } },
   indexBy: "address",
 });
@@ -94,7 +95,8 @@ export function stateMessages(rows: readonly ContractStateRow[]): StateMessage[]
 
 /** The topic `mod-contracts.events`: its message, and its filter on `address`, required, and on `eventType`, optional. */
 export const MOD_CONTRACTS_EVENTS = defineTopic("events", EventMessage, {
-  description: "A MIP-0002 event a contract logged, as getEvents gives it with the contract's address, for the contracts (and optionally the event types) a subscription names.",
+  description:
+    "A MIP-0002 event a contract logged, as getEvents gives it with the contract's address, for the contracts (and optionally the event types) a subscription names. To catch up from S, the last height applied, read getEvents with fromHeight=S+1 and toHeight=H, the height of the subscribed answer, and apply frames from H + 1 only.",
   filter: { address: { max: MAX_FILTER_ADDRESSES }, eventType: { optional: true, max: LOG_EVENT_TYPES.length } },
   indexBy: "address",
 });
