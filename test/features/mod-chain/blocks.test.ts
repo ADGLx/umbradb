@@ -493,6 +493,45 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
         ["core-short", 103n, null, ["short"]],
       ]);
     });
+
+    it("ends a revision at the next revision of its entry, whatever its own stop: a later revision with a stop ends the entry there", async () => {
+      const LEDGER = ["ledger-state", "ledger-events", "segment-results"];
+      await withChain(
+        async (db) => {
+          // The revision from S has no stop of its own, and the one from 103 stops at 104: nothing provides zswap at 105.
+          const stopped = await refusal(db, { from: "100", include: "zswap" });
+          expect(stopped).toMatchObject({ kind: "failed-precondition", code: "part-unavailable" });
+          expect(stopped.message).toBe("the part zswap needs the core module core-ledger-state, which is not active at the committed height");
+          // Read at 104, both revisions cover the span.
+          expect(await ask(db, { from: "100", to: "104", include: "zswap" }, 104n)).toMatchObject({ to: "104", next: null });
+          expect(await covered(db, 100n, 105n, [{ part: "zswap", item: "ledger-events", module: "core-ledger-state" }], () => true, 104n)).toBe(104n);
+        },
+        [
+          ["core-ledger-state", S, null, LEDGER],
+          ["core-ledger-state", 103n, 104n, LEDGER],
+          ["core-unshielded", S, null, ["unshielded-outputs"]],
+        ],
+      );
+    });
+
+    it("ends an item's heights where a later revision of its entry no longer provides it", async () => {
+      await withChain(
+        async (db) => {
+          expect(await covered(db, 100n, 105n)).toBe(101n);
+          const error = await covered(db, 102n, 105n);
+          expect(error).toMatchObject({ kind: "out-of-range", code: "not-recorded" });
+          expect((error as RouteError).message).toBe("from: the part mints needs core-token-mints, active at heights 100–101, 104–105");
+          // The entry's revision at the committed height does not provide the item: the part is not served.
+          const gone = await covered(db, 100n, 103n, [NEED], () => true, 103n);
+          expect(gone).toMatchObject({ code: "part-unavailable" });
+        },
+        [
+          ["core-token-mints", 100n, null, ["token-mints"]],
+          ["core-token-mints", 102n, null, ["other-item"]],
+          ["core-token-mints", 104n, null, ["token-mints"]],
+        ],
+      );
+    });
   });
 
   it("FR-010: builds the module's indexes on core_unshielded.outputs and core_contract_states.states where their modules run", async () => {
