@@ -1,4 +1,6 @@
+import { type ContractLog, contractLogsBlock, type UnresolvedLogSite } from "../../../src/backbone/contract-logs/contract-logs.js";
 import type { ContractStateRow } from "../../../src/backbone/core-contract-states/sql.js";
+import type { LogEventType } from "../../../src/ledger/types.js";
 import type { BlockContext } from "../../../src/modules/declaration.js";
 
 /**
@@ -25,6 +27,43 @@ export function blockOf(height: bigint, items: Readonly<Record<string, unknown>>
     settings: {},
     active: () => true,
     continues: true,
+  };
+}
+
+/** The `contract-logs` item of a block that logged no event. */
+export const NO_LOGS: Readonly<Record<string, unknown>> = Object.freeze({ "contract-logs": contractLogsBlock([]) });
+
+/** The entry point `transfer`, as bytes. */
+export const TRANSFER = new TextEncoder().encode("transfer");
+
+/** The hash of transaction `index` of the block at `height` in these fixtures. */
+export const txHashAt = (height: bigint, index: number): Uint8Array => hash(0x20 + index).map((byte, i) => (i === 0 ? Number(height & 0xffn) : byte));
+
+/** A log of `address` in transaction `transaction`, numbered `index` in its block, of `eventType` with `data`. */
+export function logOf(
+  address: Uint8Array,
+  transaction: number,
+  index: number,
+  eventType: LogEventType,
+  data: Uint8Array,
+  options: { readonly version?: number; readonly entryPoint?: Uint8Array; readonly segment?: number } = {},
+): ContractLog {
+  return { transaction, index, address, entryPoint: options.entryPoint ?? TRANSFER, logicalSegment: options.segment ?? 0, version: options.version ?? 1, eventType, data };
+}
+
+/**
+ * The items a block of `logs` gives the events topic: `contract-logs` (with `unresolved` sites, as the development-only
+ * provider gives them), `block-parsed` with `transactions` transactions and `block-header` with `specVersion`.
+ */
+export function eventItems(
+  height: bigint,
+  logs: readonly ContractLog[],
+  options: { readonly transactions?: number; readonly specVersion?: number; readonly unresolved?: readonly UnresolvedLogSite[] } = {},
+): Readonly<Record<string, unknown>> {
+  return {
+    "contract-logs": contractLogsBlock(logs, options.unresolved ?? []),
+    "block-parsed": { ledger: "v9", transactions: Array.from({ length: options.transactions ?? 2 }, (_, index) => ({ index, hash: txHashAt(height, index) })) },
+    "block-header": { specVersion: options.specVersion ?? 2_001_100, timestampMs: 1_764_321_156_000n },
   };
 }
 

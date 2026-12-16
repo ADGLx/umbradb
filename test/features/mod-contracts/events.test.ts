@@ -1,13 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { contractLogsBlock } from "../../../src/backbone/contract-logs/contract-logs.js";
 import { CONTRACT_LOGS_MIGRATIONS } from "../../../src/backbone/contract-logs/sql.js";
 import { CORE_BLOCK_COMMIT_MIGRATIONS } from "../../../src/backbone/core-block-commit/sql.js";
 import { CORE_BLOCK_PARSED_MIGRATIONS } from "../../../src/backbone/core-block-parsed/sql.js";
 import type { Database } from "../../../src/db/api.js";
 import { decodeEventFields } from "../../../src/features/mod-contracts/decode.js";
 import type { StateSource } from "../../../src/features/mod-contracts/handlers.js";
+import { MOD_CONTRACTS, MOD_CONTRACTS_EVENTS } from "../../../src/features/mod-contracts/mod-contracts.js";
 import { routesOf } from "../../../src/features/mod-contracts/routes.js";
-import { EventFields } from "../../../src/features/mod-contracts/schemas.js";
+import { EventFields, EventMessage } from "../../../src/features/mod-contracts/schemas.js";
+import { UMBRADB_VERSION } from "../../../src/config/build.js";
+import type { ProcessContext } from "../../../src/modules/declaration.js";
 import type { LogEventType } from "../../../src/ledger/types.js";
 import { RouteError } from "../../../src/modules/route.js";
 import { BACKENDS } from "../../db/backends.js";
@@ -24,7 +28,9 @@ import { DECODER_CASES } from "./decoder-cases.js";
  * - a pass shows no event above its first page's committed height while blocks commit;
  * - each event's fields decoded, and an event whose data does not decode keeps its place and its bytes;
  * - `unresolvedSites` counts each of the contract's sites in the positions the pass covers once;
- * - the refusals: `empty-range`, `cursor-mismatch`, `invalid-cursor`, `height-ahead`, and the input schema's.
+ * - the refusals: `empty-range`, `cursor-mismatch`, `invalid-cursor`, `height-ahead`, and the input schema's;
+ * - the topic `mod-contracts.events`: its messages of each block, from the block items the rows were written from, equal
+ *   the route's events, field for field.
  */
 
 const HEAD = 50n;
@@ -145,6 +151,13 @@ type Answer = {
 
 const { getEvents } = routesOf({ states: {} as StateSource, parametersAt: async () => null });
 
+const context: ProcessContext = {
+  items: new Map(),
+  revisions: [{ start: 0n, stop: null, version: UMBRADB_VERSION, settings: {} }],
+  publish: () => undefined,
+  provided: () => false,
+};
+
 describe.each(BACKENDS)("mod-contracts' getEvents on $name", (backend) => {
   let db: Database;
   beforeAll(async () => {
@@ -263,6 +276,48 @@ describe.each(BACKENDS)("mod-contracts' getEvents on $name", (backend) => {
     }
     expect(await refusal({ address: hex(X), cursor: "bm90LWEtY3Vyc29y" })).toEqual({ kind: "invalid-argument", code: "invalid-cursor" });
     expect(await refusal({ address: hex(X), cursor: nextCursor }, 49n)).toEqual({ kind: "out-of-range", code: "height-ahead" });
+  });
+
+  it("FR-023: each mod-contracts.events message, without its address, equals the getEvents item at the same position, field for field", async () => {
+    // The module's messages of blocks 1 to 50, from the block items the stored rows were written from.
+    const messages: Record<string, unknown>[] = [];
+    for (let height = 1n; height <= HEAD; height++) {
+      const logs = logsOf(height).map((log) => ({
+        transaction: log.txIndex,
+        index: log.logIndex,
+        address: log.contract,
+        entryPoint: log.contract === X ? TRANSFER : NOT_UTF8,
+        logicalSegment: log.txIndex,
+        version: log.version,
+        eventType: log.eventType,
+        data: log.data,
+      }));
+      const b = {
+        height,
+        hash: blockHash(height),
+        parentHash: blockHash(height - 1n),
+        items: new Map<string, unknown>([
+          ["contract-states", []],
+          ["contract-logs", contractLogsBlock(logs)],
+          ["block-parsed", { ledger: "v9", transactions: [0, 1].map((index) => ({ index, hash: txHash(height, index) })) }],
+          ["block-header", { specVersion: height < 25n ? SPEC_A : SPEC_B, timestampMs: 0n }],
+        ]),
+        settings: {},
+        active: () => true,
+        continues: true,
+      };
+      const topics = { emit: (topic: unknown, value: unknown) => topic === MOD_CONTRACTS_EVENTS && messages.push(z.encode(EventMessage, value as EventMessage) as Record<string, unknown>) };
+      await MOD_CONTRACTS.points["on-db-write"]?.(context, b, {} as never, topics as never);
+    }
+    expect(messages).toHaveLength(Number(HEAD) * 7);
+    for (const contract of [X, Y]) {
+      const items = (await pass({ address: hex(contract), limit: 1000 })).flatMap((page) => page.events);
+      const own = messages.filter((message) => message.address === hex(contract)).map(({ address: _, ...event }) => event);
+      expect(own).toEqual(items);
+      expect(items.length).toBeGreaterThan(0);
+    }
+    // The undecodable ones too.
+    expect(messages.find((message) => position(message) === "41/1/5")).toMatchObject({ fields: null, fieldsError: "unknown-serialization" });
   });
 });
 
