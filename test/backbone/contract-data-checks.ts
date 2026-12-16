@@ -1,13 +1,12 @@
 import { CORE_BLOCK_PARSED } from "../../src/backbone/core-block-parsed/core-block-parsed.js";
 import { CORE_CHAIN_EVENTS } from "../../src/backbone/core-chain-events/core-chain-events.js";
-import { CORE_CONTRACT_LOGS_FAST } from "../../src/backbone/core-contract-logs-fast/core-contract-logs-fast.js";
-import { CORE_CONTRACT_LOGS_FULL } from "../../src/backbone/core-contract-logs-full/core-contract-logs-full.js";
+import { CORE_CONTRACT_LOGS } from "../../src/backbone/core-contract-logs/core-contract-logs.js";
 import { CORE_CONTRACT_STATES } from "../../src/backbone/core-contract-states/core-contract-states.js";
 import type { ChainOutcome } from "../../src/ledger/types.js";
 import type { ModuleDeclaration } from "../../src/modules/declaration.js";
 import type { ProcessStatus } from "../../src/runner/process.js";
 import type * as v9 from "../../vendor/ledger/v9/pkg/midnight_ledger_wasm_v9_fs.js";
-import { callTransaction, cellValue, type ContractFixture, contractFixture, NETWORK_ID, RAW, utf8 } from "../ledger/adapter-fixtures.js";
+import { callTransaction, cellValue, type ContractFixture, contractFixture, NETWORK_ID, RAW, segmentedCallTransaction, utf8 } from "../ledger/adapter-fixtures.js";
 import { nodesOfTagged, rebuildTagged } from "../ledger/stored-values.js";
 import type { ProcessDatabase } from "../runner/process-backends.js";
 import { CHAIN_START_MS, hex } from "./fetch-fixtures.js";
@@ -31,16 +30,17 @@ import { type LedgerScenario, ledgerScenario, type LedgerTx, RUNTIME_2_1 } from 
  * **What a scenario expects** is written from its own specification, not from the code under test.
  * - The logs are each call's literal values in the ledger's emission order: the guaranteed transcripts of every
  *   intent, then the fallible ones (`midnight-ledger` `ledger/src/semantics.rs` `apply_section`, `apply_fallible`).
- *   They are dropped for a transaction the chain failed and, for a partial success, the fallible ones are dropped.
+ *   They are dropped for a transaction the chain failed, and a fallible segment's are dropped when that segment
+ *   failed (a call's further segments, `nextSegments`, apply or fail each on its own).
  * - Each value is decoded with the package's own `decodeLogItem`: a malformed wrapper gives a version-0 `Misc` log,
  *   an oversized one gives none.
  * - Logs are numbered in the block. Their logical segment is the ledger's, 0 for every contract log: the guaranteed
  *   section's source is segment 0, and the fallible section's is `logical_segment: GUARANTEED_SEGMENT`.
- * - With `-fast` (`fastLogs`, `unresolved`), each `log` site of a v9 call that ran is, in the same order: a log, for a
- *   literal (none for an oversized one); an unresolved site `not-a-literal`, for a `log` of the tail (a value read from
- *   the contract's state); an unresolved site `partial-transaction`, for a literal of a partial success's fallible
- *   transcript (none for an oversized one). Logs and unresolved sites are numbered in the block by one count. Each
- *   call is its intent's only action, in segment 1 (`callTransaction`), so a site's segment is 1 and its call 0.
+ * - Without `core-ledger-state` (`transcriptLogs`, `unresolved`), each `log` site of a v9 call that ran is, in the same
+ *   order: a log, for a literal (none for an oversized one); an unresolved site `not-a-literal`, for a `log` of the tail
+ *   (a value read from the contract's state); nothing, for a site of a partial success's fallible transcript, which is
+ *   taken as failed. Logs and unresolved sites are numbered in the block by one count. Each call is its intent's only
+ *   action, in segment 1 (`callTransaction`), or segment 2, 3, … for further segments, so a site's call is 0.
  * - The reference replay's `ContractLog` events of each transaction are counted against the logs
  *   ({@link contractScenario} refuses a scenario that disagrees).
  * - The contract-state rows expected are those of every contract a block's transactions deploy, call or maintain (a
@@ -66,16 +66,29 @@ export interface CallTx {
   readonly logs?: readonly v9.EncodedStateValue[];
   /** Ops of the guaranteed transcript after its literal logs (a value read from state, a `branch`, a state change). */
   readonly tail?: Program;
-  /** The values {@link tail} logs, in order, for what the scenario expects (`-full` stores them; `-fast` halts). */
+  /** The values {@link tail} logs, in order, for what the scenario expects (read from `vm-logs`, they are logs; from the transcripts, unresolved sites). */
   readonly tailLogs?: readonly v9.EncodedStateValue[];
   /** Values a fallible transcript logs as literals (`ckpt`, then the logs); none for no fallible transcript. */
   readonly fallibleLogs?: readonly v9.EncodedStateValue[];
   /** The fallible transcript fails after its logs: the segment fails, the transaction is a partial success. */
   readonly fallibleFails?: boolean;
+  /**
+   * Further intents of the same transaction, at segments 2, 3, …: each a call of its own contract with only a fallible
+   * transcript (`ckpt`, then its literal logs), which fails after its logs when `fails`. Each segment applies or fails
+   * on its own; the transaction is a partial success when any fails.
+   */
+  readonly nextSegments?: readonly NextSegment[];
   /** The chain's outcome (`success` unless given); `partial` with {@link fallibleFails}. */
   readonly outcome?: ChainOutcome;
   /** The entry point; `emit` unless given. */
   readonly entryPoint?: string;
+}
+
+/** A further segment of a {@link CallTx}. */
+export interface NextSegment {
+  readonly contract: ContractFixture;
+  readonly fallibleLogs: readonly v9.EncodedStateValue[];
+  readonly fails?: boolean;
 }
 
 /** A transaction of a scenario's block. */
@@ -109,11 +122,11 @@ export type UnresolvedLine = string;
 export interface ContractScenario {
   readonly scenario: LedgerScenario;
   readonly contracts: readonly ContractFixture[];
-  /** The rows of `contract_logs.logs` with `-full`, from block 0 to the head, in key order. */
+  /** The rows of `contract_logs.logs` with `core-ledger-state`, from block 0 to the head, in key order. */
   readonly logs: readonly LogLine[];
-  /** The rows of `contract_logs.logs` with `-fast` (see the module comment). */
-  readonly fastLogs: readonly LogLine[];
-  /** The rows of `contract_logs.unresolved` with `-fast` (see the module comment); `-full` writes none. */
+  /** The rows of `contract_logs.logs` without `core-ledger-state` (see the module comment). */
+  readonly transcriptLogs: readonly LogLine[];
+  /** The rows of `contract_logs.unresolved` without `core-ledger-state` (see the module comment); with it, none. */
   readonly unresolved: readonly UnresolvedLine[];
   /** By height, the contracts (`0x` hex, byte order) whose row of `core_contract_states.states` the block writes. */
   readonly states: ReadonlyMap<bigint, readonly string[]>;
@@ -132,6 +145,17 @@ function programsOf(call: CallTx): { guaranteed: Program | undefined; fallible: 
     ? undefined
     : (["ckpt", ...literal(call.fallibleLogs ?? []), ...(call.fallibleFails === true ? ["pop" as const] : [])] as Program);
   return { guaranteed: guaranteed.length === 0 && fallible !== undefined ? undefined : guaranteed, fallible };
+}
+
+/** A further segment's fallible program (see {@link CallTx.nextSegments}). */
+function nextProgram(next: NextSegment): Program {
+  return ["ckpt", ...next.fallibleLogs.flatMap((value) => [{ push: { storage: false, value } }, "log" as const]), ...(next.fails === true ? ["pop" as const] : [])] as Program;
+}
+
+/** The chain's outcome of `call` (see {@link CallTx.outcome}). */
+function outcomeOf(call: CallTx): ChainOutcome {
+  const fails = call.fallibleFails === true || (call.nextSegments ?? []).some((next) => next.fails === true);
+  return call.outcome ?? (fails ? "partial" : "success");
 }
 
 /** The log a literal `value` gives, the VM's own decoding (`decodeLogItem`), or null for none (an oversized one). */
@@ -185,8 +209,18 @@ export async function contractScenario(options: ContractScenarioOptions): Promis
         contracts.set(hex(tx.contract.address), tx.contract);
         if (tx.kind === "deploy") return { bytes: tx.contract.deploy, kind: "regular" };
         const { guaranteed, fallible } = programsOf(tx);
-        const bytes = callTransaction(RAW[ledger], tx.contract, guaranteed, fallible, ttlAt(at), tx.entryPoint ?? "emit");
-        return { bytes, kind: "regular", outcome: tx.outcome ?? (tx.fallibleFails === true ? "partial" : "success") };
+        const next = tx.nextSegments ?? [];
+        for (const segment of next) contracts.set(hex(segment.contract.address), segment.contract);
+        const bytes =
+          next.length === 0
+            ? callTransaction(RAW[ledger], tx.contract, guaranteed, fallible, ttlAt(at), tx.entryPoint ?? "emit")
+            : segmentedCallTransaction(
+                RAW[ledger],
+                [{ contract: tx.contract, guaranteed, fallible }, ...next.map((segment) => ({ contract: segment.contract, guaranteed: undefined, fallible: nextProgram(segment) }))],
+                ttlAt(at),
+                tx.entryPoint ?? "emit",
+              );
+        return { bytes, kind: "regular", outcome: outcomeOf(tx) };
       }),
     );
   });
@@ -200,7 +234,7 @@ export async function contractScenario(options: ContractScenarioOptions): Promis
     ...(options.rootsOnly === true ? { rootsOnly: true } : {}),
   });
   const logs: LogLine[] = [];
-  const fastLogs: LogLine[] = [];
+  const transcriptLogs: LogLine[] = [];
   const unresolvedRows: UnresolvedLine[] = [];
   const states = new Map<bigint, string[]>();
   const deployed: string[] = [];
@@ -210,7 +244,7 @@ export async function contractScenario(options: ContractScenarioOptions): Promis
     const reference = scenario.heights[i + 1] as LedgerScenario["heights"][number];
     const touched = new Set<string>();
     let index = 0;
-    let fastIndex = 0;
+    let transcriptIndex = 0;
     txs.forEach((tx, t) => {
       const type = reference.types[t];
       if (tx.kind === "other") return;
@@ -223,38 +257,57 @@ export async function contractScenario(options: ContractScenarioOptions): Promis
         return;
       }
       touched.add(address);
-      const outcome = tx.outcome ?? (tx.fallibleFails === true ? "partial" : "success");
+      for (const segment of tx.nextSegments ?? []) touched.add(hex(segment.contract.address));
+      const outcome = outcomeOf(tx);
       const expectedType = outcome === "failure" ? "chain-failure" : outcome === "partial" ? "partialSuccess" : "success";
       if (type !== expectedType) throw new Error(`contractScenario: transaction ${t} at ${height} is a ${type}, not ${expectedType}: a fixture problem`);
-      const guaranteed = [...(tx.logs ?? []), ...(tx.tailLogs ?? [])];
-      const values = outcome === "failure" ? [] : [...guaranteed, ...(outcome === "partial" ? [] : (tx.fallibleLogs ?? []))];
+      const contract = plain(tx.contract.address);
+      const entry = plain(utf8(tx.entryPoint ?? "emit"));
+      // The ledger's logs: the guaranteed section, then each fallible segment that applied, in segment order. With no
+      // further segment, a partial success is the first fallible segment failing.
+      const first = tx.nextSegments === undefined ? outcome !== "partial" : tx.fallibleFails !== true;
+      const applied: { value: v9.EncodedStateValue; contract: string }[] =
+        outcome === "failure"
+          ? []
+          : [
+              ...[...(tx.logs ?? []), ...(tx.tailLogs ?? [])].map((value) => ({ value, contract })),
+              ...(first ? (tx.fallibleLogs ?? []) : []).map((value) => ({ value, contract })),
+              ...(tx.nextSegments ?? []).flatMap((segment) =>
+                segment.fails === true ? [] : segment.fallibleLogs.map((value) => ({ value, contract: plain(segment.contract.address) })),
+              ),
+            ];
       // Ledger v8 has no MIP-0002 events: its logs are not counted, and the reference's ContractLog events are raw.
-      const decoded = ledger === "v9" ? values.map(decodedLog).filter((item) => item !== null) : [];
+      const decoded =
+        ledger === "v9"
+          ? applied.flatMap(({ value, contract: at }) => {
+              const item = decodedLog(value);
+              return item === null ? [] : [{ ...item, contract: at }];
+            })
+          : [];
       const counted = (reference.events[t] ?? []).filter((name) => name === "ContractLog").length;
       const literalCount = ledger === "v9" ? decoded.length : counted;
       if ((tx.tail === undefined || tx.tailLogs !== undefined) && counted !== literalCount) {
         throw new Error(`contractScenario: transaction ${t} at ${height} emitted ${counted} contract logs, not ${literalCount}: a fixture problem`);
       }
-      const contract = plain(tx.contract.address);
-      const entry = plain(utf8(tx.entryPoint ?? "emit"));
       for (const item of decoded) {
-        logs.push([height, t, index++, contract, entry, 0, item.version, item.eventType, plain(item.data)].join(" "));
+        logs.push([height, t, index++, item.contract, entry, 0, item.version, item.eventType, plain(item.data)].join(" "));
       }
       if (ledger !== "v9" || outcome === "failure") return;
       for (const site of sitesOf(tx)) {
+        // A partial success's fallible sites are taken as failed.
+        if (outcome === "partial" && site.fallible) continue;
         const item = site.value === undefined ? undefined : decodedLog(site.value);
         if (item === null) continue;
         const unresolved = (reason: string) =>
-          unresolvedRows.push([height, t, fastIndex++, contract, entry, reason, 1, site.fallible, 0, site.op].join(" "));
+          unresolvedRows.push([height, t, transcriptIndex++, site.contract ?? contract, entry, reason, site.segment, site.fallible, 0, site.op].join(" "));
         if (item === undefined) unresolved("not-a-literal");
-        else if (outcome === "partial" && site.fallible) unresolved("partial-transaction");
-        else fastLogs.push([height, t, fastIndex++, contract, entry, 0, item.version, item.eventType, plain(item.data)].join(" "));
+        else transcriptLogs.push([height, t, transcriptIndex++, site.contract ?? contract, entry, 0, item.version, item.eventType, plain(item.data)].join(" "));
       }
     });
     if (options.upgradeAt !== undefined && i + 1 === options.upgradeAt) for (const address of deployed) touched.add(address);
     if (touched.size > 0) states.set(height, [...touched].sort());
   });
-  return { scenario, contracts: [...contracts.values()], logs, fastLogs, unresolved: unresolvedRows, states };
+  return { scenario, contracts: [...contracts.values()], logs, transcriptLogs, unresolved: unresolvedRows, states };
 }
 
 /**
@@ -262,13 +315,16 @@ export async function contractScenario(options: ContractScenarioOptions): Promis
  * is a `push` and a `log`; the fallible transcript starts with `ckpt`) and its literal value; a `log` of the tail has
  * none, since a scenario's tail logs only values read from the contract's state.
  */
-function sitesOf(call: CallTx): { value: v9.EncodedStateValue | undefined; fallible: boolean; op: number }[] {
+function sitesOf(call: CallTx): { value: v9.EncodedStateValue | undefined; fallible: boolean; op: number; segment: number; contract?: string }[] {
   const literals = call.logs ?? [];
-  const tail = (call.tail ?? []).flatMap((op, j) => (op === "log" ? [{ value: undefined, fallible: false, op: 2 * literals.length + j }] : []));
+  const tail = (call.tail ?? []).flatMap((op, j) => (op === "log" ? [{ value: undefined, fallible: false, op: 2 * literals.length + j, segment: 1 }] : []));
   return [
-    ...literals.map((value, k) => ({ value, fallible: false, op: 2 * k + 1 })),
+    ...literals.map((value, k) => ({ value, fallible: false, op: 2 * k + 1, segment: 1 })),
     ...tail,
-    ...(call.fallibleLogs ?? []).map((value, k) => ({ value, fallible: true, op: 2 * k + 2 })),
+    ...(call.fallibleLogs ?? []).map((value, k) => ({ value, fallible: true, op: 2 * k + 2, segment: 1 })),
+    ...(call.nextSegments ?? []).flatMap((next, n) =>
+      next.fallibleLogs.map((value, k) => ({ value, fallible: true, op: 2 * k + 2, segment: n + 2, contract: plain(next.contract.address) })),
+    ),
   ];
 }
 
@@ -327,14 +383,14 @@ export async function unresolvedLines(db: Pick<ProcessDatabase, "query">): Promi
 }
 
 /**
- * The `-fast` oracle: the process reached the head, and `contract_logs.logs` and `contract_logs.unresolved` hold
- * exactly the scenario's `-fast` rows (see the module comment). Each missing and each extra row is named, an
+ * The oracle without `core-ledger-state`: the process reached the head, and `contract_logs.logs` and
+ * `contract_logs.unresolved` hold exactly the scenario's transcript rows (see the module comment). Each missing and each extra row is named, an
  * unresolved one as `unresolved row …`.
  */
-export async function fastProblems(db: ProcessDatabase, status: ProcessStatus, expected: ContractScenario): Promise<string[]> {
+export async function transcriptProblems(db: ProcessDatabase, status: ProcessStatus, expected: ContractScenario): Promise<string[]> {
   return [
     ...reachedProblems(status, expected.scenario.head),
-    ...lineProblems(await logLines(db), expected.fastLogs),
+    ...lineProblems(await logLines(db), expected.transcriptLogs),
     ...lineProblems(await unresolvedLines(db), expected.unresolved).map((problem) => problem.replace(" log row ", " unresolved row ")),
   ];
 }
@@ -396,11 +452,11 @@ export async function stateProblems(db: ProcessDatabase, status: ProcessStatus, 
   return problems;
 }
 
-/** `core-ledger-state` and the modules it requires, with `core-contract-states` and `core-contract-logs-full`. */
-export const FULL_CORE: readonly ModuleDeclaration[] = Object.freeze([...LEDGER_CORE, CORE_CONTRACT_STATES, CORE_CONTRACT_LOGS_FULL]);
+/** `core-ledger-state` and the modules it requires, with `core-contract-states` and `core-contract-logs`. */
+export const FULL_CORE: readonly ModuleDeclaration[] = Object.freeze([...LEDGER_CORE, CORE_CONTRACT_STATES, CORE_CONTRACT_LOGS]);
 
-/** The chain's core modules `core-contract-logs-fast` requires, and it (development only: the tests' opt-in is on). */
-export const FAST_CORE: readonly ModuleDeclaration[] = Object.freeze([CORE_CHAIN_EVENTS, CORE_BLOCK_PARSED, CORE_CONTRACT_LOGS_FAST]);
+/** `core-contract-logs` without `core-ledger-state`: the chain's core modules it requires, and it. */
+export const TRANSCRIPT_CORE: readonly ModuleDeclaration[] = Object.freeze([CORE_CHAIN_EVENTS, CORE_BLOCK_PARSED, CORE_CONTRACT_LOGS]);
 
 /** What a run gave: the status when it settled, the log lines, and the halt's or refusal's line where it stopped. */
 export interface Ran {
@@ -443,7 +499,7 @@ export function dataOf(value: Parameters<typeof decodedLog>[0]): string {
 }
 
 /**
- * The `-full` scenario: a contract deployed at 1; at 2 a call whose guaranteed transcript logs a wrapper and whose
+ * The scenario with `core-ledger-state`: a contract deployed at 1; at 2 a call whose guaranteed transcript logs a wrapper and whose
  * fallible one logs a cell and then fails (a partial success); at 3 a call logging a cell and, in a fallible transcript
  * that succeeds, a wrapper.
  */
@@ -460,8 +516,8 @@ export async function a109Scenario(): Promise<ContractScenario> {
 }
 
 /**
- * The state-log scenario: literal logs at 2 and 4, and at 3 a literal log then a log of the contract's state, which
- * `-full` stores and `-fast` records as unresolved (`not-a-literal`).
+ * The state-log scenario: literal logs at 2 and 4, and at 3 a literal log then a log of the contract's state, , which
+ * is a log from `vm-logs` and an unresolved site (`not-a-literal`) from the transcripts.
  */
 export async function stateLogScenario(): Promise<ContractScenario> {
   const [contract] = await contractsFor("v9", 1);
@@ -480,9 +536,10 @@ export async function stateLogScenario(): Promise<ContractScenario> {
 /**
  * The numbering scenario: at 2, a partial success whose failed fallible transcript logs a literal, between a log of
  * its own guaranteed transcript and a later transaction's log; at 3, a log of the contract's state between two
- * literal logs. At 2 `-full` stores no log of the failed segment, so its later log is number 1, while `-fast` records
- * the fallible site unresolved as number 1 and the later log as number 2. At 3 both number alike, since the state's
- * log is emitted. At 4 a plain literal log is the same row with both.
+ * literal logs. At 2 neither way stores a log of the failed segment: `vm-logs` has none, and the transcript reading
+ * takes a partial success's fallible sites as failed, so the later log is number 1 both ways. At 3 both number alike,
+ * since the state's log is emitted (an unresolved site from the transcripts). At 4 a plain literal log is the same row
+ * both ways.
  */
 export async function numberingScenario(): Promise<ContractScenario> {
   const [one, two] = await contractsFor("v9", 2);
@@ -500,6 +557,27 @@ export async function numberingScenario(): Promise<ContractScenario> {
         { kind: "call", contract: one!, logs: [cell(5)] },
       ],
       [{ kind: "call", contract: one!, logs: [cell(6)] }],
+    ],
+  });
+}
+
+/**
+ * The mixed partial success (the spec's Example 3): at 2, transaction 0 logs `A` in its guaranteed transcript, `B` in
+ * a fallible segment that applies and `C` in a second fallible segment (another contract's call, segment 2) that fails;
+ * transaction 1 logs `D`. With `core-ledger-state` the rows are `A`, `B`, `D` numbered 0, 1, 2; from the transcripts,
+ * `A` and `D` numbered 0 and 1, since both fallible sites of a partial success are taken as failed.
+ */
+export async function mixedPartialScenario(): Promise<ContractScenario> {
+  const [one, two] = await contractsFor("v9", 2);
+  const cell = (byte: number) => cellValue(Uint8Array.of(byte));
+  return contractScenario({
+    ledger: "v9",
+    blocks: [
+      [{ kind: "deploy", contract: one! }, { kind: "deploy", contract: two! }],
+      [
+        { kind: "call", contract: one!, logs: [cell(0xa)], fallibleLogs: [cell(0xb)], nextSegments: [{ contract: two!, fallibleLogs: [cell(0xc)], fails: true }] },
+        { kind: "call", contract: two!, logs: [cell(0xd)] },
+      ],
     ],
   });
 }

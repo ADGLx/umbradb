@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CORE_CONTRACT_LOGS_FAST } from "../../src/backbone/core-contract-logs-fast/core-contract-logs-fast.js";
 import { CORE_MODULES } from "../../src/cli/build-modules.js";
 import type { ModuleDeclaration } from "../../src/modules/declaration.js";
 import { PROCESS_BACKENDS, type ProcessBackend, type ProcessDatabase } from "../runner/process-backends.js";
@@ -10,7 +9,7 @@ import { coreTables, type TableShape } from "./schema-catalog.js";
 /**
  * The core schemas as a process creates them, against the expected tables below, on PostgreSQL 18: the process runs the
  * synthetic chain of `./contract-data-checks.ts` (`a109Scenario`, a contract deployed and called on ledger 9) with
- * two sets of core modules, the backbone alone and every core module with the full contract log provider. Then, read
+ * two sets of core modules, the backbone alone and every core module. Then, read
  * from PostgreSQL's catalog (`./schema-catalog.ts`):
  * - the tables of the core schemas (`core_*`, `contract_logs`) are exactly the expected ones for that set, none extra
  *   and none missing; `core_chain.migrations` and the change-capture tables `core_digest_shadow.t_*` are checked by
@@ -27,8 +26,8 @@ import { coreTables, type TableShape } from "./schema-catalog.js";
 
 const postgres = PROCESS_BACKENDS.find((backend) => backend.kind === "postgres") as ProcessBackend;
 
-/** Every core module, with the full contract log provider (the fast one provides the same item). */
-const EVERY_CORE: readonly ModuleDeclaration[] = CORE_MODULES.filter((part) => part.id !== CORE_CONTRACT_LOGS_FAST.id);
+/** Every core module. */
+const EVERY_CORE: readonly ModuleDeclaration[] = CORE_MODULES;
 
 /** A table as expected: its columns, constraints and other indexes, as the catalog gives them. */
 type Expected = Omit<TableShape, "kind" | "partition">;
@@ -79,7 +78,7 @@ const FINAL: Readonly<Record<string, Expected>> = {
       "CHECK ((log_index >= 0))",
       "CHECK ((octet_length(contract_address) = 32))",
       "CHECK ((op_index >= 0))",
-      "CHECK ((reason = ANY (ARRAY['not-a-literal'::text, 'conditional'::text, 'partial-transaction'::text])))",
+      "CHECK ((reason = ANY (ARRAY['not-a-literal'::text, 'conditional'::text])))",
       "CHECK ((tx_index >= 0))",
       "PRIMARY KEY (height, tx_index, log_index)",
     ],

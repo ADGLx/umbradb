@@ -35,6 +35,13 @@ adheres to [Semantic Versioning](https://semver.org/).
 - The four vendored ledger packages are rebuilt with one more patch each, which gives a claim's output hash
   (`claimIntentHash`; it reads and changes nothing), so their identities change again. `ParsedTransaction` has a new
   required field, `unshielded`.
+- `core-contract-logs-full` and `core-contract-logs-fast` are one module, `core-contract-logs` (`CORE_CONTRACT_LOGS`,
+  in place of `CORE_CONTRACT_LOGS_FULL` and `CORE_CONTRACT_LOGS_FAST`), which may use `vm-logs`: with
+  `core-ledger-state` it stores the ledger's logs, and without it reads them from the transcripts and starts at any
+  height. Read from the transcripts, a partially successful transaction's fallible logs are taken as failed, also
+  those of a segment that applied (best effort), so an unresolved site's `reason` is `not-a-literal` or `conditional`,
+  no longer `partial-transaction` (`contract_logs` migration `002` changed). A database that ran either earlier module
+  is refused at startup and must be synced again.
 - Chain events are stored in typed tables, and each transaction's outcome on its own row. A database synced by an
   earlier build must be synced again, as above (`core-chain-events`' migration `001` changed):
   - `core_chain_events.events` is replaced by one table per kind of event, a column per field: `extrinsics`
@@ -50,8 +57,7 @@ adheres to [Semantic Versioning](https://semver.org/).
   - `core_block_parsed.transactions` holds each transaction's `outcome` and the `event_index` and `phase_index` of the
     chain event that placed it (null at block 0, and `phase_index` null for a system transaction applied outside an
     extrinsic). `core_tx_results.results` is removed: `core-tx-results` provides `tx-results` from `block-parsed`
-    and has no table, and without `core-block-parsed` no outcome is stored. `core-contract-logs-fast` requires only
-    `block-parsed`;
+    and has no table, and without `core-block-parsed` no outcome is stored;
   - an event's index under `apply-extrinsic` is `phaseIndex` (`phase_index`; only `extrinsics` has
     `extrinsic_index`): the `chain-events` item's `extrinsicIndex` and `bytes` are removed, and `block-parsed`'s
     transactions have `phaseIndex` and `outcome`;
@@ -84,6 +90,10 @@ adheres to [Semantic Versioning](https://semver.org/).
   - `holdings-passport` declares its `(contract_address, height) WHERE contract_address IS NOT NULL` index on
     `zswap_inputs` and on `zswap_outputs` in place of `events`. A module declaring a `tableIndexes` entry on
     `ledger-events`' `events` table is refused at start (`invalid-declaration`): name the kind's table instead.
+
+### Changed
+- The transcript reading of `core-contract-logs` is linear in a program's length (one pass), where it scanned the
+  operations before each `log`.
 
 ### Added
 - Unshielded outputs by address, in two modules. `core-unshielded` (`CORE_UNSHIELDED`, a core module, off by default,

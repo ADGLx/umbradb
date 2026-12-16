@@ -11,7 +11,7 @@ import { defineModule, type ModuleDeclaration } from "../../../src/modules/decla
 import type { BlockRef } from "../../../src/runner/block-source.js";
 import { inMemoryBlock } from "../../../src/runner/in-memory-source.js";
 import { UmbraError } from "../../../src/db/errors.js";
-import { FAST_CORE } from "../../backbone/contract-data-checks.js";
+import { TRANSCRIPT_CORE } from "../../backbone/contract-data-checks.js";
 import { committed, ingest } from "../../backbone/ingest-harness.js";
 import { PROCESS_BACKENDS, type ProcessBackend } from "../../runner/process-backends.js";
 import { tapeTest } from "../../tape/real/real-tapes.js";
@@ -34,7 +34,7 @@ import { stateResponse } from "./vector-adapter.js";
  * - **undeployed, the local network:** a new database configured above 0 starts at 0 (the indexer's latest start
  *   there), records the in-memory node's genesis, and serves every event; a restart against another chain's node (a
  *   new local genesis) refuses with `genesis-mismatch` and leaves the database as it was.
- * - **The networks' own tapes started mid-chain** with `core-contract-logs-fast`: preprod's and mainnet's delayed
+ * - **The networks' own tapes started mid-chain** with `core-contract-logs`: preprod's and mainnet's delayed
  *   upgrade tapes, configured from the tape's first usable block (on the old runtime), from the upgrade's first block F
  *   (the network's first block with contract logs) and from above F, which starts at F (the indexer's latest start).
  *   Each commits every height from its start to the tape's last, the database records that start, and the tokens
@@ -243,7 +243,7 @@ const TAPES: readonly TapeStarts[] = [
   { tape: "mainnet-3346039-3346239", network: "mainnet", last: 3_346_239, f: 3_346_139, starts: [3_346_040, 3_346_139, 3_346_140] },
 ];
 
-/** This is only for core-contract-logs-fast */
+/** With `core-contract-logs` reading the transcripts, which starts mid-chain. */
 describe.each(PROCESS_BACKENDS)("token-metadata on the networks' tapes from varying start heights, on $name", (backend: ProcessBackend) => {
   for (const tape of TAPES) {
     for (const start of tape.starts) {
@@ -261,7 +261,7 @@ describe.each(PROCESS_BACKENDS)("token-metadata on the networks' tapes from vary
             const run = await ingest(db, records, {
               start: BigInt(start),
               stop: BigInt(tape.last),
-              core: FAST_CORE,
+              core: TRANSCRIPT_CORE,
               user: MODULES,
               settings: { network: tape.network, listen: { api: "127.0.0.1:0" } },
             });
