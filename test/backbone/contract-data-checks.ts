@@ -99,6 +99,11 @@ export interface ContractScenarioOptions {
    * ledger worker gives the reference's (as a probe showed), so such a scenario holds the process to the reference only.
    */
   readonly rootsOnly?: boolean;
+  /**
+   * Give each applied deploy and each call that touched its contract (the per-transaction rule) the chain's
+   * `ContractDeploy` or `ContractCall` event, so `core_chain_events.contract_actions` holds them. None unless true.
+   */
+  readonly actions?: boolean;
   /** Also expect the per-transaction rows ({@link ContractScenario.txStates}); ledger v9 without an upgrade only. */
   readonly perTransaction?: boolean;
 }
@@ -196,10 +201,13 @@ export async function contractScenario(options: ContractScenarioOptions): Promis
       txs.map((tx): LedgerTx => {
         if (tx.kind === "other") return tx.tx;
         contracts.set(hex(tx.contract.address), tx.contract);
-        if (tx.kind === "deploy") return { bytes: tx.contract.deploy, kind: "regular" };
+        const address = tx.contract.address;
+        if (tx.kind === "deploy") return { bytes: tx.contract.deploy, kind: "regular", ...(options.actions === true ? { actions: [{ kind: "deploy", address }] } : {}) };
         const { guaranteed, fallible } = programsOf(tx);
         const bytes = callTransaction(RAW[ledger], tx.contract, guaranteed, fallible, ttlAt(at), tx.entryPoint ?? "emit");
-        return { bytes, kind: "regular", outcome: tx.outcome ?? (tx.fallibleFails === true ? "partial" : "success") };
+        const outcome = tx.outcome ?? (tx.fallibleFails === true ? "partial" : "success");
+        const applied = outcome === "success" || (outcome === "partial" && guaranteed !== undefined);
+        return { bytes, kind: "regular", outcome, ...(options.actions === true && applied ? { actions: [{ kind: "call", address }] } : {}) };
       }),
     );
   });

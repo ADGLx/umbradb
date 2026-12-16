@@ -5,7 +5,9 @@ import { insertBlockRow, insertRuntimeRow } from "../../../src/backbone/core-blo
 import { CORE_BLOCK_PARSED } from "../../../src/backbone/core-block-parsed/core-block-parsed.js";
 import { insertTransactionRows } from "../../../src/backbone/core-block-parsed/sql.js";
 import { CORE_CHAIN_MIGRATION } from "../../../src/backbone/core-chain/sql.js";
+import { CORE_CHAIN_EVENTS } from "../../../src/backbone/core-chain-events/core-chain-events.js";
 import { CORE_CONTRACT_STATES } from "../../../src/backbone/core-contract-states/core-contract-states.js";
+import { CORE_CONTRACT_TX_STATES } from "../../../src/backbone/core-contract-tx-states/core-contract-tx-states.js";
 import { CORE_LEDGER_STATE } from "../../../src/backbone/core-ledger-state/core-ledger-state.js";
 import { CORE_UNSHIELDED } from "../../../src/backbone/core-unshielded/core-unshielded.js";
 import type { Database, ReadHandle } from "../../../src/db/api.js";
@@ -15,9 +17,9 @@ import { TABLE_INDEX_PREFIX } from "../../../src/db/table-indexes.js";
 import { contractsOf, partsOf } from "../../../src/features/mod-chain/blocks.js";
 import type { ChainRouteOptions } from "../../../src/features/mod-chain/handlers.js";
 import { MOD_CHAIN } from "../../../src/features/mod-chain/mod-chain.js";
-import { coveredEnd, type PartNeed } from "../../../src/features/mod-chain/parts.js";
+import { activeHeights, coveredEnd, type PartNeed } from "../../../src/features/mod-chain/parts.js";
 import { routesOf } from "../../../src/features/mod-chain/routes.js";
-import { UNSHIELDED_IN_SQL, ZSWAP_TREE_IN_SQL } from "../../../src/features/mod-chain/sql.js";
+import { CONTRACT_ACTIONS_IN_SQL, CONTRACT_STATES_IN_SQL, UNSHIELDED_IN_SQL, ZSWAP_TREE_IN_SQL } from "../../../src/features/mod-chain/sql.js";
 import { encodeUnshieldedAddress } from "../../../src/helpers/bech32m.js";
 import { tableIndexRequests } from "../../../src/modules/adapters.js";
 import type { ModuleDeclaration } from "../../../src/modules/declaration.js";
@@ -32,7 +34,10 @@ import { BACKENDS } from "../../db/backends.js";
  * - the byte bound: the answer stops after the block that reaches it, and holds at least one;
  * - each block is `getBlock`'s; `skip=empty` leaves out empty blocks but the answer's last;
  * - the refusals, and the parts' coverage by the configuration history (`coveredEnd`);
- * - the indexes the module declares on `core_unshielded.outputs` and `core_contract_states.states`.
+ * - the indexes the module declares on `core_unshielded.outputs`, `core_contract_states.states` and
+ *   `core_contract_tx_states.states`;
+ * - the part `contracts`' actions where the tapes of `./blocks-contracts.test.ts` have none (a maintenance update, a
+ *   stored hash that is not the event's), and the heights at which the states after each transaction are given.
  */
 
 const bytes = (byte: number): Uint8Array => new Uint8Array(32).fill(byte);
@@ -58,7 +63,7 @@ const CHAIN: readonly (readonly [bigint, readonly Tx[]])[] = [
 ];
 
 type TestPart = MigrationPart & SchemaModule;
-const CORE = [CORE_BLOCK_COMMIT, CORE_BLOCK_PARSED, CORE_LEDGER_STATE, CORE_CONTRACT_STATES, CORE_UNSHIELDED] as ModuleDeclaration[];
+const CORE = [CORE_BLOCK_COMMIT, CORE_CHAIN_EVENTS, CORE_BLOCK_PARSED, CORE_LEDGER_STATE, CORE_CONTRACT_STATES, CORE_CONTRACT_TX_STATES, CORE_UNSHIELDED] as ModuleDeclaration[];
 const partOf = (module: ModuleDeclaration, tableIndexes?: MigrationPart["tableIndexes"]): TestPart => ({
   id: module.id,
   version: module.version,
@@ -75,6 +80,7 @@ type History = readonly (readonly [string, bigint, bigint | null, readonly strin
 const BASE_HISTORY: History = [
   ["core-ledger-state", S, null, ["ledger-state", "ledger-events", "segment-results"]],
   ["core-unshielded", S, null, ["unshielded-outputs"]],
+  ["core-contract-states", S, null, ["contract-states"]],
 ];
 
 const CONTRACT = bytes(0x3f);
@@ -315,18 +321,18 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
     });
   });
 
-  it("FR-025: refuses part-unavailable for contracts and for mints, naming the part, before anything is read", async () => {
+  it("FR-025: refuses part-unavailable for mints, naming the part, before anything is read", async () => {
     const read = new Proxy({}, { get: () => { throw new Error("the refusal read"); } }) as ReadHandle;
     const context = { read, height: 105n, hash: hex(blockHash(105n)), range: DEFAULT_RANGE_BOUNDS };
-    for (const include of ["contracts", "mints", "zswap,mints"]) {
+    for (const include of ["mints", "zswap,mints", "contracts,mints"]) {
       const error = await getBlocks.handle(getBlocks.input.parse({ from: "100", include }), context).catch((thrown: unknown) => thrown);
       expect(error).toBeInstanceOf(RouteError);
       expect(error).toMatchObject({ kind: "failed-precondition", code: "part-unavailable" });
     }
     const mints = (await getBlocks.handle(getBlocks.input.parse({ from: "100", include: "mints" }), context).catch((thrown: unknown) => thrown)) as RouteError;
     expect(mints.message).toBe("the part mints needs the core module core-token-mints, which this instance does not run");
-    // With contracts asked, a contract filter is taken, and the part is refused.
-    const filtered = await getBlocks.handle(getBlocks.input.parse({ from: "100", include: "contracts", contract: hex(bytes(0x3f)) }), context).catch((thrown: unknown) => thrown);
+    // With contracts asked, a contract filter is taken, and mints is refused.
+    const filtered = await getBlocks.handle(getBlocks.input.parse({ from: "100", include: "contracts,mints", contract: hex(bytes(0x3f)) }), context).catch((thrown: unknown) => thrown);
     expect(filtered).toMatchObject({ code: "part-unavailable" });
   });
 
@@ -548,7 +554,111 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
     });
   });
 
-  it("FR-010: builds the module's indexes on core_unshielded.outputs and core_contract_states.states where their modules run", async () => {
+  /** Contract actions: height, event, phase, hash the event carries, kind, contract. */
+  const ACTION_SQL = "INSERT INTO core_chain_events.contract_actions (height, event_index, phase_index, tx_hash, kind, contract_address) VALUES ($1, $2, $3, $4, $5, $6)";
+  const OTHER = bytes(0x4e);
+
+  it("FR-030, FR-033: actions name the regular transaction at their height and phase, by transaction then event, maintenance updates among them; a filter keeps its contracts' only", async () => {
+    await withChain(async (db) => {
+      // Block 101: transaction 0 (phase 0, hash a1) and 1 (phase 1, hash d2). The events are stored out of transaction order.
+      await db.transaction(async (tx) => {
+        await tx.execute(ACTION_SQL, [101n, 2, 1, bytes(0xd2), "maintain", CONTRACT]);
+        await tx.execute(ACTION_SQL, [101n, 5, 0, bytes(0xa1), "call", OTHER]);
+        await tx.execute(ACTION_SQL, [101n, 7, 0, bytes(0xa1), "deploy", CONTRACT]);
+      });
+      const answer = await ask(db, { from: "100", to: "102", include: "contracts" });
+      expect(answer.blocks.map((block: any) => block.contracts)).toEqual([
+        { perTransaction: false, actions: [], states: [] },
+        {
+          perTransaction: false,
+          actions: [
+            { txIndex: 0, eventIndex: 5, kind: "call", address: hex(OTHER) },
+            { txIndex: 0, eventIndex: 7, kind: "deploy", address: hex(CONTRACT) },
+            { txIndex: 1, eventIndex: 2, kind: "maintain", address: hex(CONTRACT) },
+          ],
+          states: [],
+        },
+        { perTransaction: false, actions: [], states: [] },
+      ]);
+      const filtered = await ask(db, { from: "101", to: "101", include: "contracts", contract: hex(CONTRACT) });
+      expect(filtered.blocks[0].contracts.actions.map((action: any) => [action.txIndex, action.kind])).toEqual([[0, "deploy"], [1, "maintain"]]);
+      // skip=empty leaves out 102: no transaction, nothing of the part.
+      expect(heightsOf(await ask(db, { from: "100", to: "103", include: "contracts", contract: hex(OTHER), skip: "empty" }))).toEqual(["100", "101", "103"]);
+    });
+  });
+
+  it("FR-030: an action whose stored transaction at its height and phase has another hash, or none, is a defect, not an answer", async () => {
+    await withChain(async (db) => {
+      await db.transaction((tx) => tx.execute(ACTION_SQL, [103n, 1, 0, bytes(0xd2), "call", CONTRACT]));
+      await expect(ask(db, { from: "103", to: "103", include: "contracts" })).rejects.toThrow(/names no stored regular transaction with its hash/);
+      // Below it the answer is given.
+      expect(heightsOf(await ask(db, { from: "100", to: "102", include: "contracts" }))).toHaveLength(3);
+    });
+    await withChain(async (db) => {
+      await db.transaction((tx) => tx.execute(ACTION_SQL, [104n, 1, 0, bytes(0xd2), "call", CONTRACT]));
+      await expect(ask(db, { from: "104", to: "104", include: "contracts" })).rejects.toThrow(/names no stored regular transaction/);
+    });
+  });
+
+  it("FR-025, FR-025a: contracts is refused part-unavailable where contract-states is not provided, or no revision provides it at the committed height", async () => {
+    await withChain(async (db) => {
+      const noStates: ChainRouteOptions = { ...OPTIONS, provided: (item) => item !== "contract-states" };
+      const error = await refusal(db, { from: "100", include: "contracts" }, 105n, noStates);
+      expect(error).toMatchObject({ kind: "failed-precondition", code: "part-unavailable" });
+      expect(error.message).toBe("the part contracts needs the core module core-contract-states, which this instance does not run");
+    });
+    await withChain(
+      async (db) => {
+        expect((await refusal(db, { from: "100", include: "contracts" })).message).toBe(
+          "the part contracts needs the core module core-contract-states, which is not active at the committed height",
+        );
+        expect(await ask(db, { from: "100", to: "102", include: "contracts" }, 102n)).toMatchObject({ to: "102", next: null });
+      },
+      [...BASE_HISTORY.filter(([entry]) => entry !== "core-contract-states"), ["core-contract-states", S, 102n, ["contract-states"]]],
+    );
+  });
+
+  it("FR-031, FR-025a: the states after each transaction are given at the heights a revision of their module covers, each ended at the next revision of its entry", async () => {
+    const TX = ["contract-tx-states"];
+    await withChain(
+      async (db) => {
+        const active = await db.read((read) => activeHeights(read, "contract-tx-states"));
+        expect([100n, 101n, 102n, 103n, 104n, 105n].map(active)).toEqual([false, true, true, true, true, false]);
+      },
+      [
+        ...BASE_HISTORY,
+        // From 101 with no stop of its own, ended at 102 by the revision from 103, which stops at 104.
+        ["core-contract-tx-states", 101n, null, TX],
+        ["core-contract-tx-states", 103n, 104n, TX],
+      ],
+    );
+    await withChain(async (db) => {
+      const active = await db.read((read) => activeHeights(read, "contract-tx-states"));
+      expect([100n, 105n].map(active)).toEqual([false, false]);
+    });
+  });
+
+  it("FR-026, FR-010: reads a span's end-of-block contract states through the module's index on height, and its contract actions on their primary key", async () => {
+    await withChain(async (db) => {
+      // 50,000 more states and actions, so that the planner has a choice.
+      await db.transaction(async (tx) => {
+        await tx.execute(`INSERT INTO core_contract_states.states (contract_address, height, state_key, zswap_state_key)
+          SELECT sha256(int8send(g % 5000)), 1000 + g / 5000 * 10 + g % 7, sha256(int8send(g)), sha256(int8send(g + 1000000)) FROM generate_series(0, 49999) g`);
+        await tx.execute(`INSERT INTO core_chain_events.contract_actions (height, event_index, phase_index, tx_hash, kind, contract_address)
+          SELECT 1000 + g / 50, g % 50, 0, sha256(int8send(g)), 'call', sha256(int8send(g % 5000)) FROM generate_series(0, 49999) g`);
+        await tx.execute("ANALYZE core_contract_states.states");
+        await tx.execute("ANALYZE core_chain_events.contract_actions");
+      });
+      const plan = async (sql: string) => {
+        const [row] = await db.read((read) => read.query(`EXPLAIN (FORMAT JSON) ${sql}`, [1040n, 1040n]));
+        return JSON.stringify(row);
+      };
+      expect(await plan(CONTRACT_STATES_IN_SQL)).toContain(TABLE_INDEX_PREFIX);
+      expect(await plan(CONTRACT_ACTIONS_IN_SQL)).not.toMatch(/Seq Scan on contract_actions/);
+    });
+  });
+
+  it("FR-010: builds the module's indexes on core_unshielded.outputs, core_contract_states.states and core_contract_tx_states.states where their modules run", async () => {
     await withChain(async (db) => {
       const indexes = await db.read((read) =>
         read.query(
@@ -562,6 +672,7 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
       expect(shown).toEqual([
         "core_block_parsed.transactions (tx_hash)",
         "core_contract_states.states (height, contract_address)",
+        "core_contract_tx_states.states (height)",
         "core_unshielded.outputs (height, tx_index, seq)",
         "core_unshielded.outputs (spent_height, spent_tx_index) WHERE (spent_height IS NOT NULL)",
       ]);
