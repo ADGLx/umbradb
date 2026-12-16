@@ -52,7 +52,7 @@ describe("core-contract-tx-states' declaration and points", () => {
     expect(ids.indexOf("core-contract-tx-states")).toBe(ids.indexOf(CORE_CONTRACT_STATES.id) + 1);
   });
 
-  it("FR-011: on-compute puts the ledger-state item's keys as frozen rows; on-db-write writes them in one statement, nothing for none", async () => {
+  it("FR-011, FR-013: on-compute puts the ledger-state item's keys as frozen rows; on-db-write writes them in one statement, nothing for none", async () => {
     const keys = [
       { address: bytes(1), txIndex: 0, stateKey: bytes(7) },
       { address: bytes(1), txIndex: 4, stateKey: bytes(8) },
@@ -61,7 +61,7 @@ describe("core-contract-tx-states' declaration and points", () => {
     const put = new Map<string, unknown>();
     const out = { put: (name: string, value: unknown) => put.set(name, value) };
     const points = CORE_CONTRACT_TX_STATES.points as Required<typeof CORE_CONTRACT_TX_STATES.points>;
-    // FR-013: the points read nothing of the process context, so they run alike whatever the engine is doing.
+    // The points read nothing of the process context, so they run alike whatever the engine is doing.
     const p = {} as ProcessContext;
     await points["on-compute"]!(p, blockWith(5n, keys), {} as never, out as never);
     const rows = put.get(CONTRACT_TX_STATES_ITEM) as readonly unknown[];
