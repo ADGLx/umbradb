@@ -3,7 +3,7 @@ import { UMBRADB_VERSION } from "../../../src/config/build.js";
 import { once } from "node:events";
 import { WebSocket } from "ws";
 import { answerGraphql } from "../../../src/features/mod-chain/graphql.js";
-import { MOD_CHAIN } from "../../../src/features/mod-chain/mod-chain.js";
+import { addressPrefix, MOD_CHAIN } from "../../../src/features/mod-chain/mod-chain.js";
 import { GRAPHQL_REFUSAL_TEXT } from "../../../src/runner/graphql-refusal.js";
 import { startUmbraDB } from "../../../src/library/start-umbradb.js";
 import type { ModuleDeclaration, ProcessContext } from "../../../src/modules/declaration.js";
@@ -24,20 +24,23 @@ import { PROCESS_BACKENDS } from "../../runner/process-backends.js";
 
 const hex = (bytes: Uint8Array): string => `0x${Buffer.from(bytes).toString("hex")}`;
 
-/** A process context of the module whose entry starts at `start`, in a process where `segment-results` is `provided`. */
-const context = (start: bigint, provided: boolean): ProcessContext => ({
-  items: new Map(),
-  revisions: [{ start, stop: null, version: UMBRADB_VERSION, settings: {} }],
+/**
+ * A process context of the module whose entry starts at `start`, in a process where `segment-results` is `provided`, on
+ * `network` with the module's `settings`; `items` names other items some part provides.
+ */
+const context = (start: bigint, provided: boolean, network = "preprod", settings: Record<string, unknown> = {}, items: readonly string[] = []): ProcessContext => ({
+  items: new Map([["config", { entries: [{ id: "core", buildVersion: true, settings: { network } }] }]]),
+  revisions: [{ start, stop: null, version: UMBRADB_VERSION, settings }],
   publish: () => undefined,
-  provided: (item) => provided && item === "segment-results",
+  provided: (item) => (provided && item === "segment-results") || items.includes(item),
 });
 
 describe("mod-chain's declaration", () => {
-  it("is a feature module without state that requires the blocks, the chain identity and block-parsed, may use segment-results, and may start at any height", () => {
+  it("FR-010, FR-011: is a feature module without state that requires the blocks, the chain identity, block-parsed, chain-events and config, may use the items getBlocks' parts read, and may start at any height", () => {
     expect(MOD_CHAIN).toMatchObject({
       id: "mod-chain",
-      requires: ["blocks", "chain-identity", "block-parsed"],
-      mayUse: ["segment-results"],
+      requires: ["blocks", "chain-identity", "block-parsed", "chain-events", "config"],
+      mayUse: ["segment-results", "ledger-state", "ledger-events", "contract-states", "unshielded-outputs"],
       provides: [],
       migrations: [],
       startsMidChain: true,
@@ -45,14 +48,19 @@ describe("mod-chain's declaration", () => {
     expect(MOD_CHAIN.configSchema.parse({})).toEqual({});
     expect(Object.keys(MOD_CHAIN.points)).toEqual(["on-start-api"]);
     expect(MOD_CHAIN.entry({ start: 0, config: {} }).id).toBe("mod-chain");
-    // One index, on block-parsed's transactions by hash, with no condition: not unique, as tx_hash is not.
-    expect(MOD_CHAIN.tableIndexes).toEqual([{ item: "block-parsed", table: "transactions", columns: ["tx_hash"] }]);
+    // Transactions by hash, not unique as tx_hash is not; the outputs a span created and spent; the contracts it touched.
+    expect(MOD_CHAIN.tableIndexes).toEqual([
+      { item: "block-parsed", table: "transactions", columns: ["tx_hash"] },
+      { item: "unshielded-outputs", table: "outputs", columns: ["height", "tx_index", "seq"] },
+      { item: "unshielded-outputs", table: "outputs", columns: ["spent_height", "spent_tx_index"], where: "spent_height IS NOT NULL" },
+      { item: "contract-states", table: "states", columns: ["height", "contract_address"] },
+    ]);
     const build = resolveDeclarations({ userModules: [MOD_CHAIN] });
     expect(build.user.map((module) => module.id)).toEqual(["mod-chain"]);
     expect(build.core.map((module) => module.id)).toEqual(expect.arrayContaining(["core-block-parsed", "core-ledger-state"]));
   });
 
-  it("registers its three routes at on-start-api, with segments only where a part provides segment-results", async () => {
+  it("registers its four routes at on-start-api, with segments only where a part provides segment-results", async () => {
     const register = async (p: ProcessContext) => {
       const routes: { name: string; http?: unknown; handle: unknown }[] = [];
       const raw: [string, string][] = [];
@@ -67,10 +75,30 @@ describe("mod-chain's declaration", () => {
       ["getTransaction", { method: "GET", path: "/v1/transaction" }],
       ["getBlock", { method: "GET", path: "/v1/block" }],
       ["getHead", { method: "GET", path: "/v1/head" }],
+      ["getBlocks", { method: "GET", path: "/v1/blocks" }],
     ]);
     // The GraphQL path, at the official indexer's place, any version.
     expect(raw).toEqual([["POST", "/api/:version/graphql"], ["GET", "/api/:version/graphql"]]);
-    expect((await register(context(0n, false))).routes.map((route) => route.name)).toEqual(["getTransaction", "getBlock", "getHead"]);
+    expect((await register(context(0n, false))).routes.map((route) => route.name)).toEqual(["getTransaction", "getBlock", "getHead", "getBlocks"]);
+  });
+
+  it("FR-012: takes networkId for unshielded addresses on a custom network that runs core-unshielded, and refuses it on a known network", async () => {
+    expect(addressPrefix("mainnet", undefined, true)).toBe("mn_addr");
+    expect(addressPrefix("preprod", undefined, false)).toBe("mn_addr_preprod");
+    expect(addressPrefix("custom", "devnet-7", true)).toBe("mn_addr_devnet-7");
+    expect(addressPrefix("custom", "devnet-7", false)).toBe("mn_addr_devnet-7");
+    expect(addressPrefix("custom", undefined, false)).toBeNull();
+    expect(() => addressPrefix("custom", undefined, true)).toThrow(/networkId is required/);
+    expect(() => addressPrefix("preprod", "preprod", true)).toThrow(/networkId is given only with the network custom/);
+    expect(MOD_CHAIN.configSchema.safeParse({ networkId: "Dev Net" }).success).toBe(false);
+    expect(MOD_CHAIN.configSchema.safeParse({ networkId: "devnet-7" }).success).toBe(true);
+    // At on-start-api: a start the module cannot name addresses for is refused there.
+    const start = (p: ProcessContext) =>
+      MOD_CHAIN.points["on-start-api"]?.(p, { route: () => undefined, http: () => undefined } as never) as Promise<void>;
+    await expect(start(context(0n, false, "custom", {}, ["unshielded-outputs"]))).rejects.toThrow(/networkId is required/);
+    await expect(start(context(0n, false, "preprod", { networkId: "x" }))).rejects.toThrow(/given only with the network custom/);
+    await expect(start(context(0n, false, "custom", { networkId: "devnet-7" }, ["unshielded-outputs"]))).resolves.toBeUndefined();
+    await expect(start(context(0n, false, "custom"))).resolves.toBeUndefined();
   });
 
   it("answers every GraphQL request with status 200 and one GraphQL error carrying the core's text and code, reading nothing", async () => {
@@ -92,12 +120,12 @@ describe.each(PROCESS_BACKENDS)("mod-chain in the process on $name", (backend) =
   beforeAll(() => backend.start(), 240_000);
   afterAll(() => backend.stop(), 60_000);
 
-  it("serves the head, blocks by height and by hash, transactions by hash and its refusals over HTTP, and lists its routes in /openapi.json", async () => {
+  it("serves the head, blocks by height and by hash, ranges of blocks bounded by the core's apiRangeHeights (FR-002), transactions by hash and its refusals over HTTP, and lists its routes in /openapi.json", async () => {
     const S = 20;
     const HEAD = 24n;
     const db = await backend.database();
     const modules = [MOD_CHAIN as ModuleDeclaration];
-    const data = libraryData(db.setting, [], { apiDocs: "spec" }, S);
+    const data = libraryData(db.setting, [], { apiDocs: "spec", apiRangeHeights: 2 }, S);
     const core = ["core-chain-events", "core-block-parsed"].map((id) => ({ id, start: S, version: UMBRADB_VERSION, config: {} }));
     const handle = startUmbraDB({
       config: { data: { entries: [...data.entries, ...core, { id: MOD_CHAIN.id, start: S, version: MOD_CHAIN.version, config: {} }] } },
@@ -138,6 +166,13 @@ describe.each(PROCESS_BACKENDS)("mod-chain in the process on $name", (backend) =
 
       expect(await get(`/mod-chain/v1/transaction?hash=${hex(new Uint8Array(32).fill(0x77))}`)).toEqual({ status: 200, json: { height: "24", hash: hashOf(HEAD), transactions: [] } });
 
+      // A range: two heights at a time, as the core entry's apiRangeHeights says; each block as getBlock gives it.
+      const range = await get("/mod-chain/v1/blocks?from=21&to=24");
+      expect(range.status).toBe(200);
+      expect(range.json).toMatchObject({ height: "24", hash: hashOf(HEAD), from: "21", to: "22", next: "23" });
+      expect(range.json.blocks).toEqual([(await get("/mod-chain/v1/block?height=21")).json.block, byHeight.json.block]);
+      expect(await get("/mod-chain/v1/blocks?from=23")).toMatchObject({ status: 200, json: { from: "23", to: "24", next: null } });
+
       // The refusals: their statuses and codes.
       const refused = async (path: string) => {
         const answer = await get(path);
@@ -152,6 +187,12 @@ describe.each(PROCESS_BACKENDS)("mod-chain in the process on $name", (backend) =
       expect(await refused("/mod-chain/v1/block?height=19")).toEqual([404, "no-block"]);
       expect(await refused(`/mod-chain/v1/block?hash=${hashOf(25n)}`)).toEqual([404, "no-block"]);
       expect(await refused("/mod-chain/v1/head?height=1")).toEqual([400, "invalid-request"]);
+      expect(await refused("/mod-chain/v1/blocks?from=25")).toEqual([400, "height-ahead"]);
+      expect(await refused("/mod-chain/v1/blocks?from=19")).toEqual([400, "before-start"]);
+      expect(await refused("/mod-chain/v1/blocks?from=22&to=21")).toEqual([400, "invalid-request"]);
+      expect(await refused("/mod-chain/v1/blocks?from=22&include=logs")).toEqual([400, "invalid-request"]);
+      expect(await refused("/mod-chain/v1/blocks?from=22&include=contracts")).toEqual([400, "part-unavailable"]);
+      expect(await refused("/mod-chain/v1/blocks?from=22&include=mints")).toEqual([400, "part-unavailable"]);
 
       // The GraphQL path: one POST or GET, status 200, one GraphQL error and no data, at v4 and its alias v3.
       const refusal = { errors: [{ message: GRAPHQL_REFUSAL_TEXT, extensions: { code: "UMBRADB_GRAPHQL_NOT_IMPLEMENTED" } }] };
@@ -174,7 +215,7 @@ describe.each(PROCESS_BACKENDS)("mod-chain in the process on $name", (backend) =
 
       const openapi = await get("/openapi.json");
       expect(openapi.status).toBe(200);
-      for (const path of ["/mod-chain/v1/transaction", "/mod-chain/v1/block", "/mod-chain/v1/head"]) expect(Object.keys(openapi.json.paths)).toContain(path);
+      for (const path of ["/mod-chain/v1/transaction", "/mod-chain/v1/block", "/mod-chain/v1/head", "/mod-chain/v1/blocks"]) expect(Object.keys(openapi.json.paths)).toContain(path);
     } finally {
       await handle.stop();
     }
