@@ -14,6 +14,7 @@ import {
   retainedStatesOf,
   revisionsOf,
   settleRun,
+  transactionContractsOf,
   writeBlockRows,
 } from "../../src/backbone/core-ledger-state/core-ledger-state.js";
 import { CORE_LEDGER_STATE_MIGRATIONS, type LedgerTree, type TreeValue, type TreeValues } from "../../src/backbone/core-ledger-state/sql.js";
@@ -429,10 +430,42 @@ describe("core-ledger-state's parts", () => {
     expect(itemsOf(applied(3n, { contracts: keys })).state.contracts).toEqual(keys);
   });
 
+  it("FR-002: gives the worker, per transaction, the contracts it calls, deploys or maintains, each once in byte order, only while core-contract-tx-states is active", async () => {
+    const parsed = {
+      ledger: "v9",
+      transactions: [
+        {
+          index: 0,
+          segments: [
+            { segment: 1, calls: [{ address: hash(9), entryPoint: Uint8Array.of(1) }], deploys: [{ address: hash(2) }], maintains: [] },
+            { segment: 2, calls: [{ address: hash(9), entryPoint: Uint8Array.of(2) }], deploys: [], maintains: [{ address: hash(4) }] },
+          ],
+        },
+        { index: 1, segments: [] },
+        { index: 2, segments: [{ segment: 1, calls: [], deploys: [], maintains: [{ address: hash(2) }] }] },
+      ],
+    };
+    const items = { "block-parsed": parsed, "tx-results": ["success", "success", "success"] };
+    const lists = [[hash(2), hash(4), hash(9)], [], [hash(2)]];
+    const { p, asked } = bound(applied(3n).stateRoot, applied(3n));
+    await applyBlock(p, { ...block(3n, items), active: (id) => id === "core-contract-tx-states" }, reading([{ ms: 1n }]));
+    expect(asked[1]).toMatchObject({ apply: { contracts: [], transactionContracts: lists } });
+    // Inactive: no list at all, so the worker takes no key beyond the end-of-block ones.
+    const { p: q, asked: inactive } = bound(applied(3n).stateRoot, applied(3n));
+    await applyBlock(q, { ...block(3n, items), active: (id) => id === "core-contract-states" }, reading([{ ms: 1n }]));
+    expect((inactive[1] as { apply: Record<string, unknown> }).apply).not.toHaveProperty("transactionContracts");
+    expect(transactionContractsOf(parsed.transactions)).toEqual(lists);
+    // The item carries the keys the worker took, as it gave them.
+    const keys = [{ address: hash(2), txIndex: 0, stateKey: hash(3) }, { address: hash(2), txIndex: 2, stateKey: hash(5) }];
+    const item = itemsOf(applied(3n, { transactionKeys: keys })).state;
+    expect(item.transactionKeys).toEqual(keys);
+    expect(Object.isFrozen(item.transactionKeys)).toBe(true);
+  });
+
   it("persists the keys of the contracts the block's chain events name maintained, and at F of every contract deployed below it", async () => {
     const tagged = (address: Uint8Array) => Uint8Array.from([...Buffer.from("midnight:contract-address[v2]:", "latin1"), ...address]);
     const maintain = (address: Uint8Array) => ({ pallet: "Midnight", name: "ContractMaintain", fields: { tx_hash: hash(0x77), contract_address: tagged(address) } });
-    const parsed = { ledger: "v9", transactions: [{ index: 0, segments: [{ segment: 1, calls: [{ address: hash(9), entryPoint: Uint8Array.of(1) }], deploys: [] }] }] };
+    const parsed = { ledger: "v9", transactions: [{ index: 0, segments: [{ segment: 1, calls: [{ address: hash(9), entryPoint: Uint8Array.of(1) }], deploys: [], maintains: [] }] }] };
     const events = [maintain(hash(4)), { pallet: "Midnight", name: "ContractCall", fields: { tx_hash: hash(0x77), contract_address: tagged(hash(6)) } }, maintain(hash(9))];
     const items = { "block-parsed": parsed, "tx-results": ["success"], "chain-events": events };
     const { p, asked } = bound(applied(3n).stateRoot, applied(3n));

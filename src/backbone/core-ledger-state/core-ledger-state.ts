@@ -111,6 +111,13 @@
  * - at F, every contract deployed before it (`contract_deploys`, read at h − 1), since every contract gets a row with
  *   its converted keys at F.
  *
+ * While `core-contract-tx-states` is active at h, the worker is also given, for each transaction of the block, the
+ * contracts it names in a call, a deploy or a maintenance update (`block-parsed`), each once, in byte order; otherwise
+ * none, and the worker takes no key beyond the above. It takes the state key of each listed contract after each
+ * transaction that touched it, checks each contract's last against its key after the block, and persists them, never
+ * released, in the block's batch (`../../ledger/worker/engine.ts`). The `ledger-state` item carries them
+ * (`transactionKeys`), for that module to store.
+ *
  * **Retained states.** The `ledger-state` item is also a `process` item ({@link RetainedStates}, published at
  * `on-start-db`). A module that requires it loads the state after a height inside the window at its read's cursor, in
  * the worker, and gets it as plain data. Outside the window the load fails with `state-not-retained`.
@@ -182,6 +189,7 @@ import type {
   LedgerParameterValues,
   NodeBatch,
   StateSummary,
+  TransactionContractKey,
   TransactionResult,
   UnreadParameterValues,
   VmLog,
@@ -244,6 +252,9 @@ export const CORE_LEDGER_STATE_ID = "core-ledger-state";
 /** The module whose contracts' keys `core-ledger-state` persists while it is active. */
 export const CORE_CONTRACT_STATES_ID = "core-contract-states";
 
+/** The module whose contracts' keys after each transaction `core-ledger-state` persists while it is active. */
+export const CORE_CONTRACT_TX_STATES_ID = "core-contract-tx-states";
+
 /** The `block` and `table` items it provides. */
 export const LEDGER_STATE_ITEM = "ledger-state";
 export const LEDGER_EVENTS_ITEM = "ledger-events";
@@ -270,6 +281,12 @@ export interface LedgerStateItem extends StateSummary {
    * `core-contract-states` is active (that module stores them); none otherwise.
    */
   readonly contracts: readonly ContractKeys[];
+  /**
+   * The state key of each contract a transaction named after each transaction that touched it, ordered by address
+   * bytes, then transaction index, while `core-contract-tx-states` is active (that module stores them); none
+   * otherwise.
+   */
+  readonly transactionKeys: readonly TransactionContractKey[];
 }
 
 /** A retained state, loaded in the ledger worker, as plain data; the state itself stays in the worker. */
@@ -337,6 +354,11 @@ export interface CoreLedgerStateOptions {
   readonly retainedFrom?: (revisions: readonly CoreRevision[], height: bigint) => bigint;
   /** Whether the block's contracts' keys are persisted: while `core-contract-states` is active. */
   readonly persistsContracts?: (b: BlockContext) => boolean;
+  /**
+   * Whether the block's contracts' keys after each transaction are persisted: while `core-contract-tx-states` is
+   * active.
+   */
+  readonly persistsTransactionContracts?: (b: BlockContext) => boolean;
   /** A fault put into the reclamation's computation (`./run-reclaim.ts`); none in a build. */
   readonly refcountFault?: RunFault;
   /** A check of the reclamation left out: one of the computation's, or the net write's `row-count-mismatch`. */
@@ -712,6 +734,28 @@ function contractsOf(
   return [...byHex.keys()].sort().map((key) => byHex.get(key) as Uint8Array);
 }
 
+/**
+ * For each transaction, the contracts it names in a call, a deploy or a maintenance update, each once, in byte order;
+ * none for a system transaction.
+ */
+export function transactionContractsOf(
+  transactions: readonly {
+    readonly segments: readonly {
+      readonly calls: readonly { readonly address: Uint8Array }[];
+      readonly deploys: readonly { readonly address: Uint8Array }[];
+      readonly maintains: readonly { readonly address: Uint8Array }[];
+    }[];
+  }[],
+): Uint8Array[][] {
+  return transactions.map((transaction) => {
+    const byHex = new Map<string, Uint8Array>();
+    for (const segment of transaction.segments) {
+      for (const { address } of [...segment.calls, ...segment.deploys, ...segment.maintains]) byHex.set(hex(address), address);
+    }
+    return [...byHex.keys()].sort().map((key) => byHex.get(key) as Uint8Array);
+  });
+}
+
 /** The chain event of a maintenance update of a contract (`pallet-midnight`'s `ContractMaintain`). */
 export const CONTRACT_MAINTAIN = Object.freeze({ pallet: "Midnight", name: "ContractMaintain" } as const);
 
@@ -789,6 +833,7 @@ export async function applyBlock(
       }
     }
     const persists = (options.persistsContracts ?? ((c: BlockContext) => c.active(CORE_CONTRACT_STATES_ID)))(b);
+    const perTransaction = (options.persistsTransactionContracts ?? ((c: BlockContext) => c.active(CORE_CONTRACT_TX_STATES_ID)))(b);
     const applyWith = (options.ledgerOf ?? (() => ledger))(b, parent.ledger);
     // At the conversion block F the worker converts the v8 state first, so every contract it holds gets new keys.
     const others = persists ? [maintainedOf(b), convertsFromV8(parent.ledger, applyWith) ? await deployedBelow(read, b.height) : []] : [];
@@ -807,6 +852,7 @@ export async function applyBlock(
         ...(outcomes === undefined ? {} : { outcomes }),
         release: await releasesOf(p, b, read, options, kept),
         contracts: persists ? contractsOf(transactions, ...others) : [],
+        ...(perTransaction ? { transactionContracts: transactionContractsOf(transactions) } : {}),
       },
       read,
     );
@@ -854,6 +900,7 @@ export function itemsOf(applied: AppliedState): {
     parameters: applied.output.parameters,
     parameterValues: applied.output.parameterValues,
     contracts: Object.freeze([...applied.contracts]),
+    transactionKeys: Object.freeze([...applied.transactionKeys]),
     ...applied.summary,
   });
   return Object.freeze({

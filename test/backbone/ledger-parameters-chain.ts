@@ -79,6 +79,7 @@ export async function parameterChain(last: number): Promise<ChainBlock[]> {
       parameters: applied.output.parameters,
       parameterValues: applied.output.parameterValues,
       contracts: Object.freeze([]),
+      transactionKeys: Object.freeze([]),
       zswapFirstFree: 0n,
       zswapRoot: new Uint8Array(32),
       dustCommitmentFirstFree: 0n,
