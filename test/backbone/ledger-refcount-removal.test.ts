@@ -30,8 +30,11 @@ const SWEEP_NAMES: readonly string[] = [
   "core_ledger_state.marks",
 ];
 
-/** The parts with no migration, on either side: the block source and the three admin parts. */
-const WITHOUT_MIGRATIONS: readonly string[] = ["core-block-fetch", "core-config", "core-health", "core-status"];
+/**
+ * The parts with no migration, on either side: the block source, the three admin parts, and `core-tx-results`, whose
+ * outcomes are stored on `core_block_parsed.transactions`.
+ */
+const WITHOUT_MIGRATIONS: readonly string[] = ["core-block-fetch", "core-config", "core-health", "core-status", "core-tx-results"];
 
 /** The parts with migrations after `001`, and theirs: `contract-logs`' `002`, the unresolved log sites' table. */
 const LATER_MIGRATIONS: Readonly<Record<string, readonly string[]>> = {

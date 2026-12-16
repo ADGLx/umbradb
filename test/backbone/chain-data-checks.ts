@@ -4,7 +4,7 @@ import type { ChainEvent } from "../../src/backbone/core-chain-events/events.js"
 import type { ModuleDeclaration } from "../../src/modules/declaration.js";
 import type { ProcessDatabase } from "../runner/process-backends.js";
 import type { Json, Scenario } from "./chain-data-tapes.js";
-import { compact, hex } from "./fetch-fixtures.js";
+import { hex } from "./fetch-fixtures.js";
 
 /**
  * The oracles of the chain-data criteria, shared by `chain-data.test.ts` and its negative controls. Each reads the
@@ -51,57 +51,108 @@ export function itemsWatcher(seen: ItemsSeen, items: readonly ("chain-events" | 
   };
 }
 
+/** How a stored column is read back: as text, as JSON, as `0x` hex, or as an array of hex or of text. */
+type ColumnRead = "text" | "json" | "hex" | "hexes" | "texts";
+
+/** Each chain event table's columns besides `height` and `event_index`, and how each is read back. */
+const CHAIN_EVENT_COLUMNS: Readonly<Record<string, Readonly<Record<string, ColumnRead>>>> = {
+  extrinsics: { extrinsic_index: "text", class: "text", pays_fee: "text", ref_time: "text", proof_size: "text", error: "json" },
+  contract_actions: { phase_index: "text", tx_hash: "hex", kind: "text", contract_address: "hex" },
+  system_transactions: { phase_index: "text", tx_hash: "hex", body: "hex" },
+  cnight_transactions: {
+    phase_index: "text",
+    tx_hash: "hex",
+    cardano_block_hash: "hex",
+    cardano_tx_index: "text",
+    utxo_offset: "text",
+  },
+  cnight_observations: {
+    phase_index: "text",
+    kind: "text",
+    dust_public_key: "hex",
+    cardano_reward_address: "hex",
+    utxo_tx_hash: "hex",
+    utxo_index: "text",
+  },
+  authority_sets: { authorities: "hexes", weights: "texts" },
+  sessions: { session_index: "text" },
+  other_events: { phase: "text", phase_index: "text", pallet: "text", name: "text", fields: "json", topics: "hexes" },
+};
+
+/** The SQL that reads `column` as `read` gives it (every value as text, so both backends' drivers read it alike). */
+function columnSql(column: string, read: ColumnRead): string {
+  switch (read) {
+    case "text":
+      return `${column}::text`;
+    case "json":
+      return `${column}::text`;
+    case "hex":
+      return `encode(${column}, 'hex')`;
+    case "hexes":
+      return `array_to_json(ARRAY(SELECT encode(x, 'hex') FROM unnest(${column}) WITH ORDINALITY AS u(x, n) ORDER BY n))::text`;
+    case "texts":
+      return `array_to_json(ARRAY(SELECT x::text FROM unnest(${column}) WITH ORDINALITY AS u(x, n) ORDER BY n))::text`;
+  }
+}
+
+/** A value read by `columnSql` as the scenarios write it: hex with `0x`, JSON parsed, null kept. */
+function columnValue(value: unknown, read: ColumnRead): Json {
+  if (value === null) return null;
+  const raw = value as string;
+  if (read === "hex") return `0x${raw}`;
+  if (read === "hexes") return (JSON.parse(raw) as string[]).map((x) => `0x${x}`);
+  if (read === "json" || read === "texts") return JSON.parse(raw) as Json;
+  return raw;
+}
+
+/** A row of a chain event table: its height, event index, table and its other columns as `StoredSpec` writes them. */
+export interface StoredEvent {
+  readonly height: bigint;
+  readonly eventIndex: number;
+  readonly table: string;
+  readonly row: { readonly [column: string]: Json };
+}
+
+/** Every row of the eight `core_chain_events` tables, by height and event index. */
+export async function storedEvents(db: Pick<ProcessDatabase, "query">): Promise<StoredEvent[]> {
+  const all: StoredEvent[] = [];
+  for (const [table, columns] of Object.entries(CHAIN_EVENT_COLUMNS)) {
+    const select = Object.entries(columns).map(([column, read]) => `${columnSql(column, read)} AS ${column}`);
+    const rows = await db.query(
+      `SELECT height::text AS height, event_index::text AS event_index, ${select.join(", ")} FROM core_chain_events.${table}`,
+    );
+    for (const row of rows) {
+      const values = Object.fromEntries(Object.entries(columns).map(([column, read]) => [column, columnValue(row[column], read)]));
+      all.push({ height: BigInt(row.height as string), eventIndex: Number(row.event_index), table, row: values });
+    }
+  }
+  return all.sort((a, b) => (a.height < b.height ? -1 : a.height > b.height ? 1 : a.eventIndex - b.eventIndex));
+}
+
 /**
- * `core_chain_events.events` holds exactly one row per event of every processed height, in order. Each row has the
- * event's phase, extrinsic index, pallet, name, bytes and fields as the scenario's chain holds them. The rows of each
- * height give its `System::Events` value back byte for byte; a height without a value has no row.
+ * The chain event tables hold, for every processed height, one row per event the scenario says is stored, at the
+ * event's index in its block, in the table its shape takes and with the columns it gives; the three events FR-008
+ * leaves out are in no table, and a height without a `System::Events` value has no row.
  */
 export async function a91Problems(db: ProcessDatabase, scenario: Scenario, through: bigint = scenario.head): Promise<string[]> {
   const problems: string[] = [];
-  // Every value as text, so that both backends' drivers read them alike (`ProcessDatabase.query` is a plain driver's).
-  const rows = (
-    await db.query(
-      "SELECT height::text AS height, event_index::text AS event_index, phase, extrinsic_index::text AS extrinsic_index, " +
-        "pallet, name, encode(bytes, 'hex') AS bytes, fields::text AS fields " +
-        "FROM core_chain_events.events AS e ORDER BY e.height, e.event_index",
-    )
-  ).map((row) => ({
-    height: BigInt(row.height as string),
-    event_index: BigInt(row.event_index as string),
-    phase: row.phase,
-    extrinsic_index: row.extrinsic_index === null ? null : Number(row.extrinsic_index),
-    pallet: row.pallet,
-    name: row.name,
-    bytes: `0x${row.bytes as string}`,
-    fields: JSON.parse(row.fields as string) as unknown,
-  }));
+  const stored = await storedEvents(db);
   for (let h = scenario.start; h <= through; h++) {
-    const expected = scenario.events.get(h) ?? [];
-    const got = rows.filter((row) => row.height === h);
-    if (got.length !== expected.length) problems.push(`height ${h}: ${got.length} events stored, ${expected.length} on the chain`);
-    expected.forEach((event, index) => {
-      const row = got[index];
-      if (row === undefined) return;
-      const want = {
-        event_index: BigInt(index),
-        phase: event.phase,
-        extrinsic_index: event.extrinsicIndex,
-        pallet: event.pallet,
-        name: event.name,
-        bytes: hex(event.record),
-        fields: event.fields,
-      };
-      const have = { ...row } as Record<string, unknown>;
-      delete have.height;
-      if (text(have) !== text(want)) problems.push(`height ${h} event ${index}: stored ${text(have)}, expected ${text(want)}`);
-    });
-    const value = scenario.values.get(h) ?? null;
-    if (value !== null) {
-      const rebuilt = Uint8Array.from([...compact(got.length), ...got.flatMap((row) => [...Buffer.from(row.bytes.slice(2), "hex")])]);
-      if (hex(rebuilt) !== hex(value)) problems.push(`height ${h}: the rows do not give System::Events back byte for byte`);
+    const expected = (scenario.events.get(h) ?? []).flatMap((event, index) =>
+      event.stored === null ? [] : [{ eventIndex: index, table: event.stored.table, row: event.stored.row }],
+    );
+    const got = stored.filter((row) => row.height === h).map(({ eventIndex, table, row }) => ({ eventIndex, table, row }));
+    if (got.length !== expected.length) problems.push(`height ${h}: ${got.length} events stored, ${expected.length} expected`);
+    const want = new Map(expected.map((event) => [event.eventIndex, text(event)]));
+    for (const event of got) {
+      const expect = want.get(event.eventIndex);
+      if (expect === undefined) problems.push(`height ${h} event ${event.eventIndex}: stored ${text(event)}, expected nothing`);
+      else if (expect !== text(event)) problems.push(`height ${h} event ${event.eventIndex}: stored ${text(event)}, expected ${expect}`);
+      want.delete(event.eventIndex);
     }
+    for (const [index, expect] of want) problems.push(`height ${h} event ${index}: not stored, expected ${expect}`);
   }
-  const beyond = rows.filter((row) => row.height < scenario.start || row.height > through);
+  const beyond = stored.filter((row) => row.height < scenario.start || row.height > through);
   if (beyond.length > 0) problems.push(`${beyond.length} events stored outside ${scenario.start}–${through}`);
   return problems;
 }
@@ -121,13 +172,20 @@ async function parsedRows(db: ProcessDatabase): Promise<Record<string, unknown>[
   }));
 }
 
-/** `core_tx_results.results`' rows, by height and index. */
-async function resultRows(db: ProcessDatabase): Promise<Record<string, unknown>[]> {
-  const results = await db.query(
-    "SELECT height::text AS height, tx_index::text AS tx_index, outcome FROM core_tx_results.results AS r " +
-      "ORDER BY r.height, r.tx_index",
+/** `core_block_parsed.transactions`' outcomes and placing events, by height and index. */
+async function outcomeRows(db: ProcessDatabase): Promise<Record<string, unknown>[]> {
+  const rows = await db.query(
+    "SELECT height::text AS height, tx_index::text AS tx_index, outcome, event_index::text AS event_index, " +
+      "phase_index::text AS phase_index FROM core_block_parsed.transactions AS t ORDER BY t.height, t.tx_index",
   );
-  return results.map((row) => ({ height: BigInt(row.height as string), tx_index: BigInt(row.tx_index as string), outcome: row.outcome }));
+  const position = (value: unknown): number | null => (value === null ? null : Number(value));
+  return rows.map((row) => ({
+    height: BigInt(row.height as string),
+    tx_index: BigInt(row.tx_index as string),
+    outcome: row.outcome,
+    event_index: position(row.event_index),
+    phase_index: position(row.phase_index),
+  }));
 }
 
 /**
@@ -150,11 +208,25 @@ export async function a92Problems(db: ProcessDatabase, scenario: Scenario, deser
   return problems;
 }
 
-/** `core_tx_results.results` holds each transaction's outcome, as its chain event gives it. */
+/**
+ * `core_block_parsed.transactions` holds each transaction's outcome, as its chain event gives it, and, where the
+ * scenario gives it, that event's index and `ApplyExtrinsic` index.
+ */
 export async function a93Problems(db: ProcessDatabase, scenario: Scenario): Promise<string[]> {
-  const results = await resultRows(db);
-  const want = scenario.transactions.map((t) => ({ height: t.height, tx_index: BigInt(t.index), outcome: t.outcome }));
-  return text(results) === text(want) ? [] : [`core_tx_results.results holds ${text(results)}, expected ${text(want)}`];
+  const rows = await outcomeRows(db);
+  const placed = (row: Record<string, unknown> | undefined, given: boolean) => {
+    if (row === undefined || given) return row;
+    const { event_index: _event, phase_index: _phase, ...rest } = row;
+    return rest;
+  };
+  const have = rows.map((row, i) => placed(row, scenario.transactions[i]?.placement !== undefined));
+  const want = scenario.transactions.map((t) => ({
+    height: t.height,
+    tx_index: BigInt(t.index),
+    outcome: t.outcome,
+    ...(t.placement === undefined ? {} : { event_index: t.placement.eventIndex, phase_index: t.placement.phaseIndex }),
+  }));
+  return text(have) === text(want) ? [] : [`core_block_parsed.transactions' outcomes are ${text(have)}, expected ${text(want)}`];
 }
 
 /** The JSON value's text, for messages. */

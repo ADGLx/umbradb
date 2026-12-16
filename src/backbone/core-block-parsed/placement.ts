@@ -34,7 +34,9 @@
  * - `TxApplied` or `TxPartialSuccess` under a phase whose extrinsic carries no regular transaction, or carries one this
  *   decoder cannot see (a signed or general extrinsic, whose call is not decoded,
  *   `src/backbone/core-block-fetch/extrinsics.ts`);
- * - a call or event whose fields are not the bytes these rules read.
+ * - a call whose fields are not the bytes these rules read;
+ * - a `TxApplied`, `TxPartialSuccess` or `SystemTransactionApplied` whose fields are not exactly the protocol's
+ *   (`../core-chain-events/shapes.ts`): a runtime that changed them needs a build that knows the new shape.
  *
  * A block is placed exactly or not at all. The module is pure: it has no Node.js import.
  */
@@ -43,7 +45,8 @@ import type { BlockBody } from "../core-block-fetch/items.js";
 import type { MetadataVariant, RuntimeMetadataView } from "../core-block-fetch/metadata.js";
 import { ScaleReader } from "../core-block-fetch/scale.js";
 import type { ChainEvent, EventPhase } from "../core-chain-events/events.js";
-import { type ScaleValue, ValueReader } from "../core-chain-events/scale-value.js";
+import { ValueReader } from "../core-chain-events/scale-value.js";
+import { shapeRefusal, systemTransactionFieldsOf, txOutcomeFieldsOf } from "../core-chain-events/shapes.js";
 
 /** The pallets, calls and events the rules read, by name. */
 export const MIDNIGHT = Object.freeze({
@@ -56,7 +59,6 @@ export const MIDNIGHT_SYSTEM = Object.freeze({
   pallet: "MidnightSystem",
   call: "send_mn_system_transaction",
   applied: "SystemTransactionApplied",
-  bytes: "serialized_system_transaction",
 } as const);
 export const SYSTEM = Object.freeze({ pallet: "System", failed: "ExtrinsicFailed" } as const);
 
@@ -69,8 +71,12 @@ export interface ChainTransaction {
   readonly bytes: Uint8Array;
   /** The phase its event was recorded under (block 0: `ApplyExtrinsic` of its extrinsic). */
   readonly phase: EventPhase;
-  /** Under `apply-extrinsic`, the extrinsic's index: a regular transaction's own extrinsic. */
-  readonly extrinsicIndex: number | null;
+  /**
+   * Under `apply-extrinsic`, the phase index its event was stamped with: a regular transaction's own extrinsic, while a
+   * system transaction's event may be stamped with the next extrinsic's index without belonging to it. Block 0: its
+   * extrinsic's index in the body.
+   */
+  readonly phaseIndex: number | null;
   /** The event that applied or failed it (an index into `chain-events`); null at block 0. */
   readonly eventIndex: number | null;
 }
@@ -128,14 +134,11 @@ function carried(
   return transactions;
 }
 
-/** A system transaction's bytes from its `SystemTransactionApplied` event. */
+/** A system transaction's bytes from its `SystemTransactionApplied` event, of exactly the protocol's shape. */
 function systemBytes(height: bigint, event: ChainEvent): Uint8Array {
-  const fields = event.fields as { readonly [name: string]: ScaleValue };
-  const bytes = typeof fields === "object" && fields !== null ? fields[MIDNIGHT_SYSTEM.bytes] : undefined;
-  if (!(bytes instanceof Uint8Array)) {
-    throw refuse(height, `event ${event.index}, ${MIDNIGHT_SYSTEM.pallet}::${MIDNIGHT_SYSTEM.applied}, has no ${MIDNIGHT_SYSTEM.bytes} bytes`);
-  }
-  return bytes;
+  const fields = systemTransactionFieldsOf(event);
+  if (fields === null) throw shapeRefusal(height, event, "its transactions cannot be placed");
+  return fields.body;
 }
 
 /**
@@ -155,8 +158,8 @@ export function placeTransactions(
     placed.push(Object.freeze({ index: placed.length, ...transaction }));
   };
   if (height === 0n) {
-    for (const [extrinsicIndex, { kind, bytes }] of [...carriedBy].sort(([a], [b]) => a - b)) {
-      push({ kind, bytes, phase: "apply-extrinsic", extrinsicIndex, eventIndex: null });
+    for (const [phaseIndex, { kind, bytes }] of [...carriedBy].sort(([a], [b]) => a - b)) {
+      push({ kind, bytes, phase: "apply-extrinsic", phaseIndex, eventIndex: null });
     }
     return Object.freeze(placed);
   }
@@ -165,12 +168,13 @@ export function placeTransactions(
   const taken = new Set<number>();
   for (const event of events) {
     if (is(event, MIDNIGHT_SYSTEM.pallet, MIDNIGHT_SYSTEM.applied)) {
-      push({ kind: "system", bytes: systemBytes(height, event), phase: event.phase, extrinsicIndex: event.extrinsicIndex, eventIndex: event.index });
+      push({ kind: "system", bytes: systemBytes(height, event), phase: event.phase, phaseIndex: event.phaseIndex, eventIndex: event.index });
       continue;
     }
     const applied = is(event, MIDNIGHT.pallet, MIDNIGHT.applied) || is(event, MIDNIGHT.pallet, MIDNIGHT.partial);
     if (!applied && !is(event, SYSTEM.pallet, SYSTEM.failed)) continue;
-    const i = event.extrinsicIndex;
+    if (applied && txOutcomeFieldsOf(event) === null) throw shapeRefusal(height, event, "its transactions cannot be placed");
+    const i = event.phaseIndex;
     const own = i === null ? undefined : regular.get(i);
     if (i !== null && taken.has(i)) {
       throw refuse(height, `event ${event.index}, ${event.pallet}::${event.name}, is a second outcome of extrinsic ${i}'s transaction`);
@@ -186,7 +190,7 @@ export function placeTransactions(
       throw refuse(height, `event ${event.index}, ${event.pallet}::${event.name}, is ${where}`);
     }
     taken.add(i as number);
-    push({ kind: "regular", bytes: own.bytes, phase: event.phase, extrinsicIndex: i, eventIndex: event.index });
+    push({ kind: "regular", bytes: own.bytes, phase: event.phase, phaseIndex: i, eventIndex: event.index });
   }
   const missing = [...regular.keys()].filter((index) => !taken.has(index)).sort((a, b) => a - b);
   if (missing.length > 0) {

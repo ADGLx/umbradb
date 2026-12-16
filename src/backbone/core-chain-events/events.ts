@@ -2,7 +2,7 @@
  * A block's chain events, decoded. The `System::Events` value of the block's own state
  * (`src/backbone/core-block-fetch/events.ts`) is read with the runtime metadata of the parent block's state, which is
  * the runtime that executed the block. Each event comes with its place in the block, its phase, its pallet and name,
- * its fields, its topics and its bytes.
+ * its fields and its topics.
  *
  * **The encoding** (pinned against the node's sources, `midnight-node` 2.1.0-rc.4 at `1b2b31c`, whose `polkadot-sdk` is
  * `shieldedtech/polkadot-sdk` `stable2606` at `6b0ce48`): `frame_system`'s storage value `Events` is
@@ -19,10 +19,10 @@
  * `make_block_details`).
  *
  * **An event** ({@link ChainEvent}): its index in the block (from 0, the order of `Events`), its phase and, under
- * `ApplyExtrinsic(i)`, the extrinsic index `i`, the pallet's name and index, the event's name and index within its
- * pallet's enum, its fields read with the registry (`./scale-value.ts`), its topics, and its bytes: the record's own
- * SCALE bytes — phase, event and topics as `Events` holds them —, so the compact count followed by every event's bytes
- * is the storage value again, and a reader with the metadata can decode what this one does not.
+ * `ApplyExtrinsic(i)`, the phase index `i` as the chain stamped it, the pallet's name and index, the event's name and
+ * index within its pallet's enum, its fields read with the registry (`./scale-value.ts`) and its topics. The phase
+ * index is not a claim that the event belongs to extrinsic `i`: a runtime's multi-block migration deposits events
+ * between the inherents and the next extrinsic, stamped with that extrinsic's index.
  *
  * A block's events are decoded exactly or not at all: bytes that end before an event does, or go on after the last, a
  * pallet or event index the metadata does not have, and a field that cannot be read, throw. Pure: no Node.js import.
@@ -33,7 +33,7 @@ import type { MetadataType, MetadataVariant, RuntimeMetadataView, TypeDef } from
 import { ScaleReader } from "../core-block-fetch/scale.js";
 import { type ScaleValue, ValueReader } from "./scale-value.js";
 
-/** An event's phase: before the extrinsics, applying extrinsic `extrinsicIndex`, after them. */
+/** An event's phase: before the extrinsics, `ApplyExtrinsic(phaseIndex)`, after them. */
 export type EventPhase = "initialization" | "apply-extrinsic" | "finalization";
 
 /** One chain event of a block (see the module comment). */
@@ -41,8 +41,8 @@ export interface ChainEvent {
   /** Its place in the block's events, from 0. */
   readonly index: number;
   readonly phase: EventPhase;
-  /** Under `ApplyExtrinsic(i)`, `i`; null otherwise. */
-  readonly extrinsicIndex: number | null;
+  /** Under `ApplyExtrinsic(i)`, `i` as the chain stamped it; null otherwise. */
+  readonly phaseIndex: number | null;
   /** The pallet's name, as `RuntimeEvent` names it. */
   readonly pallet: string;
   readonly palletIndex: number;
@@ -52,8 +52,6 @@ export interface ChainEvent {
   /** The event's fields (`./scale-value.ts`'s value of the variant's fields). */
   readonly fields: ScaleValue;
   readonly topics: readonly Uint8Array[];
-  /** The record's SCALE bytes: phase, event, topics. */
-  readonly bytes: Uint8Array;
 }
 
 /** The types of an event record, found in the metadata. */
@@ -130,12 +128,12 @@ export function decodeChainEvents(metadata: RuntimeMetadataView, bytes: Uint8Arr
   const events: ChainEvent[] = [];
   for (let index = 0; index < count; index++) {
     const start = r.offset;
-    const phaseIndex = r.u8();
-    const phase = types.phases.get(phaseIndex);
+    const phaseVariant = r.u8();
+    const phase = types.phases.get(phaseVariant);
     if (phase === undefined) {
-      throw r.errorAt(start, `event ${index} has the phase index ${phaseIndex}, which the metadata does not have`);
+      throw r.errorAt(start, `event ${index} has the phase variant ${phaseVariant}, which the metadata does not have`);
     }
-    const extrinsicIndex = phase === "apply-extrinsic" ? r.u32() : null;
+    const phaseIndex = phase === "apply-extrinsic" ? r.u32() : null;
     const palletAt = r.offset;
     const palletIndex = r.u8();
     const pallet = types.pallets.get(palletIndex);
@@ -161,14 +159,13 @@ export function decodeChainEvents(metadata: RuntimeMetadataView, bytes: Uint8Arr
       Object.freeze({
         index,
         phase,
-        extrinsicIndex,
+        phaseIndex,
         pallet: pallet.name,
         palletIndex,
         name: variant.name,
         eventIndex,
         fields,
         topics: topics as readonly Uint8Array[],
-        bytes: bytes.slice(start, r.offset),
       }),
     );
   }

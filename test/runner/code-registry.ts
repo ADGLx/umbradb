@@ -54,7 +54,7 @@ export const REFUSALS_AND_HALTS: RefusalsAndHalts = Object.freeze({
     "callback-error", "database-error", "parent-mismatch", "finality-conflict", "node-requirement",
     "duplicate-block-hash", "unknown-runtime", "bad-version-digest", "pin-mismatch", "metadata-mismatch",
     "root-mismatch", "ledger-refcount-invalid", "unexpected-cursor", "writer-lock-lost", "truncate-not-allowed",
-    "position-out-of-range",
+    "position-out-of-range", "chain-event-shape",
   ]),
 });
 
@@ -446,6 +446,16 @@ export const REGISTRY: Readonly<Record<string, readonly CodeTest[]>> = Object.fr
     {
       file: "test/ledger/version-selection.test.ts",
       test: "checks the pin before the rows: a pinned block with an unknown runtime is a pin-mismatch",
+    },
+  ],
+  "halt:chain-event-shape": [
+    {
+      file: "test/backbone/chain-placement.test.ts",
+      test: "halts with chain-event-shape on a TxApplied or TxPartialSuccess whose fields are not exactly the protocol's, and places one with a topic",
+    },
+    {
+      file: "test/backbone/core-ledger-state.test.ts",
+      test: "halts with chain-event-shape on a ContractMaintain whose fields are not exactly the protocol's, a [v3] address among them",
     },
   ],
   "halt:metadata-mismatch": [

@@ -101,7 +101,9 @@
  * keys of every contract the block touched. The `ledger-state` item carries them, for that module to store. They are:
  * - the contracts its transactions call or deploy (`block-parsed`);
  * - the contracts its chain events name as maintained (`Midnight::ContractMaintain`), since a maintenance update
- *   changes the contract's state too;
+ *   changes the contract's state too. The event is read only with exactly the protocol's fields and a
+ *   `midnight:contract-address[v2]:` address (`../core-chain-events/shapes.ts`); any other shape stops the block, as
+ *   the contract it names is not known;
  * - at F, every contract deployed before it (its `contract-deploy` events, read at h − 1), since every contract gets a
  *   row with its converted keys at F.
  *
@@ -195,6 +197,7 @@ import { blockHeaderOf, ledgerVersionOf } from "../core-block-commit/core-block-
 import type { BlockLedgerSource } from "../core-block-fetch/ledger-source.js";
 import { blockParsedItemOf } from "../core-block-parsed/core-block-parsed.js";
 import { chainEventsItemOf } from "../core-chain-events/core-chain-events.js";
+import { contractActionFieldsOf, shapeRefusal } from "../core-chain-events/shapes.js";
 import { txResultsItemOf } from "../core-tx-results/core-tx-results.js";
 import { LEDGER_NODE_TABLES } from "./node-set.js";
 import { ledgerRootIntervalOf, RootChecks, rootChecked, rootCheckedByHeight } from "./root-checks.js";
@@ -691,30 +694,17 @@ function contractsOf(
 /** The chain event of a maintenance update of a contract (`pallet-midnight`'s `ContractMaintain`). */
 export const CONTRACT_MAINTAIN = Object.freeze({ pallet: "Midnight", name: "ContractMaintain" } as const);
 
-/** The prefix of a contract address's tagged serialization (`coin-structure` `ContractAddress`, `contract-address[v2]`). */
-const ADDRESS_TAG = /^midnight:contract-address\[v[0-9]+\]:$/;
-
 /**
- * The 32 bytes of a contract address as `pallet-midnight`'s contract events carry it: the ledger's tagged serialization
- * of the address (`midnight-node` `ledger/src/ledger_9/mod.rs`, `tagged_serialize(&address)`). Throws for anything
- * else.
+ * The contracts block `b`'s chain events name maintained (see the module comment), as their 32-byte addresses; throws
+ * for a `ContractMaintain` whose fields are not exactly the protocol's.
  */
-export function taggedAddress(bytes: Uint8Array): Uint8Array {
-  const at = bytes.length - 32;
-  if (at <= 0 || !ADDRESS_TAG.test(Buffer.from(bytes.subarray(0, at)).toString("latin1"))) {
-    throw new Error(`a contract event's address is not the ledger's tagged serialization of one: ${hex(bytes)}`);
-  }
-  return bytes.slice(at);
-}
-
-/** The contracts block `b`'s chain events name maintained (see the module comment), as their 32-byte addresses. */
 function maintainedOf(b: BlockContext): Uint8Array[] {
   return chainEventsItemOf(b, CORE_LEDGER_STATE_ID)
     .filter((event) => event.pallet === CONTRACT_MAINTAIN.pallet && event.name === CONTRACT_MAINTAIN.name)
     .map((event) => {
-      const address = (event.fields as { readonly contract_address?: unknown } | null)?.contract_address;
-      if (!(address instanceof Uint8Array)) throw new TypeError(`block ${b.height}: a ContractMaintain event without its contract_address bytes`);
-      return taggedAddress(address);
+      const fields = contractActionFieldsOf(event);
+      if (fields === null) throw shapeRefusal(b.height, event, "the contract it maintains is not known");
+      return fields.contractAddress;
     });
 }
 
@@ -1141,14 +1131,15 @@ export function retainedStatesOf(p: ProcessContext): RetainedStates {
 
 /**
  * `core-ledger-state` with `options`' rules (see the module comment): a core module that requires `block-header`,
- * `ledger-version` (`core-block-fetch`'s), `block-parsed`, `tx-results` and `config` (`core-chain`'s), provides its five
- * items (`ledger-state` also as a `process` item), and cannot start mid-chain.
+ * `ledger-version` (`core-block-fetch`'s), `chain-events` (for the contracts maintained), `block-parsed`, `tx-results`
+ * and `config` (`core-chain`'s), provides its four items (`ledger-state` also as a `process` item), and cannot start
+ * mid-chain.
  */
 export function coreLedgerState(options: CoreLedgerStateOptions = {}): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: CORE_LEDGER_STATE_ID,
     version: UMBRADB_VERSION,
-    requires: ["block-header", "ledger-version", "block-parsed", "tx-results", "config"],
+    requires: ["block-header", "ledger-version", "chain-events", "block-parsed", "tx-results", "config"],
     provides: [
       {
         name: LEDGER_STATE_ITEM,
