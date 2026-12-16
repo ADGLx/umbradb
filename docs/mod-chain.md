@@ -160,8 +160,9 @@ range at a time and continues from `next`.
 | `skip` | `empty`: leave out each block with no transaction and nothing in the requested parts, except the answer's last block |
 
 - **The bounds are the core's.** An answer covers `from` up to the smallest of `to`, the committed height and
-  `from + apiRangeHeights − 1`, and stops after the block with which the UTF-8 length of the blocks written so far
-  reaches `apiRangeBytes`; it always holds at least one block. Both are settings of the `core` entry (1,000 heights
+  `from + apiRangeHeights − 1`, and stops after the block with which its UTF-8 length (the whole answer ending at
+  that block: its fields, its blocks and the commas between them) reaches `apiRangeBytes`. So no answer passes
+  `apiRangeBytes` by more than its last block, and it always holds at least one block. Both are settings of the `core` entry (1,000 heights
   and 16 MiB by default); the module holds no limit of its own.
 - **`to` and `next`.** `to` is the last height given, and `next` the height after it, or `null` when `to` is the
   request's `to` (the committed height when the request gives none). A client asks again from `next`; a `next` above
