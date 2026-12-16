@@ -282,6 +282,9 @@ MOD_UNSHIELDED.entry({ start: 0, config: {} }),
   outputs and its unspent NIGHT are compared with the ledger state's own. A difference halts the process at that
   block (`callback-error`, the message gives both pairs of numbers) and nothing of the block is stored. A spend that
   matches no unspent row, and an output created twice, halt it the same way.
+- **A transaction index the table cannot hold halts the block.** `tx_index` and `spent_tx_index` are `integer`
+  columns: a transaction index outside 0 to 2^31 − 1 halts the process at that block with `position-out-of-range`,
+  naming the column and the value, and nothing of the block is stored.
 - **Size.** One row per output the chain ever created, spent or not, with two indexes by owner. The table is not
   partitioned by height.
 

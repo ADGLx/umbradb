@@ -46,7 +46,7 @@ import type { ModuleDeclaration, Revision } from "../modules/declaration.js";
 import type { DeclarationSet } from "../modules/validation.js";
 import { Heartbeat, tickAgeMs } from "../runner/heartbeat.js";
 import type { ProcessStatus } from "../runner/process.js";
-import { readIdentity } from "../backbone/core-chain/sql.js";
+import { readStartHash } from "../backbone/core-block-commit/sql.js";
 import type { HistoryCheck, HistoryRow } from "../config/history.js";
 import { type ConfigFacts, configOf, type NetworkShown, type OpenedConfig, UNVALIDATED_CONFIG, withNetwork } from "./configuration.js";
 import { earlyRedactor } from "./redaction.js";
@@ -122,7 +122,7 @@ export interface OpenedFacts {
   readonly modules: readonly ModuleDeclaration[];
   /** Each part's revisions (the runner's `processRevisions`). */
   readonly revisionsOf: (id: string) => readonly Revision[];
-  /** The process's database, from which `core_digest.tables`, the anchor and the server's version are read. */
+  /** The process's database, from which `core_digest.tables`, block S's hash and the server's version are read. */
   readonly db: Pick<Database, "read">;
   /** The history check: the revisions placed against the cursor, and the rows `core-chain` records. */
   readonly check: Pick<HistoryCheck, "entries" | "writes">;
@@ -208,7 +208,7 @@ export class ProcessAdmin {
   /** Whether the parts have `core-digest`, whose `core_digest.tables` is read. */
   #digestTables = false;
   #digests: ReadonlyMap<string, DigestRow> = new Map();
-  /** Whether a commit may have changed what is read (the digests, the anchor) since it was, and whether a read runs. */
+  /** Whether a commit may have changed what is read (the digests, block S's hash) since it was, and whether a read runs. */
   #stale = false;
   #versionPending = false;
   #reading = false;
@@ -291,8 +291,8 @@ export class ProcessAdmin {
       declarations: facts.declarations,
       modules: facts.modules,
       genesisHash: facts.genesisHash,
-      // Read at the first publication, and after each commit until its anchor is recorded.
-      identity: this.#opened?.identity ?? null,
+      // Read at the first publication, and after each commit until block S has committed.
+      startHash: this.#opened?.startHash ?? null,
       databaseVersion: this.#opened?.databaseVersion ?? null,
     });
     this.#versionPending = this.#opened.databaseVersion === null;
@@ -301,7 +301,7 @@ export class ProcessAdmin {
     this.publish();
   }
 
-  /** A height committed (the loop's commit observer): its wall-clock time; the digests and anchor to read again. */
+  /** A height committed (the loop's commit observer): its wall-clock time; the digests and block S's hash to read again. */
   committed(): void {
     this.#lastCommitMs = Date.now();
     this.#stale = true;
@@ -314,7 +314,7 @@ export class ProcessAdmin {
 
   /**
    * Reads from the process's database, when no read runs, what may have changed: once the server's version, and after
-   * a commit `core_chain.identity` while its anchor is not recorded and `core_digest.tables` (with `core-digest`); then
+   * a commit block S's hash while block S has not committed and `core_digest.tables` (with `core-digest`); then
    * publishes. Each is a read of its own, so one that fails (the database closing at the stop, a build without the
    * digest table) leaves what it reads as last read, until the next commit (the version is not asked again), and the
    * others are still read.
@@ -324,9 +324,9 @@ export class ProcessAdmin {
     // Only `publish` calls it, which a closed admin returns from first.
     if (this.#reading || db === undefined) return;
     const digests = this.#stale && this.#digestTables;
-    const anchor = this.#stale && (this.#opened?.identity?.anchorHash ?? null) === null;
+    const start = this.#stale && (this.#opened?.startHash ?? null) === null;
     const version = this.#versionPending;
-    if (!digests && !anchor && !version) return;
+    if (!digests && !start && !version) return;
     this.#stale = false;
     this.#versionPending = false;
     this.#reading = true;
@@ -338,7 +338,7 @@ export class ProcessAdmin {
       );
     void (async () => {
       const server = version ? await attempt(async (read) => (await read.query(VERSION_SQL))[0]?.version as string) : undefined;
-      const identity = anchor ? await attempt((read) => readIdentity(read)) : undefined;
+      const startHash = start ? await attempt((read) => readStartHash(read)) : undefined;
       const rows = digests ? await attempt((read) => read.query(DIGESTS_SQL)) : undefined;
       // The fact-read tests' hold: a commit lands here, after the queries and before the read ends.
       await this.#seams.factsRead?.().catch(() => undefined);
@@ -350,10 +350,10 @@ export class ProcessAdmin {
           }),
         );
       }
-      if (this.#opened !== null && (identity !== undefined || server !== undefined)) {
+      if (this.#opened !== null && (startHash !== undefined || server !== undefined)) {
         this.#opened = Object.freeze({
           ...this.#opened,
-          identity: identity === undefined ? this.#opened.identity : identity,
+          startHash: startHash === undefined ? this.#opened.startHash : startHash,
           databaseVersion: server ?? this.#opened.databaseVersion,
         });
         this.#rebuildConfig();

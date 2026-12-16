@@ -32,7 +32,9 @@ import { tapeSettings } from "./refcount-tapes.js";
  * - its changes are exactly the heights whose parameters differ from the block before's in more than the fee prices,
  *   found from the packages' renderings alone;
  * - each `param-change` event says the `global_ttl` and Dust parameters the parameters after its block hold;
- * and the two backends' table digests (`core_digest.tables`) and rows are equal.
+ * and the two backends' table digests (`core_digest.tables`) and rows are equal. Asked to, a replay also keeps the
+ * route's answers (`GET /core-ledger-parameters/v1/parameters?height=h`) at every `every`-th height, and at the height
+ * above its last, before the process stops.
  */
 
 /** A replay of up to 10,001 heights, on a loaded machine. */
@@ -80,9 +82,11 @@ export interface ParametersReplay {
   readonly kept: ReadonlyMap<bigint, Kept>;
   /** The heights of the backup rows, and the maps they rebuild. */
   readonly history: ParameterHistory;
-  /** The stored fee prices, by height. */
+  /** The fee prices table's rows, by height: the first height and each where the fee prices change. */
   readonly fees: ReadonlyMap<bigint, Uint8Array>;
   readonly digests: readonly string[];
+  /** The route's answers by the height asked: its status and body text. */
+  readonly answers: ReadonlyMap<bigint, { readonly status: number; readonly body: string }>;
 }
 
 /** The parameters' rendering without their fee prices: what changes only by governance. */
@@ -93,8 +97,20 @@ const governanceText = (ledger: Ledger, bytes: Uint8Array): string => {
   return `${ledger === "v8" ? "v8" : "v9"} ${text}`;
 };
 
-/** Replays `found` from genesis to `last` on `backend` (see the module comment). */
-export async function replayParameters(found: FoundTape, backend: ProcessBackend, last: bigint): Promise<ParametersReplay> {
+/** The heights the route is asked at, given `every`: 0, every `every`-th height to `last`, `last` and `last` + 1. */
+function askedHeights(last: bigint, every: bigint | undefined): bigint[] {
+  if (every === undefined) return [];
+  const heights: bigint[] = [];
+  for (let height = 0n; height <= last; height += every) heights.push(height);
+  if (heights.at(-1) !== last) heights.push(last);
+  return [...heights, last + 1n];
+}
+
+/**
+ * Replays `found` from genesis to `last` on `backend` (see the module comment), and with `every` keeps the route's
+ * answers at the heights {@link askedHeights} gives.
+ */
+export async function replayParameters(found: FoundTape, backend: ProcessBackend, last: bigint, every?: bigint): Promise<ParametersReplay> {
   const kept = new Map<bigint, Kept>();
   await backend.start();
   try {
@@ -104,18 +120,25 @@ export async function replayParameters(found: FoundTape, backend: ProcessBackend
       stop: last,
       core: [...LEDGER_CORE, CORE_LEDGER_PARAMETERS],
       user: [keeping(kept)],
-      settings: tapeSettings(found),
+      settings: { ...tapeSettings(found), ...(every === undefined ? {} : { listen: { api: "127.0.0.1:0" } }) },
     });
     let status;
+    const answers = new Map<bigint, { readonly status: number; readonly body: string }>();
     try {
       await committed(process, last, REPLAY_MS);
       status = process.handle.status() as unknown as Record<string, unknown>;
+      const api = every === undefined ? null : process.handle.listening().api;
+      for (const height of askedHeights(last, every)) {
+        if (api === null) throw new Error("the module API does not listen");
+        const response = await fetch(`http://${api.host}:${api.port}/core-ledger-parameters/v1/parameters?height=${height}`);
+        answers.set(height, { status: response.status, body: await response.text() });
+      }
     } finally {
       await process.close();
     }
     const history = ParameterHistory.of(await selectChanges({ query: (sql) => db.query(sql as string) }), last);
     const fees = new Map((await db.query(FEES_SQL)).map((row) => [BigInt(row.height as string), Uint8Array.from(row.fee_prices as Uint8Array)]));
-    return { backend: backend.name, status, kept, history, fees, digests: (await db.query(DIGESTS_SQL)).map((row) => row.row as string) };
+    return { backend: backend.name, status, kept, history, fees, digests: (await db.query(DIGESTS_SQL)).map((row) => row.row as string), answers };
   } finally {
     await backend.stop();
   }
@@ -126,7 +149,15 @@ function checkReplay(replay: ParametersReplay, last: bigint): bigint[] {
   const what = replay.backend;
   expect(replay.status, what).toMatchObject({ cursor: last, reason: null });
   expect([...replay.kept.keys()], what).toEqual(Array.from({ length: Number(last) + 1 }, (_, i) => BigInt(i)));
-  expect(replay.fees.size, what).toBe(Number(last) + 1);
+  // A row at 0, and none that repeats the row before it: with the parameters at every height (below) equal to the
+  // block's, the rows are exactly the heights whose fee prices change.
+  const rows = [...replay.fees];
+  expect(rows[0]?.[0], `${what}: the first fee prices row`).toBe(0n);
+  for (const [index, [height, bytes]] of rows.entries()) {
+    const before = rows[index - 1]?.[1];
+    if (before !== undefined) expect(Buffer.from(bytes).equals(Buffer.from(before)), `${what}: the fee prices row at ${height} repeats the one before`).toBe(false);
+  }
+  let fee: Uint8Array | undefined;
   const expectedChanges: bigint[] = [];
   const expectedTtl: [bigint, bigint][] = [];
   const expectedRootTtl: [bigint, bigint][] = [];
@@ -135,8 +166,8 @@ function checkReplay(replay: ParametersReplay, last: bigint): bigint[] {
   };
   let before: string | null = null;
   for (const [height, block] of replay.kept) {
-    const fee = replay.fees.get(height);
-    if (fee === undefined) throw new Error(`${what}: no fee prices stored at ${height}`);
+    fee = replay.fees.get(height) ?? fee;
+    if (fee === undefined) throw new Error(`${what}: no fee prices stored at or below ${height}`);
     const answer = answerOf(height, replay.history.at(height)!, fee);
     expect(Buffer.from(answer.parameters).equals(Buffer.from(block.parameters)), `${what}: the parameters at ${height}`).toBe(true);
     for (const reader of READERS[block.ledger] as readonly Ledger[]) {
@@ -177,7 +208,11 @@ function checkReplay(replay: ParametersReplay, last: bigint): bigint[] {
 }
 
 /** Registers the test of tape `name`: both backends, one after the other, then their digests and rows compared. */
-export function parametersTapeTest(name: string, check: (replay: ParametersReplay, changes: readonly bigint[]) => void): void {
+export function parametersTapeTest(
+  name: string,
+  check: (replay: ParametersReplay, changes: readonly bigint[]) => void,
+  every?: bigint,
+): void {
   tapeTest(
     name,
     `on ${name}, PostgreSQL and PGlite: the parameters at every height are the block's and the package's values; the changes are where the parameters change; the param-change events agree; the two backends agree`,
@@ -185,7 +220,7 @@ export function parametersTapeTest(name: string, check: (replay: ParametersRepla
       const last = BigInt(found.tape.to);
       const replays: ParametersReplay[] = [];
       for (const backend of PROCESS_BACKENDS) {
-        const replay = await replayParameters(found, backend, last);
+        const replay = await replayParameters(found, backend, last, every);
         const changes = checkReplay(replay, last);
         check(replay, changes);
         const paramChanges = [...replay.kept].filter(([, block]) => block.paramChanges.length > 0).map(([height, block]) => `${height}×${block.paramChanges.length}`);

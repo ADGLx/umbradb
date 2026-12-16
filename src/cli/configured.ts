@@ -19,7 +19,7 @@
  */
 
 import { join, resolve } from "node:path";
-import { readCursor } from "../backbone/core-block-commit/sql.js";
+import { cursorHeight } from "../backbone/core-block-commit/sql.js";
 import { databaseTarget } from "../config/database.js";
 import type { DatabaseParts, PglitePathParts } from "../config/database-parts.js";
 import { findingText, refusalFindings } from "../config/findings.js";
@@ -108,8 +108,11 @@ export async function readCommandConfig(options: {
   });
 }
 
-/** The committed height of a process's database: its cursor's. */
-export const commandCommittedHeight: CommittedHeight = async (read) => (await readCursor(read))?.height ?? null;
+/**
+ * The committed height of a process's database: its cursor's height. It reads `blocks.height` alone, since it runs
+ * before every read, the startup's check of the schema among them.
+ */
+export const commandCommittedHeight: CommittedHeight = cursorHeight;
 
 /** The file whose presence tells that a PGlite directory holds a database (PGlite's own test before its `initdb`). */
 export const PGLITE_DATABASE_MARK = "PG_VERSION";

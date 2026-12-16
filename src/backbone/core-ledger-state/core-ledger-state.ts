@@ -460,7 +460,10 @@ export function revisionsOf(p: ProcessContext): readonly CoreRevision[] {
  */
 export interface KeptBlock {
   readonly height: bigint;
-  /** The block's hash, ledger and time in ms: what its `core_block_commit.blocks` row holds. */
+  /**
+   * The block's hash and time in ms, as its `core_block_commit.blocks` row holds them, and its ledger (its runtimes
+   * row's).
+   */
   readonly hash: Uint8Array;
   readonly ledger: LedgerName;
   readonly timestampMs: bigint;

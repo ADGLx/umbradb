@@ -68,7 +68,7 @@ function erasWatcher(seen: { runs: readonly LedgerRun[]; eraStart: bigint | unde
 }
 
 const EVENTS_SQL = `SELECT e.height::text AS height, e.tx_index::text AS tx, e.event_index::text AS ev, e.kind,
-  encode(e.bytes, 'hex') AS bytes, b.ledger_version AS ledger
+  encode(e.bytes, 'hex') AS bytes, (SELECT r.ledger_version FROM core_block_commit.runtimes r WHERE r.height <= b.height ORDER BY r.height DESC LIMIT 1) AS ledger
   FROM core_ledger_state.events e JOIN core_block_commit.blocks b ON b.height = e.height
   WHERE e.kind IN (${DUST_KINDS.map((kind) => `'${kind}'`).join(", ")}) ORDER BY e.height, e.tx_index, e.event_index`;
 const SPENDS_SQL = `SELECT height::text, tx_index::text, event_index::text, encode(nullifier, 'hex') AS nullifier,

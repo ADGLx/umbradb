@@ -100,6 +100,7 @@ export const HALT_CODES: readonly ErrorCode[] = Object.freeze([
   "finality-conflict",
   "node-requirement",
   "duplicate-block-hash",
+  "position-out-of-range",
   "unknown-runtime",
   "bad-version-digest",
   "pin-mismatch",

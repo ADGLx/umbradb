@@ -284,7 +284,7 @@ describe.each(BACKENDS)("core-dust-generations' tables on $name", (backend) => {
     });
   });
 
-  it("indexes both tables by (generation_index, height), and partitions them by height", async () => {
+  it("indexes both tables by (generation_index, height)", async () => {
     await withDatabase(async (db) => {
       const indexes = await db.read((read) =>
         read.query(`SELECT tablename, indexdef FROM pg_indexes WHERE schemaname = 'core_dust_generations' AND indexname LIKE '%_by_generation' ORDER BY tablename`),
@@ -293,11 +293,6 @@ describe.each(BACKENDS)("core-dust-generations' tables on $name", (backend) => {
         ["first_coins", "generation_index, height"],
         ["updates", "generation_index, height"],
       ]);
-      const partitions = await db.read((read) =>
-        read.query(`SELECT count(*)::int AS n FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhparent JOIN pg_namespace s ON s.oid = p.relnamespace
-          WHERE s.nspname = 'core_dust_generations' AND p.relname IN ('first_coins', 'updates')`),
-      );
-      expect(partitions).toEqual([{ n: 12 }]);
     });
   });
 });

@@ -163,8 +163,8 @@ describe.each(BACKENDS)("the chain-data envelope over a database on $name", (bac
     expect((refused as UmbraError).code).toBe("no-committed-height");
     const { db } = await backend.database(
       "CREATE SCHEMA core_block_commit; " +
-        "CREATE TABLE core_block_commit.blocks (height bigint PRIMARY KEY, hash bytea NOT NULL, parent_hash bytea NOT NULL); " +
-        `INSERT INTO core_block_commit.blocks VALUES (119, '\\x01', '\\x00'), (120, '\\x${HEX.slice(2)}', '\\x01')`,
+        "CREATE TABLE core_block_commit.blocks (height bigint PRIMARY KEY, hash bytea NOT NULL UNIQUE); " +
+        `INSERT INTO core_block_commit.blocks VALUES (119, '\\x01'), (120, '\\x${HEX.slice(2)}')`,
       cursorHeight,
     );
     expect(await db.read((read) => readChainDataView(read))).toEqual(VIEW);

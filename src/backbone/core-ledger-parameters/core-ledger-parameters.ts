@@ -18,21 +18,19 @@
  * the bytes in its `ledger-state` item (`LedgerStateItem.parameterValues`). Parameters the adapter could not read
  * fail the block here, naming why; a server without this module applies the block all the same.
  *
- * **How values are kept. Marked for review**: this design (in-memory maps with a backup table, fee prices stored per
- * height, the latest parameters cached) is to be reviewed again. Why each part is as it is:
+ * **How values are kept. Marked for review**: this design (in-memory maps with a backup table, fee prices stored where
+ * they change, the latest parameters cached) is to be reviewed again. Why each part is as it is:
  * - Values changed only by governance or with the ledger's version (`global_ttl`, the shielded root window, the Dust
  *   parameters, and the rest of the parameters but the fee prices) are answered from in-memory maps from the height each
  *   value takes effect at to the value (Mainnet's shielded root window `{ 0: 3600, 3346139: 1209600 }`,
  *   `./history.ts`). They change rarely and have few rows, so they are also stored in a table as a backup
  *   (`core_ledger_parameters.changes`, one row a change), from which the maps are rebuilt at each start; answers come
  *   from the maps.
- * - Fee prices stay stored per height in a table (`core_ledger_parameters.fee_prices`, 80 bytes a height): the ledger
- *   changes them at every block with transactions. For the review: a row a height takes about 145 to 150 bytes with
- *   its key index (measured 149.9 on PGlite), so about 0.5 GB at Mainnet's 3.6 million heights, with one insert, its
- *   change-capture row and a digest update in every block's transaction; and most rows equal the row before, since
- *   the prices change only after a block with a cost (4 blocks with transactions in Preprod's first 10,001). Storing
- *   them only where they differ from the height before, as the changes are, would answer a height from the last row
- *   at or below it.
+ * - Fee prices are stored in a table (`core_ledger_parameters.fee_prices`, 80 bytes a row) at the first height stored
+ *   and wherever they differ from the height before's: the ledger adjusts them at the end of a block, and most heights
+ *   repeat the prices of the height below (898 rows for Preprod's first 10,001 heights). A height's fee prices are the
+ *   last row at or below it. Whether they differ from h − 1's is decided from the prices kept of the block committed
+ *   last when the block continues it, else from the row in force at h − 1, read once.
  * - Most requests are for the latest heights, so the latest parameters are served from a cache: the answer at the last
  *   height this process committed, read from no table.
  *
@@ -44,9 +42,9 @@
  * {@link LedgerParameterReader} other modules read the values at a height with ({@link ledgerParameterReaderOf}).
  * **At `on-compute`** it puts the `block` item `ledger-parameters`, the parameters after the block
  * ({@link LedgerParametersAt}, read with {@link ledgerParametersItemOf}); the maps are read again from the table first
- * when the block does not continue the one before. **At `on-db-write`** it writes the block's fee prices, and its change
- * where there is one. **At `on-after-db-write`**, once the block committed, it adds the change to the maps and caches the
- * block's parameters as the latest. **At `on-start-api`** it registers the route `getParameters`
+ * when the block does not continue the one before. **At `on-db-write`** it writes the block's fee prices where they
+ * differ from the height before's, and its change where there is one. **At `on-after-db-write`**, once the block
+ * committed, it adds the change to the maps and caches the block's parameters as the latest. **At `on-start-api`** it registers the route `getParameters`
  * (`GET /core-ledger-parameters/v1/parameters`, `./routes.ts`).
  *
  * It requires `ledger-state`, so it is off by default, and it cannot start mid-chain: every height from genesis is
@@ -99,11 +97,15 @@ export interface LedgerParameterReader {
   at(height: bigint, read: Pick<ReadHandle, "query" | "height">): Promise<LedgerParametersAt | null>;
 }
 
-/** What the module computed for a block: its parameters, their fee prices' bytes, and its change, where it has one. */
+/**
+ * What the module computed for a block: its parameters, their fee prices' bytes and whether they are stored (they
+ * differ from the height before's, or the height before holds none of the module's), and its change, where it has one.
+ */
 interface Computed {
   readonly height: bigint;
   readonly answer: LedgerParametersAt;
   readonly feePrices: Uint8Array;
+  readonly storeFeePrices: boolean;
   readonly change: GovernanceValues | null;
 }
 
@@ -112,6 +114,8 @@ interface Kept {
   history: ParameterHistory;
   /** The latest parameters: those after the last height this process committed (see the module comment). */
   latest: LedgerParametersAt | null;
+  /** The fee prices' bytes after the last height this process committed, with that height. */
+  feePrices: { readonly height: bigint; readonly bytes: Uint8Array } | null;
   pending: Computed | null;
 }
 
@@ -128,12 +132,25 @@ async function historyOf(read: Pick<ReadHandle, "query" | "height">): Promise<Pa
   return ParameterHistory.of(await selectChanges(read), read.height);
 }
 
+/** Whether one of `revisions` covers `height`: a height the module stored its values for. */
+function covers(revisions: ProcessContext["revisions"], height: bigint): boolean {
+  return revisions.some((revision) => revision.start <= height && (revision.stop === null || height <= revision.stop));
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, index) => byte === b[index]);
+}
+
 /**
- * The parameters at `height`, at or below `read`'s committed height: the cached latest ones, or the change in force
- * with the height's fee prices, read through `read`; null where none are stored. Maps that do not yet cover `height`
- * (its block committed, its `on-after-db-write` still to come) are read again from the table for this answer.
+ * The parameters at `height`, at or below `read`'s committed height, for the module of process context `p`: the
+ * cached latest ones, or the change in force with the fee prices of the last row at or below `height`, read through
+ * `read`. Null for a height none of the module's revisions covers (below its start, after its stop), and where nothing
+ * is stored. Maps that do not yet cover `height` (its block committed, its `on-after-db-write` still to come) are read
+ * again from the table for this answer.
  */
-async function answerAt(kept: Kept, read: Pick<ReadHandle, "query" | "height">, height: bigint): Promise<LedgerParametersAt | null> {
+async function answerAt(p: ProcessContext, read: Pick<ReadHandle, "query" | "height">, height: bigint): Promise<LedgerParametersAt | null> {
+  if (!covers(p.revisions, height)) return null;
+  const kept = keptOf(p);
   const latest = kept.latest;
   if (latest !== null && latest.height === height) return latest;
   let history = kept.history;
@@ -156,7 +173,7 @@ function readerOf(p: ProcessContext): LedgerParameterReader {
         : Object.freeze({ globalTtl: governance.globalTtl, shieldedRootTtl: governance.shieldedRootTtl, dust: governance.dust });
     },
     async at(height: bigint, read: Pick<ReadHandle, "query" | "height">) {
-      return read.height === null || height > read.height ? null : answerAt(keptOf(p), read, height);
+      return read.height === null || height > read.height ? null : answerAt(p, read, height);
     },
   });
 }
@@ -196,6 +213,24 @@ export function parametersOf(b: BlockContext): { readonly answer: LedgerParamete
   };
 }
 
+/**
+ * The fee prices' bytes in force at h − 1 for block `b`: those kept of the block this process committed last when that
+ * block is h − 1 (they are set only once its commit is known), else the last row at or below h − 1, read through
+ * `read`. Null at height 0 and where no revision of the module covers h − 1 (`b` is the first height it stores after a
+ * gap), so `b`'s are stored.
+ */
+async function feePricesBefore(
+  p: ProcessContext,
+  kept: Kept,
+  b: BlockContext,
+  read: Pick<ReadHandle, "query">,
+): Promise<Uint8Array | null> {
+  if (b.height === 0n || !covers(p.revisions, b.height - 1n)) return null;
+  const last = kept.feePrices;
+  if (last !== null && last.height === b.height - 1n) return last.bytes;
+  return selectFeePrices(read, b.height - 1n);
+}
+
 /** The `ledger-parameters` item of `b`; throws a `TypeError` when it has none. */
 export function ledgerParametersItemOf(b: BlockContext): LedgerParametersAt {
   const item = b.items.get(LEDGER_PARAMETERS_ITEM) as LedgerParametersAt | undefined;
@@ -233,18 +268,20 @@ export function coreLedgerParameters(): DefinedModule<ModuleDeclaration> {
     migrations: LEDGER_PARAMETERS_MIGRATIONS.map(({ id, sql }) => ({ id, sql })),
     points: {
       async "on-start-db"(p, w) {
-        KEPT.set(p, { history: await historyOf(w), latest: null, pending: null });
+        KEPT.set(p, { history: await historyOf(w), latest: null, feePrices: null, pending: null });
         p.publish(LEDGER_PARAMETERS_ITEM, readerOf(p));
       },
       async "on-start-api"(p, api) {
-        api.route(parametersRoute((height, read) => answerAt(keptOf(p), read, height)));
+        api.route(parametersRoute((height, read) => answerAt(p, read, height)));
       },
       async "on-compute"(p, b, read, out) {
         const kept = keptOf(p);
         if (!b.continues || (kept.history.through ?? -1n) !== b.height - 1n) kept.history = await historyOf(read);
         const { answer, governance, feePrices } = parametersOf(b);
         const change = kept.history.differs(b.height, governance) ? governance : null;
-        kept.pending = { height: b.height, answer, feePrices, change };
+        const before = await feePricesBefore(p, kept, b, read);
+        const storeFeePrices = before === null || !sameBytes(before, feePrices);
+        kept.pending = { height: b.height, answer, feePrices, storeFeePrices, change };
         out.put(LEDGER_PARAMETERS_ITEM, answer);
       },
       async "on-db-write"(p, b, w) {
@@ -252,7 +289,7 @@ export function coreLedgerParameters(): DefinedModule<ModuleDeclaration> {
         if (pending === null || pending.height !== b.height) {
           throw new Error(`core-ledger-parameters: block ${b.height} reached on-db-write without its on-compute`);
         }
-        await insertFeePrices(w, b.height, pending.feePrices);
+        if (pending.storeFeePrices) await insertFeePrices(w, b.height, pending.feePrices);
         if (pending.change !== null) await insertChange(w, rowOfChange(b.height, pending.change));
       },
       async "on-after-db-write"(p, b, read) {
@@ -263,12 +300,14 @@ export function coreLedgerParameters(): DefinedModule<ModuleDeclaration> {
           if (pending.change !== null) kept.history.add({ height: b.height, ...pending.change });
           else kept.history.cover(b.height);
           kept.latest = pending.answer;
+          kept.feePrices = { height: b.height, bytes: pending.feePrices };
           return;
         }
         // A block this process did not compute just before (a restart's re-delivery, a replaced session): from the tables.
         kept.latest = null;
+        kept.feePrices = null;
         kept.history = await historyOf(read);
-        kept.latest = await answerAt(kept, read, b.height);
+        kept.latest = await answerAt(p, read, b.height);
       },
     },
   });

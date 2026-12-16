@@ -529,7 +529,7 @@ counts and queue (after a restart, for one).
 | `block-body` | `core-block-fetch` | block | `on-fetch` | the extrinsics; an unsigned one's call decoded |
 | `runtime-metadata` | `core-block-fetch` | block | `on-fetch` | the runtime's `spec_version` and metadata bytes |
 | `ledger-version` | `core-block-fetch` | block | `on-fetch` | the block's ledger version (`v8`, `v9-rc3`, `v9-rc5`, `v9`) |
-| `blocks` | `core-block-commit` | table | any read | `core_block_commit.blocks`: hashes, versions, `block_time` |
+| `blocks` | `core-block-commit` | table | any read | `core_block_commit.blocks`: hash, `block_time`; `core_block_commit.runtimes`: versions where they change |
 | `chain-events` | `core-chain-events` | both | `on-fetch` | `System::Events`; `core_chain_events.events` |
 | `block-parsed` | `core-block-parsed` | both | `on-parse` | transactions; `core_block_parsed.transactions` |
 | `tx-results` | `core-tx-results` | both | `on-parse` | one outcome each; `core_tx_results.results` |
@@ -539,6 +539,10 @@ counts and queue (after a restart, for one).
   only where the configuration has an entry for them (`CORE_CHAIN_EVENTS.entry({ start, config: {} })`), together with
   what they require: `core-block-parsed` needs `core-chain-events`, `core-tx-results` both. A module that requires an
   item where its provider does not run is refused at startup (`item-no-provider`, `item-not-available`).
+- **`blocks`** is two tables. `core_block_commit.blocks` has one row per stored block: its `hash` (unique) and
+  `block_time`. `core_block_commit.runtimes` has a row at the first stored height and at each height where the
+  runtime's `spec_version` or the `ledger_version` the block was applied with changes, not one per block: a height's
+  versions are the last row at or below it (`WHERE height <= $1 ORDER BY height DESC LIMIT 1`).
 - **An event** has `index`, `phase` (`initialization`, `apply-extrinsic` with `extrinsicIndex`, `finalization`),
   `pallet`, `name`, `fields`, `topics` and `bytes`. Fields are decoded with the runtime that wrote them: integers up to
   32 bits as numbers, wider ones as `bigint`, byte strings as `Uint8Array`, a struct as an object, an enum as its
@@ -905,13 +909,14 @@ configSchema: z.object({
   serialization. What changes only by governance or with the ledger's version is answered from in-memory maps from the
   height each value takes effect at, rebuilt at each start from `core_ledger_parameters.changes` (one row a change:
   `global_ttl`, `shielded_root_ttl`, `night_dust_ratio`, `generation_decay_rate`, `dust_grace_period`, `parameters`,
-  `fee_prices_offset`); the fee prices are stored per height in `core_ledger_parameters.fee_prices` (80 bytes); the
-  latest height's parameters are cached. Its `block` item `ledger-parameters`, read with
+  `fee_prices_offset`); the fee prices are stored in `core_ledger_parameters.fee_prices` (80 bytes a row) at the first
+  height and wherever they differ from the height before's, a height's being its last row at or below it; the latest
+  height's parameters are cached. Its `block` item `ledger-parameters`, read with
   `ledgerParametersItemOf(block)`, is the parameters after the block (`LedgerParametersAt`); its `process` item, read
   with `ledgerParameterReaderOf(processContext)` (`LedgerParameterReader`), gives `governanceAt(height)` from the maps,
   null above the last height they cover (the block being computed included: read it from the block item), and
-  `at(height, read)` for a committed height. Its route `GET /core-ledger-parameters/v1/parameters` (`?height=`, the
-  latest by default) is in [`private-sync/common/parameters.md`](private-sync/common/parameters.md). It fails a block
+  `at(height, read)` for a committed height its revisions cover. Its route
+  `GET /core-ledger-parameters/v1/parameters` (`?height=`, the latest by default) is in [`private-sync/common/parameters.md`](private-sync/common/parameters.md). It fails a block
   whose parameters the adapter did not read, naming why; a server without it applies such a block.
 - **Contract logs.** Require `contract-logs`, not a provider: the operator picks one, and one may hand over to the
   other at a height. `core-contract-logs-full` (needs `vm-logs`; from 0 or a restored backup) stores the logs the ledger
@@ -958,7 +963,9 @@ configSchema: z.object({
     ('created' or 'spent'), intentHash, outputNo, owner, tokenType, value, txIndex, seq }`, `seq` null for a spend.
   - It refuses a block, storing nothing of it, when a created output's key is stored already, when a spend does not
     match exactly one unspent row with its key, owner, token type and value, and when the adapter did not read a
-    transaction's changes. The halt is a `callback-error` whose message names the block and what differs.
+    transaction's changes. The halt is a `callback-error` whose message names the block and what differs. A
+    transaction index outside 0 to 2^31 − 1, which the `integer` columns `tx_index` and `spent_tx_index` cannot hold,
+    halts the block with `position-out-of-range` instead, naming the column and the value.
 
 Their entries are written as for the others: `CORE_LEDGER_STATE.entry({ start: 0, config: {} })`,
 `CORE_CONTRACT_STATES`, `CORE_CONTRACT_LOGS_FULL`, `CORE_CONTRACT_LOGS_FAST`, `CORE_DUST_GENERATIONS`,

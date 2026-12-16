@@ -310,8 +310,8 @@ describe("core-ledger-state's parts", () => {
       5n,
       Uint8Array.of(0x73, 3),
     ]);
-    expect(statements[2]?.params).toEqual([5n, [0n, 0n], [0, 1], [true, false]]);
-    expect(statements[3]?.params.slice(0, 4)).toEqual([5n, [0n, 0n, 2n], [0n, 1n, 0n], ["zswap-output", "param-change", "contract-deploy"]]);
+    expect(statements[2]?.params).toEqual([5n, [0, 0], [0, 1], [true, false]]);
+    expect(statements[3]?.params.slice(0, 4)).toEqual([5n, [0, 0, 2], [0, 1, 0], ["zswap-output", "param-change", "contract-deploy"]]);
     // A zswap output's evidence and ciphertext, null for the other kinds.
     expect(statements[3]?.params.slice(11)).toEqual([["ciphertext", null, null], [CIPHERTEXT, null, null]]);
 

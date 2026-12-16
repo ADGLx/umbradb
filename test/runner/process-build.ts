@@ -27,7 +27,7 @@ import type { DatabaseParts } from "../../src/config/database-parts.js";
  * - `core-chain`, which the runner binds to its process context. Its migrations create `core_chain.config` and
  *   `core_chain.identity`. Its `on-start-db` records the configuration history (with `options.history`, a negative
  *   control's `recordedData`, when given) and the identity, and publishes its four process items. Its `on-db-write`
- *   records the anchor at S.
+ *   records block S's parent hash in the identity.
  *
  * The build also records its start and stop notifications, and its settings at each height. These are the `core`
  * entry's: operational fields from the process's revision, data fields from the revision covering the height.

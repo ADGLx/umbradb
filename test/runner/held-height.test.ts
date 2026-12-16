@@ -418,7 +418,7 @@ describe.each(RUNNER_BACKENDS)("a height held for a retry on $name", (backend) =
     expectRetryable(await runOnce(loop, source, stop));
     // Another writer: blocks 2 and above gone, the cursor 1.
     await raw.transaction(async (tx) => {
-      await tx.execute("DELETE FROM core_block_commit.hashes WHERE height > 1");
+      await tx.execute("DELETE FROM core_block_commit.runtimes WHERE height > 1");
       await tx.execute("DELETE FROM core_block_commit.blocks WHERE height > 1");
     });
     const failure = await runOnce(loop, source, stop);
@@ -457,7 +457,7 @@ describe.each(RUNNER_BACKENDS)("a height held for a retry on $name", (backend) =
     const { loop, stop } = loopOver(started, source);
     expectRetryable(await runOnce(loop, source, stop));
     await db.transaction(async (tx) => {
-      await tx.execute("DELETE FROM core_block_commit.hashes");
+      await tx.execute("DELETE FROM core_block_commit.runtimes");
       await tx.execute("DELETE FROM core_block_commit.blocks");
     });
     const failure = await runOnce(loop, source, stop);

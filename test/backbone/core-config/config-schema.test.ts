@@ -21,7 +21,7 @@ import { entryOf, loggingModule } from "../../runner/process-build.js";
  * - refused before the validation: the build only;
  * - refused after it: the configuration, no database facts yet;
  * - running: everything. That is the entries placed, the history as `core_chain.config` holds it, the parts with their
- *   declarations, the chain's identity with its anchor once block S committed, and the database's backend, version and
+ *   declarations, the chain's identity with block S's hash once block S committed, and the database's backend, version and
  *   writer lock;
  * - a recorded `versionEntry`, shown as data.
  *
@@ -64,7 +64,7 @@ function body(network: NetworkShown | null = null): Record<string, unknown> {
         declarations: validateDeclarations({ backbone: [CORE_DIGEST], core: [], user: [m] }),
         modules: [CORE_DIGEST, m],
         genesisHash: genesis,
-        identity: { genesisHash: genesis, start: 1n, anchorHash: genesis },
+        startHash: genesis,
         databaseVersion: "18.6",
       },
     },
@@ -197,17 +197,21 @@ describe.each(PROCESS_BACKENDS)("/config through the process validates on $name"
     ]);
     expect(shown.modules.map((part: { id: string }) => part.id)).toContain("core-config");
     expect(shown.modules.find((part: { id: string }) => part.id === "m")).toMatchObject({ settings: { mode: "data" }, points: ["on-db-write"] });
-    // The history and the identity as the database holds them (recorded at startup; the anchor at block S).
+    // The history and the identity as the database holds them (recorded at startup), and block S's hash from its row.
     const opened = await running.db();
     const rows = await opened.read((read) => read.query("SELECT entry_id, start::text AS start, version FROM core_chain.config ORDER BY entry_id, start"));
     expect(shown.history.map((row: { id: string; start: string; version: string }) => [row.id, row.start, row.version]).sort()).toEqual(
       rows.map((row) => [row.entry_id, row.start, row.version]).sort(),
     );
-    const [identity] = await opened.read((read) => read.query("SELECT genesis_hash, anchor_hash FROM core_chain.identity"));
+    const [identity] = await opened.read((read) =>
+      read.query(
+        "SELECT i.genesis_hash, b.hash AS start_hash FROM core_chain.identity i JOIN core_block_commit.blocks b ON b.height = i.start_height",
+      ),
+    );
     const hex = (bytes: unknown) => `0x${Buffer.from(bytes as Uint8Array).toString("hex")}`;
-    const anchored = await configWhen(running, (config) => config.chain?.anchorHash !== null);
-    expect(CONFIG_SCHEMA.problems(anchored)).toEqual([]);
-    expect(anchored.chain).toEqual({ network: "custom", genesisHash: hex(identity?.genesis_hash), start: "1", anchorHash: hex(identity?.anchor_hash) });
+    const started = await configWhen(running, (config) => config.chain?.startHash !== null);
+    expect(CONFIG_SCHEMA.problems(started)).toEqual([]);
+    expect(started.chain).toEqual({ network: "custom", genesisHash: hex(identity?.genesis_hash), start: "1", startHash: hex(identity?.start_hash) });
     await running.handle.stop();
   }, 180_000);
 

@@ -11,6 +11,7 @@ import { migrationPart, schemaPlan } from "../../src/modules/adapters.js";
 import type { BlockContext, Migration, ModuleDeclaration, PointCallbacks } from "../../src/modules/declaration.js";
 import { inMemoryBlock } from "../../src/runner/in-memory-source.js";
 import { standInItems } from "../backbone/block-fetch-stand-in.js";
+import { CORE_CHAIN_STAND_IN } from "../backbone/core-chain-stand-in.js";
 import type { TestBackend, TestDatabase } from "../db/backends.js";
 import { declaration } from "../modules/declarations.js";
 import { Contexts } from "../runner/fixtures.js";
@@ -20,15 +21,17 @@ import { NO_TOPICS } from "./topic-sink.js";
  * What the cursor-table helper's tests share.
  *
  * A database on each backend, opened with the committed height of the cursor (`core-block-commit`'s `blocks`,
- * `cursorHeight`). The migration runner starts it with these four parts, in the fixed backbone order:
+ * `cursorHeight`). The migration runner starts it with these five parts, in the fixed backbone order:
+ * - `core-chain`'s stand-in (`../backbone/core-chain-stand-in.ts`), whose identity row at S holds the parent hash
+ *   `core-block-commit`'s check of block S reads;
  * - `core-block-commit`;
  * - the test module `wallet-scan`, whose migrations are the helper's table and an audit of its writes;
  * - the test module `token-scan`, which writes nothing of its own;
  * - the real `core-digest`, so that change capture runs on the helper's table as on any module table.
  *
  * A block, as the runner writes one: one transaction of the database API, with its callbacks run through the real block
- * write handles (`openBlockWrites`). `core-block-commit`'s `on-db-write` comes first, then one module's callback, then
- * `core-digest`'s `on-settle`, with the run of that one block.
+ * write handles (`openBlockWrites`). `core-chain`'s stand-in's `on-db-write` and `core-block-commit`'s come first, then
+ * one module's callback, then `core-digest`'s `on-settle`, with the run of that one block.
  *
  * The height-versioned table's tests (`height-versioned-harness.ts`) start the same way with their own modules,
  * through {@link helperDatabase}.
@@ -127,14 +130,15 @@ export async function cursorDatabase(backend: TestBackend): Promise<CursorDataba
 }
 
 /**
- * A database on `backend` started, as the runner starts one, with the parts `core-block-commit`, `modules` and the real
- * `core-digest`, in the fixed backbone order; its blocks run the first of `modules` unless told otherwise.
+ * A database on `backend` started, as the runner starts one, with the parts `core-chain`'s stand-in,
+ * `core-block-commit`, `modules` and the real `core-digest`, in the fixed backbone order; its blocks run the first of
+ * `modules` unless told otherwise.
  */
 export async function helperDatabase(
   backend: TestBackend,
   modules: readonly [ModuleDeclaration, ...ModuleDeclaration[]],
 ): Promise<HelperDatabase> {
-  const parts: readonly ModuleDeclaration[] = [CORE_BLOCK_COMMIT, ...modules, CORE_DIGEST];
+  const parts: readonly ModuleDeclaration[] = [CORE_CHAIN_STAND_IN, CORE_BLOCK_COMMIT, ...modules, CORE_DIGEST];
   const outside = await freshDatabase(backend);
   const { db } = outside;
   const contexts = new Contexts();
@@ -147,6 +151,7 @@ export async function helperDatabase(
   });
   const main = modules[0].id;
   const [row] = await db.transaction((tx) => tx.query("SELECT current_user AS login"));
+  const chainRow = CORE_CHAIN_STAND_IN.points["on-db-write"] as PointCallbacks["on-db-write"];
   const commitRow = CORE_BLOCK_COMMIT.points["on-db-write"] as PointCallbacks["on-db-write"];
   const digest = CORE_DIGEST.points["on-settle"] as PointCallbacks["on-settle"];
   let committed: bigint | null = null;
@@ -174,6 +179,7 @@ export async function helperDatabase(
           height: committed,
           ...(options.onClosedUse === undefined ? {} : { onClosedUse: options.onClosedUse }),
         });
+        await writes.write(CORE_CHAIN_STAND_IN.id, (w) => chainRow(contexts.of(CORE_CHAIN_STAND_IN.id), b, w, NO_TOPICS));
         await writes.write(CORE_BLOCK_COMMIT.id, (w) => commitRow(contexts.of(CORE_BLOCK_COMMIT.id), b, w, NO_TOPICS));
         await writes.write(part, (w) => body(w, b));
         const run = Object.freeze({ first: height, last: height });

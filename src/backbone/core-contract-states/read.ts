@@ -52,9 +52,14 @@ export type StateAnswer =
   | { readonly id: number; readonly bytes: Uint8Array }
   | { readonly id: number; readonly error: string; readonly fatal: boolean };
 
-const STATE_SQL = `SELECT s.height, s.state_key, b.ledger_version FROM ${STATES_TABLE} s
-  JOIN core_block_commit.blocks b ON b.height = s.height
-  WHERE s.contract_address = $1 AND s.height <= $2 ORDER BY s.height DESC LIMIT 1`;
+/**
+ * The contract's last state at or below `$2`, with the ledger version in force at its height (the runtimes row at or
+ * below it).
+ */
+const STATE_SQL = `SELECT s.height, s.state_key,
+    (SELECT r.ledger_version FROM core_block_commit.runtimes r WHERE r.height <= s.height ORDER BY r.height DESC LIMIT 1)
+      AS ledger_version
+  FROM ${STATES_TABLE} s WHERE s.contract_address = $1 AND s.height <= $2 ORDER BY s.height DESC LIMIT 1`;
 const NODES_SQL = "SELECT node_key, data, children FROM core_ledger_state.nodes WHERE node_key = ANY($1::bytea[])";
 
 const DEFAULT_MAX_BYTES = 16 * 1024 * 1024;
@@ -101,6 +106,12 @@ export class ContractStateReader {
     if (height === null) return null;
     const [row] = await read.query(STATE_SQL, [address, height]);
     if (row === undefined) return null;
+    if (row.ledger_version === null) {
+      throw new Error(
+        `the contract's state at height ${String(row.height)} has no ledger version: core_block_commit.runtimes holds no ` +
+          "row at or below it",
+      );
+    }
     return { height: row.height as bigint, ledger: row.ledger_version as LedgerName, key: own(row.state_key) };
   }
 

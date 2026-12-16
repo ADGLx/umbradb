@@ -84,7 +84,11 @@ export async function conversionRun(
   const tables = new Map(seen.tables);
   tables.set(CONVERSION_LAST, await sweepTables(db));
   const ledgers = new Map(
-    (await db.query("SELECT height::text AS h, ledger_version AS l FROM core_block_commit.blocks ORDER BY height")).map((r) => [BigInt(r.h as string), r.l as string]),
+    (
+      await db.query(
+        "SELECT b.height::text AS h, (SELECT r.ledger_version FROM core_block_commit.runtimes r WHERE r.height <= b.height ORDER BY r.height DESC LIMIT 1) AS l FROM core_block_commit.blocks b ORDER BY b.height",
+      )
+    ).map((r) => [BigInt(r.h as string), r.l as string]),
   );
   const nodes = new Map(
     (await db.query("SELECT encode(node_key, 'hex') AS k, data, children FROM core_ledger_state.nodes")).map((r) => [
