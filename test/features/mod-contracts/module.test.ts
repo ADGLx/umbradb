@@ -288,16 +288,22 @@ describe("mod-contracts' topic events", () => {
     expect(written).toMatchObject({ address: hex(D), height: "3", fields: z.encode(EventFields, message.fields as never) });
   });
 
-  it("FR-030: emits the item's logs alike whichever provider put it, and no message for an unresolved log site", async () => {
+  it("an unresolved log site of the contract-logs item gives no message; the logs around it keep their numbers", async () => {
     const emitted: Record<string, unknown>[] = [];
     const topics = { emit: (_topic: unknown, value: Record<string, unknown>) => emitted.push(value) };
     const logs = [logOf(C, 0, 0, "Misc", dataOfType("Misc")), logOf(C, 0, 2, "Misc", dataOfType("Misc"))];
     const unresolved = [{ transaction: 0, index: 1, address: C, entryPoint: TRANSFER, reason: "not-a-literal" as const, segment: 0, fallible: false, call: 0, op: 3 }];
     await MOD_CONTRACTS.points["on-db-write"]?.(context(), blockOf(4n, { "contract-states": [], ...eventItems(4n, logs, { unresolved }) }), unusableWrite, topics as never);
     expect(emitted.map((message) => message.logIndex)).toEqual([0, 2]);
-    // A block without logs reads neither block-parsed nor block-header.
-    emitted.length = 0;
-    await MOD_CONTRACTS.points["on-db-write"]?.(context(), blockOf(5n, { "contract-states": [], ...NO_LOGS }), unusableWrite, topics as never);
+  });
+
+  it("a block without logs emits no event and reads neither block-parsed nor block-header", async () => {
+    const emitted: unknown[] = [];
+    const topics = { emit: (_topic: unknown, value: unknown) => emitted.push(value) };
+    // The block holds neither item: reading either would throw.
+    const b = blockOf(5n, { "contract-states": [], ...NO_LOGS });
+    expect([b.items.has("block-parsed"), b.items.has("block-header")]).toEqual([false, false]);
+    await expect(MOD_CONTRACTS.points["on-db-write"]?.(context(), b, unusableWrite, topics as never)).resolves.toBeUndefined();
     expect(emitted).toEqual([]);
   });
 });
