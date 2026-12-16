@@ -19,3 +19,4 @@ src/**/*.test.ts
 !deploy/veritee/umbradb.config.ts
 !deploy/veritee/healthcheck.mjs
 !deploy/veritee/start.sh
+!deploy/veritee/restore-snapshot.mjs
