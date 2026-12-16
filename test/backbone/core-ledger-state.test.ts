@@ -72,6 +72,7 @@ function applied(height: bigint, rest: Partial<AppliedState> = {}): AppliedState
     },
     output: { results: [], events: [], logs: [], parameters: Uint8Array.of(1), parameterValues: { unread: "a test output" } },
     contracts: [],
+    transactionKeys: [],
     batch: { inserts: [], rootCounts: [] },
     ...rest,
   };
