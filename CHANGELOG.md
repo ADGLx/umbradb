@@ -106,6 +106,9 @@ adheres to [Semantic Versioning](https://semver.org/).
   filtered by address ([docs/mod-unshielded.md](docs/mod-unshielded.md), module guide §9, operator guide).
   An address is Midnight's Bech32m text of the configured network, `mn_addr1…` or `mn_addr_<network>1…`
   (`src/helpers/bech32m.ts`, over `@scure/base`, a new runtime dependency).
+- API handlers can write: `queueWrite(sql, params?)`, in a route's context and a raw handler's third argument, writes the
+  module's tables declared `deterministic: false` once the handler returned, and the answer is sent once they are
+  committed. No block is needed; a write to any other table is rolled back (module guide §7).
 - `mayUse` in a module declaration: items a module reads only when some part provides them. Where a provider
   is active the item counts as required (order, cycles, mid-chain starts, process items); where none is, startup
   accepts the module and the item is absent, and an index it declares on the item is built only once some part

@@ -363,7 +363,8 @@ Next: types §4, chain data §6 and §9, routes §7, settings §8, ready-made ta
   process in the same run of processing (its `COMMIT` answered, no failure, retry or restart since) and the writer
   still has the database session that committed it when your callback's context is made (at `on-compute` and
   `on-after-db-write` once its read is open). That session holds the writer lock, so no other writer can have changed
-  a row since, and what your module kept in memory while it processed that block is what the database holds. Then you
+  a row since (but your own API requests may have written your `deterministic: false` tables, §7), and what your
+  module kept in memory while it processed that block is what the database holds. Then you
   may use that memory instead of reading the block before from the database. It is false at the first height after a
   start or a retry, for a height processed again after a failure (§12), for the height after one whose `COMMIT` lost
   its answer, at the re-delivery after a restart, from the first context made after the writer's session was replaced
@@ -455,6 +456,7 @@ table: { schema: "keys", tables: ["requests"], kind: "append-only", deterministi
   the contents hash records its schema and name only, and `TRUNCATE` is not refused on it. The flag is per item, so
   every other table of the module is still checked.
 - **What it keeps.** Your role and schema, your migrations, and backups, which carry its rows.
+- **Who writes it.** Your points, as any table, and your API handlers with `queueWrite` (§7), which can write no other.
 - **Nothing deterministic may be computed from such a table.** Read it to answer API requests or for work outside the
   points. Data derived from a `db.read` belongs only in such a table too. A table that would hold both kinds of data:
   split it in two, one table in an item with the flag and one in an item without it.
@@ -762,6 +764,24 @@ counts and queue (after a restart, for one).
   from it ([operator guide](operator-guide.md#web-pages-on-another-origin-apicorsorigins)). A handler that throws is answered
   500 `internal-error` with a fixed message, its error going to the log. On PostgreSQL a request's read is bounded by
   the core entry's `apiReadTimeoutMs` (504 `query-timeout`).
+- **Writing from a request.** A handler writes your tables declared `deterministic: false` (§4.3), and no others, with
+  `queueWrite(sql, params?)`: a route's is in its context, a raw handler's in its third argument.
+
+  ```ts
+  async handle({ text }, { queueWrite }) {
+    queueWrite("INSERT INTO my_module.notes (id, text) VALUES ($1, $2)", [randomUUID(), text]);
+    return { saved: true }; // sent once the note is committed
+  }
+  ```
+
+  - **When.** The statements run in order, in one transaction, after your handler returned and its read ended; then the
+    answer is sent. So you cannot see a statement's result: one that depends on rows reads them in its SQL
+    (`INSERT … SELECT`, `ON CONFLICT`). A handler that throws, a `RouteError` included, writes nothing.
+  - **When it fails,** nothing is kept, and the request is answered 500, or 504 `query-timeout` when it waited
+    `apiReadTimeoutMs` for the writer or (on PostgreSQL) a statement ran that long. What your handler already changed
+    in memory stays changed. A write to any other table is rolled back and answered 500.
+  - **Keep it short.** It shares the one writer with the blocks: it waits for the block being written, and the next
+    block waits for it. It needs no new block, and runs while processing is paused.
 - **Stating the height you read.** `answerChainData(read, answer)` as in §2.4. For other shapes:
   `readChainDataView(read)` gives `{ view, height, hash }`, `chainDataHeaders(view)` the three headers, and
   `withViewExtensions(body, view)` puts them in a GraphQL response's `extensions`, its `data` unchanged.

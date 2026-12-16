@@ -30,7 +30,7 @@ describe.each(PROCESS_BACKENDS)("the API's edges on $name", (backend: ProcessBac
   /** Answers `body` through the handler at the stopped database's cursor. */
   const tokens = (body: unknown): Promise<{ status: number; json: Json }> =>
     readStopped(db, async (read) => {
-      const got = await handler({ params: tokensParams(body as object), body: undefined }, read);
+      const got = await handler({ params: tokensParams(body as object), body: undefined }, read, { queueWrite: () => {} });
       return { status: got.status, json: JSON.parse(got.body as string) };
     });
 
@@ -103,7 +103,7 @@ describe.each(PROCESS_BACKENDS)("the API's edges on $name", (backend: ProcessBac
         throw new Error("the database went away");
       },
     };
-    await expect(handler({ params: { contract: hex(A) }, body: undefined }, failing)).rejects.toThrow("the database went away");
+    await expect(handler({ params: { contract: hex(A) }, body: undefined }, failing, { queueWrite: () => {} })).rejects.toThrow("the database went away");
   });
 });
 

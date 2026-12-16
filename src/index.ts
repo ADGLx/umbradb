@@ -90,7 +90,7 @@ export { MOD_DUST_GENERATION_PATHS } from "./features/mod-dust-generation-paths/
 export { MOD_UNSHIELDED } from "./features/mod-unshielded/mod-unshielded.js";
 export { hexBytes } from "./config/core-settings.js";
 export { coreEntry, defineConfig, type Entry, type UmbraConfig, versionEntry } from "./config/entries.js";
-export type { BlockWriteHandle, ReadHandle, SchemaWriteHandle } from "./db/api.js";
+export type { BlockWriteHandle, ReadHandle, RequestWrites, SchemaWriteHandle } from "./db/api.js";
 export { type ErrorCode, UmbraError } from "./db/errors.js";
 export { contentsHash } from "./library/contents-hash.js";
 export { encodeCanonical, encodeRow } from "./determinism/cbor.js";
