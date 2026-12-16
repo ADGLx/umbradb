@@ -18,14 +18,22 @@
  *   loaded to emit. The topic declares a filter on the message's `address`, which a subscription must give, so the
  *   core sends each subscriber the messages of its contracts only (`../../modules/topic.ts`). The module emits at every
  *   block it writes, knows no subscriber, and leaves delivery to the core.
+ * - **A topic**, `mod-contracts.events` ({@link MOD_CONTRACTS_EVENTS}): at `on-db-write` of each block, after its
+ *   `states` messages, one message per log of the block's `contract-logs` item, in emission order: the event as
+ *   `getEvents` gives it at the same position, with the contract's `address` ({@link eventMessageOf}). The transaction's
+ *   hash comes from `block-parsed`, the protocol version from `block-header` (the spec version `core-block-commit`
+ *   records for the height), the block's height and hash from the block, and the fields from the decoder, which never
+ *   fails: data that does not decode gives `fields: null` and `fieldsError`. Its filter: `address`, required, at most
+ *   256 values, and `eventType`, optional, at most the 11 event types.
  * - **One index** on a core table, `contract_logs.logs (contract_address, height, tx_index, log_index)` ({@link
  *   EVENTS_INDEX}), which UmbraDB builds at startup. The deploy and state reads use the tables' own keys.
  * - **Requires** `contract-states` (`core_contract_states.states`), `ledger-state` (the stored nodes a state is read
  *   from), `ledger-parameters` (its process item), `ledger-events` (`contract_deploys`), `contract-logs`,
- *   `block-parsed` (each transaction's hash and outcome) and `blocks` (hashes, times and the runtimes). Startup
- *   refuses it where a provider is missing. `core-contract-states`, `core-ledger-state` and the contract log modules
- *   are off by default and cannot start mid-chain: an instance serves contracts only if it synced with them from
- *   genesis, or was restored from a backup that did.
+ *   `block-parsed` (each transaction's hash and outcome), `block-header` (a block's spec version, for the events
+ *   topic) and `blocks` (hashes, times and the runtimes). Startup refuses it where a provider is missing.
+ *   `core-contract-states`, `core-ledger-state` and the contract log modules are off by default and cannot start
+ *   mid-chain: an instance serves contracts only if it synced with them from genesis, or was restored from a backup
+ *   that did.
  * - **One setting**, `maxStateBytes` (operational): the most bytes of nodes one state read may take, 16 MiB by
  *   default. The module reads states with its own `ContractStateReader`, built with it.
  * - **Holds no state**: no table and no migration; its callbacks are `on-start-api` and `on-db-write`, which only
@@ -36,19 +44,21 @@
  */
 
 import { z } from "zod";
-import { CONTRACT_LOGS_ITEM } from "../../backbone/contract-logs/contract-logs.js";
-import { BLOCK_PARSED_ITEM } from "../../backbone/core-block-parsed/core-block-parsed.js";
+import { CONTRACT_LOGS_ITEM, type ContractLog, contractLogsItemOf } from "../../backbone/contract-logs/contract-logs.js";
+import { LOG_EVENT_TYPES } from "../../backbone/contract-logs/sql.js";
+import { blockHeaderOf } from "../../backbone/core-block-commit/core-block-commit.js";
+import { BLOCK_PARSED_ITEM, type BlockTransaction, blockParsedItemOf } from "../../backbone/core-block-parsed/core-block-parsed.js";
 import { CONTRACT_STATES_ITEM, contractStatesItemOf } from "../../backbone/core-contract-states/core-contract-states.js";
 import type { ContractStateRow } from "../../backbone/core-contract-states/sql.js";
 import { ContractStateReader } from "../../backbone/core-contract-states/read.js";
 import { LEDGER_PARAMETERS_ITEM, ledgerParameterReaderOf } from "../../backbone/core-ledger-parameters/core-ledger-parameters.js";
 import { LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
 import { UMBRADB_VERSION } from "../../config/build.js";
-import { defineModule, type ProcessContext } from "../../modules/declaration.js";
+import { type BlockContext, defineModule, type ProcessContext } from "../../modules/declaration.js";
 import { defineTopic } from "../../modules/topic.js";
-import { hex0x } from "./handlers.js";
+import { eventJson, hex0x } from "./handlers.js";
 import { routesOf } from "./routes.js";
-import { MAX_FILTER_ADDRESSES, StateMessage } from "./schemas.js";
+import { EventMessage, MAX_FILTER_ADDRESSES, StateMessage } from "./schemas.js";
 
 /** The module's id. */
 export const MOD_CONTRACTS_ID = "mod-contracts";
@@ -82,17 +92,62 @@ export function stateMessages(rows: readonly ContractStateRow[]): StateMessage[]
   return rows.map((row) => ({ address: hex0x(row.address), stateKey: hex0x(row.stateKey) }));
 }
 
+/** The topic `mod-contracts.events`: its message, and its filter on `address`, required, and on `eventType`, optional. */
+export const MOD_CONTRACTS_EVENTS = defineTopic("events", EventMessage, {
+  description: "A MIP-0002 event a contract logged, as getEvents gives it with the contract's address, for the contracts (and optionally the event types) a subscription names.",
+  filter: { address: { max: MAX_FILTER_ADDRESSES }, eventType: { optional: true, max: LOG_EVENT_TYPES.length } },
+  indexBy: "address",
+});
+
+/** What a block gives each of its events beside the log: the block, its transactions and its spec version. */
+export interface EventBlock {
+  readonly height: bigint;
+  readonly hash: Uint8Array;
+  readonly transactions: readonly Pick<BlockTransaction, "hash">[];
+  readonly specVersion: number;
+}
+
+/** What `b` gives each of its events (see {@link EventBlock}): its `block-parsed` and `block-header` items and itself. */
+export function eventBlockOf(b: BlockContext): EventBlock {
+  return { height: b.height, hash: b.hash, transactions: blockParsedItemOf(b, MOD_CONTRACTS_ID).transactions, specVersion: blockHeaderOf(b).specVersion };
+}
+
+/**
+ * The message of `log`, a log of `block`: the `getEvents` item of the log's stored row, with the contract's address.
+ * Throws when the log's transaction is not among the block's, which the log's provider never gives.
+ */
+export function eventMessageOf(block: EventBlock, log: ContractLog): EventMessage {
+  const transaction = block.transactions[log.transaction];
+  if (transaction === undefined) {
+    throw new Error(`block ${block.height}: a contract log names transaction ${log.transaction}, and block-parsed holds ${block.transactions.length}`);
+  }
+  const event = eventJson({
+    height: block.height,
+    txIndex: log.transaction,
+    logIndex: log.index,
+    entryPoint: log.entryPoint,
+    segment: log.logicalSegment,
+    version: log.version,
+    eventType: log.eventType,
+    data: log.data,
+    txHash: transaction.hash,
+    blockHash: block.hash,
+    specVersion: block.specVersion,
+  });
+  return { address: hex0x(log.address), ...event };
+}
+
 /** The `mod-contracts` module. */
 export const MOD_CONTRACTS = defineModule({
   id: MOD_CONTRACTS_ID,
   version: UMBRADB_VERSION,
-  requires: [CONTRACT_STATES_ITEM, LEDGER_STATE_ITEM, LEDGER_PARAMETERS_ITEM, LEDGER_EVENTS_ITEM, CONTRACT_LOGS_ITEM, BLOCK_PARSED_ITEM, "blocks"],
+  requires: [CONTRACT_STATES_ITEM, LEDGER_STATE_ITEM, LEDGER_PARAMETERS_ITEM, LEDGER_EVENTS_ITEM, CONTRACT_LOGS_ITEM, BLOCK_PARSED_ITEM, "block-header", "blocks"],
   provides: [],
   startsMidChain: true,
   configSchema: settingsSchema,
   migrations: [],
   tableIndexes: [EVENTS_INDEX],
-  topics: [MOD_CONTRACTS_STATES],
+  topics: [MOD_CONTRACTS_STATES, MOD_CONTRACTS_EVENTS],
   points: {
     async "on-start-api"(p, api) {
       const states = new ContractStateReader({ maxBytes: settingsOf(p).maxStateBytes });
@@ -107,6 +162,10 @@ export const MOD_CONTRACTS = defineModule({
     },
     async "on-db-write"(_p, b, _w, topics) {
       for (const message of stateMessages(contractStatesItemOf(b))) topics.emit(MOD_CONTRACTS_STATES, message);
+      const logs = contractLogsItemOf(b, MOD_CONTRACTS_ID);
+      if (logs.length === 0) return;
+      const block = eventBlockOf(b);
+      for (const log of logs) topics.emit(MOD_CONTRACTS_EVENTS, eventMessageOf(block, log));
     },
   },
 });
