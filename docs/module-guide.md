@@ -1443,16 +1443,21 @@ export default defineConfig({
 
 ### `mod-chain`: transactions, blocks and the head
 
-`mod-chain` (`src/features/mod-chain/`) serves core tables on three routes: `GET /mod-chain/v1/transaction?hash=`
+`mod-chain` (`src/features/mod-chain/`) serves core tables on four routes: `GET /mod-chain/v1/transaction?hash=`
 (every stored transaction with a hash, by height), `GET /mod-chain/v1/block?height=` or `?hash=` (a block's header
-and transactions) and `GET /mod-chain/v1/head` ([docs/mod-chain.md](mod-chain.md)). It requires `blocks`,
-`chain-identity` and `block-parsed` (so `core-block-parsed` runs where it runs), and may use `segment-results`
-(`core-ledger-state`): without it every `segments` is null. It owns no table and declares one index on a core table,
-`core_block_parsed.transactions (tx_hash)` (`tableIndexes`, §7), not unique. Start it at `core-block-parsed`'s first
-height: below its own first height it answers a block with no transaction row with `transactions: null`. It also
-answers the official indexer's GraphQL path, `POST` and `GET /api/<version>/graphql`, with one GraphQL error that names
-what to use instead (raw HTTP handlers, `api.http`); the core closes a GraphQL WebSocket client with the same text
-(A.5).
+and transactions), `GET /mod-chain/v1/blocks?from=&to=&include=` (a range of blocks with the parts a sync asks for,
+bounded by the core's `apiRangeHeights` and `apiRangeBytes`, §7) and `GET /mod-chain/v1/head`
+([docs/mod-chain.md](mod-chain.md)). It requires `blocks`, `chain-identity`, `config`, `chain-events` and
+`block-parsed` (so `core-block-parsed` runs where it runs), and may use `segment-results`, `ledger-state` and
+`ledger-events` (`core-ledger-state`), `contract-states` (`core-contract-states`) and `unshielded-outputs`
+(`core-unshielded`): without `segment-results` every `segments` is null, and a range's part is served only where its
+item is provided. It owns no table and declares indexes on core tables (`tableIndexes`, §7), each built only where its
+table's module runs: `core_block_parsed.transactions (tx_hash)`, not unique, and the reads by height of
+`core_unshielded.outputs` and `core_contract_states.states`. Its one setting, `networkId`, names the network of
+unshielded addresses on a `custom` network. Start it at `core-block-parsed`'s first height: below its own first height
+it answers a block with no transaction row with `transactions: null`, and refuses a range. It also answers the official
+indexer's GraphQL path, `POST` and `GET /api/<version>/graphql`, with one GraphQL error that names what to use instead
+(raw HTTP handlers, `api.http`); the core closes a GraphQL WebSocket client with the same text (A.5).
 
 ### `mod-shielded`: private shielded sync
 
