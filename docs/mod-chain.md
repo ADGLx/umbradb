@@ -1,34 +1,49 @@
 # `mod-chain`
 
-The API of the `mod-chain` module over core tables: a transaction by its hash, a block by its height or its hash, and
-the head. A page that submitted a transaction polls the transaction route until the transaction is stored, then reads
-its block, outcome and segment results.
+The API of the `mod-chain` module over core tables: a transaction by its hash, a block by its height or its hash, a
+range of blocks, and the head. A page that submitted a transaction polls the transaction route until the transaction is
+stored, then reads its block, outcome and segment results. A sync reads a range of blocks in one request.
 
-- **Routes:** `mod-chain.getTransaction`, `mod-chain.getBlock` and `mod-chain.getHead`, registered with the core
-  (module guide §7), which serves them over HTTP on the module API (`listen.api`):
+- **Routes:** `mod-chain.getTransaction`, `mod-chain.getBlock`, `mod-chain.getBlocks` and `mod-chain.getHead`,
+  registered with the core (module guide §7), which serves them over HTTP on the module API (`listen.api`):
 
   | Route | HTTP |
   |---|---|
   | `getTransaction` | `GET /mod-chain/v1/transaction?hash=<0x…>` |
   | `getBlock` | `GET /mod-chain/v1/block?height=<digits>` or `GET /mod-chain/v1/block?hash=<0x…>` |
+  | `getBlocks` | `GET /mod-chain/v1/blocks?from=<digits>&to=<digits>&include=<parts>&contract=<0x…,…>&skip=empty` |
   | `getHead` | `GET /mod-chain/v1/head` |
 
   They are listed in `/openapi.json` (with `apiDocs` on). Implementation: `src/features/mod-chain/`.
 - **The GraphQL path**, `POST` and `GET /api/<version>/graphql`: a GraphQL client pointed at UmbraDB fails at once with
   a plain message ([below](#a-graphql-client)).
-- **A feature module:** it owns no table, has no setting and may start at any height. It reads the core's tables:
+- **A feature module:** it owns no table and may start at any height. It reads the core's tables:
 
   | Item it requires | Core module | What each answer reads |
   |---|---|---|
   | `blocks` | `core-block-commit` (always on) | `core_block_commit.blocks` (hash, time) and `runtimes` (protocol version) |
   | `chain-identity` | `core-chain` (always on) | block S's parent hash |
+  | `config` | the core | the network, for unshielded addresses |
+  | `chain-events` | `core-chain-events` (off by default) | required by `block-parsed` too |
   | `block-parsed` | `core-block-parsed` (off by default) | `core_block_parsed.transactions`: hash, kind, size, outcome |
   | `segment-results`, if a part provides it | `core-ledger-state` (off by default) | `core_ledger_state.segment_results` |
+  | `ledger-state`, `ledger-events`, if a part provides them | `core-ledger-state` | `getBlocks`' parts `zswap-root` and `zswap` |
+  | `unshielded-outputs`, if a part provides it | `core-unshielded` (off by default) | `getBlocks`' part `unshielded` |
+  | `contract-states`, if a part provides it | `core-contract-states` (off by default) | `getBlocks`' part `contracts` |
 
   Without `core-ledger-state`, every `segments` is `null`; the outcome is still given.
-- **One index** on a core table, which the module declares and UmbraDB builds at startup under the table's owner
-  (module guide §7, `tableIndexes`): `core_block_parsed.transactions (tx_hash)`. It is not unique: one transaction
-  can be stored at two heights.
+- **One setting**, `networkId` (operational): the network identifier of the unshielded addresses `getBlocks` writes
+  (`mn_addr_<networkId>1…`), required on a `custom` network that runs `core-unshielded` and refused on a known network,
+  whose addresses carry its own identifier (`mn_addr1…` on Mainnet, `mn_addr_preprod1…` on Preprod).
+- **Indexes** on core tables, which the module declares and UmbraDB builds at startup under the table's owner
+  (module guide §7, `tableIndexes`), each only where the module that provides its table runs:
+
+  | Index | Serves |
+  |---|---|
+  | `core_block_parsed.transactions (tx_hash)` | `getTransaction`; not unique: one transaction can be stored at two heights |
+  | `core_unshielded.outputs (height, tx_index, seq)` | `getBlocks`: the outputs a range created |
+  | `core_unshielded.outputs (spent_height, spent_tx_index) WHERE spent_height IS NOT NULL` | `getBlocks`: the outputs a range spent |
+  | `core_contract_states.states (height, contract_address)` | `getBlocks`: the contracts a range touched |
 - **Start it with `core-block-parsed`.** A configuration enables the module with the core modules it needs, from the
   same height:
 
@@ -114,6 +129,51 @@ without the block's own fields. By height and by its hash, the answer is the sam
 - `transactions`: a list, empty for a block without a transaction, or `null` for a block below `mod-chain`'s own first
   height with no transaction row: not parsed, or empty.
 
+## `getBlocks`
+
+A range of blocks in height order, each in `getBlock`'s shape, with the parts `include` names. A sync reads the chain a
+range at a time and continues from `next`.
+
+```jsonc
+// GET /mod-chain/v1/blocks?from=3672992&to=3672993
+{
+  "height": "3705915", "hash": "0x91aa…03",
+  "from": "3672992", "to": "3672993", "next": null,
+  "blocks": [
+    { "height": "3672992", "hash": "0x8d0f…a1", "parentHash": "0x55e2…10", "blockTime": "2026-12-02T14:03:06Z",
+      "protocolVersion": 2001100, "transactions": [] },
+    { "height": "3672993", "hash": "0x2c4b…7e", "parentHash": "0x8d0f…a1", "blockTime": "2026-12-02T14:03:12Z",
+      "protocolVersion": 2001100,
+      "transactions": [
+        { "hash": "0x5b1e…09c4", "txIndex": 0, "kind": "regular", "size": 2201, "outcome": "success",
+          "segments": [{ "segment": 0, "success": true }, { "segment": 1, "success": true }] } ] }
+  ]
+}
+```
+
+| Parameter | Meaning |
+|---|---|
+| `from` | the first height; at or above `mod-chain`'s own first height, at or below the committed height |
+| `to` | the last height; the committed height without it |
+| `include` | the parts, comma-separated, each once: `contracts`, `zswap`, `unshielded`, `zswap-root`, `mints` |
+| `contract` | only with `include=contracts`: 1 to 100 contract addresses, comma-separated |
+| `skip` | `empty`: leave out each block with no transaction and nothing in the requested parts, except the answer's last block |
+
+- **The bounds are the core's.** An answer covers `from` up to the smallest of `to`, the committed height and
+  `from + apiRangeHeights − 1`, and stops after the block with which the UTF-8 length of the blocks written so far
+  reaches `apiRangeBytes`; it always holds at least one block. Both are settings of the `core` entry (1,000 heights
+  and 16 MiB by default); the module holds no limit of its own.
+- **`to` and `next`.** `to` is the last height given, and `next` the height after it, or `null` when `to` is the
+  request's `to` (the committed height when the request gives none). A client asks again from `next`; a `next` above
+  the committed height is answered once `getHead` passes it.
+- **One read.** Every block of an answer is read at one committed height, `height`, so none is newer than it.
+- **A part's core module** must run where the part is read. A part whose module this instance does not run, or which
+  a revision stopped below the committed height, is refused `part-unavailable`. A `from` at which the module was not
+  active is refused `not-recorded`, naming the heights it covers; a range that passes a height at which it stops is
+  cut there, as the byte bound cuts it, and `next` says where to continue.
+- **Parts this build does not serve:** `contracts`, `zswap`, `unshielded`, `zswap-root` and `mints` are refused
+  `part-unavailable`.
+
 ## `getHead`
 
 The committed height a read sees, its block hash, time and protocol version.
@@ -162,7 +222,11 @@ echoes the input.
 | Status | Code | When |
 |---|---|---|
 | 400 | `invalid-request` | a hash that is not `0x` and 64 lowercase hex digits, a malformed height, `getBlock` with neither or both of `height` and `hash`, a parameter the route does not declare |
-| 400 | `height-ahead` | `getBlock` with a height above the committed height |
+| 400 | `height-ahead` | `getBlock` with a height above the committed height; `getBlocks` with a `from` above it |
+| 400 | `before-start` | `getBlocks` with a `from` below `mod-chain`'s own first height, where a block may not have been parsed |
+| 400 | `not-recorded` | `getBlocks` with a `from` at which a requested part's core module was not active |
+| 400 | `part-unavailable` | `getBlocks` with a part whose core module this instance does not run at the committed height, or which this build does not serve |
+| 400 | `invalid-request` (`getBlocks`) | a `from` above `to`, an unknown or repeated part, a `contract` without `include=contracts`, more than 100 contracts, a malformed value |
 | 404 | `no-block` | `getBlock` with a height below the first stored block, or a hash no stored block has |
 
 The module API's own answers apply as for every route: 404 for a path the module has no route for, 405 for a method
@@ -171,5 +235,6 @@ read past `apiReadTimeoutMs`, 500 `internal-error` for anything else.
 
 ## Not served
 
-- Per-intent transaction identifiers, raw transaction bytes, fees, block authors and unshielded outputs.
-- A range of blocks, a topic of transactions by hash, and the transactions of a contract.
+- Per-intent transaction identifiers, raw transaction bytes, fees and block authors.
+- A topic of transactions by hash or of ranges, and the transactions of a contract. A client follows the head with
+  `getHead`.
