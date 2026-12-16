@@ -8,8 +8,8 @@
  */
 
 import { defineRoute } from "../../modules/route.js";
-import { type ParametersAt, selectDeploy, selectEvents, selectState, type StateSource } from "./handlers.js";
-import { DeployRequest, DeployResponse, EventsRequest, EventsResponse, StateRequest, StateResponse } from "./schemas.js";
+import { type ParametersAt, selectDeploy, selectEvents, selectState, selectStates, type StateSource } from "./handlers.js";
+import { DeployRequest, DeployResponse, EventsRequest, EventsResponse, StateRequest, StateResponse, StatesRequest, StatesResponse } from "./schemas.js";
 
 /** What the routes read beside their tables: a contract's state, and the ledger parameters at a height. */
 export interface RouteSources {
@@ -40,6 +40,17 @@ export function routesOf(sources: RouteSources) {
     handle: selectDeploy,
   });
 
+  /** `mod-contracts.getStates`, over HTTP `GET /mod-contracts/v1/states`, its input in the query. */
+  const getStates = defineRoute({
+    name: "getStates",
+    description:
+      "The heights above since at which a contract's state was recorded, in height order, a page at a time: each block's height and hash and the state's key, as the topic mod-contracts.states gives it. A subscriber that reconnects reads it to catch up.",
+    input: StatesRequest,
+    output: StatesResponse,
+    http: { method: "GET", path: "/v1/states" },
+    handle: selectStates,
+  });
+
   /** `mod-contracts.getEvents`, over HTTP `GET /mod-contracts/v1/events`, its input in the query. */
   const getEvents = defineRoute({
     name: "getEvents",
@@ -51,5 +62,5 @@ export function routesOf(sources: RouteSources) {
     handle: selectEvents,
   });
 
-  return { getState, getDeploy, getEvents } as const;
+  return { getState, getDeploy, getStates, getEvents } as const;
 }

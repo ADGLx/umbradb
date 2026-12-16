@@ -1,6 +1,6 @@
 /**
- * The shapes of `mod-contracts`' routes, as zod schemas. The core checks every input and writes every output with
- * them, and the TypeScript types come from the same schemas.
+ * The shapes of `mod-contracts`' routes and topics, as zod schemas. The core checks every input and writes every
+ * output and every message with them, and the TypeScript types come from the same schemas.
  *
  * - **Bytes** are text on both sides, `0x` and lowercase hex: a contract address, a block hash and a transaction hash
  *   are 32 bytes ({@link bytes32}); a state and the parameters are of any length (`hexBytes()`). Midnight writes these
@@ -81,6 +81,65 @@ export const DeployResponse = z.strictObject({
 });
 export type DeployResponse = z.output<typeof DeployResponse>;
 
+/** A cursor's text, as a route gave it. */
+const cursorText = () => z.string().regex(/^[A-Za-z0-9_-]{1,2048}$/, { error: "expected a cursor this route gave" });
+
+/** The most addresses a subscription's filter of a topic of the module may give. */
+export const MAX_FILTER_ADDRESSES = 256;
+
+/**
+ * A message of the topic `mod-contracts.states`: a contract whose state the frame's block recorded, and the key of
+ * that state. Equal keys are equal states, so a key equal to the previous message's is an unchanged state.
+ */
+export const StateMessage = z.strictObject({
+  address: address(),
+  stateKey: bytes32().describe("the key of the contract's state after the block: equal keys are equal states"),
+});
+export type StateMessage = z.output<typeof StateMessage>;
+
+/** A page of states: `DEFAULT_STATES_LIMIT` unless the request's `limit` says, and never more than `MAX_STATES_LIMIT`. */
+export const DEFAULT_STATES_LIMIT = 100;
+export const MAX_STATES_LIMIT = 1_000;
+
+/**
+ * `getStates`' input: the contract's address, and either a first page's `since` or a later page's `cursor`; `limit` on
+ * either.
+ */
+export const StatesRequest = z.strictObject({
+  address: address(),
+  since: height().optional().describe("the last height the client holds: the rows above it; required on a first page, never beside a cursor"),
+  cursor: cursorText().optional().describe("the nextCursor of an earlier page of this pass, given with the same address"),
+  limit: z.int().min(1).max(MAX_STATES_LIMIT).optional().describe(`rows a page, 1 to ${MAX_STATES_LIMIT}; ${DEFAULT_STATES_LIMIT} when absent`),
+});
+export type StatesRequest = z.output<typeof StatesRequest>;
+
+/**
+ * A `getStates` cursor, as JSON inside the opaque base64url text `nextCursor` gives: the address it pages (`a`), the
+ * committed height of the pass's first page (`h`), and the height of the last row given (`k`).
+ */
+export const StatesCursor = z.strictObject({ a: bytes32(), h: height(), k: height() });
+export type StatesCursor = z.output<typeof StatesCursor>;
+
+/** One recorded state of a contract: the block's height and hash, and the state's key. */
+export const StateRow = z.strictObject({
+  height: height(),
+  blockHash: bytes32(),
+  stateKey: bytes32().describe("the key of the contract's state after the block, as the topic mod-contracts.states gives it"),
+});
+export type StateRow = z.output<typeof StateRow>;
+
+/**
+ * `getStates`' answer: the committed height and block hash read at, a page of the contract's recorded states in height
+ * order, and the cursor of the next page (null on the last).
+ */
+export const StatesResponse = z.strictObject({
+  height: height(),
+  hash: bytes32(),
+  states: z.array(StateRow),
+  nextCursor: z.string().nullable(),
+});
+export type StatesResponse = z.output<typeof StatesResponse>;
+
 /** A page of events: `DEFAULT_EVENTS_LIMIT` unless the request's `limit` says, and never more than `MAX_EVENTS_LIMIT`. */
 export const DEFAULT_EVENTS_LIMIT = 100;
 export const MAX_EVENTS_LIMIT = 1_000;
@@ -110,9 +169,6 @@ const eventTypes = () =>
       return names as LogEventType[];
     })
     .describe(`event types separated by commas, each at most once: ${LOG_EVENT_TYPES.join(", ")}`);
-
-/** A cursor's text, as a route gave it. */
-const cursorText = () => z.string().regex(/^[A-Za-z0-9_-]{1,2048}$/, { error: "expected a cursor this route gave" });
 
 /**
  * `getEvents`' input: the contract's address, and either a first page's selection (`types`, `fromHeight`, `toHeight`)
