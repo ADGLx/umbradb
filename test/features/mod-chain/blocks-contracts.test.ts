@@ -245,6 +245,36 @@ describe.each(PROCESS_BACKENDS)("mod-chain's getBlocks part contracts through th
     expect(bAbove.blocks.map((block: any) => block.height)).toEqual(["2", "3"]);
   }, PATIENCE_MS * 3);
 
+  it("FR-031: with the module active, a contract the block's state row names but no transaction touched gets its state after the block, txIndex null, and perTransaction stays true", async () => {
+    const [g, t] = await contractsFor("v9", 2);
+    // At 2, t's call has no guaranteed transcript and its fallible one fails: the block records t's state, and no
+    // transaction touched it. g, called by transaction 1, has its state after that transaction.
+    const expected = await contractScenario({
+      ledger: "v9",
+      perTransaction: true,
+      actions: true,
+      blocks: [
+        [{ kind: "deploy", contract: g! }, { kind: "deploy", contract: t! }],
+        [{ kind: "call", contract: t!, fallibleFails: true }, { kind: "call", contract: g!, tail: setState(4) }],
+      ],
+    });
+    const [ag, at] = [hexOf(g!.address), hexOf(t!.address)];
+    expect(expected.states.get(2n)).toContain(at);
+    expect((expected.txStates.get(2n) ?? []).map((row) => row.address)).toEqual([ag]);
+    const [block] = await answers(expected, { start: 0 }, [{ input: { from: "2", to: "2", include: "contracts" } }]);
+    expect(block?.error).toBeUndefined();
+    const part = block!.answer.blocks[0].contracts;
+    expect(part.perTransaction).toBe(true);
+    expect(part.states).toEqual(
+      [
+        { address: ag, txIndex: 1, ledger: "v9", state: endOfBlock(expected, 2, ag) },
+        { address: at, txIndex: null, ledger: "v9", state: endOfBlock(expected, 2, at) },
+      ].sort((a, b) => (a.address < b.address ? -1 : 1)),
+    );
+    // The node names no call that did not apply.
+    expect(part.actions.map((action: any) => [action.txIndex, action.address])).toEqual([[1, ag]]);
+  }, PATIENCE_MS * 2);
+
   it("FR-032, US 3.4: at the v8 → v9 upgrade a ledger 8 state is refused ledger-v8, and at F every contract has its state after the block, with no action and txIndex null", async () => {
     const [one, two] = await contractsFor("v8", 2);
     const expected = await contractScenario({

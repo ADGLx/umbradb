@@ -13,13 +13,22 @@ import { CORE_UNSHIELDED } from "../../../src/backbone/core-unshielded/core-unsh
 import type { Database, ReadHandle } from "../../../src/db/api.js";
 import { type MigrationPart, startDatabase } from "../../../src/db/migrate.js";
 import { planSchemas, type SchemaModule } from "../../../src/db/roles.js";
-import { TABLE_INDEX_PREFIX } from "../../../src/db/table-indexes.js";
+import { TABLE_INDEX_PREFIX, tableIndexName } from "../../../src/db/table-indexes.js";
 import { contractsOf, partsOf } from "../../../src/features/mod-chain/blocks.js";
 import type { ChainRouteOptions } from "../../../src/features/mod-chain/handlers.js";
 import { MOD_CHAIN } from "../../../src/features/mod-chain/mod-chain.js";
 import { activeHeights, coveredEnd, type PartNeed } from "../../../src/features/mod-chain/parts.js";
 import { routesOf } from "../../../src/features/mod-chain/routes.js";
-import { CONTRACT_ACTIONS_IN_SQL, CONTRACT_STATES_IN_SQL, UNSHIELDED_IN_SQL, ZSWAP_TREE_IN_SQL } from "../../../src/features/mod-chain/sql.js";
+import {
+  CONTRACT_ACTIONS_IN_SQL,
+  CONTRACT_ACTIONS_OF_SQL,
+  CONTRACT_STATES_IN_SQL,
+  CONTRACT_STATES_OF_SQL,
+  CONTRACT_TX_STATES_IN_SQL,
+  CONTRACT_TX_STATES_OF_SQL,
+  UNSHIELDED_IN_SQL,
+  ZSWAP_TREE_IN_SQL,
+} from "../../../src/features/mod-chain/sql.js";
 import { encodeUnshieldedAddress } from "../../../src/helpers/bech32m.js";
 import { tableIndexRequests } from "../../../src/modules/adapters.js";
 import type { ModuleDeclaration } from "../../../src/modules/declaration.js";
@@ -115,6 +124,33 @@ const UNSHIELDED = [
 ] as const;
 const NIGHT = new Uint8Array(32);
 
+/** A node of a plan as `EXPLAIN (FORMAT JSON)` writes it: its type, and the relation and index it reads, if any. */
+interface PlanNode {
+  readonly type: string;
+  readonly relation: string | undefined;
+  readonly index: string | undefined;
+}
+
+/** Every node of the plan `EXPLAIN (FORMAT JSON)` gave as `row`, the root first. */
+function planNodes(row: Record<string, unknown> | undefined): PlanNode[] {
+  const value = row?.["QUERY PLAN"];
+  const json = (typeof value === "string" ? JSON.parse(value) : value) as { Plan: Record<string, unknown> }[];
+  const nodes: PlanNode[] = [];
+  const walk = (node: Record<string, unknown>) => {
+    nodes.push({ type: node["Node Type"] as string, relation: node["Relation Name"] as string | undefined, index: node["Index Name"] as string | undefined });
+    for (const child of (node.Plans as Record<string, unknown>[] | undefined) ?? []) walk(child);
+  };
+  walk((json[0] as { Plan: Record<string, unknown> }).Plan);
+  return nodes;
+}
+
+/** The plan's sequential scans of `relation`. */
+const seqScans = (nodes: readonly PlanNode[], relation: string): PlanNode[] => nodes.filter((node) => node.type === "Seq Scan" && node.relation === relation);
+/** The indexes the plan reads. */
+const indexesOf = (nodes: readonly PlanNode[]): string[] => nodes.flatMap((node) => (node.index === undefined ? [] : [node.index]));
+/** A state loader that reads nothing: one byte for every state. */
+const NO_LOAD = { load: async () => Uint8Array.of(0xab) };
+
 describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
   beforeAll(() => backend.start(), 180_000);
   afterAll(() => backend.stop(), 60_000);
@@ -193,6 +229,9 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
   };
   const heightsOf = (answer: { blocks: { height: string }[] }) => answer.blocks.map((block) => block.height);
   const written = (block: unknown): number => Buffer.byteLength(JSON.stringify(block), "utf8");
+  /** The nodes of `sql`'s plan with `params`. */
+  const planOf = async (db: Database, sql: string, params: unknown[]): Promise<PlanNode[]> =>
+    planNodes((await db.read((read) => read.query(`EXPLAIN (FORMAT JSON) ${sql}`, params)))[0]);
 
   it("FR-020, FR-022: covers from to to, every height once in order, with the height and hash read and next null at the request's to", async () => {
     await withChain(async (db) => {
@@ -444,18 +483,13 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
             CASE WHEN g % 2 = 0 THEN 1000 + g / 10 + 5 END, CASE WHEN g % 2 = 0 THEN 0 END FROM generate_series(0, 49999) g`, [NIGHT]);
         await tx.execute("ANALYZE core_unshielded.outputs");
       });
-      const [row] = await db.read((read) => read.query(`EXPLAIN (FORMAT JSON) ${UNSHIELDED_IN_SQL}`, [2000n, 2010n]));
-      const indexes: string[] = [];
-      const walk = (node: Record<string, unknown>) => {
-        if (typeof node["Index Name"] === "string") indexes.push(node["Index Name"]);
-        for (const child of (node.Plans as Record<string, unknown>[] | undefined) ?? []) walk(child);
-      };
-      const json = (typeof row?.["QUERY PLAN"] === "string" ? JSON.parse(row["QUERY PLAN"] as string) : row?.["QUERY PLAN"]) as { Plan: Record<string, unknown> }[];
-      walk((json[0] as { Plan: Record<string, unknown> }).Plan);
-      expect(indexes.filter((name) => name.startsWith(TABLE_INDEX_PREFIX)), JSON.stringify(json)).toHaveLength(2);
-      // The tree's read is on its primary key.
-      const [tree] = await db.read((read) => read.query(`EXPLAIN (FORMAT JSON) ${ZSWAP_TREE_IN_SQL}`, [2000n, 2010n]));
-      expect(JSON.stringify(tree)).not.toMatch(/Seq Scan/);
+      const nodes = await planOf(db, UNSHIELDED_IN_SQL, [2000n, 2010n]);
+      expect(indexesOf(nodes).filter((name) => name.startsWith(TABLE_INDEX_PREFIX)), JSON.stringify(nodes)).toHaveLength(2);
+      // The tree's read is on its primary key: no sequential scan of the table.
+      const tree = await planOf(db, ZSWAP_TREE_IN_SQL, [2000n, 2010n]);
+      expect(seqScans(tree, "zswap_tree"), JSON.stringify(tree)).toEqual([]);
+      // The check sees one: a filter on a column no index starts with scans the table.
+      expect(seqScans(await planOf(db, "SELECT * FROM core_ledger_state.zswap_tree t WHERE t.first_free = $1::bigint", [1n]), "zswap_tree")).toHaveLength(1);
     });
   });
 
@@ -620,10 +654,27 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
 
   it("FR-031, FR-025a: the states after each transaction are given at the heights a revision of their module covers, each ended at the next revision of its entry", async () => {
     const TX = ["contract-tx-states"];
+    /** One contract with a state after each block 100 to 105, and one after its transaction 0 there. */
+    const rows = (db: Database) =>
+      db.transaction(async (tx) => {
+        for (let height = 100n; height <= 105n; height++) {
+          await tx.execute("INSERT INTO core_contract_states.states (contract_address, height, state_key, zswap_state_key) VALUES ($1, $2, $3, $3)", [CONTRACT, height, bytes(Number(height))]);
+          await tx.execute("INSERT INTO core_contract_tx_states.states (contract_address, height, tx_index, state_key) VALUES ($1, $2, 0, $3)", [CONTRACT, height, bytes(Number(height))]);
+        }
+      });
+    const given = async (db: Database) =>
+      (await ask(db, { from: "100", to: "105", include: "contracts" }, 105n, DEFAULT_RANGE_BOUNDS, { ...OPTIONS, states: NO_LOAD })).blocks.map((block: any) => [
+        block.contracts.perTransaction,
+        block.contracts.states.map((state: any) => state.txIndex),
+      ]);
     await withChain(
       async (db) => {
         const active = await db.read((read) => activeHeights(read, "contract-tx-states"));
         expect([100n, 101n, 102n, 103n, 104n, 105n].map(active)).toEqual([false, true, true, true, true, false]);
+        await rows(db);
+        expect(await given(db)).toEqual([[false, [null]], [true, [0]], [true, [0]], [true, [0]], [true, [0]], [false, [null]]]);
+        // Not cut where the module was not active: the whole span.
+        expect(await ask(db, { from: "100", to: "105", include: "contracts" }, 105n, DEFAULT_RANGE_BOUNDS, { ...OPTIONS, states: NO_LOAD })).toMatchObject({ to: "105", next: null });
       },
       [
         ...BASE_HISTORY,
@@ -635,27 +686,87 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
     await withChain(async (db) => {
       const active = await db.read((read) => activeHeights(read, "contract-tx-states"));
       expect([100n, 105n].map(active)).toEqual([false, false]);
+      await rows(db);
+      expect((await given(db)).every(([perTransaction, states]: any[]) => perTransaction === false && JSON.stringify(states) === "[null]")).toBe(true);
     });
   });
 
-  it("FR-026, FR-010: reads a span's end-of-block contract states through the module's index on height, and its contract actions on their primary key", async () => {
+  it("FR-026, FR-010: reads a span's end-of-block states and states after each transaction through the module's indexes on height, and its contract actions on their primary key", async () => {
     await withChain(async (db) => {
-      // 50,000 more states and actions, so that the planner has a choice.
+      // 50,000 more rows in each, so that the planner has a choice.
       await db.transaction(async (tx) => {
         await tx.execute(`INSERT INTO core_contract_states.states (contract_address, height, state_key, zswap_state_key)
           SELECT sha256(int8send(g % 5000)), 1000 + g / 5000 * 10 + g % 7, sha256(int8send(g)), sha256(int8send(g + 1000000)) FROM generate_series(0, 49999) g`);
+        await tx.execute(`INSERT INTO core_contract_tx_states.states (contract_address, height, tx_index, state_key)
+          SELECT sha256(int8send(g % 5000)), 1000 + g / 5000 * 10 + g % 7, g % 3, sha256(int8send(g)) FROM generate_series(0, 49999) g`);
         await tx.execute(`INSERT INTO core_chain_events.contract_actions (height, event_index, phase_index, tx_hash, kind, contract_address)
           SELECT 1000 + g / 50, g % 50, 0, sha256(int8send(g)), 'call', sha256(int8send(g % 5000)) FROM generate_series(0, 49999) g`);
         await tx.execute("ANALYZE core_contract_states.states");
+        await tx.execute("ANALYZE core_contract_tx_states.states");
         await tx.execute("ANALYZE core_chain_events.contract_actions");
       });
-      const plan = async (sql: string) => {
-        const [row] = await db.read((read) => read.query(`EXPLAIN (FORMAT JSON) ${sql}`, [1040n, 1040n]));
-        return JSON.stringify(row);
-      };
-      expect(await plan(CONTRACT_STATES_IN_SQL)).toContain(TABLE_INDEX_PREFIX);
-      expect(await plan(CONTRACT_ACTIONS_IN_SQL)).not.toMatch(/Seq Scan on contract_actions/);
+      const span = [1040n, 1040n];
+      const filter = [...span, [bytes(0x01), bytes(0x02)]];
+      const states = tableIndexName("core_contract_states", "states", ["height", "contract_address"], null);
+      const txStates = tableIndexName("core_contract_tx_states", "states", ["height"], null);
+      const endOfBlock = await planOf(db, CONTRACT_STATES_IN_SQL, span);
+      expect(indexesOf(endOfBlock), JSON.stringify(endOfBlock)).toContain(states);
+      expect(seqScans(endOfBlock, "states")).toEqual([]);
+      const afterEach = await planOf(db, CONTRACT_TX_STATES_IN_SQL, span);
+      expect(indexesOf(afterEach), JSON.stringify(afterEach)).toContain(txStates);
+      expect(seqScans(afterEach, "states")).toEqual([]);
+      for (const [sql, params, relation] of [
+        [CONTRACT_ACTIONS_IN_SQL, span, "contract_actions"],
+        [CONTRACT_ACTIONS_OF_SQL, filter, "contract_actions"],
+        [CONTRACT_STATES_OF_SQL, filter, "states"],
+        [CONTRACT_TX_STATES_OF_SQL, filter, "states"],
+      ] as const) {
+        const nodes = await planOf(db, sql, [...params]);
+        expect(seqScans(nodes, relation), `${sql.slice(0, 60)}: ${JSON.stringify(nodes)}`).toEqual([]);
+      }
+      // The checks see what they look for: a filter on a column no index starts with scans each table, and reads
+      // neither index.
+      for (const [table, relation] of [
+        ["core_chain_events.contract_actions", "contract_actions"],
+        ["core_contract_states.states", "states"],
+        ["core_contract_tx_states.states", "states"],
+      ] as const) {
+        const nodes = await planOf(db, `SELECT * FROM ${table} t WHERE t.${relation === "contract_actions" ? "tx_hash" : "state_key"} = $1`, [bytes(0x07)]);
+        expect(seqScans(nodes, relation), table).toHaveLength(1);
+        expect(indexesOf(nodes), table).not.toContain(states);
+        expect(indexesOf(nodes), table).not.toContain(txStates);
+      }
     });
+  });
+
+  it("FR-026: the statements a request for contracts runs do not grow with the number of contracts in its span", async () => {
+    const TX_HISTORY: History = [...BASE_HISTORY, ["core-contract-tx-states", S, null, ["contract-tx-states"]]];
+    /** The span 100 to 105 with `count` contracts at 101 and 103, each after two transactions there, read with a counting handle. */
+    const statements = (count: number) =>
+      withChain(async (db) => {
+        await db.transaction(async (tx) => {
+          for (let i = 0; i < count; i++) {
+            for (const height of [101n, 103n]) {
+              await tx.execute("INSERT INTO core_contract_states.states (contract_address, height, state_key, zswap_state_key) VALUES ($1, $2, $3, $3)", [bytes(0x80 + i), height, bytes(i)]);
+              for (const txIndex of [0, 1]) {
+                await tx.execute("INSERT INTO core_contract_tx_states.states (contract_address, height, tx_index, state_key) VALUES ($1, $2, $3, $4)", [bytes(0x80 + i), height, txIndex, bytes(i + txIndex)]);
+              }
+            }
+          }
+        });
+        return db.read(async (read) => {
+          let sent = 0;
+          const counting = { height: read.height, query: (sql: never, params?: unknown[]) => (sent++, read.query(sql, params)) } as ReadHandle;
+          const route = routesOf({ ...OPTIONS, states: NO_LOAD }).getBlocks;
+          const answer = await route.handle(route.input.parse({ from: "100", to: "105", include: "contracts" }), { read: counting, height: 105n, hash: hex(blockHash(105n)), range: DEFAULT_RANGE_BOUNDS });
+          return { sent, given: answer.blocks.map((block) => [block.contracts?.perTransaction, block.contracts?.states.length]) };
+        });
+      }, TX_HISTORY);
+    const one = await statements(1);
+    const forty = await statements(40);
+    expect(one.given).toEqual([[true, 0], [true, 2], [true, 0], [true, 2], [true, 0], [true, 0]]);
+    expect(forty.given).toEqual([[true, 0], [true, 80], [true, 0], [true, 80], [true, 0], [true, 0]]);
+    expect(forty.sent).toBe(one.sent);
   });
 
   it("FR-010: builds the module's indexes on core_unshielded.outputs, core_contract_states.states and core_contract_tx_states.states where their modules run", async () => {
