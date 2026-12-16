@@ -36,6 +36,9 @@ export interface Holding {
   readonly metadata: AssetMetadata | null;
 }
 
+/** What a stored session is written in: a `bigint` goes as digits, and bytes as hex. */
+export type JsonValue = null | boolean | number | string | readonly JsonValue[] | { readonly [key: string]: JsonValue };
+
 /** What a source answers for an account. */
 export interface SourceRead<Account, Cache> {
   readonly holdings: readonly Holding[];
@@ -57,6 +60,10 @@ export interface HoldingsSource<Credential = unknown, Account = unknown, Cache =
   parseCredential(credential: unknown): Credential | null;
   /** The account the credential opens at `height`; throws a {@link HoldingsRefusal} when it opens none. */
   open(credential: Credential, read: ReadHandle, height: bigint): Promise<{ readonly account: Account; readonly cache: Cache }>;
+  /** The account as a stored session keeps it, secrets included. */
+  encodeAccount(account: Account): JsonValue;
+  /** The account {@link encodeAccount} wrote, or null when the source no longer serves it. */
+  decodeAccount(stored: JsonValue): Account | null;
   /** The account's holdings at `height`; `cache` is undefined when the hub dropped it. */
   holdings(account: Account, cache: Cache | undefined, read: ReadHandle, height: bigint): Promise<SourceRead<Account, Cache>>;
 }

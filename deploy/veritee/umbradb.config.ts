@@ -16,6 +16,8 @@
 //                          test token on preview and preprod, else none, which leaves the holdings modules out)
 //   UMBRADB_PUBLIC_URL     the module API's public base URL (https://host), which holdings-evm-rpc puts in the MetaMask
 //                          RPC URLs it hands out (default none: it answers the path alone)
+//   UMBRADB_PERSIST_SESSIONS  true or false (default false): keep holdings sessions, with their secret keys, in the
+//                          database over a restart. Only once the database's disk is confidential
 //   UMBRADB_HISTORY_FILE   where start.sh exports the database's history before each run (default
 //                          /tmp/umbradb.history.json)
 //
@@ -126,7 +128,10 @@ const holdingsEntries =
   holdingsContracts.length === 0
     ? []
     : [
-        CONFIDENTIAL_HOLDINGS.entry({ start: 0, config: {} }),
+        CONFIDENTIAL_HOLDINGS.entry({
+          start: 0,
+          config: { persistSessions: oneOf("UMBRADB_PERSIST_SESSIONS", ["true", "false"]) === "true" },
+        }),
         HOLDINGS_OZ_CFT.entry({
           start: 0,
           config: { contracts: holdingsContracts.map((contract) => ({ contract, fieldOffset: null })) },

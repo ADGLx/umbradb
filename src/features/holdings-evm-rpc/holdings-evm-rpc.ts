@@ -14,7 +14,7 @@
 
 import { z } from "zod";
 import { UMBRADB_VERSION } from "../../config/build.js";
-import type { ReadHandle } from "../../db/api.js";
+import type { ReadHandle, RequestWrites } from "../../db/api.js";
 import { defineModule } from "../../modules/declaration.js";
 import { type AnyRoute, defineRoute, RouteError } from "../../modules/route.js";
 import { CONFIDENTIAL_HOLDINGS_ITEM, holdingsHubOf } from "../confidential-holdings/confidential-holdings.js";
@@ -58,13 +58,20 @@ function attachedTo(hub: HoldingsHub, token: string): Attached {
 }
 
 /** The session's holdings at `height`, adding their assets to its tokens. */
-async function holdingsAt(hub: HoldingsHub, token: string, attached: Attached, read: ReadHandle, height: bigint): Promise<readonly SourcedHolding[]> {
+async function holdingsAt(
+  hub: HoldingsHub,
+  token: string,
+  attached: Attached,
+  read: ReadHandle,
+  height: bigint,
+  writes: RequestWrites,
+): Promise<readonly SourcedHolding[]> {
   if (attached.last?.height === height) return attached.last.holdings;
-  const holdings = await hub.holdings(token, read, height);
+  const holdings = await hub.holdings(token, read, height, writes);
   const added = attached.seen.add(holdings);
   attached.last = { height, holdings };
   // Attached again only when what is kept changed; the cache rides along in memory.
-  if (added || hub.attachment(token, ATTACHMENT) !== attached) hub.attach(token, ATTACHMENT, attached);
+  if (added || hub.attachment(token, ATTACHMENT) !== attached) hub.attach(token, ATTACHMENT, attached, writes);
   return holdings;
 }
 
@@ -97,11 +104,11 @@ function routes(hub: HoldingsHub, settings: Settings): AnyRoute[] {
         nativeCurrency: z.strictObject({ name: z.string(), symbol: z.string(), decimals: z.int() }),
       }),
       http: { method: "POST", path: "/v1/bind" },
-      handle: ({ token, address }) =>
+      handle: ({ token, address }, { queueWrite }) =>
         answering(async () => {
           const attached = attachedTo(hub, token);
           attached.holder = new Uint8Array(Buffer.from(address.slice(2), "hex"));
-          hub.attach(token, ATTACHMENT, attached);
+          hub.attach(token, ATTACHMENT, attached, { queueWrite });
           const rpcPath = rpcPathOf(token);
           return {
             rpcUrl: settings.publicUrl === null ? null : `${settings.publicUrl.replace(/\/+$/, "")}${rpcPath}`,
@@ -120,10 +127,10 @@ function routes(hub: HoldingsHub, settings: Settings): AnyRoute[] {
         tokens: z.array(z.strictObject({ address: z.string(), asset: z.string(), name: z.string(), symbol: z.string(), decimals: z.int() })),
       }),
       http: { method: "POST", path: "/v1/tokens" },
-      handle: ({ token }, { read, height }) =>
+      handle: ({ token }, { read, height, queueWrite }) =>
         answering(async () => {
           const attached = attachedTo(hub, token);
-          await holdingsAt(hub, token, attached, read, height);
+          await holdingsAt(hub, token, attached, read, height, { queueWrite });
           return { tokens: attached.seen.all().map(({ address, asset, metadata }) => ({ address, asset, ...metadata })) };
         }),
     }),
@@ -144,7 +151,7 @@ export const HOLDINGS_EVM_RPC = defineModule({
       hub.registerAttachment(ATTACHMENT);
       const settings = settingsSchema.parse(p.revisions.at(-1)?.settings);
       for (const route of routes(hub, settings)) api.route(route);
-      api.http("POST", rpcPathOf(":token"), async ({ params, body }, read) => {
+      api.http("POST", rpcPathOf(":token"), async ({ params, body }, read, writes) => {
         const token = params.token ?? "";
         let attached: Attached;
         try {
@@ -155,7 +162,7 @@ export const HOLDINGS_EVM_RPC = defineModule({
         }
         const holdings = async (height: bigint) => {
           try {
-            return await holdingsAt(hub, token, attached, read, height);
+            return await holdingsAt(hub, token, attached, read, height, writes);
           } catch (error) {
             if (error instanceof HoldingsRefusal) throw new RpcRefusal(RPC_ERRORS.server, error.message);
             throw error;

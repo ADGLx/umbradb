@@ -46,7 +46,10 @@ the application disk.
   `UMBRADB_HOLDINGS_CONTRACTS` (by default the cft-client test token on preview and preprod; none elsewhere, which
   leaves the modules out), with `holdings-passport` (Passport accounts as a source) and `holdings-evm-rpc` (a
   session's holdings in MetaMask). `POST /holdings-rest-api/v1/sessions/open` carries holders' secret keys: expose it
-  only through the attested proxy. Sessions live in memory, so a restart drops them.
+  only through the attested proxy. Sessions live in memory, so a restart drops them, unless
+  `UMBRADB_PERSIST_SESSIONS=true` keeps them in the database, secret keys in clear. Leave it off until Veritee's
+  persist disk is encrypted (input-output-hk/veritee-vm#20); today it is not, and it goes with the VM. Publish no
+  backup of a database that has it on.
 - **MetaMask.** `holdings-evm-rpc` hands out RPC URLs under `UMBRADB_PUBLIC_URL`, with the session's token in the
   path (`/holdings-evm-rpc/v1/rpc/<token>`): serve that route publicly, since a wallet takes only a URL. Its chain id
   and name per network are the umbradb host's.

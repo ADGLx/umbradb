@@ -123,8 +123,8 @@ adheres to [Semantic Versioning](https://semver.org/).
   startup as the table's owner, shares between modules declaring the same one, and drops once none does (module guide
   §14).
 - Confidential holdings, a hub with pluggable sources and frontends: `confidential-holdings` (`CONFIDENTIAL_HOLDINGS`)
-  holds sessions in memory, opened with a credential per source and open until closed, dropping only each account's
-  cache when it is idle; `holdings-oz-cft` (`HOLDINGS_OZ_CFT`) reads
+  holds sessions, opened with a credential per source and open until closed, dropping only each account's cache when it
+  is idle, in memory or, with `persistSessions`, also in a table that keeps them over a restart; `holdings-oz-cft` (`HOLDINGS_OZ_CFT`) reads
   OpenZeppelin's ConfidentialFungibleToken v0.4 balances with a holder's key; `holdings-rest-api` (`HOLDINGS_REST_API`)
   serves sessions and holdings as JSON routes. `src/standards/oz-cft/` decodes the token's state and decrypts amounts
   with no ledger package, for wallets to reuse. `holdings-passport` (`HOLDINGS_PASSPORT`) reads a Passport account's

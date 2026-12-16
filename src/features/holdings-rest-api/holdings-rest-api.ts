@@ -61,8 +61,8 @@ function routes(hub: HoldingsHub): AnyRoute[] {
       input: z.object({ credentials: z.array(z.object({ source: z.string(), credential: z.unknown() })).min(1).max(256) }),
       output: z.strictObject({ token: z.string() }),
       http: { method: "POST", path: "/v1/sessions/open" },
-      handle: ({ credentials }, { read, height }) =>
-        answering(async () => ({ token: (await hub.open(credentials, read, height)).token })),
+      handle: ({ credentials }, { read, height, queueWrite }) =>
+        answering(async () => ({ token: (await hub.open(credentials, read, height, { queueWrite })).token })),
     }),
     defineRoute({
       name: "holdings",
@@ -70,8 +70,8 @@ function routes(hub: HoldingsHub): AnyRoute[] {
       input: z.object({ token, source: z.string().optional() }),
       output: z.strictObject({ height: uintText(64), hash: z.string(), holdings: z.array(holdingOutput) }),
       http: { method: "POST", path: "/v1/holdings" },
-      handle: ({ token, source }, { read, height, hash }) =>
-        answering(async () => ({ height, hash, holdings: await hub.holdings(token, read, height, source) })),
+      handle: ({ token, source }, { read, height, hash, queueWrite }) =>
+        answering(async () => ({ height, hash, holdings: await hub.holdings(token, read, height, { queueWrite }, source) })),
     }),
     defineRoute({
       name: "closeSession",
@@ -79,7 +79,7 @@ function routes(hub: HoldingsHub): AnyRoute[] {
       input: z.object({ token }),
       output: z.strictObject({ closed: z.boolean() }),
       http: { method: "POST", path: "/v1/sessions/close" },
-      handle: async ({ token }) => ({ closed: hub.close(token) }),
+      handle: async ({ token }, { read, queueWrite }) => ({ closed: await hub.close(token, read, { queueWrite }) }),
     }),
   ];
 }

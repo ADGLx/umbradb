@@ -9,7 +9,8 @@
  * - **Frontends** (`holdings-rest-api`) require the same item and call the hub's sessions at request time.
  * - **Metadata**: where `token-metadata` runs (`mayUse`), a ledger token's name, symbol and decimals its source left
  *   null come from its MIP-0018 metadata.
- * - It has no table, route or setting a client sees: sessions live in memory for now (`./hub.ts`).
+ * - **Sessions** are served from memory (`./hub.ts`), so a restart closes them unless `persistSessions` is set. Then
+ *   each change is also stored before its request is answered (`./sessions-table.ts`).
  */
 
 import { z } from "zod";
@@ -17,6 +18,7 @@ import { UMBRADB_VERSION } from "../../config/build.js";
 import { defineModule, type ProcessContext } from "../../modules/declaration.js";
 import { TOKEN_METADATA_LOOKUP_ITEM, type TokenMetadataLookup } from "../token-metadata-lookup/lookup.js";
 import { HoldingsHub } from "./hub.js";
+import { deleteSessions, loadSessions, SESSIONS_MIGRATIONS, SESSIONS_SCHEMA, SESSIONS_TABLE } from "./sessions-table.js";
 
 export const CONFIDENTIAL_HOLDINGS_ID = "confidential-holdings";
 
@@ -34,6 +36,11 @@ const settingsSchema = z.object({
   cacheIdleSeconds: z.number().int().min(60).max(30 * 86_400).default(3_600).meta(OPERATIONAL),
   /** How many accounts' caches are kept at most, across sessions. */
   maxCachedAccounts: z.number().int().min(1).max(1_000_000).default(10_000).meta(OPERATIONAL),
+  /**
+   * Keep sessions over a restart, in a table holding their credentials in clear: only where the database's disk and
+   * backups are private. A start without it deletes the stored sessions.
+   */
+  persistSessions: z.boolean().default(false).meta(OPERATIONAL),
 });
 
 /** The hub, for a module that requires {@link CONFIDENTIAL_HOLDINGS_ITEM} (from its `on-start-api` on). */
@@ -50,14 +57,24 @@ export const CONFIDENTIAL_HOLDINGS = defineModule({
   requires: ["blocks"],
   // Fills ledger tokens' metadata where token-metadata runs.
   mayUse: [TOKEN_METADATA_LOOKUP_ITEM],
-  provides: [{ name: CONFIDENTIAL_HOLDINGS_ITEM, lifetimes: ["process"] }],
+  provides: [
+    { name: CONFIDENTIAL_HOLDINGS_ITEM, lifetimes: ["process"] },
+    {
+      name: "holdings-sessions",
+      lifetimes: ["table"],
+      table: { schema: SESSIONS_SCHEMA, tables: [SESSIONS_TABLE], kind: "mutable", deterministic: false },
+    },
+  ],
   startsMidChain: true,
   configSchema: settingsSchema,
-  migrations: [],
+  migrations: SESSIONS_MIGRATIONS,
   points: {
-    async "on-start-db"(p) {
+    async "on-start-db"(p, w) {
       const settings = settingsSchema.parse(p.revisions.at(-1)?.settings);
-      p.publish(CONFIDENTIAL_HOLDINGS_ITEM, new HoldingsHub(settings));
+      const hub = new HoldingsHub(settings, Date.now, settings.persistSessions);
+      if (hub.saves) hub.restore(await loadSessions(w));
+      else await deleteSessions(w);
+      p.publish(CONFIDENTIAL_HOLDINGS_ITEM, hub);
     },
     async "on-start-api"(p) {
       const lookup = p.items.get(TOKEN_METADATA_LOOKUP_ITEM) as TokenMetadataLookup | undefined;
