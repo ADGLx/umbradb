@@ -6,7 +6,7 @@
  * `getBlocks` reads a span of heights with one statement per table, on each table's primary key or an index the module
  * declares, and the configuration history (`core_chain.config`) for the heights at which the core modules of the parts
  * it serves were active. Its part `contracts` reads `core_chain_events.contract_actions` joined to the transactions and
- * `core_contract_states.states`; the states after each transaction come through `contractTxStatesAt`.
+ * `core_contract_states.states` and, where its module was active in the span, `core_contract_tx_states.states`.
  *
  * Every read takes the height it answers at and gives no row above it. A transaction's hash is looked up through the
  * index the module declares on `transactions (tx_hash)`, which is not unique: one hash may be stored at two heights.
@@ -417,5 +417,40 @@ export async function contractStatesIn(read: Read, from: bigint, to: bigint, add
     address: row.contract_address as Uint8Array,
     stateKey: row.state_key as Uint8Array,
     ledger: (row.ledger_version as string | null | undefined) ?? null,
+  }));
+}
+
+/** A contract's state after one transaction of a block of a span, as `core_contract_tx_states.states` records it. */
+export interface ContractTxStateRow {
+  readonly height: bigint;
+  readonly address: Uint8Array;
+  readonly txIndex: number;
+  readonly stateKey: Uint8Array;
+}
+
+/**
+ * $1: the first height; $2: the last height. The span's states after each transaction through the module's index on
+ * `height`, by height, address and transaction.
+ */
+export const CONTRACT_TX_STATES_IN_SQL = `SELECT t.height::text AS height, t.contract_address, t.tx_index, t.state_key
+  FROM core_contract_tx_states.states t
+ WHERE t.height >= $1::bigint AND t.height <= $2::bigint ORDER BY t.height, t.contract_address, t.tx_index`;
+/** As {@link CONTRACT_TX_STATES_IN_SQL}, for the contracts of $3 only. */
+export const CONTRACT_TX_STATES_OF_SQL = `SELECT t.height::text AS height, t.contract_address, t.tx_index, t.state_key
+  FROM core_contract_tx_states.states t
+ WHERE t.height >= $1::bigint AND t.height <= $2::bigint AND t.contract_address = ANY($3::bytea[])
+ ORDER BY t.height, t.contract_address, t.tx_index`;
+
+/**
+ * The states after each transaction stored from `from` to `to` (of `addresses` only, when given), by height, address
+ * and transaction. One statement. Needs `contract-tx-states`.
+ */
+export async function contractTxStatesIn(read: Read, from: bigint, to: bigint, addresses?: readonly Uint8Array[]): Promise<ContractTxStateRow[]> {
+  const rows = addresses === undefined ? await read.query(CONTRACT_TX_STATES_IN_SQL, [from, to]) : await read.query(CONTRACT_TX_STATES_OF_SQL, [from, to, [...addresses]]);
+  return rows.map((row) => ({
+    height: BigInt(row.height as string),
+    address: row.contract_address as Uint8Array,
+    txIndex: Number(row.tx_index),
+    stateKey: row.state_key as Uint8Array,
   }));
 }

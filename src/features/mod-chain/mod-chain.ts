@@ -105,7 +105,7 @@ export const MOD_CHAIN_INDEXES: readonly TableIndexDeclaration[] = Object.freeze
   { item: UNSHIELDED_OUTPUTS_ITEM, table: "outputs", columns: ["spent_height", "spent_tx_index"], where: "spent_height IS NOT NULL" },
   // The contracts a span touched: `core_contract_states.states` is keyed by contract, then height.
   { item: CONTRACT_STATES_ITEM, table: "states", columns: ["height", "contract_address"] },
-  // The states after each transaction by height: `core_contract_tx_states.states` is keyed by contract, then height.
+  // The states after each transaction a span recorded: `core_contract_tx_states.states` is keyed by contract, then height.
   { item: CONTRACT_TX_STATES_ITEM, table: "states", columns: ["height"] },
 ]);
 

@@ -39,7 +39,6 @@ import { z } from "zod";
 import { parentHashAt } from "../../backbone/core-block-commit/sql.js";
 import { type ContractStateRef, sharedContractStateReader } from "../../backbone/core-contract-states/read.js";
 import { CONTRACT_TX_STATES_ITEM } from "../../backbone/core-contract-tx-states/core-contract-tx-states.js";
-import { contractTxStatesAt } from "../../backbone/core-contract-tx-states/read.js";
 import type { LedgerName } from "../../ledger/types.js";
 import { invalidRequest, type RouteContext, RouteError } from "../../modules/route.js";
 import { blockTimeText, type ChainRouteOptions, hex0x } from "./handlers.js";
@@ -65,6 +64,8 @@ import {
   blocksIn,
   contractActionsIn,
   contractStatesIn,
+  type ContractTxStateRow,
+  contractTxStatesIn,
   segmentsIn,
   type TransactionRow,
   transactionsIn,
@@ -207,22 +208,23 @@ interface ContractsSpan {
 }
 
 /**
- * The part `contracts` for the span from `from` to `end`, read at committed height `committed`, of `addresses` only
- * when given. The states after each transaction are read only where a part of the process provides their item.
+ * The part `contracts` for the span from `from` to `end`, of `addresses` only when given: one statement for each of its
+ * tables, whatever the number of contracts. The states after each transaction are read only where a part of the
+ * process provides their item, and given at the heights the configuration history says it was provided.
  */
 async function contractsSpan(
   options: ChainRouteOptions,
   read: RouteContext["read"],
   from: bigint,
   end: bigint,
-  committed: bigint,
   addresses: readonly Uint8Array[] | undefined,
 ): Promise<ContractsSpan> {
   const actions = byHeight(await contractActionsIn(read, from, end, addresses));
   const states = byHeight(await contractStatesIn(read, from, end, addresses));
-  const recordsSteps = options.provided(CONTRACT_TX_STATES_ITEM) ? await activeHeights(read, CONTRACT_TX_STATES_ITEM) : () => false;
-  // The answer's committed height, whatever height the handle reports.
-  const atCommitted = { height: committed, query: read.query.bind(read) };
+  const recorded = options.provided(CONTRACT_TX_STATES_ITEM) ? await activeHeights(read, CONTRACT_TX_STATES_ITEM) : () => false;
+  let anyRecorded = false;
+  for (let height = from; height <= end && !anyRecorded; height++) anyRecorded = recorded(height);
+  const steps = anyRecorded ? byHeight(await contractTxStatesIn(read, from, end, addresses)) : new Map<bigint, ContractTxStateRow[]>();
   return {
     empty: (height) => !actions.has(height) && !states.has(height),
     async plan(height) {
@@ -236,16 +238,24 @@ async function contractsSpan(
         if (row.ledger === null) throw new Error(`mod-chain: block ${height} has no runtimes row at or below it in core_block_commit.runtimes`);
         return { address: hex0x(row.address), txIndex: null, ref: { height, ledger: row.ledger as LedgerName, key: row.stateKey } };
       });
-      if (!recordsSteps(height)) return { perTransaction: false, actions: given, states: ends };
-      const steps: StateToGive[] = [];
-      for (const [i, row] of (states.get(height) ?? []).entries()) {
-        const at = await contractTxStatesAt(atCommitted, row.address, height);
-        // The module's own read disagrees with the history: the block gets the end-of-block states.
-        if (!at.recorded) return { perTransaction: false, actions: given, states: ends };
-        if (at.steps.length === 0) steps.push(ends[i] as StateToGive);
-        for (const step of at.steps) steps.push({ address: hex0x(row.address), txIndex: step.txIndex, ref: step.ref });
+      if (!recorded(height)) return { perTransaction: false, actions: given, states: ends };
+      // Each contract's rows after its transactions, in transaction order, replace its end-of-block entry, which stays
+      // where it has none; they are at the same height, so of the same ledger.
+      const byContract = new Map<string, ContractTxStateRow[]>();
+      for (const row of steps.get(height) ?? []) {
+        const address = hex0x(row.address);
+        byContract.set(address, [...(byContract.get(address) ?? []), row]);
       }
-      return { perTransaction: true, actions: given, states: steps };
+      const out: StateToGive[] = [];
+      for (const entry of ends) {
+        const rows = byContract.get(entry.address);
+        byContract.delete(entry.address);
+        if (rows === undefined) out.push(entry);
+        else for (const row of rows) out.push({ address: entry.address, txIndex: row.txIndex, ref: { ...entry.ref, key: row.stateKey } });
+      }
+      const orphan = byContract.keys().next();
+      if (!orphan.done) throw new Error(`mod-chain: contract ${orphan.value} has a state after a transaction at height ${height} and no state after the block`);
+      return { perTransaction: true, actions: given, states: out };
     },
   };
 }
@@ -320,7 +330,7 @@ export async function selectBlocks(options: ChainRouteOptions, input: BlocksRequ
   const transactions = byHeight(await transactionsIn(read, from, end));
   const segments = options.segments ? byHeight(await segmentsIn(read, from, end)) : undefined;
   const contracts = parts.includes("contracts")
-    ? await contractsSpan(options, read, from, end, committed, filter?.map((address) => Uint8Array.from(Buffer.from(address.slice(2), "hex"))))
+    ? await contractsSpan(options, read, from, end, filter?.map((address) => Uint8Array.from(Buffer.from(address.slice(2), "hex"))))
     : undefined;
   const zswap = parts.includes("zswap") ? await zswapSpan(read, from, end) : undefined;
   const zswapRoot = parts.includes("zswap-root") ? await zswapRootSpan(read, from, end) : undefined;
