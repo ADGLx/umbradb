@@ -8,8 +8,8 @@
  *
  * **Recorded.** A contract with no row at a height either was not touched there or the module did not record that
  * height, and the two must not be confused. So the answer says whether the module recorded the height: it did when
- * the handle has committed the height, the history has a revision of the module whose range holds it (`start` to
- * `stop`, both included; no `stop` is open), and the module's table exists. A module never installed, inactive at the
+ * the handle has committed the height, the module's revision in force at it (the one with the latest start at or below
+ * it) has no stop or a stop at or above it, and the module's table exists. A module never installed, inactive at the
  * height, or a database restored without its table all give `recorded: false` and no step.
  */
 
@@ -37,11 +37,13 @@ export interface ContractTxStates {
 
 /**
  * Whether the module recorded `$1`, and the ledger version in force at it (the runtimes row at or below it), in one
- * statement. The table's presence is read from the catalog, so a database without it answers instead of failing.
+ * statement. The revision in force at `$1` is the entry's one with the latest start at or below it, since a later
+ * revision replaces an earlier one from its start whatever the earlier's own stop; the primary key `(entry_id, start)`
+ * serves the read. The table's presence is read from the catalog, so a database without it answers instead of failing.
  */
 const RECORDED_SQL = `SELECT
-    EXISTS (SELECT 1 FROM core_chain.config c
-      WHERE c.entry_id = '${CORE_CONTRACT_TX_STATES_ID}' AND c.start <= $1 AND (c.stop IS NULL OR $1 <= c.stop)) AS active,
+    (SELECT c.stop IS NULL OR $1 <= c.stop FROM core_chain.config c
+      WHERE c.entry_id = '${CORE_CONTRACT_TX_STATES_ID}' AND c.start <= $1 ORDER BY c.start DESC LIMIT 1) AS active,
     to_regclass('${TX_STATES_TABLE}') IS NOT NULL AS present,
     (SELECT r.ledger_version FROM core_block_commit.runtimes r WHERE r.height <= $1 ORDER BY r.height DESC LIMIT 1)
       AS ledger_version`;

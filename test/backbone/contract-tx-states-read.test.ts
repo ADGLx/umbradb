@@ -3,8 +3,11 @@ import { z } from "zod";
 import { ContractStateReader } from "../../src/backbone/core-contract-states/read.js";
 import { CORE_CONTRACT_TX_STATES } from "../../src/backbone/core-contract-tx-states/core-contract-tx-states.js";
 import { contractTxStatesAt } from "../../src/backbone/core-contract-tx-states/read.js";
+import { CONTRACT_TX_STATES_MIGRATIONS } from "../../src/backbone/core-contract-tx-states/sql.js";
+import { CORE_CHAIN_MIGRATION } from "../../src/backbone/core-chain/sql.js";
 import type { ReadHandle } from "../../src/db/api.js";
 import type { ModuleDeclaration } from "../../src/modules/declaration.js";
+import { BACKENDS } from "../db/backends.js";
 import { cellValue } from "../ledger/adapter-fixtures.js";
 import { PROCESS_BACKENDS, type ProcessBackend } from "../runner/process-backends.js";
 import { type ContractScenario, contractScenario, contractsFor, FULL_CORE, runRange, setState, txStateRows } from "./contract-data-checks.js";
@@ -180,5 +183,83 @@ describe("contractTxStatesAt on a handle built by hand", () => {
     expect(answer).toEqual({ recorded: true, steps: [{ txIndex: 3, ref: { height: 5n, ledger: "v9", key: new Uint8Array(32).fill(7) } }] });
     expect(Object.isFrozen(answer) && Object.isFrozen(answer.steps) && Object.isFrozen(answer.steps[0])).toBe(true);
     expect(answer.steps[0]!.ref.key.buffer).not.toBe(key.buffer);
+  });
+});
+
+/** The database backends the process backends name: both, unless `UMBRADB_PROCESS_BACKENDS` keeps one. */
+const TABLE_BACKENDS = BACKENDS.filter((backend) => PROCESS_BACKENDS.some((process) => process.name === backend.name));
+
+describe.each(TABLE_BACKENDS)("contractTxStatesAt over revisions of the module's entry on $name", (backend) => {
+  beforeAll(() => backend.start(), 180_000);
+  afterAll(() => backend.stop(), 60_000);
+
+  const address = new Uint8Array(32).fill(3);
+  const key = new Uint8Array(32).fill(4);
+
+  /**
+   * A database committed to 1,000 whose history holds `revisions` of the module's entry (`[start, stop]`, `null` for
+   * none), with one row of the module at each of `rowsAt`, and the answer's `recorded` and step count at `heights`.
+   */
+  async function recordedAt(revisions: readonly (readonly [number, number | null])[], rowsAt: readonly number[], heights: readonly number[]) {
+    const setup = [
+      "CREATE SCHEMA IF NOT EXISTS core_chain;",
+      CORE_CHAIN_MIGRATION.sql,
+      "CREATE SCHEMA core_block_commit;",
+      "CREATE TABLE core_block_commit.runtimes (height bigint PRIMARY KEY, spec_version integer NOT NULL, ledger_version text NOT NULL);",
+      "INSERT INTO core_block_commit.runtimes VALUES (0, 0, 'v9');",
+      "CREATE SCHEMA core_contract_tx_states;",
+      ...CONTRACT_TX_STATES_MIGRATIONS.map((m) => m.sql),
+      ...revisions.map(([start, stop]) =>
+        `INSERT INTO core_chain.config (entry_id, start, stop, version, provides) VALUES ('core-contract-tx-states', ${start}, ${stop ?? "NULL"}, '1.0.0', '{contract-tx-states}');`),
+      ...rowsAt.map((h) => `INSERT INTO core_contract_tx_states.states VALUES ('\\x${Buffer.from(address).toString("hex")}', ${h}, 0, '\\x${Buffer.from(key).toString("hex")}');`),
+    ].join("\n");
+    const { db } = await backend.database(setup, async () => 1000n);
+    try {
+      return await db.read(async (read) => {
+        const answers: string[] = [];
+        for (const h of heights) {
+          const { recorded, steps } = await contractTxStatesAt(read, address, BigInt(h));
+          answers.push(`${h}: ${recorded ? `recorded, ${steps.length} steps` : "not recorded"}`);
+        }
+        return answers;
+      });
+    } finally {
+      await db.close();
+    }
+  }
+
+  it("FR-014, US 5.3: a later revision overrides an earlier open one from its start; after its stop the height is not recorded", async () => {
+    expect(await recordedAt([[0, null], [100, 200]], [50, 150], [50, 99, 100, 150, 200, 201, 300])).toEqual([
+      "50: recorded, 1 steps",
+      "99: recorded, 0 steps",
+      "100: recorded, 0 steps",
+      "150: recorded, 1 steps",
+      "200: recorded, 0 steps",
+      "201: not recorded",
+      "300: not recorded",
+    ]);
+  });
+
+  it("FR-014, US 5.3: an earlier revision whose own stop is above the later's start ends where the later starts", async () => {
+    expect(await recordedAt([[0, 250], [100, 200]], [], [99, 100, 200, 230, 250, 300])).toEqual([
+      "99: recorded, 0 steps",
+      "100: recorded, 0 steps",
+      "200: recorded, 0 steps",
+      "230: not recorded",
+      "250: not recorded",
+      "300: not recorded",
+    ]);
+  });
+
+  it("FR-014: a later open revision keeps the heights after the earlier's stop recorded; none before the first start", async () => {
+    expect(await recordedAt([[10, 50], [100, null]], [], [5, 10, 50, 51, 99, 100, 900])).toEqual([
+      "5: not recorded",
+      "10: recorded, 0 steps",
+      "50: recorded, 0 steps",
+      "51: not recorded",
+      "99: not recorded",
+      "100: recorded, 0 steps",
+      "900: recorded, 0 steps",
+    ]);
   });
 });
