@@ -59,7 +59,7 @@ export function routesOf(options: ChainRouteOptions) {
   const getBlocks = defineRoute({
     name: "getBlocks",
     description:
-      "A range of blocks in height order, each with its header and transactions and the parts include names, read at one committed height; it covers at most the core's apiRangeHeights heights, stops after the block with which it reaches apiRangeBytes, and gives the height to ask from next.",
+      "A range of blocks in height order, each with its header and transactions and the parts include names, read at one committed height; it covers at most the core's apiRangeHeights heights, stops after the block with which it reaches apiRangeBytes, and gives the height to ask from next. A contract state given without its bytes (refused) is read, when it is the state after the block, through mod-contracts' getState at the block's height; a refused state after an earlier transaction of the block has no other route yet.",
     input: BlocksRequest,
     output: BlocksResponse,
     http: { method: "GET", path: "/v1/blocks" },

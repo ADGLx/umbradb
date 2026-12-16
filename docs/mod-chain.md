@@ -45,7 +45,7 @@ stored, then reads its block, outcome and segment results. A sync reads a range 
   | `core_unshielded.outputs (height, tx_index, seq)` | `getBlocks`: the outputs a range created |
   | `core_unshielded.outputs (spent_height, spent_tx_index) WHERE spent_height IS NOT NULL` | `getBlocks`: the outputs a range spent |
   | `core_contract_states.states (height, contract_address)` | `getBlocks`: the contracts a range touched |
-  | `core_contract_tx_states.states (height)` | the states after each transaction by height; the part `contracts` reads each contract's on the table's primary key |
+  | `core_contract_tx_states.states (height)` | `getBlocks`: the states after each transaction a range recorded |
 - **Start it with `core-block-parsed`.** A configuration enables the module with the core modules it needs, from the
   same height:
 
@@ -224,14 +224,19 @@ range at a time and continues from `next`.
   where `core-contract-tx-states` was not active at the block (`perTransaction` false). Where it was, by the
   configuration history with each revision ended at the next revision of its entry, the module's rows in transaction
   order, each with its `txIndex` (`perTransaction` true); a contract the module has no row for there (only actions
-  that did not apply named it) gets its state after the block, `txIndex` null. That module does not cut a range: a
-  block where it was not active gets the states after the block. At the ledger 8 → 9 conversion block every contract
+  that did not apply named it) gets its state after the block, `txIndex` null, and `perTransaction` stays true. That
+  module does not cut a range: a block where it was not active gets the states after the block.
+- **Only while `core-contract-tx-states` is in the build.** The states after each transaction are served only while
+  the instance's build runs that module. Once it is removed, the blocks it recorded earlier are answered with their
+  states after the block (`perTransaction` false), though its rows stay in the database. At the ledger 8 → 9 conversion block every contract
   has a state and most have no action.
 - **A state entry** gives `address`, `txIndex`, `ledger` (the ledger version its bytes decode with) and `state`, the
   state's tagged serialization as `ContractState.serialize` gives it, in `0x` hex, as `mod-contracts`' `getState`
   gives it. Without its bytes, `state` is `null` and `refused` says why: `ledger-v8` (a ledger 8 state, which is not
   loaded), `too-large` (over the state reader's bound, 16 MiB of nodes), `answer-full` (the answer reached
-  `apiRangeBytes` before it). The client reads such a state through `mod-contracts`' `getState`.
+  `apiRangeBytes` before it). `mod-contracts`' `getState` serves the state after a block only: a refused entry's
+  state after the block (`txIndex` null, or the block's last transaction for the contract) is read through `getState`
+  at the block's height; a refused state after an earlier transaction of the block has no other route yet.
 - **`contract`** keeps only the actions and states of the contracts it names.
 - **Values:** an unshielded owner is its Bech32m address of the instance's network (`networkId` on a `custom`
   network); contract addresses, nullifiers, commitments, roots, intent hashes and token types are `0x` and lowercase

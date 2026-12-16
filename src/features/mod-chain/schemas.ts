@@ -222,7 +222,8 @@ export type StateRefusal = z.output<typeof StateRefusal>;
 
 /**
  * A contract's state after a transaction of the block (`txIndex`), or after the whole block (`txIndex` null). Without
- * its bytes (`state` null) it says why (`refused`), and the client reads it through `mod-contracts`' state route.
+ * its bytes (`state` null) it says why (`refused`). `mod-contracts`' state route serves the state after a block only,
+ * so a refused state after an earlier transaction than the contract's last of the block has no other route.
  */
 export const ContractStateEntry = z.strictObject({
   address: partBytes().describe("the contract's address, 32 bytes as 0x hex"),
@@ -230,7 +231,7 @@ export const ContractStateEntry = z.strictObject({
   ledger: z.string().describe("the ledger version the state's bytes decode with (v9)"),
   state: hexBytes().nullable().describe("the state's tagged serialization, as ContractState.serialize gives it; null when refused"),
   refused: StateRefusal.optional().describe(
-    "only with state null: too-large (over the state reader's bound), ledger-v8 (a ledger 8 state, which is not loaded), answer-full (the answer reached apiRangeBytes before this state)",
+    "only with state null: too-large (over the state reader's bound), ledger-v8 (a ledger 8 state, which is not loaded), answer-full (the answer reached apiRangeBytes before this state). A refused state after the block (txIndex null, or the block's last transaction for the contract) is read through mod-contracts' getState at the block's height; a refused state after an earlier transaction of the block has no other route yet.",
   ),
 });
 export type ContractStateEntry = z.output<typeof ContractStateEntry>;
@@ -240,7 +241,11 @@ export type ContractStateEntry = z.output<typeof ContractStateEntry>;
  * `perTransaction` says whether the states are after each touching transaction, or after the whole block.
  */
 export const ContractsPart = z.strictObject({
-  perTransaction: z.boolean().describe("true where the states after each transaction were recorded at the block, false where only the state after the block was"),
+  perTransaction: z
+    .boolean()
+    .describe(
+      "true where the states after each transaction were recorded at the block, false where only the state after the block was. They are served only while core-contract-tx-states is in the instance's build: once it is removed, the blocks it recorded are answered with the states after the block.",
+    ),
   actions: z.array(ContractAction),
   states: z.array(ContractStateEntry),
 });
