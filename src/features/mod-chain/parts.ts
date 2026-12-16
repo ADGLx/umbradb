@@ -12,6 +12,8 @@
  * - **A part with no reader** in this build is refused before anything is read ({@link unservedPart}).
  */
 
+import { CORE_LEDGER_STATE_ID, LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
+import { CORE_UNSHIELDED_ID, UNSHIELDED_OUTPUTS_ITEM } from "../../backbone/core-unshielded/core-unshielded.js";
 import { RouteError } from "../../modules/route.js";
 import type { BlockPart } from "./schemas.js";
 import { providerRevisions } from "./sql.js";
@@ -26,13 +28,23 @@ export interface PartNeed {
   readonly module: string;
 }
 
+/** What each part this build reads needs: its table item and the core module that provides it. */
+export const PART_NEEDS: Readonly<Partial<Record<BlockPart, Omit<PartNeed, "part">>>> = Object.freeze({
+  // `core_ledger_state.zswap_inputs` and `zswap_outputs`.
+  zswap: { item: LEDGER_EVENTS_ITEM, module: CORE_LEDGER_STATE_ID },
+  // `core_ledger_state.zswap_tree`.
+  "zswap-root": { item: LEDGER_STATE_ITEM, module: CORE_LEDGER_STATE_ID },
+  // `core_unshielded.outputs`.
+  unshielded: { item: UNSHIELDED_OUTPUTS_ITEM, module: CORE_UNSHIELDED_ID },
+});
+
 /** The refusal of a part this instance cannot serve at all. */
 export const partUnavailable = (message: string): RouteError => new RouteError("failed-precondition", "part-unavailable", message);
 
 /**
  * The refusal of a part this build has no reader for, or null for one it reads. `contracts` and `mints` read tables no
  * core module of this build stores (the contract states after each transaction, the token mints), so every request
- * for either is refused here, before anything is read. `zswap`, `unshielded` and `zswap-root` have no reader either.
+ * for either is refused here, before anything is read.
  */
 export function unservedPart(part: BlockPart): RouteError | null {
   switch (part) {
@@ -40,10 +52,6 @@ export function unservedPart(part: BlockPart): RouteError | null {
       return partUnavailable("the part contracts is not served by this instance");
     case "mints":
       return partUnavailable("the part mints needs the core module core-token-mints, which this instance does not run");
-    case "zswap":
-    case "unshielded":
-    case "zswap-root":
-      return partUnavailable(`the part ${part} is not served by this instance`);
     default:
       return null;
   }
