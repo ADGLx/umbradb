@@ -3,13 +3,23 @@
  * (`./schemas.ts`) and its handler (`./handlers.ts`), and no transport. The module registers them with the core from
  * `on-start-api` (`api.route`); `http` only says where HTTP serves each, under `/mod-chain`.
  *
- * They are made for one process ({@link routesOf}): whether a part provides `segment-results`, and the first height
- * of the module's own entry.
+ * They are made for one process ({@link routesOf}): whether a part provides `segment-results` and the other items
+ * `getBlocks` reads, the first height of the module's own entry, and the prefix of unshielded addresses.
  */
 
 import { defineRoute } from "../../modules/route.js";
+import { selectBlocks } from "./blocks.js";
 import { type ChainRouteOptions, selectBlock, selectHead, selectTransaction } from "./handlers.js";
-import { BlockRequest, BlockResponse, HeadRequest, HeadResponse, TransactionRequest, TransactionResponse } from "./schemas.js";
+import {
+  BlockRequest,
+  BlockResponse,
+  BlocksRequest,
+  BlocksResponse,
+  HeadRequest,
+  HeadResponse,
+  TransactionRequest,
+  TransactionResponse,
+} from "./schemas.js";
 
 /** The module's routes for `options`. */
 export function routesOf(options: ChainRouteOptions) {
@@ -45,5 +55,16 @@ export function routesOf(options: ChainRouteOptions) {
     handle: (_input, context) => selectHead(context),
   });
 
-  return { getTransaction, getBlock, getHead } as const;
+  /** `mod-chain.getBlocks`, over HTTP `GET /mod-chain/v1/blocks?from=&to=&include=&contract=&skip=`. */
+  const getBlocks = defineRoute({
+    name: "getBlocks",
+    description:
+      "A range of blocks in height order, each with its header and transactions and the parts include names, read at one committed height; it covers at most the core's apiRangeHeights heights, stops after the block with which it reaches apiRangeBytes, and gives the height to ask from next.",
+    input: BlocksRequest,
+    output: BlocksResponse,
+    http: { method: "GET", path: "/v1/blocks" },
+    handle: (input, context) => selectBlocks(options, input, context),
+  });
+
+  return { getTransaction, getBlock, getHead, getBlocks } as const;
 }
