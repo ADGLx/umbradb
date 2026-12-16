@@ -25,7 +25,7 @@
  *
  * **At `on-compute`** it puts the `block` item `contract-tx-states` (the rows, frozen); **at `on-db-write`** it writes
  * them in one statement. Its points run for every block it is active at. **The table** and every statement are in
- * `./sql.ts`.
+ * `./sql.ts`; the read of one contract's states at one height, `contractTxStatesAt`, is in `./read.ts`.
  *
  * The declaration ({@link CORE_CONTRACT_TX_STATES}) is a constant built over its rule. A negative control's build
  * composes its own with {@link coreContractTxStates}.
