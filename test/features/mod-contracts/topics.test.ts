@@ -155,11 +155,11 @@ for (const carrier of CARRIERS) {
         ]);
       }));
 
-    it("user story 1: one message per contract per block whatever touched it, and none for a deploy that did not apply, through core-contract-states' rows", () =>
+    it("user story 1: a deploy that did not apply gives no message, through core-contract-states' rows of the ledger-state item", () =>
       withPeer(async (s, peer) => {
         await subscribe(peer, { [STATES]: { address: [hex(C), hex(D)] } }, 1);
-        // The ledger-state item lists each contract the block touched once, with its keys after the block; a deploy
-        // that did not apply has no keys. core-contract-states turns it into its rows.
+        // A contract the state after the block does not hold (a deploy that did not apply) has no keys in the
+        // ledger-state item, and core-contract-states gives it no row.
         const ledgerState = { contracts: [{ address: C, stateKey: hash(0xa2), zswapStateKey: hash(0x01) }, { address: D, stateKey: null, zswapStateKey: null }] };
         const rows = contractStatesOf(blockOf(1n, { "ledger-state": ledgerState }));
         await s.height({ "contract-states": rows, ...NO_LOGS });
