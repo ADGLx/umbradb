@@ -5,7 +5,8 @@
  *   refusal. A part whose item no part of this process provides is refused `failed-precondition`, code
  *   `part-unavailable`, naming the part and the module.
  * - **The heights it covers** come from the configuration history (`core_chain.config`), read in the request's read:
- *   the revisions whose `provides` holds the item. A part whose item no revision provides at the read's committed height
+ *   the revisions whose `provides` holds the item, each up to its last height as the history sets it (its own stop, or
+ *   the start of the next revision of its entry − 1 when that is lower). A part whose item no revision provides at the read's committed height
  *   (its module stopped below it) is `part-unavailable` too. A `from` no revision covers is refused `out-of-range`, code
  *   `not-recorded`, naming the heights covered; a span that leaves the covered heights is cut before the first height
  *   it leaves them at ({@link coveredEnd}), as the byte bound cuts it, and the client asks again from `next`.
@@ -14,6 +15,7 @@
 
 import { CORE_LEDGER_STATE_ID, LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
 import { CORE_UNSHIELDED_ID, UNSHIELDED_OUTPUTS_ITEM } from "../../backbone/core-unshielded/core-unshielded.js";
+import { lastHeights } from "../../config/history.js";
 import { RouteError } from "../../modules/route.js";
 import type { BlockPart } from "./schemas.js";
 import { providerRevisions } from "./sql.js";
@@ -105,9 +107,13 @@ export async function coveredEnd(
     if (!provided(need.item)) throw partUnavailable(`the part ${need.part} needs the core module ${need.module}, which this instance does not run`);
   }
   const revisions = await providerRevisions(read, [...new Set(needs.map((need) => need.item))]);
+  // Each revision ends at its own stop or before the next revision of its entry starts, whichever is lower.
+  const lasts = lastHeights(revisions, (revision) => revision);
   let last = end;
   for (const need of needs) {
-    const intervals = merged(revisions.filter((revision) => revision.provides.includes(need.item)));
+    const intervals = merged(
+      revisions.filter((revision) => revision.provides.includes(need.item)).map((revision) => ({ start: revision.start, stop: lasts.get(revision) ?? null })),
+    );
     if (!intervals.some((interval) => covers(interval, committed))) {
       throw partUnavailable(`the part ${need.part} needs the core module ${need.module}, which is not active at the committed height`);
     }

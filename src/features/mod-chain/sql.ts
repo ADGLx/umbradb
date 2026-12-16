@@ -170,22 +170,30 @@ export async function segmentsIn(read: Read, from: bigint, to: bigint): Promise<
   return (await read.query(SEGMENTS_IN_SQL, [from, to])).map(segmentOf);
 }
 
-/** A revision of a configuration entry that provides some of the items asked: its heights and the items. */
+/** A revision of a configuration entry, as `core_chain.config` records it: its entry, start, own stop and items. */
 export interface ProviderRevision {
+  readonly id: string;
   readonly start: bigint;
-  /** The last height it covers; null for no end. */
+  /** Its stop as written; null when absent. A later revision of the same entry ends it earlier. */
   readonly stop: bigint | null;
   readonly provides: readonly string[];
 }
 
-// $1: the items.
-const PROVIDER_REVISIONS_SQL = `SELECT k.start::text AS start, k.stop::text AS stop, k.provides
-  FROM core_chain.config k WHERE k.provides && $1::text[] ORDER BY k.start`;
+// $1: the items. Every revision of each entry that provides one of them in any revision, since a later revision of an
+// entry ends the one before it, whatever it provides.
+const PROVIDER_REVISIONS_SQL = `SELECT k.entry_id, k.start::text AS start, k.stop::text AS stop, k.provides
+  FROM core_chain.config k
+ WHERE k.entry_id IN (SELECT p.entry_id FROM core_chain.config p WHERE p.provides && $1::text[])
+ ORDER BY k.entry_id, k.start`;
 
-/** The revisions of the configuration history (`core_chain.config`) that provide any of `items`, by start. */
+/**
+ * Every revision of the configuration history (`core_chain.config`) of each entry that provides any of `items` in
+ * some revision, by entry then start.
+ */
 export async function providerRevisions(read: Read, items: readonly string[]): Promise<ProviderRevision[]> {
   if (items.length === 0) return [];
   return (await read.query(PROVIDER_REVISIONS_SQL, [[...items]])).map((row) => ({
+    id: row.entry_id as string,
     start: BigInt(row.start as string),
     stop: row.stop === null || row.stop === undefined ? null : BigInt(row.stop as string),
     provides: row.provides as string[],
