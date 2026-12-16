@@ -6,8 +6,8 @@
  * `log_index` is the number of the log site in the block (`./contract-logs.ts`):
  * - `contract_logs.logs` (migration `001`): one row per log. Each row holds the contract's address, the entry point,
  *   the logical segment, the log's version and event type, and its data in the ledger's tagged serialization.
- * - `contract_logs.unresolved` (migration `002`, its reasons narrowed by `003`): one row per unresolved log site, which
- *   only the transcript reading writes. Each row holds the contract's address, the entry point, the reason, and where
+ * - `contract_logs.unresolved` (migration `002`): one row per unresolved log site, which only the transcript reading
+ *   writes. Each row holds the contract's address, the entry point, the reason, and where
  *   the site is in its transaction: its intent's segment, whether it is in the fallible section, the call's place among
  *   the intent's actions and the `log` op's place in the transcript's program.
  */
@@ -56,15 +56,8 @@ const types = LOG_EVENT_TYPES.map((type) => `'${type}'`).join(", ");
 const reasons = UNRESOLVED_REASONS.map((reason) => `'${reason}'`).join(", ");
 
 /**
- * The reasons migration `002` allowed: today's and `partial-transaction` (a fallible site of a partially successful
- * transaction, now taken as failed and not recorded). Kept as `002` applied them, so its checksum does not change.
- */
-const REASONS_002 = "'not-a-literal', 'conditional', 'partial-transaction'";
-
-/**
  * The item's migrations. They are recorded under the item's name, applied once and never changed; a database applies
- * the ones it lacks at its next start. `003` deletes the `partial-transaction` sites and narrows `reason` to
- * {@link UNRESOLVED_REASONS}.
+ * the ones it lacks at its next start.
  */
 export const CONTRACT_LOGS_MIGRATIONS: readonly { readonly id: string; readonly sql: string }[] = Object.freeze([
   {
@@ -90,19 +83,13 @@ export const CONTRACT_LOGS_MIGRATIONS: readonly { readonly id: string; readonly 
   log_index integer NOT NULL CHECK (log_index >= 0),
   contract_address bytea NOT NULL CHECK (octet_length(contract_address) = 32),
   entry_point bytea NOT NULL,
-  reason text NOT NULL CHECK (reason IN (${REASONS_002})),
+  reason text NOT NULL CHECK (reason IN (${reasons})),
   segment integer NOT NULL CHECK (segment >= 0 AND segment <= 65535),
   fallible boolean NOT NULL,
   call_index bigint NOT NULL CHECK (call_index >= 0),
   op_index bigint NOT NULL CHECK (op_index >= 0),
   PRIMARY KEY (height, tx_index, log_index)
 );`,
-  },
-  {
-    id: "003",
-    sql: `DELETE FROM ${UNRESOLVED_TABLE} WHERE reason = 'partial-transaction';
-ALTER TABLE ${UNRESOLVED_TABLE} DROP CONSTRAINT unresolved_reason_check;
-ALTER TABLE ${UNRESOLVED_TABLE} ADD CONSTRAINT unresolved_reason_check CHECK (reason IN (${reasons}));`,
   },
 ]);
 

@@ -336,7 +336,7 @@ describe("core-contract-states and core-contract-logs as declared", () => {
     ]);
     // The unresolved sites' table, which only the transcript reading writes.
     const item = { name: "contract-logs", lifetimes: ["block", "table"], table: { schema: "contract_logs", tables: ["logs", "unresolved"], kind: "append-only" } };
-    expect(CORE_CONTRACT_LOGS.migrations.map((migration) => migration.id)).toEqual(["001", "002", "003"]);
+    expect(CORE_CONTRACT_LOGS.migrations.map((migration) => migration.id)).toEqual(["001", "002"]);
     // Its ledger task gives its block item contract-log-sites ("in a ledger task").
     expect(CORE_CONTRACT_LOGS.provides).toEqual([item, { name: "contract-log-sites", lifetimes: ["block"] }]);
     expect(CORE_CONTRACT_LOGS.ledgerTasks?.map((task) => [task.name, task.needsState])).toEqual([["contract-log-sites", false]]);

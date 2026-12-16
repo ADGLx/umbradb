@@ -557,7 +557,7 @@ describe("the contract tables", () => {
     (/\(\n([\s\S]*?)\n\)/.exec(sql)?.[1] as string).split("\n").map((l) => /^\s*([a-z_]+) [a-z]/.exec(l)?.[1]).filter((c): c is string => c !== undefined && c !== "primary");
 
   it("contract_logs.logs, contract_logs.unresolved and core_contract_states.states have exactly their columns; the event types are the eleven, the reasons the two", () => {
-    expect(CONTRACT_LOGS_MIGRATIONS.map((migration) => migration.id)).toEqual(["001", "002", "003"]);
+    expect(CONTRACT_LOGS_MIGRATIONS.map((migration) => migration.id)).toEqual(["001", "002"]);
     expect(created(CONTRACT_LOGS_MIGRATIONS[0]!.sql)).toEqual([
       "height", "tx_index", "log_index", "contract_address", "entry_point", "logical_segment", "log_version", "event_type", "data",
     ]);
@@ -565,10 +565,7 @@ describe("the contract tables", () => {
       "height", "tx_index", "log_index", "contract_address", "entry_point", "reason", "segment", "fallible", "call_index", "op_index",
     ]);
     expect(UNRESOLVED_REASONS).toEqual(["not-a-literal", "conditional"]);
-    // 002 keeps the reasons it was applied with; 003 deletes the partial-transaction sites and narrows the check.
-    expect(CONTRACT_LOGS_MIGRATIONS[1]!.sql).toContain("'not-a-literal', 'conditional', 'partial-transaction'");
-    expect(CONTRACT_LOGS_MIGRATIONS[2]!.sql).toContain("DELETE FROM contract_logs.unresolved WHERE reason = 'partial-transaction'");
-    expect(CONTRACT_LOGS_MIGRATIONS[2]!.sql).toContain("CHECK (reason IN ('not-a-literal', 'conditional'))");
+    expect(CONTRACT_LOGS_MIGRATIONS[1]!.sql).toContain("CHECK (reason IN ('not-a-literal', 'conditional'))");
     expect(created(CONTRACT_STATES_MIGRATIONS[0]!.sql)).toEqual(["contract_address", "height", "state_key", "zswap_state_key"]);
     expect(LOG_EVENT_TYPES).toEqual([
       "ShieldedSpend", "ShieldedReceive", "ShieldedMint", "ShieldedBurn",
