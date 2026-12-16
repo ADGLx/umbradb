@@ -229,21 +229,34 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
     });
   });
 
-  it("FR-021: stops after the block with which the written bytes reach range.bytes, and holds at least one block", async () => {
+  it("FR-021, SC-003: stops after the block with which the whole answer's written bytes reach range.bytes, and holds at least one block", async () => {
     await withChain(async (db) => {
-      const whole = await ask(db, { from: "100", to: "105" });
-      const [b100, b101] = whole.blocks.map(written) as [number, number];
       const bounded = (limit: number) => ask(db, { from: "100", to: "105" }, 105n, { heights: 1_000, bytes: limit });
-      // Reached exactly by the first block: that block alone.
-      expect(heightsOf(await bounded(b100))).toEqual(["100"]);
-      // One byte more: the second block passes the bound, and the answer stops after it.
-      const two = await bounded(b100 + 1);
-      expect([heightsOf(two), two.to, two.next]).toEqual([["100", "101"], "101", "102"]);
-      expect(two.blocks.map(written).reduce((a: number, b: number) => a + b, 0)).toBe(b100 + b101);
+      // The answer that ends at 101 (to 101, next 102), and its length as written: envelope, blocks and the comma.
+      const two = await ask(db, { from: "100", to: "105" }, 105n, { heights: 2, bytes: DEFAULT_RANGE_BOUNDS.bytes });
+      const [b100, b101] = two.blocks.map(written) as [number, number];
+      const length = written(two);
+      expect(length).toBe(written({ ...two, blocks: [] }) + b100 + 1 + b101);
+      // The bound counts exactly that length: reached at 101, the answer is the same one, byte for byte.
+      expect(await bounded(length)).toEqual(two);
+      expect(await bounded(length - 1)).toEqual(two);
+      // The answer that ends at 100 is the same envelope (to and next have as many digits) without block 101 and its comma.
+      const one = await bounded(length - b101 - 1);
+      expect([heightsOf(one), one.to, one.next, written(one)]).toEqual([["100"], "100", "101", length - b101 - 1]);
+      expect(heightsOf(await bounded(length + 1))).toEqual(["100", "101", "102"]);
       // A first block larger than the bound by itself: that block alone.
       expect(heightsOf(await bounded(1))).toEqual(["100"]);
+      // Over many bounds: an answer passes the bound by at most its last block, and stops at the first block that reaches it.
+      const whole = await ask(db, { from: "100", to: "105" });
+      for (let limit = 1; limit <= written(whole) + 1; limit += 37) {
+        const answer = await bounded(limit);
+        const last = written(answer.blocks.at(-1));
+        const withoutLast = written(answer) - last - (answer.blocks.length > 1 ? 1 : 0);
+        if (answer.blocks.length > 1) expect(withoutLast, String(limit)).toBeLessThan(limit);
+        if (answer.next !== null) expect(written(answer), String(limit)).toBeGreaterThanOrEqual(limit);
+      }
       // A bound no answer reaches: the whole span.
-      expect(heightsOf(await bounded(b100 * 100))).toHaveLength(6);
+      expect(heightsOf(await bounded(written(whole) + 1))).toHaveLength(6);
     });
   });
 
@@ -270,11 +283,12 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
       // Cut by range.heights at an empty block: it is the answer's last, so it is given, and next follows it.
       const cut = await ask(db, { from: "101", to: "105", skip: "empty" }, 105n, { heights: 4, bytes: DEFAULT_RANGE_BOUNDS.bytes });
       expect([heightsOf(cut), cut.next]).toEqual([["101", "103", "104"], "105"]);
-      // The byte bound counts the blocks given only: the empty 102 does not count towards it.
-      const whole = await ask(db, { from: "101", to: "105" });
-      const [b101, , b103] = whole.blocks.map(written) as [number, number, number];
-      const bounded = await ask(db, { from: "101", to: "105", skip: "empty" }, 105n, { heights: 1_000, bytes: b101 + b103 });
-      expect([heightsOf(bounded), bounded.next]).toEqual([["101", "103"], "104"]);
+      // The byte bound counts the blocks given only: the answer that ends at 103 holds 101 and 103, and its written
+      // length, without the empty 102, is the bound that stops it there.
+      const ending = await ask(db, { from: "101", to: "105", skip: "empty" }, 105n, { heights: 3, bytes: DEFAULT_RANGE_BOUNDS.bytes });
+      expect([heightsOf(ending), ending.next]).toEqual([["101", "103"], "104"]);
+      const bounded = await ask(db, { from: "101", to: "105", skip: "empty" }, 105n, { heights: 1_000, bytes: written(ending) });
+      expect(bounded).toEqual(ending);
       // Without skip, every height.
       expect(heightsOf(await ask(db, { from: "101", to: "105" }))).toEqual(["101", "102", "103", "104", "105"]);
     });
