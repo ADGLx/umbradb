@@ -29,7 +29,7 @@ export const EXPORTED_SURFACE: Surface = Object.freeze({
     "MOD_SHIELDED_NULLIFIERS", "MOD_SHIELDED_OUTPUTS", "MOD_SHIELDED_PATHS", "MOD_UNSHIELDED", "POINTS", "RouteError",
     "TOKEN_METADATA", "TOKEN_METADATA_API", "TokenMetadataRevisionGap", "TokenMetadataStartAfterDatabase",
     "UmbraError", "answerChainData", "bigintText", "binaryData", "chainDataHeaders", "contentsHash",
-    "contractLogsItemOf", "coreEntry", "cursorTable", "defineBinaryQueryRoute", "defineBinaryRoute", "defineConfig",
+    "contractLogsItemOf", "contractTxStatesAt", "coreEntry", "cursorTable", "defineBinaryQueryRoute", "defineBinaryRoute", "defineConfig",
     "defineModule", "defineRoute", "defineTopic", "dustGenerationsItemOf", "dustSpendsItemOf", "encodeCanonical",
     "encodeRow", "finalizedHeight", "heightVersionedTable", "hexBytes", "invalidRequest", "ledgerParameterReaderOf",
     "ledgerParametersItemOf", "pageCursor", "readChainDataView", "readContractState", "retainedStatesOf",
@@ -37,7 +37,7 @@ export const EXPORTED_SURFACE: Surface = Object.freeze({
   ]),
   types: Object.freeze([
     "Address", "ApiRegistry", "BinaryFile", "BinaryQueryRoute", "BinaryRoute", "BlockContext", "BlockRef",
-    "BlockRun", "BlockWriteHandle", "ContractLog", "ContractStateAt", "ContractStateReaderOptions", "ContractStateRef", "CoreVersion", "DustEventFields", "DustFirstCoin",
+    "BlockRun", "BlockWriteHandle", "ContractLog", "ContractStateAt", "ContractStateReaderOptions", "ContractStateRef", "ContractTxStates", "ContractTxStep", "CoreVersion", "DustEventFields", "DustFirstCoin",
     "DustFirstCoinRow", "DustGenerationUpdate", "DustGenerationUpdateRow", "DustGenerations", "DustParameterValues",
     "DustRow", "DustSpend", "DustSpendRow", "Entry", "ErrorCode", "FeePriceValues", "FieldKind", "FieldSchema",
     "ItemDeclaration", "ItemSink", "LedgerEvent", "LedgerPackage", "LedgerParameterReader", "LedgerParametersAt",
