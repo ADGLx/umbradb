@@ -18,7 +18,10 @@
  * 3. Make the process's one node client from this revision's `node` (`nodeOptionsOf`), and the block source from the
  *    revision and that client: the node's (`core-block-fetch`'s node source, `nodeSourceOf`).
  * 4. Open the database that revision names (`openConfiguredDatabase`; PGlite is refused without its opt-in) and start
- *    its writer (`startWriter`: the lock, and the durability probe, whose warnings are logged).
+ *    its writer (`startWriter`: the lock, and the durability probe, whose warnings are logged). Then check the
+ *    checksum `core-chain`'s first migration was recorded with against the build's (`checkFirstApplied`), before
+ *    anything else is read: a database whose tables an earlier build created is refused with
+ *    `migration-checksum-changed` before a read names a column it lacks.
  * 5. In one read, read the cursor (the block source's), the configuration history (`readHistory`) and the chain's
  *    identity (`readIdentity`). Check the history against the configuration (`checkHistory`), so that every refusal
  *    comes before any migration.
@@ -275,7 +278,7 @@ import type { PlainObject } from "../config/plain-data.js";
 import { configRedactor, type Redactor, redactor } from "../config/redact.js";
 import type { CheckedConfig, CheckedEntry } from "../config/validate.js";
 import type { Database, ReadHandle } from "../db/api.js";
-import { type MigrationPart, startDatabase } from "../db/migrate.js";
+import { checkFirstApplied, type MigrationPart, startDatabase } from "../db/migrate.js";
 import { startWriter } from "../db/writer-lock.js";
 import { checkLedgerPackages, type VerifyLedgerPackagesOptions } from "../ledger/identity.js";
 import type { LedgerTable } from "../ledger/version-table.js";
@@ -1803,6 +1806,8 @@ class Process implements ProcessHandle {
     const { durabilityWarnings } = await startWriter(db);
     for (const warning of durabilityWarnings) this.#log(`durability: ${warning.message}`);
     this.#step();
+    const chain = declarations.backbone.find((part) => part.id === "core-chain");
+    if (chain !== undefined) await db.read((read) => checkFirstApplied(read, chain));
     const { cursor, history, identity } = await db.read(async (read) => ({
       cursor: await source.cursor(read),
       history: await readHistory(read),

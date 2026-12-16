@@ -3,19 +3,28 @@ import { DUST_WIPING_FORKS, LEDGER_ORDER, LedgerEras, ledgerMajor } from "../../
 import type { LedgerName } from "../../src/ledger/types.js";
 
 /**
- * The ledger-era helper (`src/backbone/core-block-commit/ledger-eras.ts`) over a stand-in for `core_block_commit.blocks`:
- * a chain given as runs of versions, answering the helper's two statements and counting them. The real table is read by
- * the replay of the recorded devnet chain (`test/backbone/core-dust-events/replay.test.ts`).
+ * The ledger-era helper (`src/backbone/core-block-commit/ledger-eras.ts`) over a stand-in for `core_block_commit.blocks`
+ * and `core_block_commit.runtimes`: a chain given as runs of versions, answering the helper's two statements (the
+ * bounds of the blocks, then the runtimes rows up to the highest) and counting them. The real tables are read by the
+ * replay of the recorded devnet chain (`test/backbone/core-dust-events/replay.test.ts`).
  */
 
 type Runs = readonly (readonly [LedgerName, bigint, bigint])[];
 
-/** A read handle over a chain of `runs` (each `[ledger, first, last]`), counting its statements. */
-function chain(runs: Runs) {
+/**
+ * A read handle over a chain of `runs` (each `[ledger, first, last]`), counting its statements. Its runtimes rows are
+ * at each run's first height and at each height of `specOnly`, a change of the spec version alone (its ledger the
+ * run's).
+ */
+function chain(runs: Runs, specOnly: readonly bigint[] = []) {
   const reads: string[] = [];
   const versionAt = (height: bigint): LedgerName | undefined => runs.find(([, first, last]) => first <= height && height <= last)?.[0];
   const low = runs[0]?.[1] ?? null;
   const high = runs.at(-1)?.[2] ?? null;
+  const rows = [
+    ...runs.map(([ledger, first]) => ({ height: first, ledger_version: ledger })),
+    ...specOnly.map((height) => ({ height, ledger_version: versionAt(height) })),
+  ].sort((a, b) => (a.height < b.height ? -1 : a.height > b.height ? 1 : 0));
   return {
     reads,
     async query(sql: string, params: unknown[] = []): Promise<Record<string, unknown>[]> {
@@ -25,8 +34,8 @@ function chain(runs: Runs) {
         const top = upTo === null || high === null || high <= upTo ? high : upTo;
         return [{ low: low !== null && top !== null && low <= top ? low : null, high: low !== null && top !== null && low <= top ? top : null }];
       }
-      const ledger = versionAt(BigInt(params[0] as bigint));
-      return ledger === undefined ? [] : [{ ledger_version: ledger }];
+      const top = BigInt(params[0] as bigint);
+      return rows.filter((row) => row.height <= top);
     },
   };
 }
@@ -40,16 +49,16 @@ describe("the ledger eras read from the stored blocks", () => {
     expect([eras.firstHeight, eras.lastHeight, eras.currentEraStart(), eras.inCurrentEra(0n)]).toEqual([null, null, undefined, false]);
   });
 
-  it("of a chain with one version: one run from genesis, the current era from genesis, three statements", async () => {
+  it("of a chain with one version: one run from genesis, the current era from genesis, two statements", async () => {
     const read = chain([["v9", 0n, 9_999n]]);
     const eras = await LedgerEras.read(read);
     expect(plain(eras)).toEqual([["v9", 0n, 9_999n]]);
     expect([eras.ledgerAt(5_000n), eras.firstHeightOf("v9"), eras.firstHeightOf("v8"), eras.currentEraStart()]).toEqual(["v9", 0n, undefined, 0n]);
     expect([eras.inCurrentEra(0n), eras.inCurrentEra(9_999n), eras.inCurrentEra(10_000n)]).toEqual([true, true, false]);
-    expect(read.reads).toHaveLength(3);
+    expect(read.reads).toHaveLength(2);
   });
 
-  it("of a chain with a fork from v8 to v9: two runs, the Dust era from the first v9 block, found by a binary search", async () => {
+  it("of a chain with a fork from v8 to v9: two runs, the Dust era from the first v9 block, its runtimes row", async () => {
     const read = chain([
       ["v8", 0n, 102n],
       ["v9-rc5", 103n, 235n],
@@ -61,11 +70,11 @@ describe("the ledger eras read from the stored blocks", () => {
     ]);
     expect([eras.ledgerAt(102n), eras.ledgerAt(103n), eras.eraStart(50n), eras.eraStart(200n), eras.currentEraStart()]).toEqual(["v8", "v9-rc5", 0n, 103n, 103n]);
     expect([eras.inCurrentEra(102n), eras.inCurrentEra(103n)]).toEqual([false, true]);
-    // The bounds, the two ends, then one point read per halving of 235 heights, and the version found.
-    expect(read.reads.length).toBeLessThanOrEqual(3 + 8 + 1);
+    // The bounds, then the runtimes rows.
+    expect(read.reads).toHaveLength(2);
   });
 
-  it("of a Mainnet-sized chain through every v9 build: each change found in about 22 point reads, one era for all of v9", async () => {
+  it("of a Mainnet-sized chain through every v9 build: each change a runtimes row, two statements, one era for all of v9", async () => {
     const runs: Runs = [
       ["v8", 0n, 3_346_138n],
       ["v9-rc3", 3_346_139n, 3_400_000n],
@@ -76,8 +85,16 @@ describe("the ledger eras read from the stored blocks", () => {
     const eras = await LedgerEras.read(read);
     expect(plain(eras)).toEqual(runs);
     expect([eras.eraStart(3_400_001n), eras.eraStart(3_610_867n), eras.eraStart(3_346_138n), eras.currentEraStart()]).toEqual([3_346_139n, 3_346_139n, 0n, 3_346_139n]);
-    // log2(3.6 million) is under 22: three changes, each its search and the version found, after three reads.
-    expect(read.reads.length).toBeLessThanOrEqual(3 + 3 * (22 + 1));
+    expect(read.reads).toHaveLength(2);
+  });
+
+  it("starts no run at a runtimes row whose ledger is the row before's: a change of the spec version alone", async () => {
+    const runs: Runs = [
+      ["v8", 0n, 102n],
+      ["v9-rc5", 103n, 235n],
+    ];
+    const eras = await LedgerEras.read(chain(runs, [50n, 60n, 200n]));
+    expect(plain(eras)).toEqual(runs);
   });
 
   it("of a database that starts mid-chain: the first run starts at its first stored block", async () => {
@@ -97,18 +114,18 @@ describe("the ledger eras read from the stored blocks", () => {
     ]);
   });
 
-  it("refuses stored versions that move back where it reads them, and a version it does not know", async () => {
+  it("refuses stored versions that move back, and a version it does not know", async () => {
     await expect(LedgerEras.read(chain([["v9", 0n, 10n], ["v8", 11n, 20n]]))).rejects.toThrow(/moved back/);
-    // Met by the search: v9-rc5 at the first and v9 at the last, v8 in between.
+    // v9-rc5 at the first and v9 at the last, v8 in between.
     await expect(LedgerEras.read(chain([["v9-rc5", 0n, 10n], ["v8", 11n, 20n], ["v9", 21n, 30n]]))).rejects.toThrow(/moved back/);
     await expect(LedgerEras.read(chain([["v7" as LedgerName, 0n, 10n]]))).rejects.toThrow(/does not know/);
   });
 
-  it("refuses a table with a height missing between its first and its last", async () => {
-    const read = chain([["v8", 0n, 100n]]);
+  it("refuses runtimes whose first row is above the first stored block: the version of the blocks below it is not known", async () => {
+    const read = chain([["v8", 50n, 100n]]);
     const query = read.query.bind(read);
-    const holed = { query: (sql: string, params?: unknown[]) => (sql.includes("min(height)") ? Promise.resolve([{ low: 0n, high: 200n }]) : query(sql, params)) };
-    await expect(LedgerEras.read(holed)).rejects.toThrow(/holds no block at 200/);
+    const lower = { query: (sql: string, params?: unknown[]) => (sql.includes("min(height)") ? Promise.resolve([{ low: 0n, high: 100n }]) : query(sql, params)) };
+    await expect(LedgerEras.read(lower)).rejects.toThrow(/holds no row at or below 0/);
   });
 });
 

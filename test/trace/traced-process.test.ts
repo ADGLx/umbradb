@@ -136,7 +136,7 @@ describe("the block trace through the process, on PostgreSQL", () => {
     // The comparison below takes in more than the ledger state: among others the committed blocks (the cursor), the
     // chain's configuration and events, and the digests.
     expect(plainDatabase.tables.map(([table]) => table)).toEqual(
-      expect.arrayContaining(["core_block_commit.blocks", "core_chain.config", "core_chain_events.events", "core_digest.tables"]),
+      expect.arrayContaining(["core_block_commit.blocks", "core_chain.config", "core_chain_events.extrinsics", "core_digest.tables"]),
     );
 
     const traces = [memorySink(), memorySink()];

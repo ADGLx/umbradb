@@ -81,8 +81,8 @@ const H = 3n;
 async function everyRow(db: ProcessDatabase): Promise<Record<string, string>> {
   const tables = await db.query(
     `SELECT n.nspname || '.' || c.relname AS t FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-     WHERE n.nspname IN ('core_block_commit', 'core_ledger_state', 'core_digest', 'core_chain_events', 'core_block_parsed',
-       'core_tx_results') AND c.relkind IN ('r', 'p') AND NOT c.relispartition ORDER BY 1`,
+     WHERE n.nspname IN ('core_block_commit', 'core_ledger_state', 'core_digest', 'core_chain_events', 'core_block_parsed')
+       AND c.relkind IN ('r', 'p') AND NOT c.relispartition ORDER BY 1`,
   );
   const rows: Record<string, string> = {};
   for (const { t } of tables) {
@@ -246,7 +246,7 @@ describe.each(PROCESS_BACKENDS)("the block before, kept in memory, through the p
     const before = await beforeRun(await backend.database(), {
       last: LAST,
       afterWriteStatement: (module, b, sql) => {
-        if (module !== CORE_LEDGER_STATE_ID || b.height !== H || !sql.includes("INSERT INTO core_ledger_state.states")) return;
+        if (module !== CORE_LEDGER_STATE_ID || b.height !== H || sql === null || !sql.includes("INSERT INTO core_ledger_state.states")) return;
         // Another module holding the published item changes it in place while the block's writes go on.
         const item = b.items.get(LEDGER_STATE_ITEM) as LedgerStateItem;
         item.stateKey[0] = (item.stateKey[0] ?? 0) ^ 0xff;
@@ -261,15 +261,16 @@ describe.each(PROCESS_BACKENDS)("the block before, kept in memory, through the p
     expect(rowDifferences(before.rows, (await uninterrupted()).before.rows)).toEqual([]);
   }, PATIENCE_MS * 2);
 
-  it("the block context's hash changed after h's blocks row was written and before core-block-commit's on-db-write ended: both its rows and the next block's parent check take the hash it was given", async () => {
+  it("the block context's hash changed after h's blocks row was written and until core-block-commit's on-db-write ended: its row and the next block's parent check take the hash it was given", async () => {
     let changed = 0;
     const before = await beforeRun(await backend.database(), {
       last: LAST,
       halts: true,
       afterWriteStatement: (module, b, sql) => {
         if (module !== "core-block-commit" || b.height !== H) return;
-        // Flipped after the blocks row and back after the hashes row: the loop's own block reference is the same buffer.
-        if (sql.includes("INSERT INTO core_block_commit.blocks") || sql.includes("INSERT INTO core_block_commit.hashes")) {
+        // Flipped after the blocks row and back once the callback resolved: the loop's own block reference is the same
+        // buffer, which the cursor check after the callbacks compares.
+        if (sql === null || sql.includes("INSERT INTO core_block_commit.blocks")) {
           b.hash[0] = (b.hash[0] ?? 0) ^ 0xff;
           changed++;
         }

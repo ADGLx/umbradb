@@ -1,7 +1,7 @@
 /**
- * The core module `core-chain-events`: every chain event of every block, as the `block` item `chain-events` and as one
- * row per event in `core_chain_events.events`. It is off by default and runs where the configuration enables it. It
- * may start mid-chain, since it needs nothing from earlier blocks.
+ * The core module `core-chain-events`: every chain event of every block, as the `block` item `chain-events` and as
+ * rows of its eight tables, each event once as its parsed fields. It is off by default and runs where the
+ * configuration enables it. It may start mid-chain, since it needs nothing from earlier blocks.
  *
  * **At `on-fetch`** it asks the block source that the runner bound to its process context ({@link bindCoreChainEvents})
  * for the block's `System::Events` bytes. The node source reads them with `state_getStorage` at the block's hash, and
@@ -16,8 +16,10 @@
  * `core-tx-results` can read them at `on-parse`. A block without an `Events` value (block 0) has none, and its metadata
  * is not read.
  *
- * **At `on-db-write`** it writes one row per event, in one statement per block. **The table** and every statement are
- * in `./sql.ts`.
+ * **At `on-db-write`** it stores each event by its shape (`./shapes.ts`): in its typed table when it has exactly that
+ * table's shape, else in `other_events`; `TxApplied`, `TxPartialSuccess` and `UnshieldedTokens` of the protocol's shape
+ * are not stored as events. Storing never stops on a shape: a shape no table takes is stored as decoded. It writes one
+ * statement per table that has rows. **The tables** and every statement are in `./sql.ts`.
  *
  * The declaration ({@link CORE_CHAIN_EVENTS}) is a constant, as `core-block-fetch`'s: the source is found through the
  * process context (a `WeakMap`), so one build's declarations serve every process.
@@ -31,16 +33,13 @@ import { type BlockContext, defineModule, type ItemSink, type ProcessContext } f
 import type { BlockEventSource } from "../core-block-fetch/events.js";
 import { readRuntimeMetadata, type RuntimeMetadataView } from "../core-block-fetch/metadata.js";
 import { type ChainEvent, decodeChainEvents } from "./events.js";
-import { CORE_CHAIN_EVENTS_MIGRATIONS, insertEventRows } from "./sql.js";
+import { CHAIN_EVENTS_SCHEMA, CHAIN_EVENTS_TABLES, CORE_CHAIN_EVENTS_MIGRATIONS, insertChainEvents } from "./sql.js";
 
 /** The module's id. */
 export const CORE_CHAIN_EVENTS_ID = "core-chain-events";
 
 /** The `block` (and `table`) item it provides. */
 export const CHAIN_EVENTS_ITEM = "chain-events";
-
-/** The largest extrinsic index the `integer` column holds: 2^31 − 1 (a phase's index is a `u32`). */
-const MAX_EXTRINSIC_INDEX = 2_147_483_647;
 
 const BOUND = new WeakMap<ProcessContext, BlockEventSource>();
 
@@ -129,19 +128,9 @@ export function chainEventsItemOf(b: BlockContext, module: string): readonly Cha
   return events as readonly ChainEvent[];
 }
 
-/** The rows of block `b`'s events, written in one statement (see the module comment). */
+/** The rows of block `b`'s events, one statement per table that has rows (see the module comment). */
 export async function writeEventRows(w: Pick<BlockWriteHandle, "execute">, b: BlockContext): Promise<void> {
-  const events = chainEventsItemOf(b, CORE_CHAIN_EVENTS_ID);
-  if (events.length === 0) return;
-  for (const event of events) {
-    if (event.extrinsicIndex !== null && event.extrinsicIndex > MAX_EXTRINSIC_INDEX) {
-      throw new RangeError(
-        `event ${event.index} of block ${b.height} is under the extrinsic index ${event.extrinsicIndex}, above the ` +
-          `${MAX_EXTRINSIC_INDEX} the column extrinsic_index holds`,
-      );
-    }
-  }
-  await insertEventRows(w, b.height, events);
+  await insertChainEvents(w, b.height, chainEventsItemOf(b, CORE_CHAIN_EVENTS_ID));
 }
 
 /**
@@ -156,7 +145,7 @@ export const CORE_CHAIN_EVENTS = defineModule({
     {
       name: CHAIN_EVENTS_ITEM,
       lifetimes: ["block", "table"],
-      table: { schema: "core_chain_events", tables: ["events"], kind: "append-only" },
+      table: { schema: CHAIN_EVENTS_SCHEMA, tables: [...CHAIN_EVENTS_TABLES], kind: "append-only" },
     },
   ],
   startsMidChain: true,

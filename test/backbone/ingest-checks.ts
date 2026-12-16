@@ -167,8 +167,8 @@ export function a89Problems(seen: Watched, chain: readonly ChainBlock[], expecte
 }
 
 /**
- * No row of a block above the finalized head `finalized` in the blocks and hashes tables, the watching module's table,
- * or a digest; the identity's anchor is the anchor's (OUTDATED).
+ * No row of a block above the finalized head `finalized` in the blocks and runtimes tables, the watching module's
+ * table, or a digest.
  */
 export async function a76Problems(db: ProcessDatabase, finalized: bigint): Promise<string[]> {
   const problems: string[] = [];
@@ -178,7 +178,7 @@ export async function a76Problems(db: ProcessDatabase, finalized: bigint): Promi
     const [row] = await db.query(`SELECT count(*)::int AS n FROM ${table} WHERE ${column} > ${finalized}`);
     return Number(row?.n ?? 0);
   };
-  for (const table of ["core_block_commit.blocks", "core_block_commit.hashes", "watch.rows", "core_digest.tables"]) {
+  for (const table of ["core_block_commit.blocks", "core_block_commit.runtimes", "watch.rows", "core_digest.tables"]) {
     const n = await above(table);
     if (n > 0) problems.push(`${table} holds ${n} rows above the finalized head ${finalized}`);
   }

@@ -15,7 +15,7 @@ import { isBackbonePart } from "../../src/runner/dispatch.js";
 import { ApiRoutes, type ModuleApi } from "../../src/runner/module-api.js";
 import { ProcessContexts } from "../../src/runner/process-context.js";
 import { TopicBus } from "../../src/runner/topic-bus.js";
-import { CORE_CHAIN } from "../modules/graph-fixtures.js";
+import { CORE_CHAIN_STAND_IN } from "../backbone/core-chain-stand-in.js";
 import { LOOP_BACKBONE } from "./loop-harness.js";
 
 /**
@@ -41,8 +41,9 @@ export const STAND_INS = Object.freeze({
 export function publishingBackbone(db: Database): { readonly backbone: ModuleDeclaration[]; readonly item: ReadOnlyDatabase } {
   const item = readOnlyDatabase(db);
   const chain: ModuleDeclaration = {
-    ...CORE_CHAIN,
+    ...CORE_CHAIN_STAND_IN,
     points: {
+      ...CORE_CHAIN_STAND_IN.points,
       async "on-start-db"(p) {
         for (const [name, value] of Object.entries(STAND_INS)) p.publish(name, value);
         p.publish("db", item);

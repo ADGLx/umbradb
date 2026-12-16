@@ -7,7 +7,7 @@ import { type LedgerHost, startLedgerWorker } from "../../src/ledger/worker/host
 import type { TapeRecord } from "../../tools/tape/index.js";
 import { outsideNodeMethods } from "../node/node-methods.js";
 import { PROCESS_BACKENDS, type ProcessBackend } from "../runner/process-backends.js";
-import { a91Problems, a92Problems, a93Problems, itemsSeen, itemsWatcher } from "./chain-data-checks.js";
+import { a91Problems, a92Problems, a93Problems, itemsSeen, itemsWatcher, storedEvents } from "./chain-data-checks.js";
 import {
   a91RangeScenario,
   a91UpgradeScenario,
@@ -15,6 +15,7 @@ import {
   a92Scenario,
   a93Scenario,
   E,
+  initializationSystemScenario,
   ledgerTransactions,
   type Scenario,
   transactionSpec,
@@ -30,7 +31,8 @@ import { committed, ingest, PATIENCE_MS } from "./ingest-harness.js";
  * `core-block-parsed` and `core-tx-results` enabled from S. A tape node serves synthetic tapes in the node's answer
  * shapes (`./chain-data-tapes.ts`); the real recorded tapes (`test/tape/real/`) replace them.
  *
- * - Every event of blocks 1–6 is stored, byte for byte, with its phase, extrinsic index, pallet, name and fields. At a
+ * - Every event of blocks 1–6 is stored in the table its shape takes, with the columns its fields give; an event of no
+ *   typed table's shape is in `other_events` with its phase, phase index, pallet, name, fields and topics. At a
  *   synthetic upgrade, U's events are decoded with the metadata of U's parent's state, and F's with the new runtime's.
  *   U's events are the old runtime's, whose `CodeUpdated` the new runtime's metadata would read differently.
  * - A system transaction between two regular ones is stored as 0, 1, 2, in that order; block 0's transactions are in
@@ -85,11 +87,11 @@ describe.each(PROCESS_BACKENDS)("chain data through the process on $name", (back
     return { db, seen, process, deserialized };
   }
 
-  it("core-chain-events stores every event of a range, byte for byte, with its decoded fields", async () => {
+  it("core-chain-events stores every event of a range in the table its shape takes, with its decoded fields", async () => {
     const scenario = a91RangeScenario();
     const { db, seen } = await run(scenario, ["chain-events"]);
     expect(await a91Problems(db, scenario)).toEqual([]);
-    // The item is the events in their order, as the rows hold them.
+    // The item is the events in their order, each with its decoded fields.
     expect([...seen.events.keys()]).toEqual([1n, 2n, 3n, 4n, 5n, 6n]);
     expect(seen.events.get(5n)).toHaveLength(42);
     expect(seen.events.get(4n)).toEqual([]);
@@ -102,7 +104,7 @@ describe.each(PROCESS_BACKENDS)("chain data through the process on $name", (back
     ]);
     // A u128 and a u64 above the signed 64-bit range are decimal text in the jsonb, so the determinism CHECK holds.
     const [payout] = await db.query(
-      "SELECT fields ->> 'amount' AS amount, jsonb_typeof(fields -> 'amount') AS type FROM core_chain_events.events " +
+      "SELECT fields ->> 'amount' AS amount, jsonb_typeof(fields -> 'amount') AS type FROM core_chain_events.other_events " +
         "WHERE height = 6 AND event_index = 0",
     );
     expect(payout?.type).toBe("string");
@@ -118,7 +120,7 @@ describe.each(PROCESS_BACKENDS)("chain data through the process on $name", (back
       "System.CodeUpdated []",
       expect.stringMatching(/^System\.ExtrinsicSuccess /),
     ]);
-    const [f] = await db.query("SELECT fields::text AS fields FROM core_chain_events.events WHERE height = 4 AND event_index = 0");
+    const [f] = await db.query("SELECT fields::text AS fields FROM core_chain_events.other_events WHERE height = 4 AND event_index = 0");
     expect(JSON.parse(f?.fields as string)).toEqual({ hash: hex(new Uint8Array(32).fill(0x77)) });
   }, PATIENCE_MS * 2);
 
@@ -134,10 +136,11 @@ describe.each(PROCESS_BACKENDS)("chain data through the process on $name", (back
     const scenario = a92Scenario();
     const { db, seen, deserialized } = await run(scenario);
     expect(await a92Problems(db, scenario, deserialized)).toEqual([]);
+    expect(await a91Problems(db, scenario)).toEqual([]);
     expect(deserialized).toHaveLength(3);
     const parsed = seen.parsed.get(1n);
     expect(parsed?.ledger).toBe("v9");
-    expect(parsed?.transactions.map((t) => [t.index, t.kind, t.phase, t.extrinsicIndex, t.eventIndex])).toEqual([
+    expect(parsed?.transactions.map((t) => [t.index, t.kind, t.phase, t.phaseIndex, t.eventIndex])).toEqual([
       [0, "regular", "apply-extrinsic", 1, 1],
       [1, "system", "apply-extrinsic", 2, 3],
       [2, "regular", "apply-extrinsic", 3, 5],
@@ -167,8 +170,14 @@ describe.each(PROCESS_BACKENDS)("chain data through the process on $name", (back
     ];
     const scenario = { start: 1n, head: 2n, records, transactions: [] } as unknown as Scenario;
     const { db, seen, process, deserialized } = await run(scenario);
-    const expected = { transactions: [transactionSpec(2n, 0, "regular", r), transactionSpec(2n, 1, "system", s)] } as unknown as Scenario;
+    const expected = {
+      transactions: [
+        transactionSpec(2n, 0, "regular", r, "success", { eventIndex: 1, phaseIndex: 1 }),
+        transactionSpec(2n, 1, "system", s, "success", { eventIndex: 3, phaseIndex: null }),
+      ],
+    } as unknown as Scenario;
     expect(await a92Problems(db, expected, deserialized)).toEqual([]);
+    expect(await a93Problems(db, expected)).toEqual([]);
     expect(process.seen.queue).toEqual([`best 2 ${block(2).hex.slice(0, 10)}`]);
     expect(process.node.count("chain_getBlock", [block(2).hex])).toBe(1);
     expect(seen.results.get(2n)).toEqual(["success", "success"]);
@@ -178,7 +187,7 @@ describe.each(PROCESS_BACKENDS)("chain data through the process on $name", (back
     const scenario = a92GenesisScenario();
     const { db, seen, deserialized } = await run(scenario);
     expect(await a92Problems(db, scenario, deserialized)).toEqual([]);
-    expect(seen.parsed.get(0n)?.transactions.map((t) => [t.index, t.kind, t.extrinsicIndex, t.eventIndex])).toEqual([
+    expect(seen.parsed.get(0n)?.transactions.map((t) => [t.index, t.kind, t.phaseIndex, t.eventIndex])).toEqual([
       [0, "system", 0, null],
       [1, "regular", 1, null],
       [2, "regular", 3, null],
@@ -186,14 +195,27 @@ describe.each(PROCESS_BACKENDS)("chain data through the process on $name", (back
     // Block 0 has no events: every transaction applied, as the official indexer takes the genesis transactions.
     expect(seen.results.get(0n)).toEqual(["success", "success", "success"]);
     expect(await a93Problems(db, scenario)).toEqual([]);
-    const [events] = await db.query("SELECT count(*)::text AS n FROM core_chain_events.events WHERE height = 0");
-    expect(events?.n).toBe("0");
+    expect((await storedEvents(db)).filter((event) => event.height === 0n)).toEqual([]);
+  }, PATIENCE_MS * 2);
+
+  it("a system transaction applied under initialization has no phase index, and its event is in other_events", async () => {
+    const scenario = initializationSystemScenario();
+    const { db, seen, deserialized } = await run(scenario);
+    expect(await a92Problems(db, scenario, deserialized)).toEqual([]);
+    expect(await a93Problems(db, scenario)).toEqual([]);
+    expect(await a91Problems(db, scenario)).toEqual([]);
+    expect(seen.parsed.get(1n)?.transactions.map((t) => [t.kind, t.phase, t.phaseIndex, t.eventIndex])).toEqual([
+      ["system", "initialization", null, 0],
+    ]);
+    const [other] = await db.query("SELECT phase, phase_index FROM core_chain_events.other_events WHERE height = 1");
+    expect(other).toEqual({ phase: "initialization", phase_index: null });
   }, PATIENCE_MS * 2);
 
   it("TxApplied, TxPartialSuccess and ExtrinsicFailed give success, partial and failure, matched by phase", async () => {
     const scenario = a93Scenario();
     const { db, seen, deserialized } = await run(scenario);
     expect(await a93Problems(db, scenario)).toEqual([]);
+    expect(await a91Problems(db, scenario)).toEqual([]);
     // A failed transaction is parsed too: block-parsed lists it, and the ledger's apply skips it.
     expect(await a92Problems(db, scenario, deserialized)).toEqual([]);
     // tx-results is ApplyInput.outcomes' form: one ChainOutcome per transaction, in block-parsed's order.

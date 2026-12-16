@@ -188,7 +188,7 @@ async function recoveryRun(fault: Fault, loop?: new (input: LoopInput) => Finali
 
 /** Deletes the blocks above `height` from outside the process: another writer's change. */
 async function rewindTo(db: ProcessDatabase, height: bigint): Promise<void> {
-  await db.query(`DELETE FROM core_block_commit.hashes WHERE height > ${height}`);
+  await db.query(`DELETE FROM core_block_commit.runtimes WHERE height > ${height}`);
   await db.query(`DELETE FROM core_block_commit.blocks WHERE height > ${height}`);
   await db.query(`DELETE FROM rec.rows WHERE height > ${height}`);
   await db.query(`DELETE FROM rec.settled WHERE height > ${height}`);

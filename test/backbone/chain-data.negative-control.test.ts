@@ -135,7 +135,7 @@ describe.each(PROCESS_BACKENDS)("chain data's negative controls on $name", (back
       reason: { code: "callback-error", height: U, module: "core-chain-events", point: "on-fetch" },
     });
     const problems = await a91Problems(db, scenario);
-    expect(problems).toContain(`height ${U}: 0 events stored, 3 on the chain`);
+    expect(problems).toContain(`height ${U}: 0 events stored, 3 expected`);
     // Below U the block's own state holds the runtime that wrote its events, so those heights are right.
     expect(problems.filter((problem) => /^height [12][: ]/.test(problem))).toEqual([]);
   }, PATIENCE_MS * 2);
@@ -179,7 +179,7 @@ describe.each(PROCESS_BACKENDS)("chain data's negative controls on $name", (back
     expect(seen.results.get(1n)).toEqual(["success", "failure", "partial", "success"]);
     const problems = await a93Problems(db, scenario);
     expect(problems).toHaveLength(1);
-    expect(problems[0]).toMatch(/"outcome":"failure","tx_index":"1n".*"outcome":"partial","tx_index":"2n".*, expected/);
+    expect(problems[0]).toMatch(/"outcome":"failure","phase_index":\d+,"tx_index":"1n".*"outcome":"partial","phase_index":\d+,"tx_index":"2n".*, expected/);
   }, PATIENCE_MS * 2);
 
   it("control with the chain-hash check on: the same placement halts block 1 at on-parse", async () => {

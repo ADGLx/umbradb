@@ -3,6 +3,7 @@ import { CORE_CHAIN_MIGRATIONS } from "../../src/backbone/core-chain/sql.js";
 import { CORE_LEDGER_STATE_MIGRATIONS } from "../../src/backbone/core-ledger-state/sql.js";
 import { type ManifestMigration, manifestLine, readManifestLine } from "../../src/backup/manifest.js";
 import { UmbraError } from "../../src/db/errors.js";
+import { inMemoryBlock } from "../../src/runner/in-memory-source.js";
 
 /**
  * A database written by an earlier build, as this build's one migration per part meets it.
@@ -89,6 +90,88 @@ export function earlierBootstrapSql(parts: readonly FoldedPart[]): string[] {
   UNIQUE (module, position)
 )`,
     ...parts.flatMap(earlierRowsSql),
+  ];
+}
+
+/** `core_chain.migrations` as startup's bootstrap creates it. */
+const MIGRATIONS_TABLE_SQL = `CREATE TABLE core_chain.migrations (
+  module text NOT NULL,
+  migration_id text NOT NULL,
+  checksum bytea NOT NULL CHECK (octet_length(checksum) = 32),
+  position integer NOT NULL CHECK (position >= 1),
+  PRIMARY KEY (module, migration_id),
+  UNIQUE (module, position)
+)`;
+
+/**
+ * `core-chain`'s `001` as the build before one block hash per database declared it: `core_chain.identity` holds
+ * `anchor_hash`, the hash of block S, and no parent hash of S. Its SHA-256 is
+ * {@link EARLIER_STORAGE}`["core-chain"]`.
+ */
+export const EARLIER_CORE_CHAIN_SQL = `CREATE TABLE core_chain.config (
+  entry_id text NOT NULL,
+  start bigint NOT NULL CHECK (start >= 0),
+  stop bigint CHECK (stop >= start),
+  version text NOT NULL,
+  data jsonb,
+  data_hash bytea,
+  provides text[] NOT NULL,
+  PRIMARY KEY (entry_id, start),
+  CHECK ((data IS NULL AND data_hash IS NULL) OR (data IS NOT NULL AND octet_length(data_hash) = 32)),
+  CHECK (entry_id <> 'core' OR stop IS NULL)
+);
+CREATE TABLE core_chain.identity (
+  id smallint PRIMARY KEY CHECK (id = 1),
+  genesis_hash bytea NOT NULL CHECK (octet_length(genesis_hash) = 32),
+  start_height bigint NOT NULL CHECK (start_height >= 0),
+  anchor_hash bytea CHECK (octet_length(anchor_hash) = 32)
+);`;
+
+/**
+ * The checksums the build before one block hash per database recorded for the `001` of `core-chain` and of
+ * `core-block-commit`, as lowercase hex. That build's `core_block_commit.blocks` held `parent_hash`, `spec_version`
+ * and `ledger_version`, range-partitioned by height, beside a `hashes (hash) → height` table.
+ */
+export const EARLIER_STORAGE = Object.freeze({
+  "core-chain": "b8656c45d3574634d6622d017d06fc97a0aa9eeea5827ba0c31eb69e26048ef3",
+  "core-block-commit": "709223680f3fa5cdc25fd580b8c9eab24cf3cef6cd3891618b54a9e16a85d3da",
+});
+
+const bytes = (value: Uint8Array): string => `'\\x${Buffer.from(value).toString("hex")}'`;
+
+/**
+ * The statements that make an empty database one the build before one block hash per database wrote, from S =
+ * `start` to `start` + 2 over the in-memory chain ({@link inMemoryBlock}): its `core_chain` and `core_block_commit`
+ * tables, their rows, and its records of both parts' `001`. Its blocks table is a plain table here: its partitions
+ * change nothing a read of it meets.
+ */
+export function earlierStorageSql(start: bigint): string[] {
+  const blocks = [start, start + 1n, start + 2n].map((height) => inMemoryBlock(height));
+  const record = (part: keyof typeof EARLIER_STORAGE) => `('${part}', '001', decode('${EARLIER_STORAGE[part]}', 'hex'), 1)`;
+  return [
+    "CREATE SCHEMA core_chain",
+    MIGRATIONS_TABLE_SQL,
+    ...EARLIER_CORE_CHAIN_SQL.split(";\n").map((statement) => statement.replace(/;$/, "")),
+    "CREATE SCHEMA core_block_commit",
+    `CREATE TABLE core_block_commit.blocks (
+  height bigint NOT NULL CHECK (height >= 0),
+  hash bytea NOT NULL CHECK (octet_length(hash) = 32),
+  parent_hash bytea NOT NULL CHECK (octet_length(parent_hash) = 32),
+  spec_version integer NOT NULL CHECK (spec_version >= 0),
+  ledger_version text NOT NULL CHECK (ledger_version <> ''),
+  block_time timestamptz NOT NULL,
+  PRIMARY KEY (height)
+)`,
+    `CREATE TABLE core_block_commit.hashes (
+  hash bytea PRIMARY KEY CHECK (octet_length(hash) = 32),
+  height bigint NOT NULL CHECK (height >= 0)
+)`,
+    `INSERT INTO core_chain.identity (id, genesis_hash, start_height, anchor_hash) VALUES (1, ${bytes(inMemoryBlock(0n).hash)}, ${start}, ${bytes(blocks[0]!.hash)})`,
+    `INSERT INTO core_block_commit.blocks (height, hash, parent_hash, spec_version, ledger_version, block_time) VALUES ${blocks
+      .map((b) => `(${b.height}, ${bytes(b.hash)}, ${bytes(b.parentHash)}, 2001100, 'v9', timestamptz 'epoch')`)
+      .join(", ")}`,
+    `INSERT INTO core_block_commit.hashes (hash, height) VALUES ${blocks.map((b) => `(${bytes(b.hash)}, ${b.height})`).join(", ")}`,
+    `INSERT INTO core_chain.migrations (module, migration_id, checksum, position) VALUES ${record("core-chain")}, ${record("core-block-commit")}`,
   ];
 }
 

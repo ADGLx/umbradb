@@ -127,6 +127,13 @@ blocks of a version are decoded with its cached metadata. A block whose extrinsi
 metadata is checked against the node in full before the error is reported, so a block that was not built by the runtime
 its header names still halts with `metadata-mismatch`.
 
+A runtime upgrade may change a chain event's fields. Storing events never halts: `core-chain-events` stores an event of
+a shape it does not know in `core_chain_events.other_events`. A module that reads the event's fields halts the block,
+with nothing of it stored, with `chain-event-shape`: `core-block-parsed` for `Midnight::TxApplied`, `TxPartialSuccess`
+and `MidnightSystem::SystemTransactionApplied`, `core-ledger-state` for `Midnight::ContractMaintain` (whose contract
+address must carry the `[v2]` tag). Its details hold the height, the event's index and its `Pallet::Name`. A build that
+knows the new shape is needed; restarting the same build halts at the same block.
+
 The process publishes what `/status` shows at least once a second, and at once when the connection's state changes.
 
 ### Batches
@@ -208,7 +215,7 @@ tables (schema `token_metadata`), and `token-metadata-api` serves them on the mo
 `GET /token-metadata-api/v1/tokens`, is in [token-metadata-api.md](token-metadata-api.md)). Run the indexer alone to keep the tables for your own reads, or
 both to serve the tokens route. The configuration file imports `TOKEN_METADATA` (and `TOKEN_METADATA_API`) from `umbradb`, lists
 them in its `modules` export, and adds their entries with the core modules the indexer needs:
-`core-contract-logs-full`, which needs `core-chain-events` and `core-block-parsed`:
+`core-contract-logs-full`, which needs `core-block-parsed` (and so `core-chain-events`):
 
 ```ts
 export const modules = [TOKEN_METADATA, TOKEN_METADATA_API];
@@ -293,6 +300,9 @@ MOD_UNSHIELDED.entry({ start: 0, config: {} }),
   outputs and its unspent NIGHT are compared with the ledger state's own. A difference halts the process at that
   block (`callback-error`, the message gives both pairs of numbers) and nothing of the block is stored. A spend that
   matches no unspent row, and an output created twice, halt it the same way.
+- **A transaction index the table cannot hold halts the block.** `tx_index` and `spent_tx_index` are `integer`
+  columns: a transaction index outside 0 to 2^31 − 1 halts the process at that block with `position-out-of-range`,
+  naming the column and the value, and nothing of the block is stored.
 - **Size.** One row per output the chain ever created, spent or not, with two indexes by owner. The table is not
   partitioned by height.
 

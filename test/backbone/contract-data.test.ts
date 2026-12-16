@@ -257,16 +257,23 @@ describe("contract data on the recorded devnet (skipped by name without its tape
     ledgerTable: { rows: [{ specVersionMin: 1_000_000, specVersionMax: 1_999_999, ledger: "v8" }, { specVersionMin: 2_000_000, specVersionMax: 2_999_999, ledger: "v9-rc5" }] },
   });
 
-  /** The contracts the chain's events name deployed, called or maintained, by height (`0x` hex of the 32-byte address). */
+  /**
+   * The contracts the chain's events name deployed, called or maintained, by height (`0x` hex of the 32-byte address).
+   * Every such event is in `contract_actions`: none is left in `other_events`.
+   */
   async function touchedByEvents(db: { query(sql: string): Promise<Record<string, unknown>[]> }): Promise<Map<bigint, Set<string>>> {
+    const [left] = await db.query(
+      `SELECT count(*)::int AS n FROM core_chain_events.other_events
+       WHERE pallet = 'Midnight' AND name IN ('ContractDeploy', 'ContractCall', 'ContractMaintain')`,
+    );
+    expect(left?.n).toBe(0);
     const rows = await db.query(
-      `SELECT height::text AS h, name, fields->>'contract_address' AS a FROM core_chain_events.events
-       WHERE pallet = 'Midnight' AND name IN ('ContractDeploy', 'ContractCall', 'ContractMaintain') ORDER BY height, event_index`,
+      `SELECT height::text AS h, encode(contract_address, 'hex') AS a FROM core_chain_events.contract_actions
+       ORDER BY height, event_index`,
     );
     const touched = new Map<bigint, Set<string>>();
     for (const row of rows) {
-      // The node's event carries the address's tagged serialization (`midnight:contract-address[v…]:` and 32 bytes).
-      const address = `0x${(row.a as string).slice(-64)}`;
+      const address = `0x${row.a as string}`;
       const height = BigInt(row.h as string);
       touched.set(height, new Set([...(touched.get(height) ?? []), address]));
     }
@@ -322,7 +329,7 @@ describe("core-contract-states and core-contract-logs-full as declared", () => {
   it("declare the requirements, the items they may use and give, and their mid-chain starts; core-contract-logs-full gives contract-logs and its ledger task's sites", () => {
     expect([CORE_CONTRACT_STATES, CORE_CONTRACT_LOGS_FULL].map((m) => [m.id, m.requires, m.mayUse ?? [], m.startsMidChain, m.developmentOnly === true])).toEqual([
       ["core-contract-states", ["ledger-state"], [], false, false],
-      ["core-contract-logs-full", ["chain-events", "block-parsed"], ["vm-logs"], true, false],
+      ["core-contract-logs-full", ["block-parsed"], ["vm-logs"], true, false],
     ]);
     expect(CORE_CONTRACT_STATES.provides).toEqual([
       { name: "contract-states", lifetimes: ["block", "table"], table: { schema: "core_contract_states", tables: ["states"], kind: "append-only" } },

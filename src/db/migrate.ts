@@ -55,7 +55,7 @@
  */
 
 import { quoteIdentifier } from "../deterministic-postgresql/index.js";
-import type { Database, SchemaWriteHandle, Transaction } from "./api.js";
+import type { Database, ReadHandle, SchemaWriteHandle, Transaction } from "./api.js";
 import { UmbraError } from "./errors.js";
 import { captureReady, captureTables, finishCapture } from "./change-capture.js";
 import { attachIntegerChecks, createCheckFunctions, partSchemas, refuseNonDeterministic } from "./module-rules.js";
@@ -133,6 +133,9 @@ const MIGRATIONS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS core_chain.migrations (
 
 const APPLIED_SQL = `SELECT module, migration_id, encode(checksum, 'hex') AS checksum, position
   FROM core_chain.migrations ORDER BY module, position`;
+const MIGRATIONS_PRESENT_SQL = "SELECT to_regclass('core_chain.migrations') IS NOT NULL AS present";
+const FIRST_APPLIED_SQL = `SELECT module, migration_id, encode(checksum, 'hex') AS checksum, position
+  FROM core_chain.migrations WHERE module = $1 AND position = 1`;
 
 const RECORD_SQL = `INSERT INTO core_chain.migrations (module, migration_id, checksum, position)
   VALUES ($1, $2, decode($3, 'hex'), $4::integer)`;
@@ -173,6 +176,26 @@ function runnable(part: MigrationPart, plan: SchemaPlan): Runnable {
     return { part, name: item, label: `the shared item ${item} (provided by ${part.id})`, underRole: true };
   }
   return { part, name: part.id, label: `module ${part.id}`, underRole: true };
+}
+
+/**
+ * The first migration `part` recorded, checked against the build's as {@link startDatabase} checks it, through `read`
+ * and before anything else of the database is read: `migration-checksum-changed` (or `migration-missing`) with the same
+ * message and details. A database without `core_chain.migrations` (a new one), or that recorded no migration of
+ * `part`, passes; the full check runs when the database starts.
+ *
+ * Startup runs it on `core-chain`, whose `001` every database records first, so a database whose tables an earlier
+ * build created is refused by name before a read names a column it lacks.
+ */
+export async function checkFirstApplied(
+  read: Pick<ReadHandle, "query">,
+  part: Pick<MigrationPart, "id" | "migrations">,
+): Promise<void> {
+  const [table] = await read.query(MIGRATIONS_PRESENT_SQL);
+  if (table?.present !== true) return;
+  const rows = (await read.query(FIRST_APPLIED_SQL, [part.id])) as unknown as AppliedRow[];
+  const runner = { part: part as MigrationPart, name: part.id, label: `module ${part.id}`, underRole: false };
+  checkApplied(runner, rows);
 }
 
 /**

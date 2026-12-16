@@ -529,26 +529,44 @@ counts and queue (after a restart, for one).
 | `block-body` | `core-block-fetch` | block | `on-fetch` | the extrinsics; an unsigned one's call decoded |
 | `runtime-metadata` | `core-block-fetch` | block | `on-fetch` | the runtime's `spec_version` and metadata bytes |
 | `ledger-version` | `core-block-fetch` | block | `on-fetch` | the block's ledger version (`v8`, `v9-rc3`, `v9-rc5`, `v9`) |
-| `blocks` | `core-block-commit` | table | any read | `core_block_commit.blocks`: hashes, versions, `block_time` |
-| `chain-events` | `core-chain-events` | both | `on-fetch` | `System::Events`; `core_chain_events.events` |
-| `block-parsed` | `core-block-parsed` | both | `on-parse` | transactions; `core_block_parsed.transactions` |
-| `tx-results` | `core-tx-results` | both | `on-parse` | one outcome each; `core_tx_results.results` |
+| `blocks` | `core-block-commit` | table | any read | `core_block_commit.blocks`: hash, `block_time`; `core_block_commit.runtimes`: versions where they change |
+| `chain-events` | `core-chain-events` | both | `on-fetch` | `System::Events`; the `core_chain_events` tables (below) |
+| `block-parsed` | `core-block-parsed` | both | `on-parse` | transactions, outcomes; `core_block_parsed.transactions` |
+| `tx-results` | `core-tx-results` | block | `on-parse` | one outcome each, `block-parsed`'s; no table of its own |
 | `digest-tables` | `core-digest` | table | any read | each table's digest per height; `core_digest.tables` |
 
 - **Enabling the core modules.** `core-block-fetch`, `core-block-commit` and `core-digest` always run. The others run
   only where the configuration has an entry for them (`CORE_CHAIN_EVENTS.entry({ start, config: {} })`), together with
-  what they require: `core-block-parsed` needs `core-chain-events`, `core-tx-results` both. A module that requires an
+  what they require: `core-block-parsed` needs `core-chain-events`, and `core-tx-results` needs `core-block-parsed`. A
+  module that requires an
   item where its provider does not run is refused at startup (`item-no-provider`, `item-not-available`).
-- **An event** has `index`, `phase` (`initialization`, `apply-extrinsic` with `extrinsicIndex`, `finalization`),
-  `pallet`, `name`, `fields`, `topics` and `bytes`. Fields are decoded with the runtime that wrote them: integers up to
-  32 bits as numbers, wider ones as `bigint`, byte strings as `Uint8Array`, a struct as an object, an enum as its
-  variant's name or `{ <variant>: <fields> }`. The table stores them as JSON (wide integers as text, bytes as `0x` hex).
+- **`blocks`** is two tables. `core_block_commit.blocks` has one row per stored block: its `hash` (unique) and
+  `block_time`. `core_block_commit.runtimes` has a row at the first stored height and at each height where the
+  runtime's `spec_version` or the `ledger_version` the block was applied with changes, not one per block: a height's
+  versions are the last row at or below it (`WHERE height <= $1 ORDER BY height DESC LIMIT 1`).
+- **An event** has `index`, `phase` (`initialization`, `apply-extrinsic` or `finalization`), `phaseIndex` (under
+  `apply-extrinsic`, the extrinsic's index as the chain stamped it; else null), `pallet`, `name`, `fields` and
+  `topics`. Fields are decoded with the runtime that wrote them: integers up to 32 bits as numbers, wider ones as
+  `bigint`, byte strings as `Uint8Array`, a struct as an object, an enum as its variant's name or
+  `{ <variant>: <fields> }`.
+- **The event tables.** An event with exactly the shape the protocol defines (every field present with its type, no
+  other field, no topic, its usual phase) is a row of its typed table in `core_chain_events`: `extrinsics`
+  (`System::ExtrinsicSuccess` and `ExtrinsicFailed`), `contract_actions`, `system_transactions`, `cnight_transactions`,
+  `cnight_observations`, `authority_sets` and `sessions`. `Midnight::TxApplied` and `TxPartialSuccess` of that shape are
+  not stored as events (each transaction's outcome and placing event are on its `core_block_parsed.transactions` row),
+  nor is `Midnight::UnshieldedTokens` (with `core-unshielded`, `core_unshielded.outputs` holds each output it reports,
+  §9; without it none is stored). Every other event, of a name no table takes or of another shape, is a row of
+  `other_events` with its phase, pallet, name, topics and fields as JSON (wide integers as text, bytes as `0x` hex), so
+  a runtime upgrade never stops storage. A reader of an event reads its typed table and `other_events`. The modules that
+  read event fields, `core-block-parsed` and `core-ledger-state`, take only the exact shape, and halt the block on any
+  other with `chain-event-shape` (its details: `height`, `eventIndex` and `event` as `Pallet::Name`).
 - **`block-parsed`** is `{ ledger, transactions }`, in the order the ledger applied them; each transaction (the
-  package's `ParsedTransaction` type) has `index`, `hash`, `kind` (`regular` or `system`), `size`, `bytes` and
-  `segments` (each one's calls and deploys), and where the chain put it (`phase`, `extrinsicIndex`, `eventIndex`). Use
-  these; do not parse the bytes again.
-- **`tx-results`** is `success`, `partial` or `failure` per transaction, in `block-parsed`'s order; which segment failed
-  is in `segment-results` (§9). A block whose events do not account for its transactions halts processing.
+  package's `ParsedTransaction` type) has `index`, `hash`, `kind` (`regular` or `system`), `size`, `bytes`,
+  `segments` (each one's calls and deploys) and `unshielded` (its unshielded changes, §9), where the chain put it
+  (`phase`, `phaseIndex`, `eventIndex`: null at block 0) and its `outcome`. Use these; do not parse the bytes again.
+- **`tx-results`** is `success`, `partial` or `failure` per transaction, `block-parsed`'s outcomes in its order; which
+  segment failed is in `segment-results` (§9). A block whose events do not account for its transactions halts
+  processing.
 - **Lifetimes.** "both" is `block` and `table`. A `block` item is in `block.items` from the point in "From" through
   `on-db-write`; `on-after-db-write` gets none.
 
@@ -905,13 +923,14 @@ configSchema: z.object({
   serialization. What changes only by governance or with the ledger's version is answered from in-memory maps from the
   height each value takes effect at, rebuilt at each start from `core_ledger_parameters.changes` (one row a change:
   `global_ttl`, `shielded_root_ttl`, `night_dust_ratio`, `generation_decay_rate`, `dust_grace_period`, `parameters`,
-  `fee_prices_offset`); the fee prices are stored per height in `core_ledger_parameters.fee_prices` (80 bytes); the
-  latest height's parameters are cached. Its `block` item `ledger-parameters`, read with
+  `fee_prices_offset`); the fee prices are stored in `core_ledger_parameters.fee_prices` (80 bytes a row) at the first
+  height and wherever they differ from the height before's, a height's being its last row at or below it; the latest
+  height's parameters are cached. Its `block` item `ledger-parameters`, read with
   `ledgerParametersItemOf(block)`, is the parameters after the block (`LedgerParametersAt`); its `process` item, read
   with `ledgerParameterReaderOf(processContext)` (`LedgerParameterReader`), gives `governanceAt(height)` from the maps,
   null above the last height they cover (the block being computed included: read it from the block item), and
-  `at(height, read)` for a committed height. Its route `GET /core-ledger-parameters/v1/parameters` (`?height=`, the
-  latest by default) is in [`private-sync/common/parameters.md`](private-sync/common/parameters.md). It fails a block
+  `at(height, read)` for a committed height its revisions cover. Its route
+  `GET /core-ledger-parameters/v1/parameters` (`?height=`, the latest by default) is in [`private-sync/common/parameters.md`](private-sync/common/parameters.md). It fails a block
   whose parameters the adapter did not read, naming why; a server without it applies such a block.
 - **Contract logs.** Require `contract-logs`, which `core-contract-logs-full` gives. It may use `vm-logs`: with
   `core-ledger-state` (from 0 or a restored backup) it stores the logs the ledger emitted while applying the block;
@@ -958,7 +977,9 @@ configSchema: z.object({
     ('created' or 'spent'), intentHash, outputNo, owner, tokenType, value, txIndex, seq }`, `seq` null for a spend.
   - It refuses a block, storing nothing of it, when a created output's key is stored already, when a spend does not
     match exactly one unspent row with its key, owner, token type and value, and when the adapter did not read a
-    transaction's changes. The halt is a `callback-error` whose message names the block and what differs.
+    transaction's changes. The halt is a `callback-error` whose message names the block and what differs. A
+    transaction index outside 0 to 2^31 − 1, which the `integer` columns `tx_index` and `spent_tx_index` cannot hold,
+    halts the block with `position-out-of-range` instead, naming the column and the value.
 
 Their entries are written as for the others: `CORE_LEDGER_STATE.entry({ start: 0, config: {} })`,
 `CORE_CONTRACT_STATES`, `CORE_CONTRACT_LOGS_FULL`, `CORE_DUST_GENERATIONS`,
@@ -1599,7 +1620,7 @@ read-only. Settings (operational): `chainId`, `chainName`, `nativeCurrency` and 
     `requires-resync`, `no-primary-key`, `unsupported-column-type`, `unsupported-key-type`,
     `non-deterministic-column`, `non-deterministic-table`, `shared-item-migrations-differ`.
   - Processing halts: `callback-error`, `handle-closed`, `truncate-not-allowed`, `database-error`, `root-mismatch`,
-    `ledger-refcount-invalid`.
+    `ledger-refcount-invalid`, `chain-event-shape`.
   - A call your code may catch: `query-timeout`, `no-committed-height`, `state-not-retained`.
   - A host's start (§17): `invalid-configuration` (`invalid-option`), `modules-given-twice`,
     `ledger-tasks-need-modules-from`, `source-refused`, `library-setting-refused`, `network-address-conflict`,

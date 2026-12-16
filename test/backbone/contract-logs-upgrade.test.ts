@@ -40,16 +40,16 @@ const logsProvider = (id: string, count: number) =>
   });
 
 /**
- * The SHA-256 of migrations `001` and `002` as `main` e893914e8 has them, which databases of earlier builds recorded:
+ * The SHA-256 of migrations `001` and `002` as `main` 6bb1d54b1 has them, which databases of earlier builds recorded:
  * pinned here, so the test's earlier build is the real one and an edit of either migration fails (FR-010).
  */
 const EARLIER_CHECKSUMS = {
-  "001": "bc61f4bf188eb68a18fd6c3b4b9d1215f5aacc804218b46001523a79e1d77e9b",
-  "002": "5860b99c4809cc845823f200cae0484294b1ed836a4efd3b014033ccd54bf5be",
+  "001": "cd466715cc5bea5f2b1dc6b2992fc9db9fad4ba2e946c7d199653b21fa9c9468",
+  "002": "937a384f33c37bdf59ef664df756cfe190eb20f5243bde6c9d2e986c56a10d3c",
 };
 
 describe("contract-logs migrations 001 and 002", () => {
-  it("keep the SQL earlier builds applied, byte for byte (their SHA-256 at main e893914e8)", () => {
+  it("keep the SQL earlier builds applied, byte for byte (their SHA-256 at main 6bb1d54b1)", () => {
     const sums = Object.fromEntries(CONTRACT_LOGS_MIGRATIONS.slice(0, 2).map(({ id, sql }) => [id, createHash("sha256").update(sql).digest("hex")]));
     expect(sums).toEqual(EARLIER_CHECKSUMS);
   });
@@ -146,7 +146,7 @@ describe.each(PROCESS_BACKENDS)("a core-contract-logs-fast database through the 
   it("is refused at startup with missing-entry, and migration 003 is not applied", async () => {
     const expected = await stateLogScenario();
     const db = await backend.database();
-    const fast = defineModule({ ...EARLIER_FAST, requires: ["chain-events", "block-parsed"] });
+    const fast = defineModule({ ...EARLIER_FAST, requires: ["block-parsed"] });
     const earlier = await ingest(db, expected.scenario.records, { start: 0n, core: [CORE_CHAIN_EVENTS, CORE_BLOCK_PARSED, fast] });
     try {
       await until(earlier, () => earlier.handle.status().cursor === expected.scenario.head || ["halted", "refused"].includes(earlier.handle.status().state), "the head", PATIENCE_MS);

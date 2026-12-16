@@ -35,7 +35,10 @@ describe("where the files of a height begin", () => {
   });
 });
 
-/** A read of a blocks table holding heights `low` to `high`, `v8` below `fork`; it counts its statements. */
+/**
+ * A read of a blocks table holding heights `low` to `high` and of its runtimes rows, `v8` below `fork`; it counts its
+ * statements.
+ */
 function blocksRead(low: number, high: number, fork: number): RowRead & ReadHandle & { asked: number } {
   const read = {
     asked: 0,
@@ -47,8 +50,11 @@ function blocksRead(low: number, high: number, fork: number): RowRead & ReadHand
         const upTo = params?.[0] === undefined ? high : Math.min(high, Number(params[0]));
         return [{ low, high: upTo }];
       }
-      const h = Number(params![0]);
-      return h < low || h > high ? [] : [{ ledger_version: h < fork ? "v8" : "v9" }];
+      // The runtimes rows up to the height asked: one at the first stored height, one at the fork.
+      const top = Number(params![0]);
+      const rows = [{ height: BigInt(low), ledger_version: low < fork ? "v8" : "v9" }];
+      if (low < fork && fork <= high) rows.push({ height: BigInt(fork), ledger_version: "v9" });
+      return rows.filter((row) => Number(row.height) <= top);
     },
   };
   return read as unknown as RowRead & ReadHandle & { asked: number };

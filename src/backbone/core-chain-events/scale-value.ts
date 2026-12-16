@@ -23,7 +23,7 @@
  * field (a newtype, such as `H256` or `TxApplied(TxAppliedDetails)`); otherwise an array (none: `[]`). The value is
  * determined by the type and the bytes, so two readers with one registry give one value.
  *
- * {@link canonicalJson} writes a value as JSON for a `jsonb` column (`core_chain_events.events.fields`):
+ * {@link canonicalJson} writes a value as JSON for a `jsonb` column (`core_chain_events.other_events.fields`):
  * - keys sorted, with no spaces;
  * - a `bigint` as its decimal text, in a JSON string, because integers of 64 bits and wider may fall outside the signed
  *   64-bit range that the determinism `CHECK` allows for a JSON number;

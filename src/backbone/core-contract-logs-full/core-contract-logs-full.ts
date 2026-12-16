@@ -17,13 +17,13 @@
  * `contract-log-sites`, put before the module's own `on-parse` (`src/ledger/tasks.ts`). It runs with or without
  * `core-ledger-state`, since a declaration's tasks are fixed; with it, the sites are not read.
  *
- * **At `on-compute`** (after `core-ledger-state`'s when it runs, and after `core-block-parsed`'s and
- * `core-chain-events`') it puts `contract-logs`:
+ * **At `on-compute`** (after `core-ledger-state`'s when it runs, and after `core-block-parsed`'s) it puts
+ * `contract-logs`:
  * - with `vm-logs` ({@link ledgerLogsOf}): each `VmLog` of the block as a {@link ContractLog}, with its transaction,
  *   its number in the block, the contract, the entry point, the logical segment, the version, the event type and the
  *   data, as the ledger gave them, and no unresolved site;
- * - without ({@link transcriptLogsOf}): the sites of each transaction, with its chain outcome from the event that
- *   placed it (`chain-events`, read as `core-tx-results` reads it: `outcomeOf`), in the block's order
+ * - without ({@link transcriptLogsOf}): the sites of each transaction, with its chain outcome from `block-parsed`
+ *   (read from the event that placed it: `../core-block-parsed/outcomes.ts`), in the block's order
  *   ({@link transcriptLogsFrom}):
  *   - a chain failure: nothing, since the ledger never ran it;
  *   - a full success: each site in emission order. A literal gives its log (from `decodeLogItem`); an oversized literal
@@ -62,9 +62,7 @@ import {
   writeUnresolvedRows,
 } from "../contract-logs/contract-logs.js";
 import { type BlockTransaction, blockParsedItemOf } from "../core-block-parsed/core-block-parsed.js";
-import { chainEventsItemOf } from "../core-chain-events/core-chain-events.js";
 import { VM_LOGS_ITEM } from "../core-ledger-state/core-ledger-state.js";
-import { outcomeOf } from "../core-tx-results/core-tx-results.js";
 import { CONTRACT_LOG_SITES_ITEM, CONTRACT_LOG_SITES_TASK, CORE_CONTRACT_LOGS_FULL_ID } from "./task.js";
 import type { LogSite } from "./transcripts.js";
 
@@ -178,8 +176,7 @@ async function sitesOf(b: BlockContext, transactions: readonly BlockTransaction[
 /** Block `b`'s logs and unresolved log sites from its transcripts (see the module comment). */
 export async function transcriptLogsOf(b: BlockContext, options: CoreContractLogsFullOptions = {}): Promise<ContractLogsBlock> {
   const { ledger, transactions } = blockParsedItemOf(b, CORE_CONTRACT_LOGS_FULL_ID);
-  const events = chainEventsItemOf(b, CORE_CONTRACT_LOGS_FULL_ID);
-  const outcomes = transactions.map((transaction) => outcomeOf(b.height, transaction, events));
+  const outcomes = transactions.map((transaction) => transaction.outcome);
   const sites = await sitesOf(b, transactions, ledger, options.reader);
   return (options.rule ?? transcriptLogsFrom)(b.height, transactions, outcomes, sites);
 }
@@ -192,15 +189,15 @@ export async function contractLogsOf(b: BlockContext, options: CoreContractLogsF
 }
 
 /**
- * `core-contract-logs-full` with `options` (see the module comment): a core module that requires `chain-events` and
- * `block-parsed`, may use `vm-logs` (`core-ledger-state`'s), provides the shared `contract-logs` and its ledger task's
+ * `core-contract-logs-full` with `options` (see the module comment): a core module that requires `block-parsed`,
+ * may use `vm-logs` (`core-ledger-state`'s), provides the shared `contract-logs` and its ledger task's
  * `contract-log-sites`, and may start mid-chain.
  */
 export function coreContractLogsFull(options: CoreContractLogsFullOptions = {}): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: CORE_CONTRACT_LOGS_FULL_ID,
     version: UMBRADB_VERSION,
-    requires: ["chain-events", "block-parsed"],
+    requires: ["block-parsed"],
     mayUse: [VM_LOGS_ITEM],
     provides: [contractLogsItem(), { name: CONTRACT_LOG_SITES_ITEM, lifetimes: ["block"] }],
     startsMidChain: true,

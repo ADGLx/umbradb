@@ -1,8 +1,8 @@
 /**
- * The ledger eras of a chain, in memory: each ledger version's run of heights, read from `core_block_commit.blocks`
- * (its `ledger_version`, which `core-block-commit` writes for every block from the `ledger-version` item) and kept
- * current block by block. It answers the ledger version at a height, a version's first height, and the era a height
- * is in. A module that holds one requires `blocks`.
+ * The ledger eras of a chain, in memory: each ledger version's run of heights, read from `core_block_commit.runtimes`
+ * (its `ledger_version`, which `core-block-commit` writes from the `ledger-version` item at the first stored height
+ * and wherever the versions change) and kept current block by block. It answers the ledger version at a height, a
+ * version's first height, and the era a height is in. A module that holds one requires `blocks`.
  *
  * **An era** is the heights since the Dust state last started from empty: from the first block held, or from the first
  * block after a fork that empties it. The forks that do are named in {@link DUST_WIPING_FORKS}: today the node's fork
@@ -11,13 +11,14 @@
  * within v9 or a later major the table does not name, carries the state over and starts no era. A chain that starts
  * in ledger 9 has one era, from its first block.
  *
- * **Rebuilt from the database** ({@link LedgerEras.read}) without a query that scans the table: `ledger_version` has no
- * index, and a version only moves forward along the chain (`v8` < `v9-rc3` < `v9-rc5` < `v9` < `v10`; the ledger worker
- * refuses any other change, and the version table gives later runtimes later versions). So it reads the lowest and the
- * highest stored height, the version at each, and finds each change of version between them by a binary search of
- * point reads over the height index: about log2(heights) reads per change, 22 on a chain of 3.6 million blocks. It
- * refuses a version older than one it read below it; one that moved back and forward again between two reads is not
- * seen (where `core-ledger-state` runs, its worker refuses such a chain at the block that moves back).
+ * **Rebuilt from the database** ({@link LedgerEras.read}) in two reads: the lowest and the highest stored height of
+ * `core_block_commit.blocks`, then the runtimes rows up to the highest, a row per change of the spec or the ledger
+ * version, so a handful of rows on any chain. A run starts at each row whose ledger version differs from the row
+ * before's (a change of the spec version alone starts none) and ends where the next starts, the last at the highest
+ * stored height. A version only moves forward along the chain (`v8` < `v9-rc3` < `v9-rc5` < `v9` < `v10`; the ledger
+ * worker refuses any other change, and the version table gives later runtimes later versions), so it refuses a row
+ * whose version is older than the one before. It refuses too a table whose first row is above the first stored height: the
+ * versions of the blocks below it are not known.
  *
  * **Kept current** ({@link LedgerEras.observe}): each block's version, in height order. A height told again is a block
  * made again, so what was held above it may be made again too: with the version it has, the helper drops what it held
@@ -41,7 +42,7 @@
 
 import type { ReadHandle } from "../../db/api.js";
 import type { LedgerName } from "../../ledger/types.js";
-import { BLOCKS_TABLE } from "./sql.js";
+import { BLOCKS_TABLE, RUNTIMES_TABLE } from "./sql.js";
 
 /** A ledger version's run of consecutive heights, both included. */
 export interface LedgerRun {
@@ -82,7 +83,7 @@ function rankOf(ledger: string): number {
 
 const BOUNDS_SQL = `SELECT min(height) AS low, max(height) AS high FROM ${BLOCKS_TABLE} WHERE height <= $1::bigint`;
 const ALL_BOUNDS_SQL = `SELECT min(height) AS low, max(height) AS high FROM ${BLOCKS_TABLE}`;
-const VERSION_SQL = `SELECT ledger_version FROM ${BLOCKS_TABLE} WHERE height = $1::bigint`;
+const RUNTIMES_SQL = `SELECT height, ledger_version FROM ${RUNTIMES_TABLE} WHERE height <= $1::bigint ORDER BY height`;
 
 const heightOf = (value: unknown): bigint | null => (value === null || value === undefined ? null : BigInt(value as bigint | number | string));
 
@@ -92,9 +93,9 @@ export class LedgerEras {
   readonly #runs: { ledger: LedgerName; first: bigint; last: bigint }[] = [];
 
   /**
-   * The eras of the blocks `read` sees in `core_block_commit.blocks`, up to `upTo` when given (see the module comment):
-   * two reads of the bounds and the versions at them, then about log2(heights) point reads per change of version.
-   * Throws when the stored versions move back.
+   * The eras of the blocks `read` sees in `core_block_commit.blocks`, up to `upTo` when given (see the module
+   * comment): a read of the bounds, then one of the runtimes rows up to the highest. Throws when the stored versions
+   * move back, or when no runtimes row is at or below the first stored height.
    */
   static async read(read: Pick<ReadHandle, "query">, upTo?: bigint): Promise<LedgerEras> {
     const eras = new LedgerEras();
@@ -102,32 +103,29 @@ export class LedgerEras {
     const low = heightOf(bounds?.low);
     const high = heightOf(bounds?.high);
     if (low === null || high === null) return eras;
-    const versionAt = async (height: bigint): Promise<LedgerName> => {
-      const [row] = await read.query(VERSION_SQL, [height]);
-      if (row === undefined) throw new Error(`${BLOCKS_TABLE} holds no block at ${height}, between its first, ${low}, and its last, ${high}`);
+    const rows = (await read.query(RUNTIMES_SQL, [high])).map((row) => {
       const ledger = row.ledger_version as string;
       rankOf(ledger);
-      return ledger as LedgerName;
-    };
+      return { height: heightOf(row.height) as bigint, ledger: ledger as LedgerName };
+    });
+    // The versions at the first stored height: the last row at or below it.
+    const at = rows.findLastIndex((row) => row.height <= low);
+    if (at < 0) {
+      throw new Error(
+        `${RUNTIMES_TABLE} holds no row at or below ${low}, the first height of ${BLOCKS_TABLE}: the ledger version of ` +
+          "its blocks is not known",
+      );
+    }
     let first = low;
-    let ledger = await versionAt(low);
-    const last = await versionAt(high);
-    if (rankOf(last) < rankOf(ledger)) throw new Error(`${BLOCKS_TABLE} holds ${ledger} at ${low} and ${last} at ${high}: a version moved back`);
-    while (ledger !== last) {
-      // The first height above `first` whose version is not `ledger`: every height before it has `ledger`, since a
-      // version only moves forward.
-      let below = first;
-      let above = high;
-      while (above - below > 1n) {
-        const middle = below + (above - below) / 2n;
-        const version = await versionAt(middle);
-        if (rankOf(version) < rankOf(ledger)) throw new Error(`${BLOCKS_TABLE} holds ${ledger} at ${first} and ${version} at ${middle}: a version moved back`);
-        if (version === ledger) below = middle;
-        else above = middle;
+    let ledger = (rows[at] as { ledger: LedgerName }).ledger;
+    for (const row of rows.slice(at + 1)) {
+      if (row.ledger === ledger) continue;
+      if (rankOf(row.ledger) < rankOf(ledger)) {
+        throw new Error(`${RUNTIMES_TABLE} holds ${ledger} from ${first} and ${row.ledger} at ${row.height}: a version moved back`);
       }
-      eras.#runs.push({ ledger, first, last: below });
-      first = above;
-      ledger = await versionAt(above);
+      eras.#runs.push({ ledger, first, last: row.height - 1n });
+      first = row.height;
+      ledger = row.ledger;
     }
     eras.#runs.push({ ledger, first, last: high });
     return eras;

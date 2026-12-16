@@ -173,6 +173,15 @@ export const ERROR_CODES = [
   "pin-mismatch",
   "metadata-mismatch",
   /**
+   * A chain event whose fields a core module reads does not have the shape the protocol defines: `TxApplied`,
+   * `TxPartialSuccess` or `SystemTransactionApplied` for `core-block-parsed`, `ContractMaintain` (with a `[v2]`
+   * contract address) for `core-ledger-state` (`src/backbone/core-chain-events/shapes.ts`); `details { height,
+   * eventIndex, event }`, `event` as `Pallet::Name`. A runtime changed the event, and only a build that knows its new
+   * shape reads it. Processing halts at the block, with nothing of it stored; storing the event alone never halts. Not
+   * retryable.
+   */
+  "chain-event-shape",
+  /**
    * A ledger package's files are not the ones the core version records: its manifest's SHA-256, or a file's against
    * its manifest (`src/ledger/identity.ts`). Startup refuses.
    */
@@ -184,6 +193,12 @@ export const ERROR_CODES = [
   "cursor-hash-mismatch",
   "duplicate-block-hash",
   "parent-mismatch",
+  /**
+   * A position a core module writes (a transaction's, an event's, a log site's or an extrinsic's index) is outside the
+   * 0 to 2^31 − 1 of its `integer` column (`src/backbone/positions.ts`); `details { column, value }`. Processing halts
+   * at the block, with nothing of it stored. Not retryable.
+   */
+  "position-out-of-range",
   /**
    * A finalized-head notification names another block at a height whose finalized block the indexer already knows
    * (the database's, or a finalized hash it read) (`src/backbone/core-block-fetch/`). Processing halts.

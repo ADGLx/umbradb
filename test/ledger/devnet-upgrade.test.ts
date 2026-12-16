@@ -173,7 +173,7 @@ describe("the devnet upgrade tape through the process (the conversion; skipped b
           expect(status).toMatchObject({ cursor: BigInt(f.height), reason: null });
           const rows = await db.query(
             `SELECT s.height::int AS h, encode(s.state_key, 'hex') AS key, encode(s.state_root, 'hex') AS root,
-                    b.ledger_version AS ledger
+                    (SELECT r.ledger_version FROM core_block_commit.runtimes r WHERE r.height <= b.height ORDER BY r.height DESC LIMIT 1) AS ledger
                FROM core_ledger_state.states s JOIN core_block_commit.blocks b USING (height)
               WHERE s.height IN (${u.height}, ${f.height}) ORDER BY s.height`,
           );
@@ -283,7 +283,9 @@ describe("the devnet upgrade tape through the process (the conversion; skipped b
             reason: { code: "callback-error", height: BigInt(f.height), module: "core-block-parsed", point: "on-parse" },
           });
           const blocks = await db.query(
-            "SELECT count(*)::int AS n, min(height)::int AS low, max(height)::int AS high, array_agg(DISTINCT ledger_version) AS ledgers, array_agg(DISTINCT spec_version) AS versions FROM core_block_commit.blocks",
+            "SELECT count(*)::int AS n, min(height)::int AS low, max(height)::int AS high, " +
+              "(SELECT array_agg(DISTINCT ledger_version) FROM core_block_commit.runtimes) AS ledgers, " +
+              "(SELECT array_agg(DISTINCT spec_version) FROM core_block_commit.runtimes) AS versions FROM core_block_commit.blocks",
           );
           expect(blocks).toEqual([{ n: u.height + 1, low: 0, high: u.height, ledgers: ["v8"], versions: [u.specVersion] }]);
           // Every block's transactions parsed with v8 (and only with v8, F's included), as many as were stored.

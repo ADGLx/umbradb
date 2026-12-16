@@ -595,6 +595,91 @@
         "needs": "the network's genesis hash and header put before its records (startup asks for them; test/ledger/fixtures/networks/)",
         "liveWindowNote": "Recorded with --live-seconds 0: the tape ends with the two subscriptions, the finalized head and two notifications, not a 60-second window."
       }
+    },
+    {
+      "name": "preprod-3695265-3695285",
+      "file": "preprod-3695265-3695285.tape.jsonl",
+      "network": "preprod",
+      "from": 3695265,
+      "to": 3695285,
+      "sha256": "563354c646c6ae780e8c3236b31a5f402d0adbb6075b69a3ca4bb31839329035",
+      "bytes": 466618,
+      "records": 133,
+      "source": {
+        "endpoint": "wss://preprod-rpc.zkdojo.com",
+        "nodeVersion": "2.1.101-bbd616b1",
+        "recorded": "2026-12-14"
+      },
+      "bounds": "Ten blocks either side of block 3,695,275, which holds a Registration, a MappingAdded, a MidnightSystem::SystemTransactionApplied and a cNIGHT SystemTransactionApplied (tx_index_in_block 12, utxo_offset 0), all under apply-extrinsic(1). Runtime 2,001,100 throughout: the cNIGHT event shapes of that runtime (a mapping's UTXO as utxo_id { tx_hash, index }, a cNIGHT system transaction's header with utxo_offset), which the earlier Preprod tapes do not reach.",
+      "notes": {
+        "recordedWith": "npx tsx tools/tape/main.ts range --node wss://preprod-rpc.zkdojo.com --from 3695265 --to 3695285 --out preprod-3695265-3695285.tape.jsonl --concurrency 4 --live-seconds 0",
+        "liveWindowSeconds": 0,
+        "runtimes": [
+          {
+            "height": 3695265,
+            "specVersion": 2001100
+          }
+        ],
+        "metadataHeights": [
+          3695265
+        ],
+        "boundaries": [],
+        "eventKinds": {
+          "Midnight.TxApplied": 7,
+          "Midnight.ContractCall": 9,
+          "MidnightSystem.SystemTransactionApplied": 1,
+          "CNightObservation.SystemTransactionApplied": 1,
+          "CNightObservation.Registration": 1,
+          "CNightObservation.MappingAdded": 1
+        },
+        "servesOnItsOwn": "the cNIGHT events and system transactions of runtime 2,001,100, decoded and matched (test/backbone/chain-event-shapes.real.test.ts), and edited copies of its blocks for the event shapes a runtime upgrade can bring (test/backbone/chain-event-edits.test.ts)",
+        "needs": "the network's genesis hash and header put before its records, for a sync that starts at its first height (startup asks for them; test/ledger/fixtures/networks/)",
+        "liveWindowNote": "Recorded with --live-seconds 0: the tape ends with the two subscriptions, the finalized head and two notifications, not a 60-second window.",
+        "publication": "Not yet in a umbradb-tapes release: a host without the file skips its tests."
+      }
+    },
+    {
+      "name": "preprod-3761539-3761559",
+      "file": "preprod-3761539-3761559.tape.jsonl",
+      "network": "preprod",
+      "from": 3761539,
+      "to": 3761559,
+      "sha256": "d4c3f6c91bbc8c727697c59738fbe310368a61dcb8cf6326e012e5b481eeab48",
+      "bytes": 628584,
+      "records": 133,
+      "source": {
+        "endpoint": "wss://preprod-rpc.zkdojo.com",
+        "nodeVersion": "2.1.101-bbd616b1",
+        "recorded": "2026-12-14"
+      },
+      "bounds": "Ten blocks either side of block 3,761,549, which holds a Deregistration, a MappingRemoved, a MidnightSystem::SystemTransactionApplied and a cNIGHT SystemTransactionApplied (tx_index_in_block 2, utxo_offset 0), all under apply-extrinsic(1). Runtime 2,001,100 throughout: the cNIGHT event shapes of that runtime (a mapping's UTXO as utxo_id { tx_hash, index }, a cNIGHT system transaction's header with utxo_offset), which the earlier Preprod tapes do not reach.",
+      "notes": {
+        "recordedWith": "npx tsx tools/tape/main.ts range --node wss://preprod-rpc.zkdojo.com --from 3761539 --to 3761559 --out preprod-3761539-3761559.tape.jsonl --concurrency 4 --live-seconds 0",
+        "liveWindowSeconds": 0,
+        "runtimes": [
+          {
+            "height": 3761539,
+            "specVersion": 2001100
+          }
+        ],
+        "metadataHeights": [
+          3761539
+        ],
+        "boundaries": [],
+        "eventKinds": {
+          "Midnight.TxApplied": 15,
+          "Midnight.ContractCall": 17,
+          "Midnight.UnshieldedTokens": 1,
+          "MidnightSystem.SystemTransactionApplied": 1,
+          "CNightObservation.SystemTransactionApplied": 1,
+          "CNightObservation.Deregistration": 1,
+          "CNightObservation.MappingRemoved": 1
+        },
+        "servesOnItsOwn": "the cNIGHT events and system transactions of runtime 2,001,100, decoded and matched (test/backbone/chain-event-shapes.real.test.ts), and edited copies of its blocks for the event shapes a runtime upgrade can bring (test/backbone/chain-event-edits.test.ts)",
+        "needs": "the network's genesis hash and header put before its records, for a sync that starts at its first height (startup asks for them; test/ledger/fixtures/networks/)",
+        "liveWindowNote": "Recorded with --live-seconds 0: the tape ends with the two subscriptions, the finalized head and two notifications, not a 60-second window.",
+        "publication": "Not yet in a umbradb-tapes release: a host without the file skips its tests."
+      }
     }
   ]
 }

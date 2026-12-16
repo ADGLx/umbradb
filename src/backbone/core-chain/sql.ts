@@ -5,8 +5,9 @@
  * **Its tables** live in its reserved schema `core_chain`. Its one migration, `001` ({@link CORE_CHAIN_MIGRATION}),
  * creates them as the writer's login, and every module role can read them:
  * - the history's `core_chain.config`;
- * - `core_chain.identity`, one row holding the genesis hash, S, and the anchor hash, which is null until block S
- *   commits.
+ * - `core_chain.identity`, one row holding the genesis hash, S, and the parent hash of block S, which is null until
+ *   block S commits. Block S's parent is below S, so no `core_block_commit.blocks` row holds its hash: this column is
+ *   the one place it is kept, and the parent lookup (`parentHashAt`, `../core-block-commit/sql.ts`) reads it for S.
  *
  * **The history table's columns**:
  * - `(entry_id, start)`: the key;
@@ -55,7 +56,7 @@ CREATE TABLE ${IDENTITY_TABLE} (
   id smallint PRIMARY KEY CHECK (id = 1),
   genesis_hash bytea NOT NULL CHECK (octet_length(genesis_hash) = 32),
   start_height bigint NOT NULL CHECK (start_height >= 0),
-  anchor_hash bytea CHECK (octet_length(anchor_hash) = 32)
+  start_parent_hash bytea CHECK (octet_length(start_parent_hash) = 32)
 );`,
 });
 
@@ -69,15 +70,16 @@ export interface ChainIdentity {
   readonly genesisHash: Uint8Array;
   /** S. */
   readonly start: bigint;
-  /** The hash of block S; null until it commits. */
-  readonly anchorHash: Uint8Array | null;
+  /** The parent hash of block S, as the block gave it (at S = 0, the genesis block's); null until block S commits. */
+  readonly startParentHash: Uint8Array | null;
 }
 
 const IDENTITY_PRESENT_SQL = "SELECT to_regclass('core_chain.identity') IS NOT NULL AS present";
-const IDENTITY_SQL = `SELECT genesis_hash, start_height, anchor_hash FROM ${IDENTITY_TABLE} WHERE id = 1`;
+const IDENTITY_SQL = `SELECT genesis_hash, start_height, start_parent_hash FROM ${IDENTITY_TABLE} WHERE id = 1`;
 const RECORD_IDENTITY_SQL = `INSERT INTO ${IDENTITY_TABLE} (id, genesis_hash, start_height) VALUES (1, $1, $2)
   ON CONFLICT (id) DO UPDATE SET genesis_hash = EXCLUDED.genesis_hash, start_height = EXCLUDED.start_height`;
-const ANCHOR_SQL = `UPDATE ${IDENTITY_TABLE} SET anchor_hash = $1 WHERE id = 1 AND anchor_hash IS NULL`;
+const START_PARENT_SQL = `UPDATE ${IDENTITY_TABLE} SET start_parent_hash = $1
+  WHERE id = 1 AND start_height = $2 AND start_parent_hash IS NULL`;
 
 const PRESENT_SQL = "SELECT to_regclass('core_chain.config') IS NOT NULL AS present";
 
@@ -115,7 +117,7 @@ export async function readIdentity(read: Pick<ReadHandle, "query">): Promise<Cha
   return Object.freeze({
     genesisHash: row.genesis_hash as Uint8Array,
     start: row.start_height as bigint,
-    anchorHash: row.anchor_hash as Uint8Array | null,
+    startParentHash: row.start_parent_hash as Uint8Array | null,
   });
 }
 
@@ -128,9 +130,16 @@ export async function recordIdentity(
   await w.execute(RECORD_IDENTITY_SQL, [genesisHash, start]);
 }
 
-/** Records the anchor hash in the identity's row if it holds none yet; resolves with the rows changed (1, or 0). */
-export async function recordAnchor(w: Pick<BlockWriteHandle, "execute">, anchorHash: Uint8Array): Promise<number> {
-  return w.execute(ANCHOR_SQL, [anchorHash]);
+/**
+ * Records block S's parent hash in the identity's row, if the row's S is `start` and it holds no parent hash yet;
+ * resolves with the rows changed (1, or 0).
+ */
+export async function recordStartParent(
+  w: Pick<BlockWriteHandle, "execute">,
+  parentHash: Uint8Array,
+  start: bigint,
+): Promise<number> {
+  return w.execute(START_PARENT_SQL, [parentHash, start]);
 }
 
 /**

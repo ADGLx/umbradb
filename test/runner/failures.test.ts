@@ -41,9 +41,9 @@ describe("the codes reasons keep", () => {
       "unsupported-column-type", "unsupported-key-type", "upgrade-required", "writer-lock-held",
     ]);
     expect([...HALT_CODES].sort()).toEqual([
-      "bad-version-digest", "callback-error", "database-error", "duplicate-block-hash", "finality-conflict",
+      "bad-version-digest", "callback-error", "chain-event-shape", "database-error", "duplicate-block-hash", "finality-conflict",
       "ledger-refcount-invalid", "metadata-mismatch", "node-requirement", "parent-mismatch", "pin-mismatch",
-      "root-mismatch", "truncate-not-allowed", "unknown-runtime", "writer-lock-lost",
+      "position-out-of-range", "root-mismatch", "truncate-not-allowed", "unknown-runtime", "writer-lock-lost",
     ]);
     // Each is an UmbraError code; the one halt no UmbraError carries, the loop's own cursor check, is not listed.
     for (const code of [...REFUSAL_CODES, ...HALT_CODES]) expect(ERROR_CODES).toContain(code);

@@ -24,7 +24,7 @@ import { exchange, type MapiHooks, mapiModule, mountHandlers } from "./mounted-f
  * Mounted admin (`startUmbraDB`'s `admin.http`) on PostgreSQL 18 and a PGlite directory.
  *
  * - `[NEG]`: with no admin listener (`network` not given; `status().listening.admin` null), mounted `/status`
- *   and `/config` reach the expected `core_digest.tables` rows, server version and identity anchor — the oracle reads
+ *   and `/config` reach the expected `core_digest.tables` rows, server version and block S's hash — the oracle reads
  *   them itself from the database (`db.query`, a plain connection on PostgreSQL, a plain engine on the directory once
  *   the process closed it), at the committed height the loop stays at — after startup's open with no commit yet (a
  *   restart on a database with a cursor), after commits, and after a forced interleaving in which a commit lands during
@@ -45,11 +45,11 @@ import { exchange, type MapiHooks, mapiModule, mountHandlers } from "./mounted-f
 
 const REPOSITORY = fileURLToPath(new URL("../..", import.meta.url));
 
-/** What the database holds, read by the oracle itself: the digest rows, the server's version, the anchor. */
+/** What the database holds, read by the oracle itself: the digest rows, the server's version, block S's hash. */
 interface Expected {
   readonly digests: readonly string[];
   readonly version: string;
-  readonly anchor: string | null;
+  readonly startHash: string | null;
 }
 
 /** The expected facts of `db`, read through a plain connection (PostgreSQL) or engine (PGlite, the process closed). */
@@ -58,8 +58,10 @@ async function expectedOf(db: ProcessDatabase): Promise<Expected> {
     `SELECT "schema" || '.' || "table" || '@' || height::text || '=0x' || encode(digest, 'hex') AS row FROM core_digest.tables ORDER BY 1`,
   );
   const [version] = await db.query("SELECT current_setting('server_version') AS version");
-  const [identity] = await db.query("SELECT '0x' || encode(anchor_hash, 'hex') AS anchor FROM core_chain.identity WHERE id = 1");
-  return { digests: digests.map((row) => String(row.row)), version: String(version?.version), anchor: (identity?.anchor as string | null | undefined) ?? null };
+  const [identity] = await db.query(
+    "SELECT '0x' || encode(b.hash, 'hex') AS start_hash FROM core_chain.identity i JOIN core_block_commit.blocks b ON b.height = i.start_height WHERE i.id = 1",
+  );
+  return { digests: digests.map((row) => String(row.row)), version: String(version?.version), startHash: (identity?.start_hash as string | null | undefined) ?? null };
 }
 
 /** The same facts as an admin origin (mounted, or the listener) shows them in `/status` and `/config`. */
@@ -68,22 +70,22 @@ async function shownBy(origin: string): Promise<Expected & { readonly cursor: st
     cursor: string | null;
     modules: readonly { tables: readonly { schema: string; table: string; height: string | null; digest: string | null }[] }[] | null;
   };
-  const config = (await ask(origin, "/config")).json as { database: { version: string | null } | null; chain: { anchorHash: string | null } | null };
+  const config = (await ask(origin, "/config")).json as { database: { version: string | null } | null; chain: { startHash: string | null } | null };
   const digests = (status.modules ?? [])
     .flatMap((part) => part.tables)
     .filter((table) => table.height !== null)
     .map((table) => `${table.schema}.${table.table}@${table.height}=${table.digest}`)
     .sort();
-  return { cursor: status.cursor, digests, version: String(config.database?.version), anchor: config.chain?.anchorHash ?? null };
+  return { cursor: status.cursor, digests, version: String(config.database?.version), startHash: config.chain?.startHash ?? null };
 }
 
-/** Waits until `origin` shows facts at `cursor` with every digest row, a version and an anchor; null when it never did. */
+/** Waits until `origin` shows facts at `cursor` with every digest row, a version and block S's hash; null when it never did. */
 async function shownAt(origin: string, cursor: bigint, rows: number, ms = 8_000): Promise<(Expected & { readonly cursor: string | null }) | null> {
   const deadline = Date.now() + ms;
   for (;;) {
     const shown = await shownBy(origin);
     const fresh = shown.digests.filter((row) => row.includes(`@${cursor}=`)).length > 0;
-    if (shown.cursor === String(cursor) && fresh && shown.digests.length >= rows && shown.version !== "null" && shown.anchor !== null) return shown;
+    if (shown.cursor === String(cursor) && fresh && shown.digests.length >= rows && shown.version !== "null" && shown.startHash !== null) return shown;
     if (Date.now() > deadline) return null;
     await sleep(50);
   }
@@ -182,7 +184,7 @@ export const mountedAdminTests = (backend: ProcessBackend) => describe(`mounted 
       const shown = last as (Expected & { readonly cursor: string | null }) | null;
       if (shown === null) return;
       const expected = await expectedOf(db);
-      if (JSON.stringify({ digests: shown.digests, version: shown.version, anchor: shown.anchor }) !== JSON.stringify(expected)) {
+      if (JSON.stringify({ digests: shown.digests, version: shown.version, startHash: shown.startHash }) !== JSON.stringify(expected)) {
         problems.push(`mounted admin showed ${JSON.stringify(shown)}, the database holds ${JSON.stringify(expected)}`);
       }
     };

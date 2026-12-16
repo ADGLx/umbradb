@@ -92,7 +92,7 @@ async function loadAfter(db: ProcessDatabase, keeping: Keeping): Promise<NonNull
     if (block === undefined) throw new Error(`the fixture's chain has no block ${LIVE_AT}`);
     const state = await readStopped(db, async (read) => {
       const [row] = await read.query(
-        `SELECT b.ledger_version AS ledger, s.state_key AS key FROM core_ledger_state.states s
+        `SELECT (SELECT r.ledger_version FROM core_block_commit.runtimes r WHERE r.height <= b.height ORDER BY r.height DESC LIMIT 1) AS ledger, s.state_key AS key FROM core_ledger_state.states s
            JOIN core_block_commit.blocks b USING (height) WHERE s.height = $1`,
         [LIVE_AT],
       );

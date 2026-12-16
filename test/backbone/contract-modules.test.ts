@@ -208,9 +208,9 @@ function twoIntentCall(first: Uint8Array, second: Uint8Array): Uint8Array {
   return unproven.eraseProofs().serialize();
 }
 
-/** `block-parsed`'s transaction `index` of `bytes` (the fields the transcript reading reads). */
+/** `block-parsed`'s transaction `index` of `bytes` (the fields the transcript reading reads; its outcome is given apart). */
 function parsedOf(adapter: LedgerPackage, bytes: Uint8Array, index: number, eventIndex: number | null = null): BlockTransaction {
-  return { ...adapter.parseTransaction(bytes, index), phase: "apply-extrinsic", extrinsicIndex: index + 1, eventIndex };
+  return { ...adapter.parseTransaction(bytes, index), phase: "apply-extrinsic", phaseIndex: index + 1, eventIndex, outcome: "success" };
 }
 
 /** The ledger's own logs as `contract-logs` rows. */
@@ -343,8 +343,9 @@ const tx = (index: number): BlockTransaction => ({
   segments: [],
   unshielded: [],
   phase: "apply-extrinsic",
-  extrinsicIndex: index + 1,
+  phaseIndex: index + 1,
   eventIndex: index,
+  outcome: "success",
 });
 /** A `block` item's logs and unresolved sites as `[transaction, index, data byte]` and `[transaction, index, reason, op]`. */
 const shapeOf = ({ logs, unresolved }: ReturnType<typeof transcriptLogsFrom>) => ({
@@ -443,15 +444,14 @@ describe("core-contract-logs-full's transcript rows and unresolved sites per out
 describe("core-contract-logs-full's transcript reading of a block", () => {
   it("asks its reader for the transactions that call a contract only, and gives each its own sites; the outcomes are the chain events'", async () => {
     const calls = (n: number) => [{ segment: 1, calls: Array.from({ length: n }, () => ({ address: ADDRESS, entryPoint: utf8("emit") })), deploys: [] }];
-    const parsed = (index: number, n: number): BlockTransaction => ({ ...tx(index), segments: n === 0 ? [] : calls(n) });
-    const event = (index: number, name: string) => ({ index, pallet: "Midnight", name, fields: {} });
-    const b = {
-      height: 9n,
-      items: new Map<string, unknown>([
-        ["block-parsed", { ledger: "v9", transactions: [parsed(0, 0), parsed(1, 1), parsed(2, 0), parsed(3, 1)] }],
-        ["chain-events", [event(0, "TxApplied"), event(1, "TxApplied"), event(2, "TxApplied"), event(3, "TxApplied")]],
-      ]),
-    } as unknown as BlockContext;
+    const parsed = (index: number, n: number, outcome: BlockTransaction["outcome"] = "success"): BlockTransaction => ({
+      ...tx(index),
+      segments: n === 0 ? [] : calls(n),
+      outcome,
+    });
+    const blockOf = (transactions: readonly BlockTransaction[]) =>
+      ({ height: 9n, items: new Map<string, unknown>([["block-parsed", { ledger: "v9", transactions }]]) }) as unknown as BlockContext;
+    const b = blockOf([parsed(0, 0), parsed(1, 1), parsed(2, 0), parsed(3, 1)]);
     const asked: Uint8Array[][] = [];
     const reader = {
       async read(_ledger: string, transactions: readonly Uint8Array[]) {
@@ -465,8 +465,8 @@ describe("core-contract-logs-full's transcript reading of a block", () => {
       [1, 0, 11],
       [3, 1, 13],
     ]);
-    // A failed transaction's sites give no row: its outcome is the event's.
-    const failed = { ...b, items: new Map(b.items).set("chain-events", [event(0, "TxApplied"), { index: 1, pallet: "System", name: "ExtrinsicFailed", fields: {} }, event(2, "TxApplied"), event(3, "TxApplied")]) } as BlockContext;
+    // A failed transaction's sites give no row: its outcome is block-parsed's.
+    const failed = blockOf([parsed(0, 0), parsed(1, 1, "failure"), parsed(2, 0), parsed(3, 1)]);
     expect((await transcriptLogsOf(failed, { reader })).logs.map((row) => row.transaction)).toEqual([3]);
     // The rule a negative control replaces is the one called, with the block's height, transactions, outcomes and sites.
     const seen: unknown[] = [];
@@ -519,7 +519,7 @@ describe("core-contract-states' rows", () => {
     await writeLogRows(w, 4n, [{ transaction: 2, index: 0, address: ADDRESS, entryPoint: utf8("emit"), logicalSegment: 0, ...item(1) }]);
     expect(statements).toHaveLength(2);
     expect(statements[0]![1]).toEqual([4n, [ADDRESS], [ADDRESS], [ADDRESS]]);
-    expect(statements[1]![1]).toEqual([4n, [2n], [0n], [ADDRESS], [utf8("emit")], [0], [1n], ["Misc"], [Uint8Array.of(1)]]);
+    expect(statements[1]![1]).toEqual([4n, [2], [0], [ADDRESS], [utf8("emit")], [0], [1n], ["Misc"], [Uint8Array.of(1)]]);
     await writeUnresolvedRows(w, 4n, []);
     expect(statements).toHaveLength(2);
     await writeUnresolvedRows(w, 4n, [
@@ -527,7 +527,7 @@ describe("core-contract-states' rows", () => {
     ]);
     expect(statements).toHaveLength(3);
     expect(statements[2]![0]).toMatch(/^INSERT INTO contract_logs\.unresolved /);
-    expect(statements[2]![1]).toEqual([4n, [3n], [1n], [ADDRESS], [utf8("emit")], ["conditional"], [2], [true], [1n], [4n]]);
+    expect(statements[2]![1]).toEqual([4n, [3], [1], [ADDRESS], [utf8("emit")], ["conditional"], [2], [true], [1n], [4n]]);
   });
 });
 

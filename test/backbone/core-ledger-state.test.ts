@@ -14,7 +14,6 @@ import {
   retainedStatesOf,
   revisionsOf,
   settleRun,
-  taggedAddress,
   writeBlockRows,
 } from "../../src/backbone/core-ledger-state/core-ledger-state.js";
 import { CORE_LEDGER_STATE_MIGRATIONS } from "../../src/backbone/core-ledger-state/sql.js";
@@ -310,8 +309,8 @@ describe("core-ledger-state's parts", () => {
       5n,
       Uint8Array.of(0x73, 3),
     ]);
-    expect(statements[2]?.params).toEqual([5n, [0n, 0n], [0, 1], [true, false]]);
-    expect(statements[3]?.params.slice(0, 4)).toEqual([5n, [0n, 0n, 2n], [0n, 1n, 0n], ["zswap-output", "param-change", "contract-deploy"]]);
+    expect(statements[2]?.params).toEqual([5n, [0, 0], [0, 1], [true, false]]);
+    expect(statements[3]?.params.slice(0, 4)).toEqual([5n, [0, 0, 2], [0, 1, 0], ["zswap-output", "param-change", "contract-deploy"]]);
     // A zswap output's evidence and ciphertext, null for the other kinds.
     expect(statements[3]?.params.slice(11)).toEqual([["ciphertext", null, null], [CIPHERTEXT, null, null]]);
 
@@ -427,16 +426,38 @@ describe("core-ledger-state's parts", () => {
     const { p: t, asked: off } = bound(applied(4n).stateRoot, applied(4n));
     await applyBlock(t, { ...block(4n, items), active: () => false }, reading([{ ms: 1n }], { state: { ledger_version: "v8" }, deployed: [hash(1)] }));
     expect(off[1]).toMatchObject({ apply: { contracts: [] } });
-    // An address that is not the ledger's tagged serialization of one fails the block.
-    const bare = { ...items, "chain-events": [{ pallet: "Midnight", name: "ContractMaintain", fields: { contract_address: hash(4) } }] };
-    const { p: u } = bound(applied(3n).stateRoot, applied(3n));
-    await expect(applyBlock(u, { ...block(3n, bare), active: () => true }, reading([{ ms: 1n }]))).rejects.toThrow(/not the ledger's tagged serialization/);
-    const none = { ...items, "chain-events": [{ pallet: "Midnight", name: "ContractMaintain", fields: { tx_hash: hash(1) } }] };
-    const { p: v } = bound(applied(3n).stateRoot, applied(3n));
-    await expect(applyBlock(v, { ...block(3n, none), active: () => true }, reading([{ ms: 1n }]))).rejects.toThrow(/without its contract_address/);
-    expect(taggedAddress(tagged(hash(5)))).toEqual(hash(5));
-    expect(() => taggedAddress(Uint8Array.from([...Buffer.from("midnight:contract-address[v2]:", "latin1"), 1, 2]))).toThrow(/tagged serialization/);
-    expect(() => taggedAddress(Uint8Array.from([...Buffer.from("midnight:coin-public-key[v1]:", "latin1"), ...hash(5)]))).toThrow(/tagged serialization/);
+  });
+
+  it("halts with chain-event-shape on a ContractMaintain whose fields are not exactly the protocol's, a [v3] address among them", async () => {
+    const tag = (text: string, bytes: Uint8Array) => Uint8Array.from([...Buffer.from(text, "latin1"), ...bytes]);
+    const tagged = (address: Uint8Array) => tag("midnight:contract-address[v2]:", address);
+    const parsed = { ledger: "v9", transactions: [{ index: 0, segments: [{ segment: 1, calls: [{ address: hash(9), entryPoint: Uint8Array.of(1) }], deploys: [] }] }] };
+    const items = { "block-parsed": parsed, "tx-results": ["success"] };
+    // An untagged address, another tag, a short address, a missing field, an extra one.
+    const odd = [
+      { tx_hash: hash(1), contract_address: hash(4) },
+      { tx_hash: hash(1), contract_address: tag("midnight:contract-address[v3]:", hash(4)) },
+      { tx_hash: hash(1), contract_address: tag("midnight:coin-public-key[v1]:", hash(4)) },
+      { tx_hash: hash(1), contract_address: tagged(Uint8Array.of(1, 2)) },
+      { tx_hash: hash(1) },
+      { tx_hash: hash(1), contract_address: tagged(hash(4)), fee: 1n },
+    ];
+    for (const fields of odd) {
+      const changed = { ...items, "chain-events": [{ pallet: "Midnight", name: "ContractMaintain", index: 2, fields }] };
+      const { p: u } = bound(applied(3n).stateRoot, applied(3n));
+      const failed = applyBlock(u, { ...block(3n, changed), active: () => true }, reading([{ ms: 1n }]));
+      await expect(failed).rejects.toBeInstanceOf(UmbraError);
+      await expect(failed).rejects.toMatchObject({
+        code: "chain-event-shape",
+        message: expect.stringMatching(/^block 3: event 2, Midnight::ContractMaintain, does not have the shape the protocol defines .*the contract it maintains is not known$/),
+        details: { height: 3n, eventIndex: 2, event: "Midnight::ContractMaintain" },
+      });
+    }
+    // The same block with a [v2] address of 32 bytes is applied.
+    const exact = { ...items, "chain-events": [{ pallet: "Midnight", name: "ContractMaintain", index: 2, fields: { tx_hash: hash(1), contract_address: tagged(hash(4)) } }] };
+    const { p: v, asked } = bound(applied(3n).stateRoot, applied(3n));
+    await applyBlock(v, { ...block(3n, exact), active: () => true }, reading([{ ms: 1n }]));
+    expect(asked[1]).toMatchObject({ apply: { contracts: [hash(4), hash(9)] } });
   });
 
   it("publishes its retained states at on-start-db: the window at a cursor, a load inside it, state-not-retained outside", async () => {
