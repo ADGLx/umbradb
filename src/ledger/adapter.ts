@@ -94,6 +94,7 @@ import type {
   ParsedTransaction,
   StateHandle,
   StateSummary,
+  TransactionContractKey,
   TransactionResult,
   UnreadParameterValues,
   UnreadUnshieldedChanges,
@@ -1114,11 +1115,49 @@ export function createLedgerAdapter(spec: AdapterSpec): LedgerPackage {
     return { segments, unshielded: unread ?? [...guaranteed, ...fallible] };
   }
 
+  /**
+   * The contracts of `listed` (hexadecimal addresses) that `transaction` touched, given which of its segments
+   * `succeeded` ({@link ApplyInput.transactionContracts}), read from its native intents: each action's kind, its
+   * intent's segment and, for a call, whether it has a guaranteed transcript.
+   */
+  function touchedOf(transaction: RawTransaction, succeeded: (segment: number) => boolean, listed: ReadonlySet<string>): Set<string> {
+    const touched = new Set<string>();
+    for (const [segment, intent] of transaction.intents ?? new Map<number, RawIntent>()) {
+      const actions = intent.actions;
+      for (const action of actions) {
+        const isCall = action instanceof raw.ContractCall;
+        if (isCall || action instanceof raw.ContractDeploy || action instanceof raw.MaintenanceUpdate) {
+          const address = (action as { address: string }).address.toLowerCase();
+          if (listed.has(address) && !touched.has(address)) {
+            let applied = succeeded(segment);
+            if (!applied && isCall) {
+              // A guaranteed transcript runs in segment 0, whatever its intent's segment.
+              const transcript = (action as { guaranteedTranscript: unknown }).guaranteedTranscript;
+              applied = transcript !== undefined && succeeded(0);
+              freeGot(transcript);
+            }
+            if (applied) touched.add(address);
+          }
+        }
+        // New objects of the getters, freed at once (see `fallibleSegments`).
+        freeGot(action);
+      }
+      freeGot(intent);
+    }
+    return touched;
+  }
+
   function apply(handle: StateHandle, input: ApplyInput): AppliedBlock {
     const outcomes = input.outcomes;
     if (outcomes !== undefined && outcomes.length !== input.transactions.length) {
       throw new RangeError(
         `block ${input.height}: ${outcomes.length} chain outcomes for ${input.transactions.length} transactions`,
+      );
+    }
+    const listedContracts = input.transactionContracts;
+    if (listedContracts !== undefined && listedContracts.length !== input.transactions.length) {
+      throw new RangeError(
+        `block ${input.height}: contract lists for ${listedContracts.length} transactions, and it has ${input.transactions.length}`,
       );
     }
     const strictness = new raw.WellFormedStrictness();
@@ -1136,6 +1175,7 @@ export function createLedgerAdapter(spec: AdapterSpec): LedgerPackage {
     const results: TransactionResult[] = [];
     const events: LedgerEvent[] = [];
     const logs: VmLog[] = [];
+    const transactionKeys: TransactionContractKey[] = [];
     // The states this call makes; all but the one it returns are freed.
     const made: RawState[] = [];
     let state = asRaw(handle);
@@ -1230,8 +1270,10 @@ export function createLedgerAdapter(spec: AdapterSpec): LedgerPackage {
         state = next;
         regularApplied = true;
         fullness = addCosts(fullness, cost);
+        let succeeded: (segment: number) => boolean;
         if (result.type === "success") {
           results.push({ outcome: "success", segments: segments.map((segment) => ({ segment, success: true })) });
+          succeeded = () => true;
         } else {
           // `successfulSegments` is true for the segments that failed (`ledger-wasm/src/tx.rs`: `v.is_err()`; issue
           // 00018-wasm-successful-segments-are-failed-segments).
@@ -1239,6 +1281,20 @@ export function createLedgerAdapter(spec: AdapterSpec): LedgerPackage {
           results.push({
             outcome: "partial",
             segments: failed.map(([segment, isFailed]) => ({ segment, success: !isFailed })),
+          });
+          // Segment 0 succeeded in every result that is not a failure, listed or not.
+          const failedSegments = new Set(failed.filter(([, isFailed]) => isFailed).map(([segment]) => segment));
+          succeeded = (segment) => !failedSegments.has(segment);
+        }
+        const listed = listedContracts?.[index] ?? [];
+        if (listed.length > 0) {
+          const touched = timed("touched", () => touchedOf(transaction, succeeded, new Set(listed.map(hexText))));
+          timed("transactionKeys", () => {
+            for (const address of touched) {
+              // Taken now: the key holds its node until the next flush, after `next` is freed with the block's states.
+              const stateKey = raw.contractStateKey(next, bytesOf(address));
+              if (stateKey !== null) transactionKeys.push({ address: bytesOf(address), txIndex: index, stateKey });
+            }
           });
         }
         timed("events", () => collect(result.events, index));
@@ -1250,7 +1306,13 @@ export function createLedgerAdapter(spec: AdapterSpec): LedgerPackage {
       const serialized = afterParameters.serialize();
       const parameterValues = parameterValuesOf(afterParameters, serialized);
       free(afterParameters);
-      return { state: asHandle(after), output: { results, events, logs, parameters: serialized, parameterValues } };
+      // By address bytes, then transaction index: the keys were taken in transaction order, and the sort is stable.
+      transactionKeys.sort((a, b) => Buffer.compare(a.address, b.address));
+      return {
+        state: asHandle(after),
+        output: { results, events, logs, parameters: serialized, parameterValues },
+        transactionKeys,
+      };
     } finally {
       for (const intermediate of made) free(intermediate);
       free(strictness);
