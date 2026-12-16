@@ -16,7 +16,7 @@ import {
   settleRun,
   writeBlockRows,
 } from "../../src/backbone/core-ledger-state/core-ledger-state.js";
-import { CORE_LEDGER_STATE_MIGRATIONS } from "../../src/backbone/core-ledger-state/sql.js";
+import { CORE_LEDGER_STATE_MIGRATIONS, type LedgerTree, type TreeValue, type TreeValues } from "../../src/backbone/core-ledger-state/sql.js";
 import type { BlockWriteHandle } from "../../src/db/api.js";
 import { UmbraError } from "../../src/db/errors.js";
 import { type Statement, statementText } from "../../src/db/repeated-statements.js";
@@ -74,6 +74,16 @@ function applied(height: bigint, rest: Partial<AppliedState> = {}): AppliedState
     contracts: [],
     batch: { inserts: [], rootCounts: [] },
     ...rest,
+  };
+}
+
+/** The three trees `a`'s summary gives, as `writeBlockRows` takes them. */
+function treesOf(a: AppliedState): TreeValues {
+  const { summary } = a;
+  return {
+    zswap: { firstFree: summary.zswapFirstFree, root: summary.zswapRoot },
+    "dust-commitment": { firstFree: summary.dustCommitmentFirstFree, root: summary.dustCommitmentRoot },
+    "dust-generation": { firstFree: summary.dustGenerationFirstFree, root: summary.dustGenerationRoot },
   };
 }
 
@@ -151,7 +161,7 @@ function reading(
       // Reclamation's tables: no row, no count, the queue empty.
       if (/FROM core_ledger_state\.(nodes|ref_counts|root_counts|unreferenced)/.test(sql)) return [];
       // The contracts deployed below a block, which are read at F (the first v9 block after v8 blocks).
-      if (sql.includes("kind = 'contract-deploy'")) return (rest.deployed ?? []).map((address) => ({ contract_address: address }));
+      if (sql.includes("FROM core_ledger_state.contract_deploys")) return (rest.deployed ?? []).map((address) => ({ contract_address: address }));
       if (sql.includes("height >= $1")) {
         const [from, to] = params as [bigint, bigint];
         if (rest.keys !== undefined) return rest.keys(from, to);
@@ -274,49 +284,65 @@ describe("core-ledger-state's parts", () => {
     const statements: { sql: string; params: unknown[] }[] = [];
     const w = { execute: async (sql: string, params: unknown[] = []) => (statements.push({ sql, params }), 1) };
     const inserts = Array.from({ length: 3 }, (_, i) => ({ key: hash(i), data: Uint8Array.of(i), children: Uint8Array.of(0) }));
-    await writeBlockRows(
-      w,
-      applied(5n, {
-        batch: { inserts, rootCounts: [{ key: hash(1), delta: 1 }, { key: hash(2), delta: 0 }, { key: hash(3), delta: -1 }] },
-        output: {
-          results: [{ outcome: "partial", segments: [{ segment: 0, success: true }, { segment: 1, success: false }] }],
-          events: [
-            { transaction: 0, kind: "zswap-output", logicalSegment: 0, physicalSegment: 0, bytes: Uint8Array.of(1), nullifier: null, commitment: hash(9), treeIndex: 4n, contractAddress: null, evidence: "ciphertext", ciphertext: CIPHERTEXT, dust: null },
-            { transaction: 0, kind: "param-change", logicalSegment: 1, physicalSegment: 1, bytes: Uint8Array.of(2), nullifier: null, commitment: null, treeIndex: null, contractAddress: null, evidence: null, ciphertext: null, dust: null },
-            { transaction: 2, kind: "contract-deploy", logicalSegment: 1, physicalSegment: 1, bytes: Uint8Array.of(3), nullifier: null, commitment: null, treeIndex: null, contractAddress: hash(8), evidence: null, ciphertext: null, dust: null },
-          ],
-          logs: [],
-          parameters: Uint8Array.of(1),
-          parameterValues: { unread: "a test output" },
-        },
-      }),
-    );
+    const five = applied(5n, {
+      batch: { inserts, rootCounts: [{ key: hash(1), delta: 1 }, { key: hash(2), delta: 0 }, { key: hash(3), delta: -1 }] },
+      output: {
+        results: [{ outcome: "partial", segments: [{ segment: 0, success: true }, { segment: 1, success: false }] }],
+        events: [
+          { transaction: 0, kind: "zswap-output", logicalSegment: 0, physicalSegment: 0, bytes: Uint8Array.of(1), nullifier: null, commitment: hash(9), treeIndex: 4n, contractAddress: null, evidence: "ciphertext", ciphertext: CIPHERTEXT, dust: null },
+          { transaction: 0, kind: "param-change", logicalSegment: 1, physicalSegment: 1, bytes: Uint8Array.of(2), nullifier: null, commitment: null, treeIndex: null, contractAddress: null, evidence: null, ciphertext: null, dust: null },
+          { transaction: 2, kind: "contract-deploy", logicalSegment: 1, physicalSegment: 1, bytes: Uint8Array.of(3), nullifier: null, commitment: null, treeIndex: null, contractAddress: hash(8), evidence: null, ciphertext: null, dust: null },
+        ],
+        logs: [],
+        parameters: Uint8Array.of(1),
+        parameterValues: { unread: "a test output" },
+      },
+    });
+    // No trees stored before the block: every tree gets its row.
+    await writeBlockRows(w, five, treesOf(five), null);
     expect(statements.map((s) => s.sql.split(" ").slice(0, 3).join(" "))).toEqual([
       "WITH d AS",
       "INSERT INTO core_ledger_state.states",
+      "INSERT INTO core_ledger_state.zswap_tree",
+      "INSERT INTO core_ledger_state.dust_commitment_tree",
+      "INSERT INTO core_ledger_state.dust_generation_tree",
       "INSERT INTO core_ledger_state.segment_results",
-      "INSERT INTO core_ledger_state.events",
+      "INSERT INTO core_ledger_state.zswap_outputs",
+      "INSERT INTO core_ledger_state.contract_deploys",
+      "INSERT INTO core_ledger_state.other_events",
     ]);
     expect(statements[0]?.params).toEqual([[hash(1), hash(3)], [1, -1]]);
-    expect(statements[1]?.params).toEqual([
-      5n,
-      hash(0x40),
-      applied(5n).stateRoot,
-      3n,
-      Uint8Array.of(0x73, 1),
-      4n,
-      Uint8Array.of(0x73, 2),
-      5n,
-      Uint8Array.of(0x73, 3),
+    expect(statements[1]?.params).toEqual([5n, hash(0x40), applied(5n).stateRoot]);
+    expect(statements.slice(2, 5).map((s) => s.params)).toEqual([
+      [5n, 3n, Uint8Array.of(0x73, 1)],
+      [5n, 4n, Uint8Array.of(0x73, 2)],
+      [5n, 5n, Uint8Array.of(0x73, 3)],
     ]);
-    expect(statements[2]?.params).toEqual([5n, [0, 0], [0, 1], [true, false]]);
-    expect(statements[3]?.params.slice(0, 4)).toEqual([5n, [0, 0, 2], [0, 1, 0], ["zswap-output", "param-change", "contract-deploy"]]);
-    // A zswap output's evidence and ciphertext, null for the other kinds.
-    expect(statements[3]?.params.slice(11)).toEqual([["ciphertext", null, null], [CIPHERTEXT, null, null]]);
+    expect(statements[5]?.params).toEqual([5n, [0, 0], [0, 1], [true, false]]);
+    // Each transaction's events numbered from 0 in emission order across the kinds, with their segments.
+    expect(statements[6]?.params).toEqual([5n, [0], [0], [0], [0], [hash(9)], [4n], [null], ["ciphertext"], [CIPHERTEXT]]);
+    expect(statements[7]?.params).toEqual([5n, [2], [0], [1], [1], [hash(8)]]);
+    expect(statements[8]?.params).toEqual([5n, [0], [1], [1], [1], ["param-change"]]);
 
+    // The same trees as the block before: the states row only.
     statements.length = 0;
-    await writeBlockRows(w, applied(6n));
+    await writeBlockRows(w, applied(6n), treesOf(applied(6n)), treesOf(five));
     expect(statements.map((s) => s.sql.split(" ").slice(0, 3).join(" "))).toEqual(["INSERT INTO core_ledger_state.states"]);
+
+    // One tree that changed, by its size or by its root alone: that tree's row only.
+    const changed = (tree: LedgerTree, value: Partial<TreeValue>): TreeValues => ({ ...treesOf(five), [tree]: { ...treesOf(five)[tree], ...value } });
+    for (const [tree, value, table] of [
+      ["zswap", { firstFree: 4n }, "zswap_tree"],
+      ["dust-commitment", { root: Uint8Array.of(0x73, 9) }, "dust_commitment_tree"],
+      ["dust-generation", { firstFree: 6n }, "dust_generation_tree"],
+    ] as const) {
+      statements.length = 0;
+      await writeBlockRows(w, applied(7n), changed(tree, value), treesOf(five));
+      expect(statements.map((s) => s.sql.split(" ").slice(0, 3).join(" ")), tree).toEqual([
+        "INSERT INTO core_ledger_state.states",
+        `INSERT INTO core_ledger_state.${table}`,
+      ]);
+    }
   });
 
   it("gives its items as frozen plain data, and its on-db-write the block its on-compute applied, only that one", async () => {
@@ -326,7 +352,8 @@ describe("core-ledger-state's parts", () => {
     const { p, asked } = bound(applied(1n).stateRoot);
     const put = new Map<string, unknown>();
     const points = CORE_LEDGER_STATE.points;
-    const w = { execute: async () => 1 } as never;
+    // No tree stored below the block: its trees are all written.
+    const w = { execute: async () => 1, query: async () => [] } as never;
     await expect(points["on-db-write"]?.(p, block(1n), w, NO_TOPICS)).rejects.toThrow(/applied no such block/);
     await points["on-compute"]?.(p, block(1n), reading([{ ms: 1n }]) as never, { put: (k, v) => put.set(k, v) });
     expect([...put.keys()]).toEqual(["ledger-state", "ledger-events", "segment-results", "vm-logs"]);
@@ -499,48 +526,28 @@ describe("core-ledger-state's parts", () => {
     expect(created).toEqual(declared);
   });
 
-  it("stores the six tree values in states columns that are all NOT NULL", () => {
-    const states = /CREATE TABLE core_ledger_state\.states \(([\s\S]*?)\n\)/.exec(CORE_LEDGER_STATE_MIGRATIONS[0]!.sql)?.[1] ?? "";
-    const columns = new Map(states.split("\n").map((line) => [/^\s*([a-z_]+) /.exec(line)?.[1], line] as const));
-    for (const column of [
-      "zswap_first_free",
-      "zswap_root",
-      "dust_commitment_first_free",
-      "dust_commitment_root",
-      "dust_generation_first_free",
-      "dust_generation_root",
-    ]) {
-      expect(columns.get(column), column).toMatch(/ NOT NULL/);
-    }
-  });
-
-  it("writes each of the six to its own column on a database, which refuses a null in any of them", async () => {
+  it("writes each tree to its own table on a database, whose columns refuse a null", async () => {
     const statements: { sql: string; params: unknown[] }[] = [];
-    await writeBlockRows({ execute: async (sql: string, params: unknown[] = []) => (statements.push({ sql, params }), 1) }, applied(5n));
-    const [states] = statements;
-    expect(states?.sql).toMatch(/^INSERT INTO core_ledger_state\.states /);
+    await writeBlockRows({ execute: async (sql: string, params: unknown[] = []) => (statements.push({ sql, params }), 1) }, applied(5n), treesOf(applied(5n)), null);
     const db = await PGlite.create();
     try {
       await db.exec(`CREATE SCHEMA core_ledger_state;\n${CORE_LEDGER_STATE_MIGRATIONS[0]!.sql}`);
-      await db.query(states!.sql, states!.params);
-      const { rows } = await db.query(`SELECT zswap_first_free::text AS zswap_first_free, encode(zswap_root, 'hex') AS zswap_root,
-        dust_commitment_first_free::text AS dust_commitment_first_free, encode(dust_commitment_root, 'hex') AS dust_commitment_root,
-        dust_generation_first_free::text AS dust_generation_first_free, encode(dust_generation_root, 'hex') AS dust_generation_root
-        FROM core_ledger_state.states WHERE height = 5`);
+      for (const { sql, params } of statements) await db.query(sql, params);
+      const { rows } = await db.query(`SELECT 'zswap' AS tree, height::text, first_free::text, encode(root, 'hex') AS root FROM core_ledger_state.zswap_tree
+        UNION ALL SELECT 'dust-commitment', height::text, first_free::text, encode(root, 'hex') FROM core_ledger_state.dust_commitment_tree
+        UNION ALL SELECT 'dust-generation', height::text, first_free::text, encode(root, 'hex') FROM core_ledger_state.dust_generation_tree
+        ORDER BY tree`);
       // `applied`'s summary: first free indexes 3, 4, 5 and roots 0x7301, 0x7302, 0x7303, each another.
       expect(rows).toEqual([
-        {
-          zswap_first_free: "3",
-          zswap_root: "7301",
-          dust_commitment_first_free: "4",
-          dust_commitment_root: "7302",
-          dust_generation_first_free: "5",
-          dust_generation_root: "7303",
-        },
+        { tree: "dust-commitment", height: "5", first_free: "4", root: "7302" },
+        { tree: "dust-generation", height: "5", first_free: "5", root: "7303" },
+        { tree: "zswap", height: "5", first_free: "3", root: "7301" },
       ]);
-      for (let at = 4; at <= 8; at++) {
-        const params = states!.params.map((value, i) => (i === at ? null : i === 0 ? 6n : value));
-        await expect(db.query(states!.sql, params), `parameter $${at + 1}`).rejects.toThrow(/not-null constraint/);
+      for (const { sql, params } of statements.filter((s) => /_tree /.test(s.sql))) {
+        for (const at of [1, 2]) {
+          const nulled = params.map((value, i) => (i === at ? null : i === 0 ? 6n : value));
+          await expect(db.query(sql, nulled), `${sql.split(" ")[2]} parameter $${at + 1}`).rejects.toThrow(/not-null constraint/);
+        }
       }
     } finally {
       await db.close();

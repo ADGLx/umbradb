@@ -200,6 +200,19 @@ export const ERROR_CODES = [
    */
   "position-out-of-range",
   /**
+   * A block deploys a contract at an address `core_ledger_state.contract_deploys` already holds
+   * (`src/backbone/core-ledger-state/events.ts`): the unique index on the address refused it; `details { height,
+   * addresses }`. Processing halts at the block, with nothing of it stored. Not retryable.
+   */
+  "duplicate-contract-address",
+  /**
+   * A Dust generation update whose record does not agree with its first coin, found by its generation index within its
+   * ledger era, or that finds none; or a first coin whose record is created spent (`src/backbone/core-dust-generations/`);
+   * `details { height, transaction, eventIndex, field }`. Processing halts at the block, with nothing of it stored. Not
+   * retryable.
+   */
+  "dust-generation-mismatch",
+  /**
    * A finalized-head notification names another block at a height whose finalized block the indexer already knows
    * (the database's, or a finalized hash it read) (`src/backbone/core-block-fetch/`). Processing halts.
    */

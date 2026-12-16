@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { nodeSourceOf } from "../../../src/backbone/core-block-fetch/index.js";
 import { CORE_LEDGER_PARAMETERS } from "../../../src/backbone/core-ledger-parameters/core-ledger-parameters.js";
-import { EVENTS_TABLE } from "../../../src/backbone/core-ledger-state/sql.js";
+import { ZSWAP_OUTPUTS_TABLE } from "../../../src/backbone/core-ledger-state/sql.js";
 import { shieldedRegistryOf } from "../../../src/features/mod-shielded/mod-shielded.js";
 import { defineModule, type ModuleDeclaration } from "../../../src/modules/declaration.js";
 import type { RecordSource } from "../../../src/private-sync/tables/follow/index.js";
@@ -112,13 +112,13 @@ export function storedTablePart(id = "test-commitments-table"): ModuleDeclaratio
   };
   const commitmentsUpTo = async (read: RowRead, height: number, first: number, end: number): Promise<Uint8Array[]> => {
     const rows = await read.query(
-      `SELECT commitment FROM ${EVENTS_TABLE} WHERE kind = 'zswap-output' AND height <= $1::bigint AND tree_index >= $2::bigint AND tree_index < $3::bigint ORDER BY tree_index`,
+      `SELECT commitment FROM ${ZSWAP_OUTPUTS_TABLE} WHERE height <= $1::bigint AND tree_index >= $2::bigint AND tree_index < $3::bigint ORDER BY tree_index`,
       [height, first, end],
     );
     return rows.map((row) => recordOf(row.commitment));
   };
   const countAt = async (read: RowRead, height: number): Promise<number> => {
-    const [row] = await read.query(`SELECT count(*)::int AS n FROM ${EVENTS_TABLE} WHERE kind = 'zswap-output' AND height <= $1::bigint`, [height]);
+    const [row] = await read.query(`SELECT count(*)::int AS n FROM ${ZSWAP_OUTPUTS_TABLE} WHERE height <= $1::bigint`, [height]);
     return Number(row!.n);
   };
   const builder: SubmoduleBuilder = {
@@ -132,7 +132,7 @@ export function storedTablePart(id = "test-commitments-table"): ModuleDeclaratio
       return { files: {}, sources: { commitments: source } };
     },
     async block({ height, read }: BuilderBlock) {
-      const rows = await read.query(`SELECT commitment FROM ${EVENTS_TABLE} WHERE kind = 'zswap-output' AND height = $1::bigint ORDER BY tx_index, event_index`, [height]);
+      const rows = await read.query(`SELECT commitment FROM ${ZSWAP_OUTPUTS_TABLE} WHERE height = $1::bigint ORDER BY tx_index, event_index`, [height]);
       return { changes: { commitments: { appended: rows.map((row) => recordOf(row.commitment)) } } };
     },
     async close() {},

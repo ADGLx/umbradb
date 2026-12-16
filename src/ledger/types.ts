@@ -473,8 +473,8 @@ export interface ParsedTransaction {
 }
 
 /**
- * What `core_ledger_state.states` stores of a state besides its key and root: the first free index and the root of the
- * zswap commitment tree, the DUST commitment tree and the DUST generation tree. They are read as the official indexer
+ * What `core-ledger-state` stores of a state besides its key and root, in its three tree tables: the first free index
+ * and the root of the zswap commitment tree, the DUST commitment tree and the DUST generation tree. They are read as the official indexer
  * reads them from the ledger's Rust state: each root is its tree's root after `rehash()`, in the ledger's untagged
  * serialization (from the vendored packages' patched `stateTrees`). None is null.
  */
@@ -560,7 +560,7 @@ export interface LedgerPackage {
   networkIdOf(state: StateHandle): string;
   /** Compared with `midnight_ledgerStateRoot`. */
   stateRoot(state: StateHandle): Uint8Array;
-  /** What `core_ledger_state.states` stores of the state besides its key and root. */
+  /** What `core-ledger-state` stores of the state besides its key and root (its tree tables). */
   stateSummary(state: StateHandle): StateSummary;
   /**
    * Frees now the WebAssembly memory of a state the worker no longer holds (wasm-bindgen's `free`). The handle must

@@ -32,8 +32,9 @@ for (const backend of ROWS_BACKENDS) {
       const { chain, old } = chainOf();
       const db = await backend.database(chain);
       try {
-        // The earlier era's rows at heights 0 to 5, then this era's (no state row twice: the earlier era's states are its).
-        const earlier = old.storedRows(0).inserts.filter(([sql]) => !sql.includes("core_ledger_state.states"));
+        // The earlier era's rows at heights 0 to 5, then this era's (no state or tree row twice: the current chain's are
+        // the stored ones).
+        const earlier = old.storedRows(0).inserts.filter(([sql]) => !sql.includes("core_ledger_state."));
         for (const [sql, params] of earlier) await db.read.query(sql, params.map((v) => (v instanceof Uint8Array ? Buffer.from(v) : typeof v === "bigint" ? v.toString() : v)));
         await db.write(chain);
         const q = db.read.query.bind(db.read);
@@ -47,8 +48,8 @@ for (const backend of ROWS_BACKENDS) {
           expect(plain(await rows.updates(q, from, to)), `updates ${from}..${to}`).toEqual(plain(await chain.updates(q, from, to)));
           expect(await rows.updateCount(q, from, to)).toBe(await chain.updateCount(q, from, to));
         }
-        for (const h of [6, 20, chain.head]) expect(await rows.treeSize(q, h)).toBe(chain.sizes[h]);
-        await expect(rows.treeSize(q, chain.head + 1)).rejects.toThrow(/no ledger state/);
+        for (const h of [6, 20, chain.head]) expect(await rows.treeSize(db.read, h)).toBe(chain.sizes[h]);
+        await expect(rows.treeSize(db.read, chain.head + 1)).rejects.toThrow(/above the committed height/);
         for (const height of [chain.head - 2, chain.head - 1, chain.head]) {
           const count = chain.count(height);
           for (const [first, end] of [

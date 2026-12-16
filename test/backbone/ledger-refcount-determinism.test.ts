@@ -51,7 +51,7 @@ describe.each(PROCESS_BACKENDS)("determinism across worker histories on the DAG 
   beforeAll(() => backend.start(), 180_000);
   afterAll(() => backend.stop(), 60_000);
 
-  it("a run that never restarts keeps a rewritten node's old child list and one restarted before each rewrite writes the new one; their nodes rows differ, and after every block their node sets, root_counts, rows of states, segment_results and events, core_digest.tables and contents hashes are equal", async () => {
+  it("a run that never restarts keeps a rewritten node's old child list and one restarted before each rewrite writes the new one; their nodes rows differ, and after every block their node sets, root_counts, rows of states, segment_results, ledger events and trees, core_digest.tables and contents hashes are equal", async () => {
     const never = await dagHistory(await backend.database(), "keeps-old-copy");
     const restarted = await dagHistory(await backend.database(), "keeps-old-copy", RESTARTS);
 

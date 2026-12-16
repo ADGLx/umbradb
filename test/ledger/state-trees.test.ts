@@ -26,8 +26,8 @@ import { STAGENET } from "./v9-rc3-checks.js";
  * which keeps the Poseidon pre-computation between hashes) hashes as the unpatched crate does: the first hash in a
  * fresh module, and the hashes after it, which by the patch's source take a kept copy.
  *
- * The stored rows (`core_ledger_state.states`, none null at every height) are tested in `test/backbone/`, over the
- * recorded tape ranges from genesis. The rebuilt packages' `SHA256SUMS` are tested in `vendored-ledger-files.test.ts`
+ * The stored rows (the tree tables, a row at the first height and at each change) are tested in `test/backbone/`, over
+ * the recorded tape ranges from genesis. The rebuilt packages' `SHA256SUMS` are tested in `vendored-ledger-files.test.ts`
  * and `package-identity.test.ts`.
  */
 

@@ -858,23 +858,38 @@ configSchema: z.object({
   outputs, deploys, DUST events, …); `segment-results` (per transaction, its outcome and each segment's success);
   `vm-logs` (the contract logs of the applied segments; none on ledger `v8`).
 - **Ledger events.** `ledger-events` is an array of `LedgerEvent` (a type of the package entry), one per event in
-  application order, and `core_ledger_state.events` (a public table) holds the same, one row each keyed
-  `(height, tx_index, event_index)`: `kind`, `logical_segment`, `physical_segment`, `bytes` (the ledger's serialization
-  of the event), and what is read from it — `nullifier` (a zswap input's, a DUST spend's), `commitment` (a zswap
-  output's, a DUST spend's new one), `tree_index` (a zswap output's position in the commitment tree, a DUST spend's
-  commitment index, a DUST initial UTXO's generation index), `contract_address`, and, for a `zswap-output` only:
-  - `evidence` (`ZswapEvidence`): `ciphertext` (the coin encrypted to its recipient), `public` (the coin and
-    recipient in the clear, which only the ledger's shielded treasury payment makes, disabled in every ledger this
-    build carries) or `none` (the sender left the ciphertext out, as for an output a contract owns); null for every
-    other kind;
-  - `ciphertext`: for `ciphertext` evidence, its 224 bytes, null otherwise: the sender's one-time point in its 32-byte
-    compressed encoding, then six elements, each its 32-byte little-endian integer. Element 0 encrypts 0, which is
-    the recipient's ownership test (point × encryption secret → `k = Poseidon(k*.x, k*.y)`; element 0 =
-    `Poseidon(k, 0)`); elements 1–5 encrypt the coin's nonce, token type and value.
-  The table's constraints keep them consistent (`evidence` set exactly for zswap outputs, `ciphertext` exactly for
-  `ciphertext` evidence, 224 bytes). A database synced by a build without these columns is synced again: the
-  migration that adds them refuses one whose events table holds any row.
-- **A Dust event's values.** In the item (not in `core_ledger_state.events`), a `LedgerEvent` of a Dust kind applied
+  application order, each with its `bytes` (the ledger's serialization of the event, in the item only). The item
+  `ledger-events` lists the public tables that store them by kind, each row keyed `(height, tx_index, event_index)` with
+  `logical_segment` and `physical_segment`. `event_index` is the event's number among its transaction's ledger events in
+  emission order, from 0, every kind counted but contract logs (which `vm-logs` holds), whether or not a table here
+  stores its kind: a Dust event keeps its number, and the number is the same with or without the Dust modules.
+  - `core_ledger_state.zswap_inputs`: `nullifier`, `contract_address` (the contract that owns the coin, else null).
+  - `core_ledger_state.zswap_outputs`: `commitment`, `tree_index` (its position in the commitment tree),
+    `contract_address`, and:
+    - `evidence` (`ZswapEvidence`): `ciphertext` (the coin encrypted to its recipient), `public` (the coin and
+      recipient in the clear, which only the ledger's shielded treasury payment makes, disabled in every ledger this
+      build carries) or `none` (the sender left the ciphertext out, as for an output a contract owns);
+    - `ciphertext`: for `ciphertext` evidence, its 224 bytes, null otherwise: the sender's one-time point in its
+      32-byte compressed encoding, then six elements, each its 32-byte little-endian integer. Element 0 encrypts 0,
+      which is the recipient's ownership test (point × encryption secret → `k = Poseidon(k*.x, k*.y)`; element 0 =
+      `Poseidon(k, 0)`); elements 1–5 encrypt the coin's nonce, token type and value.
+
+    The table's constraints keep them consistent (`ciphertext` exactly for `ciphertext` evidence, 224 bytes).
+  - `core_ledger_state.contract_deploys`: `contract_address`, unique: an address is the hash of a deploy's initial
+    state and nonce, so a chain never deploys one twice, and a block that would store one again halts with
+    `duplicate-contract-address`.
+  - `core_ledger_state.other_events`: `kind`, for a known kind with no table of its own (`param-change`).
+
+  The Dust kinds are stored only by the two Dust modules below, from ledger 9 on; a ledger 8 zswap event is stored as a
+  ledger 9 one. A kind the ledger adapter does not know stops the block.
+- **The trees.** The `ledger-state` item lists `core_ledger_state.states` (`height`, `state_key`, `state_root`) and
+  one table per tree, `zswap_tree`, `dust_commitment_tree` and `dust_generation_tree`, each `(height) → first_free,
+  root`, with a row at the first stored height and at each height where that tree's size or root changed. The tree
+  after block `h` is its last row at or below `h`: read it with `treeAt(read, tree, h)` (`core-ledger-state/sql.ts`),
+  which gives `{ since, firstFree, root }` (`since`, the height of that row) and refuses a height above the committed
+  height the read sees, a height no `core-ledger-state` configuration entry covers, and one with no row at or below it.
+  A root is the ledger's untagged serialization (a SCALE compact integer).
+- **A Dust event's values.** In the item (not in the ledger event tables), a `LedgerEvent` of a Dust kind applied
   with ledger 9 or later also has `dust` (`DustEventFields`, types of the package entry): a spend's `DustSpend`, a first
   coin's `DustFirstCoin`, a generation update's `DustGenerationUpdate`; null for every other kind and for every event of
   ledger 8, whose Dust state the fork to ledger 9 wiped. They are the event as it is: where the ledger makes two values
@@ -890,26 +905,33 @@ configSchema: z.object({
   state and zswap state after the block. Its `block` item `contract-states` holds the same rows.
 - **Dust event values.** Two modules (each needs `core-ledger-state`; from 0 or a restored backup; either runs without
   the other) store each Dust event of ledger 9 or later as values, from the `dust` of the `ledger-events` item; a block
-  of ledger 8 has no row. Every row is keyed `(height, tx_index, event_index)` as the event's row of
-  `core_ledger_state.events`. Field elements are 32 bytes little-endian, times whole seconds since 1970, values
+  of ledger 8 has no row. Every row is keyed `(height, tx_index, event_index)`, the event's number among its
+  transaction's ledger events (as above), with the event's `logical_segment` and `physical_segment`. Field elements are
+  32 bytes little-endian, times whole seconds since 1970, values
   `numeric` (specks of Dust, stars of Night); the formats are in
   [`private-sync/dust/events.md`](private-sync/dust/events.md).
   - `core-dust-spends`: `core_dust_spends.spends` (`nullifier`, `declared_time`, `fee`, `commitment`,
     `commitment_index`). Its `block` item `dust-spends`, read with `dustSpendsItemOf(block)`, holds the same rows
-    (`DustSpendRow`: the values with `transaction` and `eventIndex`).
+    (`DustSpendRow`: the values with `transaction`, `eventIndex`, `logicalSegment` and `physicalSegment`).
   - `core-dust-generations`: `core_dust_generations.first_coins` (`initial_value`, `owner`, `nonce`, `initial_nonce`,
-    `creation_time`, `commitment_index`, `commitment`, `generation_index`, `night_value`, `dtime`, `generation_leaf`)
-    and `core_dust_generations.updates` (`generation_index`, `dtime`, `night_value`, `owner`, `initial_nonce`,
-    `generation_leaf`), both indexed by `(generation_index, height)`. Its `block` item `dust-generations`, read with
-    `dustGenerationsItemOf(block)`, is `{ firstCoins, updates }` (`DustGenerations`), rows of what the tables store
-    (`DustFirstCoinRow`, `DustGenerationUpdateRow`, each with `transaction` and `eventIndex`).
+    `creation_time`, `commitment_index`, `commitment`, `generation_index`, `night_value`, `generation_leaf`) and
+    `core_dust_generations.updates` (`generation_index`, `dtime`, `generation_leaf`), both indexed by
+    `(generation_index, height)`. A first coin's record is unspent when created, so its `dtime` is not stored (it is
+    null); an update's record is its first coin's but for `dtime`, so its `owner`, `initial_nonce` and `night_value` are
+    not stored either: read them from the first coin of the same `generation_index` stored from the first height of
+    the update's Dust era (`LedgerEras.eraStart`; generation indexes start again from 0 after the fork from ledger 8 to
+    9). Its `block` item `dust-generations`, read with `dustGenerationsItemOf(block)`, is `{ firstCoins, updates }`
+    (`DustGenerations`; `DustFirstCoinRow` without `dtime`, `DustGenerationUpdateRow` with the record's values, each
+    with `transaction`, `eventIndex` and the segments).
   A first coin's `commitment` and `generation_leaf` are computed by the ledger adapter with the block's package; an
   update's `generation_index` is read from its insertion path. Each module checks what it stores against what
   `core-ledger-state` extracted of the same event (a spend's nullifier, commitment and position; a first coin's
   generation index) and fails the block on a difference. `core-dust-generations` also fails the block on an event
   whose values disagree as the ledger never makes them (a first coin's record with another owner or initial nonce, a
   `seq` other than 0; an update without a `dtime`, with a path of another length than 32, or with a leaf other than its
-  record's hash), naming the event and the field; a server without it applies such a block. Both modules fail the
+  record's hash), naming the event and the field; a server without it applies such a block. It halts with
+  `dust-generation-mismatch` on a first coin whose `dtime` is set, an update with no first coin in its era, and an
+  update whose owner, initial nonce or Night value is not its first coin's. Both modules fail the
   block on a Dust event whose values the adapter did not read (`UnreadDustFields`), with the adapter's reason; a server
   without them applies it.
 - **Ledger parameters.** The `ledger-state` item also has `parameterValues`: what the ledger adapter read of the
@@ -1081,10 +1103,10 @@ const then = await metadata.read(read, "token-1", block.height - 10n);  // as of
 - **`on-start-db`** runs at every start after your migrations, in its own transaction under your role: make it
   idempotent, and change schemas in migrations, not there.
 - **Indexes on another part's tables** (`tableIndexes`). A migration cannot index a table it does not own, such as
-  `core_ledger_state.events`. Declare the index instead, on an item you require or may use:
+  `core_ledger_state.zswap_outputs`. Declare the index instead, on an item you require or may use:
 
   ```ts
-  tableIndexes: [{ item: "ledger-events", table: "events", columns: ["contract_address", "height"],
+  tableIndexes: [{ item: "ledger-events", table: "zswap_outputs", columns: ["contract_address", "height"],
                    where: "contract_address IS NOT NULL" }],
   ```
 
@@ -1576,11 +1598,13 @@ Settings: `contracts` (each `contract` and an optional `fieldOffset`, else found
 being `{ contract, key }` with `key` the account's X25519 secret, whose public key is its `enc_key`. `key` may instead
 list up to 8 secrets, the current one and earlier ones, for coins sealed before a key rotation and not re-sealed since.
 It opens the account's inbox entries with `src/standards/passport/` (no ledger package), and holds each described coin
-whose commitment `core_ledger_state.events` has as an output to the account and whose nullifier it has not as an input,
+whose commitment `core_ledger_state.zswap_outputs` has as an output to the account and whose nullifier
+`core_ledger_state.zswap_inputs` has not as an input,
 by color and exact, as the asset `shielded:0x<color>`. Its unshielded holdings are the account's `unshielded_balances`,
 a lower bound, as `unshielded:0x<color>`: the ledger's shielded and unshielded tokens of one color are different
 tokens. It declares the
-index `(contract_address, height) WHERE contract_address IS NOT NULL` on `ledger-events` (§14). Setting (operational):
+index `(contract_address, height) WHERE contract_address IS NOT NULL` on `ledger-events`' `zswap_inputs` and
+`zswap_outputs` (§14). Setting (operational):
 `maxInboxEntries`, past which an account is refused, as anyone can append an entry. Each account is its own contract, so
 its decoded state and opened entries live in the session's cache, which the hub bounds, not in a cache per contract.
 

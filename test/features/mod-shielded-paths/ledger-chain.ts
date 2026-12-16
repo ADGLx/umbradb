@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 
 import { ledgerTreeHash } from "../../../src/ledger/merkle-hash.js";
-import { CORE_LEDGER_STATE_MIGRATIONS } from "../../../src/backbone/core-ledger-state/sql.js";
 import { type MerklePath, TREE_DEPTH, type TreeHash } from "../../../src/private-sync/merkle/index.js";
 import { RAW } from "../../ledger/adapter-fixtures.js";
+import { ledgerStateSchema, STATE_ROW_SQL, TreeRows } from "../../backbone/ledger-state-rows.js";
 
 /**
  * A shielded chain made with the ledger's own Zswap chain state (the vendored `v9` package), for the paths acceptance
@@ -29,7 +29,7 @@ export const blockTime = (height: number): Date => new Date(T0_MS + 6_000 * heig
 const le = (bytes: Uint8Array): bigint => bytes.reduceRight((acc, b) => (acc << 8n) | BigInt(b), 0n);
 const leBytes = (value: bigint): Uint8Array => Uint8Array.from({ length: 32 }, (_, i) => Number((value >> BigInt(8 * i)) & 0xffn));
 
-/** A SCALE compact integer (`ScaleBigInt`): the form `core_ledger_state.states` stores a root in. */
+/** A SCALE compact integer (`ScaleBigInt`): the form `core-ledger-state`'s tree tables store a root in. */
 export function scaleCompact(value: bigint): Uint8Array {
   if (value < 1n << 6n) return Uint8Array.of(Number(value << 2n));
   if (value < 1n << 14n) {
@@ -157,22 +157,27 @@ export class LedgerChain {
 
   /** The statements that create `core-ledger-state`'s tables (its migrations) and write this chain's rows into them. */
   storedRows(): { readonly schema: string; readonly inserts: readonly (readonly [string, unknown[]])[] } {
-    const schema = ["CREATE SCHEMA core_ledger_state;", ...CORE_LEDGER_STATE_MIGRATIONS.map((m) => m.sql)].join("\n");
+    const schema = ledgerStateSchema();
     const inserts: [string, unknown[]][] = [];
-    const event =
-      "INSERT INTO core_ledger_state.events (height, tx_index, event_index, kind, logical_segment, physical_segment, bytes, " +
-      "commitment, tree_index, evidence) VALUES ($1, $2, $3, 'zswap-output', 0, 0, $4, $5, $6, 'none')";
-    const state =
-      "INSERT INTO core_ledger_state.states (height, state_key, state_root, zswap_first_free, zswap_root, dust_commitment_first_free, " +
-      "dust_commitment_root, dust_generation_first_free, dust_generation_root) VALUES ($1, $2, $3, $4, $5, 0, $6, 0, $6)";
+    const output =
+      "INSERT INTO core_ledger_state.zswap_outputs (height, tx_index, event_index, logical_segment, physical_segment, commitment, " +
+      "tree_index, evidence) VALUES ($1, $2, $3, 0, 0, $4, $5, 'none')";
+    const trees = new TreeRows();
+    const zero = Uint8Array.of(0);
     for (let h = 0; h <= this.head; h++) {
       for (let p = this.firstOf(h); p < this.sizes[h]!; p++) {
-        // One transaction a block, its outputs in tree order; a filler event's bytes.
-        const c = this.coins[p]!.commitment;
-        inserts.push([event, [h, 0, p - this.firstOf(h), c, c, p]]);
+        // One transaction a block, its outputs in tree order.
+        inserts.push([output, [h, 0, p - this.firstOf(h), this.coins[p]!.commitment, p]]);
       }
       const key = Uint8Array.from(createHash("sha256").update(`state ${h}`).digest());
-      inserts.push([state, [h, key, key, this.sizes[h], scaleCompact(le(this.roots[h]!)), Uint8Array.of(0)]]);
+      inserts.push([STATE_ROW_SQL, [h, key, key]]);
+      inserts.push(
+        ...trees.at(h, {
+          zswap: { firstFree: this.sizes[h]!, root: scaleCompact(le(this.roots[h]!)) },
+          "dust-commitment": { firstFree: 0, root: zero },
+          "dust-generation": { firstFree: 0, root: zero },
+        }),
+      );
     }
     return { schema, inserts };
   }

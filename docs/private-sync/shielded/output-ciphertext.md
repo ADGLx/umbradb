@@ -2,8 +2,8 @@
 
 Each shielded (zswap) output on chain has a commitment and, unless its sender left it out, a ciphertext for its
 recipient: the output's coin encrypted to the recipient's encryption public key. UmbraDB stores both with the output's
-ledger event, in `core_ledger_state.events` (the [module guide](../../module-guide.md), "Ledger events"): `commitment`
-(32 bytes), `evidence` (the kind of evidence the output carries) and `ciphertext` (224 bytes, or null).
+ledger event, in `core_ledger_state.zswap_outputs` (the [module guide](../../module-guide.md), "Ledger events"):
+`commitment` (32 bytes), `evidence` (the kind of evidence the output carries) and `ciphertext` (224 bytes, or null).
 
 ## The evidence kinds
 

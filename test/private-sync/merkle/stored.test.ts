@@ -3,7 +3,7 @@ import { rootFromStored } from "../../../src/private-sync/merkle/index.js";
 import { hex } from "./fake-hash.js";
 
 /**
- * Roots as `core_ledger_state.states` stores them: the ledger's untagged serialization, a SCALE compact integer of the
+ * Roots as `core-ledger-state`'s tree tables store them: the ledger's untagged serialization, a SCALE compact integer of the
  * element's little-endian bytes.
  */
 

@@ -6,10 +6,11 @@
  *   read at height h gives the records of the positions asked, h only bounding them: a range past the tree's size
  *   after h is refused.
  * - **A range** is read in pieces of at most {@link PIECE_POSITIONS} positions, each in one short read of its own: the
- *   blocks holding the piece's first and last positions found by a binary search over the heights (`heightHolding`),
- *   then the outputs of those blocks read in chain order and cut to the piece. Each output must be the position that
- *   comes next; a gap or a missing output is thrown.
- * - **A count** at height h is the Zswap tree's size after h, one read by primary key.
+ *   blocks holding the piece's first and last positions found by a search over the Zswap tree's change rows
+ *   (`heightHolding`), then the outputs of those blocks read in chain order and cut to the piece. Each output must be
+ *   the position that comes next; a gap or a missing output is thrown.
+ * - **A count** at height h is the Zswap tree's size after h: its last change row at or below h, one read by primary
+ *   key.
  * - **Reads**: the follower reads a source outside every callback (the core builds the tables after its own read ended,
  *   and a rebuild runs beside the chain), so the source opens its own reads through the core's `db` item, each short,
  *   and keeps none. It is given heights and ranges by the follower, never by a request.

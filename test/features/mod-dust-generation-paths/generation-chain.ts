@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { DUST_GENERATIONS_MIGRATIONS } from "../../../src/backbone/core-dust-generations/sql.js";
-import { CORE_LEDGER_STATE_MIGRATIONS } from "../../../src/backbone/core-ledger-state/sql.js";
+import { ledgerStateSchema, STATE_ROW_SQL, TreeRows } from "../../backbone/ledger-state-rows.js";
 import { GROUP_RECORD_BYTES, GROUP_SIZE, GroupedTree, NODE_BYTES, type TreeHash } from "../../../src/private-sync/merkle/index.js";
 import type { InPlaceTreeRows, PositionRange, PositionValue, RowRead, StoredLeaf, StoredTree } from "../../../src/private-sync/tables/module/index.js";
 import { RAW } from "../../ledger/adapter-fixtures.js";
@@ -173,26 +173,20 @@ export class GenerationChain implements InPlaceTreeRows, StoredChain {
   /**
    * The statements that make the core's tables (`core-ledger-state`'s and `core-dust-generations`' migrations) and write
    * this chain's rows into them: per block its first coins (with their leaves), its updates (with the leaf after each)
-   * and its state (the generation tree's size and root, stored as the ledger stores a root).
+   * and its state, and the generation tree's size and root where they change (a root stored as the ledger stores one).
    */
   storedRows(): { readonly schema: string; readonly inserts: readonly (readonly [string, unknown[]])[] } {
-    const schema = [
-      "CREATE SCHEMA core_ledger_state;",
-      ...CORE_LEDGER_STATE_MIGRATIONS.map((m) => m.sql),
-      "CREATE SCHEMA core_dust_generations;",
-      ...DUST_GENERATIONS_MIGRATIONS.map((m) => m.sql),
-    ].join("\n");
+    const schema = [ledgerStateSchema(), "CREATE SCHEMA core_dust_generations;", ...DUST_GENERATIONS_MIGRATIONS.map((m) => m.sql)].join("\n");
     const inserts: [string, unknown[]][] = [];
     const coin =
-      "INSERT INTO core_dust_generations.first_coins (height, tx_index, event_index, initial_value, owner, nonce, initial_nonce, " +
-      "creation_time, commitment_index, commitment, generation_index, night_value, dtime, generation_leaf) " +
-      "VALUES ($1, 0, $2, $3::numeric, $4, $5, $6, $7, $8, $9, $10, $11::numeric, NULL, $12)";
+      "INSERT INTO core_dust_generations.first_coins (height, tx_index, event_index, logical_segment, physical_segment, initial_value, " +
+      "owner, nonce, initial_nonce, creation_time, commitment_index, commitment, generation_index, night_value, generation_leaf) " +
+      "VALUES ($1, 0, $2, 0, 0, $3::numeric, $4, $5, $6, $7, $8, $9, $10, $11::numeric, $12)";
     const update =
-      "INSERT INTO core_dust_generations.updates (height, tx_index, event_index, generation_index, dtime, night_value, owner, " +
-      "initial_nonce, generation_leaf) VALUES ($1, 1, $2, $3, $4, $5::numeric, $6, $7, $8)";
-    const state =
-      "INSERT INTO core_ledger_state.states (height, state_key, state_root, zswap_first_free, zswap_root, dust_commitment_first_free, " +
-      "dust_commitment_root, dust_generation_first_free, dust_generation_root) VALUES ($1, $2, $2, 0, $3, 0, $3, $4, $5)";
+      "INSERT INTO core_dust_generations.updates (height, tx_index, event_index, logical_segment, physical_segment, generation_index, " +
+      "dtime, generation_leaf) VALUES ($1, 1, $2, 0, 0, $3, $4, $5)";
+    const trees = new TreeRows();
+    const zero = Uint8Array.of(0);
     const filler = (label: string): Uint8Array => Uint8Array.from(sha(this.coins.stream, "filler", label));
     const stored = (root: Uint8Array): Uint8Array => scaleCompact(elementOf(root));
     for (let h = 0; h <= this.head; h++) {
@@ -208,10 +202,12 @@ export class GenerationChain implements InPlaceTreeRows, StoredChain {
       this.coins.nightSpends
         .filter((u) => u.height === h)
         .forEach((u, k) => {
-          const c = this.coins.coinOf(u.index);
-          inserts.push([update, [h, k, u.index, u.spentTime, c.nightValue.toString(), c.owner, c.initialNonce, this.forcedLeaves.get(`${u.index}@${h}`) ?? this.leafOf(u.index, u.spentTime)]]);
+          inserts.push([update, [h, k, u.index, u.spentTime, this.forcedLeaves.get(`${u.index}@${h}`) ?? this.leafOf(u.index, u.spentTime)]]);
         });
-      inserts.push([state, [h, filler(`state/${h}`), Uint8Array.of(0), this.coins.forcedSizes.get(h) ?? this.size(h), stored(this.forcedRoots.get(h) ?? this.roots[h]!)]]);
+      const key = filler(`state/${h}`);
+      inserts.push([STATE_ROW_SQL, [h, key, key]]);
+      const generation = { firstFree: this.coins.forcedSizes.get(h) ?? this.size(h), root: stored(this.forcedRoots.get(h) ?? this.roots[h]!) };
+      inserts.push(...trees.at(h, { zswap: { firstFree: 0, root: zero }, "dust-commitment": { firstFree: 0, root: zero }, "dust-generation": generation }));
     }
     return { schema, inserts };
   }

@@ -31,7 +31,7 @@ describe("the fixture chain", () => {
       }
       const outputs = await db.query(
         `SELECT height::int AS height, tree_index::int AS position, commitment, evidence, octet_length(ciphertext) AS bytes
-         FROM core_ledger_state.events WHERE kind = 'zswap-output' ORDER BY height, tx_index, event_index`,
+         FROM core_ledger_state.zswap_outputs ORDER BY height, tx_index, event_index`,
       );
       expect(outputs.length).toBe(FIXTURE_COUNTS.outputs);
       const byBlock = (h: number): number[] => outputs.filter((o) => Number(o.height) === h).map((o) => Number(o.position));
@@ -41,10 +41,10 @@ describe("the fixture chain", () => {
       // Which output is whose: every one but the contract's is a wallet's, by its commitment.
       const whose = outputs.map((o) => (chain.received.A.includes(hex(o.commitment)) ? "A" : chain.received.B.includes(hex(o.commitment)) ? "B" : "contract"));
       expect([whose.filter((w) => w === "A").length, whose.filter((w) => w === "B").length, whose.filter((w) => w === "contract").length]).toEqual([9, 5, 1]);
-      const spends = await db.query("SELECT height::int AS height, nullifier FROM core_ledger_state.events WHERE kind = 'zswap-input' ORDER BY height, tx_index, event_index");
+      const spends = await db.query("SELECT height::int AS height, nullifier FROM core_ledger_state.zswap_inputs ORDER BY height, tx_index, event_index");
       expect(spends.map((s) => [Number(s.height), hex(s.nullifier)])).toEqual(chain.spends.map((s) => [s.height, s.nullifier]));
       expect([spends.length, chain.spends.map((s) => s.wallet)]).toEqual([FIXTURE_COUNTS.spends, ["A", "B", "A"]]);
-      const [state] = await db.query(`SELECT zswap_first_free::int AS size FROM core_ledger_state.states WHERE height = ${FIXTURE_HEAD}`);
+      const [state] = await db.query(`SELECT first_free::int AS size FROM core_ledger_state.zswap_tree WHERE height <= ${FIXTURE_HEAD} ORDER BY height DESC LIMIT 1`);
       expect(Number(state!.size)).toBe(FIXTURE_COUNTS.outputs);
     } finally {
       await run.close();

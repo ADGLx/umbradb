@@ -29,7 +29,7 @@ const backend = PROCESS_BACKENDS.find((candidate) => candidate.kind === "postgre
 describe(`on the recorded preprod 0–10,000 tape, on ${backend.name} (restart heights from seed ${SEED}; skipped by name without the tape)`, () => {
   tapeTest(
     "preprod-0-10000",
-    `on ${backend.name}: a run restarted at 20 seeded heights (seed ${SEED}), a new process each reading back only the database, holds after every block the node set, root_counts, the block's rows of states, segment_results and events, and core_digest.tables of a run that never restarts, and its contents hash at every 100th height, every restart height and the last`,
+    `on ${backend.name}: a run restarted at 20 seeded heights (seed ${SEED}), a new process each reading back only the database, holds after every block the node set, root_counts, the block's rows of states, segment_results, ledger events and trees, and core_digest.tables of a run that never restarts, and its contents hash at every 100th height, every restart height and the last`,
     async (found) => {
       const to = BigInt(found.tape.to);
       const records = cappedAt(found.read().records, to);

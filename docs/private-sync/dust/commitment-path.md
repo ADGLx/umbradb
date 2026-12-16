@@ -36,8 +36,8 @@ file or table of single commitments.
 - `leaves`: the tree's size after the height's block, its first free position. A position at or past it is not in the
   tree at that height.
 - `root`: the tree's root after the height's block, 64 lower-case hex digits of its 32 little-endian bytes. It is the
-  root `core-ledger-state` stored for that height (`dust_commitment_root`): the server refuses to publish a `paths`
-  whose tree does not reach it.
+  root `core-ledger-state` stored for that height (`core_ledger_state.dust_commitment_tree`, its last row at or below
+  the height): the server refuses to publish a `paths` whose tree does not reach it.
 - `openRoot`: the root of the group still filling, group ⌊`leaves` / 256⌋; 64 zero digits when `leaves` is a multiple
   of 256.
 - `tables`, `rows`, `cols`: the group table's shape at the height ([../common/table-layout.md](../common/table-layout.md)).
@@ -221,7 +221,7 @@ no call at any time; how a wallet reads is its choice.
 `v9` package, loaded once on the main thread and shared with `mod-shielded-paths`) and reads the Dust commitments the
 core stored: each first coin's (`core_dust_generations.first_coins`) and each spend's new coin's
 (`core_dust_spends.spends`), merged in position order, and the tree's size and root after each block
-(`core_ledger_state.states`). It keeps no table in the database. The rest is the module library's path builder
+(`core_ledger_state.dust_commitment_tree`, a row where they change). It keeps no table in the database. The rest is the module library's path builder
 (`src/private-sync/tables/module/paths/`), started at the era's first block, which reads no row below it.
 
 - **A block**: its commitments are appended at the tree's next positions, the tree's size and root must equal those

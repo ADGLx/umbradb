@@ -12,7 +12,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 - Module subscriptions are replaced by topics: modules declare `topics` and emit to them from `on-db-write`
   (`api.subscription` is removed), and subscribers get one frame per committed height. The WebSocket protocol changed
   to match (module guide §7, A.5).
-- `core_ledger_state.events` stores each zswap output's preimage evidence (in `core-ledger-state`'s migration `001`).
+- `core-ledger-state` stores each zswap output's preimage evidence (in its migration `001`; in `zswap_outputs` since
+  the ledger events are stored by kind, below).
   A database synced by an earlier build must be synced again (see the next entry). The four vendored ledger packages
   are rebuilt with one more patch each, so their identities and the core version change.
 - The core tables store each fact once. A database synced by an earlier build is refused at start with
@@ -60,6 +61,29 @@ adheres to [Semantic Versioning](https://semver.org/).
   `ContractMaintain` only in the protocol's exact shape (a contract address only with the `[v2]` tag), and halt the
   block on any other with the new halt `chain-event-shape`, whose details hold the height, the event's index and its
   `Pallet::Name` (operator guide). `taggedAddress` is no longer exported, and `MIDNIGHT_SYSTEM` has no `bytes` key.
+- `core-ledger-state` stores the ledger events by kind and each tree only where it changes, and the Dust tables drop
+  the columns another row holds. `core-ledger-state`'s, `core-dust-spends`' and `core-dust-generations`' migration
+  `001` change, so a database synced by an earlier build is refused at start with `migration-checksum-changed` and
+  must be synced again from an empty database:
+  - `core_ledger_state.events` is replaced by `zswap_inputs`, `zswap_outputs`, `contract_deploys` and `other_events`
+    (`param-change`), each keyed `(height, tx_index, event_index)` with `logical_segment` and `physical_segment`.
+    No table stores an event's serialization (`bytes`); it stays on the `ledger-events` item's events. The Dust kinds
+    are stored only by the Dust modules, and ledger 8's Dust events nowhere. `event_index` keeps its numbering: the
+    event's number among its transaction's ledger events, every kind but contract logs counted;
+  - `contract_deploys.contract_address` is unique: a block that deploys an address already stored halts with the new
+    halt `duplicate-contract-address`;
+  - `core_ledger_state.states` keeps `height`, `state_key` and `state_root`. Each tree's size and root are in
+    `zswap_tree`, `dust_commitment_tree` and `dust_generation_tree`, a row at the first stored height and where the
+    tree changes; `treeAt(read, tree, height)` reads one, refusing a height above the committed height or outside the
+    module's configuration entries;
+  - `core_dust_spends.spends`, `core_dust_generations.first_coins` and `updates` gain `logical_segment` and
+    `physical_segment`. `first_coins` drops `dtime` (always null) and `updates` drops `owner`, `initial_nonce` and
+    `night_value` (its first coin's). `core-dust-generations` now requires `blocks` and checks each update against
+    its first coin within the Dust era, halting with the new halt `dust-generation-mismatch` on a difference, on an
+    update with no first coin, or on a first coin whose `dtime` is set;
+  - `holdings-passport` declares its `(contract_address, height) WHERE contract_address IS NOT NULL` index on
+    `zswap_inputs` and on `zswap_outputs` in place of `events`. A module declaring a `tableIndexes` entry on
+    `ledger-events`' `events` table is refused at start (`invalid-declaration`): name the kind's table instead.
 
 ### Added
 - Unshielded outputs by address, in two modules. `core-unshielded` (`CORE_UNSHIELDED`, a core module, off by default,

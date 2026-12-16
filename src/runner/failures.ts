@@ -101,6 +101,8 @@ export const HALT_CODES: readonly ErrorCode[] = Object.freeze([
   "node-requirement",
   "duplicate-block-hash",
   "position-out-of-range",
+  "duplicate-contract-address",
+  "dust-generation-mismatch",
   "unknown-runtime",
   "bad-version-digest",
   "pin-mismatch",

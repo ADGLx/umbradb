@@ -22,8 +22,7 @@ import { coreTables, type TableShape } from "./schema-catalog.js";
  *
  * The expected tables are data, written from the specification's schema. The `CHECK`s on `numeric` and `jsonb`
  * columns that call `core_chain.numeric_ok` and `core_chain.jsonb_numbers_ok` are the determinism rules' (added at
- * startup, `src/deterministic-postgresql/checks.ts`), not a migration's. Tables whose shape is to change keep their
- * present shape here, in the sections marked for the change that replaces them.
+ * startup, `src/deterministic-postgresql/checks.ts`), not a migration's.
  */
 
 const postgres = PROCESS_BACKENDS.find((backend) => backend.kind === "postgres") as ProcessBackend;
@@ -380,6 +379,103 @@ const FINAL: Readonly<Record<string, Expected>> = {
     ],
     indexes: [],
   },
+  "core_dust_generations.first_coins": {
+    columns: [
+      "height bigint NOT NULL",
+      "tx_index integer NOT NULL",
+      "event_index integer NOT NULL",
+      "logical_segment integer NOT NULL",
+      "physical_segment integer NOT NULL",
+      "initial_value numeric NOT NULL",
+      "owner bytea NOT NULL",
+      "nonce bytea NOT NULL",
+      "initial_nonce bytea NOT NULL",
+      "creation_time bigint NOT NULL",
+      "commitment_index bigint NOT NULL",
+      "commitment bytea NOT NULL",
+      "generation_index bigint NOT NULL",
+      "night_value numeric NOT NULL",
+      "generation_leaf bytea NOT NULL",
+    ],
+    constraints: [
+      "CHECK (((initial_value >= (0)::numeric) AND (initial_value < '340282366920938463463374607431768211456'::numeric)))",
+      "CHECK (((night_value >= (0)::numeric) AND (night_value < '340282366920938463463374607431768211456'::numeric)))",
+      "CHECK ((commitment_index >= 0))",
+      "CHECK ((creation_time >= 0))",
+      "CHECK ((event_index >= 0))",
+      "CHECK ((generation_index >= 0))",
+      "CHECK ((height >= 0))",
+      "CHECK ((logical_segment >= 0))",
+      "CHECK ((octet_length(commitment) = 32))",
+      "CHECK ((octet_length(generation_leaf) = 32))",
+      "CHECK ((octet_length(initial_nonce) = 32))",
+      "CHECK ((octet_length(nonce) = 32))",
+      "CHECK ((octet_length(owner) = 32))",
+      "CHECK ((physical_segment >= 0))",
+      "CHECK ((tx_index >= 0))",
+      "CHECK (core_chain.numeric_ok(initial_value))",
+      "CHECK (core_chain.numeric_ok(night_value))",
+      "PRIMARY KEY (height, tx_index, event_index)",
+    ],
+    indexes: [
+      "CREATE INDEX first_coins_by_generation ON core_dust_generations.first_coins USING btree (generation_index, height)",
+    ],
+  },
+  "core_dust_generations.updates": {
+    columns: [
+      "height bigint NOT NULL",
+      "tx_index integer NOT NULL",
+      "event_index integer NOT NULL",
+      "logical_segment integer NOT NULL",
+      "physical_segment integer NOT NULL",
+      "generation_index bigint NOT NULL",
+      "dtime bigint NOT NULL",
+      "generation_leaf bytea NOT NULL",
+    ],
+    constraints: [
+      "CHECK ((dtime >= 0))",
+      "CHECK ((event_index >= 0))",
+      "CHECK ((generation_index >= 0))",
+      "CHECK ((height >= 0))",
+      "CHECK ((logical_segment >= 0))",
+      "CHECK ((octet_length(generation_leaf) = 32))",
+      "CHECK ((physical_segment >= 0))",
+      "CHECK ((tx_index >= 0))",
+      "PRIMARY KEY (height, tx_index, event_index)",
+    ],
+    indexes: [
+      "CREATE INDEX updates_by_generation ON core_dust_generations.updates USING btree (generation_index, height)",
+    ],
+  },
+  "core_dust_spends.spends": {
+    columns: [
+      "height bigint NOT NULL",
+      "tx_index integer NOT NULL",
+      "event_index integer NOT NULL",
+      "logical_segment integer NOT NULL",
+      "physical_segment integer NOT NULL",
+      "nullifier bytea NOT NULL",
+      "declared_time bigint NOT NULL",
+      "fee numeric NOT NULL",
+      "commitment bytea NOT NULL",
+      "commitment_index bigint NOT NULL",
+    ],
+    constraints: [
+      "CHECK (((fee >= (0)::numeric) AND (fee < '340282366920938463463374607431768211456'::numeric)))",
+      "CHECK ((commitment_index >= 0))",
+      "CHECK ((declared_time >= 0))",
+      "CHECK ((event_index >= 0))",
+      "CHECK ((height >= 0))",
+      "CHECK ((logical_segment >= 0))",
+      "CHECK ((octet_length(commitment) = 32))",
+      "CHECK ((octet_length(nullifier) = 32))",
+      "CHECK ((physical_segment >= 0))",
+      "CHECK ((tx_index >= 0))",
+      "CHECK (core_chain.numeric_ok(fee))",
+      "PRIMARY KEY (height, tx_index, event_index)",
+    ],
+    indexes: [],
+  },
   "core_ledger_parameters.changes": {
     columns: [
       "height bigint NOT NULL",
@@ -416,6 +512,53 @@ const FINAL: Readonly<Record<string, Expected>> = {
     ],
     indexes: [],
   },
+  "core_ledger_state.contract_deploys": {
+    columns: [
+      "height bigint NOT NULL",
+      "tx_index integer NOT NULL",
+      "event_index integer NOT NULL",
+      "logical_segment integer NOT NULL",
+      "physical_segment integer NOT NULL",
+      "contract_address bytea NOT NULL",
+    ],
+    constraints: [
+      "CHECK ((event_index >= 0))",
+      "CHECK ((height >= 0))",
+      "CHECK ((logical_segment >= 0))",
+      "CHECK ((octet_length(contract_address) = 32))",
+      "CHECK ((physical_segment >= 0))",
+      "CHECK ((tx_index >= 0))",
+      "PRIMARY KEY (height, tx_index, event_index)",
+      "UNIQUE (contract_address)",
+    ],
+    indexes: [],
+  },
+  "core_ledger_state.dust_commitment_tree": {
+    columns: [
+      "height bigint NOT NULL",
+      "first_free bigint NOT NULL",
+      "root bytea NOT NULL",
+    ],
+    constraints: [
+      "CHECK ((first_free >= 0))",
+      "CHECK ((height >= 0))",
+      "PRIMARY KEY (height)",
+    ],
+    indexes: [],
+  },
+  "core_ledger_state.dust_generation_tree": {
+    columns: [
+      "height bigint NOT NULL",
+      "first_free bigint NOT NULL",
+      "root bytea NOT NULL",
+    ],
+    constraints: [
+      "CHECK ((first_free >= 0))",
+      "CHECK ((height >= 0))",
+      "PRIMARY KEY (height)",
+    ],
+    indexes: [],
+  },
   "core_ledger_state.nodes": {
     columns: [
       "node_key bytea NOT NULL",
@@ -425,6 +568,26 @@ const FINAL: Readonly<Record<string, Expected>> = {
     constraints: [
       "CHECK ((octet_length(node_key) = 32))",
       "PRIMARY KEY (node_key)",
+    ],
+    indexes: [],
+  },
+  "core_ledger_state.other_events": {
+    columns: [
+      "height bigint NOT NULL",
+      "tx_index integer NOT NULL",
+      "event_index integer NOT NULL",
+      "logical_segment integer NOT NULL",
+      "physical_segment integer NOT NULL",
+      "kind text NOT NULL",
+    ],
+    constraints: [
+      "CHECK ((event_index >= 0))",
+      "CHECK ((height >= 0))",
+      "CHECK ((kind = 'param-change'::text))",
+      "CHECK ((logical_segment >= 0))",
+      "CHECK ((physical_segment >= 0))",
+      "CHECK ((tx_index >= 0))",
+      "PRIMARY KEY (height, tx_index, event_index)",
     ],
     indexes: [],
   },
@@ -467,6 +630,19 @@ const FINAL: Readonly<Record<string, Expected>> = {
     ],
     indexes: [],
   },
+  "core_ledger_state.states": {
+    columns: [
+      "height bigint NOT NULL",
+      "state_key bytea NOT NULL",
+      "state_root bytea NOT NULL",
+    ],
+    constraints: [
+      "CHECK ((height >= 0))",
+      "CHECK ((octet_length(state_key) = 32))",
+      "PRIMARY KEY (height)",
+    ],
+    indexes: [],
+  },
   "core_ledger_state.unreferenced": {
     columns: [
       "node_key bytea NOT NULL",
@@ -477,129 +653,50 @@ const FINAL: Readonly<Record<string, Expected>> = {
     ],
     indexes: [],
   },
-};
-
-/** Replaced by the ledger events change: the event tables by kind, the tree tables, the DUST tables' columns. */
-const REPLACED_BY_LEDGER_EVENTS: Readonly<Record<string, Expected>> = {
-  "core_dust_generations.first_coins": {
+  "core_ledger_state.zswap_inputs": {
     columns: [
       "height bigint NOT NULL",
       "tx_index integer NOT NULL",
       "event_index integer NOT NULL",
-      "initial_value numeric NOT NULL",
-      "owner bytea NOT NULL",
-      "nonce bytea NOT NULL",
-      "initial_nonce bytea NOT NULL",
-      "creation_time bigint NOT NULL",
-      "commitment_index bigint NOT NULL",
-      "commitment bytea NOT NULL",
-      "generation_index bigint NOT NULL",
-      "night_value numeric NOT NULL",
-      "dtime bigint",
-      "generation_leaf bytea NOT NULL",
-    ],
-    constraints: [
-      "CHECK (((initial_value >= (0)::numeric) AND (initial_value < '340282366920938463463374607431768211456'::numeric)))",
-      "CHECK (((night_value >= (0)::numeric) AND (night_value < '340282366920938463463374607431768211456'::numeric)))",
-      "CHECK ((commitment_index >= 0))",
-      "CHECK ((creation_time >= 0))",
-      "CHECK ((dtime >= 0))",
-      "CHECK ((event_index >= 0))",
-      "CHECK ((generation_index >= 0))",
-      "CHECK ((height >= 0))",
-      "CHECK ((octet_length(commitment) = 32))",
-      "CHECK ((octet_length(generation_leaf) = 32))",
-      "CHECK ((octet_length(initial_nonce) = 32))",
-      "CHECK ((octet_length(nonce) = 32))",
-      "CHECK ((octet_length(owner) = 32))",
-      "CHECK ((tx_index >= 0))",
-      "CHECK (core_chain.numeric_ok(initial_value))",
-      "CHECK (core_chain.numeric_ok(night_value))",
-      "PRIMARY KEY (height, tx_index, event_index)",
-    ],
-    indexes: [
-      "CREATE INDEX first_coins_by_generation ON core_dust_generations.first_coins USING btree (generation_index, height)",
-    ],
-  },
-  "core_dust_generations.updates": {
-    columns: [
-      "height bigint NOT NULL",
-      "tx_index integer NOT NULL",
-      "event_index integer NOT NULL",
-      "generation_index bigint NOT NULL",
-      "dtime bigint NOT NULL",
-      "night_value numeric NOT NULL",
-      "owner bytea NOT NULL",
-      "initial_nonce bytea NOT NULL",
-      "generation_leaf bytea NOT NULL",
-    ],
-    constraints: [
-      "CHECK (((night_value >= (0)::numeric) AND (night_value < '340282366920938463463374607431768211456'::numeric)))",
-      "CHECK ((dtime >= 0))",
-      "CHECK ((event_index >= 0))",
-      "CHECK ((generation_index >= 0))",
-      "CHECK ((height >= 0))",
-      "CHECK ((octet_length(generation_leaf) = 32))",
-      "CHECK ((octet_length(initial_nonce) = 32))",
-      "CHECK ((octet_length(owner) = 32))",
-      "CHECK ((tx_index >= 0))",
-      "CHECK (core_chain.numeric_ok(night_value))",
-      "PRIMARY KEY (height, tx_index, event_index)",
-    ],
-    indexes: [
-      "CREATE INDEX updates_by_generation ON core_dust_generations.updates USING btree (generation_index, height)",
-    ],
-  },
-  "core_dust_spends.spends": {
-    columns: [
-      "height bigint NOT NULL",
-      "tx_index integer NOT NULL",
-      "event_index integer NOT NULL",
+      "logical_segment integer NOT NULL",
+      "physical_segment integer NOT NULL",
       "nullifier bytea NOT NULL",
-      "declared_time bigint NOT NULL",
-      "fee numeric NOT NULL",
-      "commitment bytea NOT NULL",
-      "commitment_index bigint NOT NULL",
+      "contract_address bytea",
     ],
     constraints: [
-      "CHECK (((fee >= (0)::numeric) AND (fee < '340282366920938463463374607431768211456'::numeric)))",
-      "CHECK ((commitment_index >= 0))",
-      "CHECK ((declared_time >= 0))",
       "CHECK ((event_index >= 0))",
       "CHECK ((height >= 0))",
-      "CHECK ((octet_length(commitment) = 32))",
+      "CHECK ((logical_segment >= 0))",
+      "CHECK ((octet_length(contract_address) = 32))",
       "CHECK ((octet_length(nullifier) = 32))",
+      "CHECK ((physical_segment >= 0))",
       "CHECK ((tx_index >= 0))",
-      "CHECK (core_chain.numeric_ok(fee))",
       "PRIMARY KEY (height, tx_index, event_index)",
     ],
     indexes: [],
   },
-  "core_ledger_state.events": {
+  "core_ledger_state.zswap_outputs": {
     columns: [
       "height bigint NOT NULL",
       "tx_index integer NOT NULL",
       "event_index integer NOT NULL",
-      "kind text NOT NULL",
       "logical_segment integer NOT NULL",
       "physical_segment integer NOT NULL",
-      "bytes bytea NOT NULL",
-      "nullifier bytea",
-      "commitment bytea",
-      "tree_index bigint",
+      "commitment bytea NOT NULL",
+      "tree_index bigint NOT NULL",
       "contract_address bytea",
-      "evidence text",
+      "evidence text NOT NULL",
       "ciphertext bytea",
     ],
     constraints: [
-      "CHECK (((NOT (evidence IS DISTINCT FROM 'ciphertext'::text)) = (ciphertext IS NOT NULL)))",
-      "CHECK (((kind = 'zswap-output'::text) = (evidence IS NOT NULL)))",
+      "CHECK (((evidence = 'ciphertext'::text) = (ciphertext IS NOT NULL)))",
       "CHECK ((event_index >= 0))",
       "CHECK ((evidence = ANY (ARRAY['ciphertext'::text, 'public'::text, 'none'::text])))",
       "CHECK ((height >= 0))",
-      "CHECK ((kind = ANY (ARRAY['zswap-input'::text, 'zswap-output'::text, 'contract-deploy'::text, 'dust-initial-utxo'::text, 'dust-generation-dtime-update'::text, 'dust-spend-processed'::text, 'param-change'::text])))",
       "CHECK ((logical_segment >= 0))",
       "CHECK ((octet_length(ciphertext) = 224))",
+      "CHECK ((octet_length(commitment) = 32))",
+      "CHECK ((octet_length(contract_address) = 32))",
       "CHECK ((physical_segment >= 0))",
       "CHECK ((tree_index >= 0))",
       "CHECK ((tx_index >= 0))",
@@ -607,31 +704,22 @@ const REPLACED_BY_LEDGER_EVENTS: Readonly<Record<string, Expected>> = {
     ],
     indexes: [],
   },
-  "core_ledger_state.states": {
+  "core_ledger_state.zswap_tree": {
     columns: [
       "height bigint NOT NULL",
-      "state_key bytea NOT NULL",
-      "state_root bytea NOT NULL",
-      "zswap_first_free bigint NOT NULL",
-      "zswap_root bytea NOT NULL",
-      "dust_commitment_first_free bigint NOT NULL",
-      "dust_commitment_root bytea NOT NULL",
-      "dust_generation_first_free bigint NOT NULL",
-      "dust_generation_root bytea NOT NULL",
+      "first_free bigint NOT NULL",
+      "root bytea NOT NULL",
     ],
     constraints: [
-      "CHECK ((dust_commitment_first_free >= 0))",
-      "CHECK ((dust_generation_first_free >= 0))",
+      "CHECK ((first_free >= 0))",
       "CHECK ((height >= 0))",
-      "CHECK ((octet_length(state_key) = 32))",
-      "CHECK ((zswap_first_free >= 0))",
       "PRIMARY KEY (height)",
     ],
     indexes: [],
   },
 };
 
-const EXPECTED: Readonly<Record<string, Expected>> = { ...FINAL, ...REPLACED_BY_LEDGER_EVENTS };
+const EXPECTED: Readonly<Record<string, Expected>> = FINAL;
 
 /** Tables the runtime creates, neither expected nor refused: the migration records and the change-capture tables. */
 const RUNTIME_TABLES = /^(core_chain\.migrations|core_digest_shadow\.t_[0-9a-f]{32})$/;

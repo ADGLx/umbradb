@@ -20,8 +20,8 @@ import { dustBlock, ledgerEventsAt, otherEvent, readEvent, recordingWriter } fro
 /**
  * `core-dust-spends`: each Dust spend of ledger 9 or later, from the `ledger-events` item's values (`LedgerEvent.dust`),
  * on real blocks of Preprod and Mainnet (`test/ledger/fixtures/dust-events/`):
- * - a block's rows are its spends, each at the place `core_ledger_state.events` stored its event, with the adapter's
- *   values; a block of ledger 8 has none, and neither has a block of first coins only;
+ * - a block's rows are its spends, each at its event's place among its transaction's ledger events, with its segments
+ *   and the adapter's values; a block of ledger 8 has none, and neither has a block of first coins only;
  * - a ledger 9 spend without its values or with another kind's, and one whose nullifier, commitment or position is not
  *   what `core-ledger-state` extracted, fail the block, naming it;
  * - its item at `on-compute`, its writes at `on-db-write`, its declaration;
@@ -37,7 +37,10 @@ const MAINNET_HEIGHTS = [3_346_954, 3_346_958];
 function expectedAt(fixture: typeof PREPROD, height: number): DustSpendRow[] {
   return fixture.events
     .filter((event) => event.height === height && event.kind === "dust-spend-processed")
-    .map((event) => ({ ...(readEvent(event).dust as DustSpend), transaction: event.txIndex, eventIndex: event.eventIndex }));
+    .map((event) => {
+      const read = readEvent(event);
+      return { ...(read.dust as DustSpend), transaction: event.txIndex, eventIndex: event.eventIndex, logicalSegment: read.logicalSegment, physicalSegment: read.physicalSegment };
+    });
 }
 
 describe("core-dust-spends' rows", () => {
@@ -121,7 +124,8 @@ describe("core-dust-spends' rows", () => {
 });
 
 const SCHEMA = `CREATE SCHEMA core_dust_spends;\n${(DUST_SPENDS_MIGRATIONS[0] as { sql: string }).sql}`;
-const SPENDS_SQL = `SELECT height::text, tx_index::text, event_index::text, encode(nullifier, 'hex') AS nullifier, declared_time::text,
+const SPENDS_SQL = `SELECT height::text, tx_index::text, event_index::text, logical_segment::text, physical_segment::text,
+  encode(nullifier, 'hex') AS nullifier, declared_time::text,
   fee::text, encode(commitment, 'hex') AS commitment, commitment_index::text FROM ${SPENDS_TABLE} t ORDER BY t.height, t.tx_index, t.event_index`;
 
 describe.each(BACKENDS)("core-dust-spends' table on $name", (backend) => {
@@ -146,7 +150,8 @@ describe.each(BACKENDS)("core-dust-spends' table on $name", (backend) => {
         await db.transaction((tx) => writeSpendRows(tx, BigInt(height), rows));
         for (const row of expectedAt(fixture, height)) {
           expected.push({
-            height: String(height), tx_index: String(row.transaction), event_index: String(row.eventIndex), nullifier: hex(row.nullifier),
+            height: String(height), tx_index: String(row.transaction), event_index: String(row.eventIndex),
+            logical_segment: String(row.logicalSegment), physical_segment: String(row.physicalSegment), nullifier: hex(row.nullifier),
             declared_time: String(row.declaredTime), fee: String(row.fee), commitment: hex(row.commitment), commitment_index: String(row.commitmentIndex),
           });
         }
@@ -162,15 +167,15 @@ describe.each(BACKENDS)("core-dust-spends' table on $name", (backend) => {
       const b = (n: number) => `'\\x${"ab".repeat(n)}'`;
       const spend = (over: Record<string, string>) => {
         const values: Record<string, string> = {
-          height: "5", tx_index: "0", event_index: "0", nullifier: b(32), declared_time: "1", fee: "0", commitment: b(32),
-          commitment_index: "0", ...over,
+          height: "5", tx_index: "0", event_index: "0", logical_segment: "0", physical_segment: "0", nullifier: b(32), declared_time: "1",
+          fee: "0", commitment: b(32), commitment_index: "0", ...over,
         };
         return `INSERT INTO ${SPENDS_TABLE} (${Object.keys(values).join(", ")}) VALUES (${Object.values(values).join(", ")})`;
       };
       const refused = [
         spend({ nullifier: b(31) }), spend({ commitment: b(33) }), spend({ fee: "-1" }), spend({ fee: "340282366920938463463374607431768211456" }),
         spend({ declared_time: "-1" }), spend({ commitment_index: "-1" }), spend({ tx_index: "-1" }), spend({ nullifier: "NULL" }),
-        spend({ fee: "NULL" }),
+        spend({ fee: "NULL" }), spend({ logical_segment: "-1" }), spend({ physical_segment: "NULL" }),
       ];
       for (const sql of refused) await expect(exec(sql), sql).rejects.toThrow(/violates|null value/);
       await exec(spend({ fee: "340282366920938463463374607431768211455" }));

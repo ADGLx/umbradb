@@ -8,8 +8,9 @@ import { fromHex, hex, type Ledger, RAW } from "../ledger/adapter-fixtures.js";
 import { adapterEventOf } from "../ledger/dust-event-checks.js";
 
 // The client documents' vector of the Dust event values (`vectors/dust-events/events.json`,
-// `docs/private-sync/dust/events.md`): each event's values are what the two Dust modules store for it, the adapter
-// reading the event's bytes with each ledger 9 package; each kind is there; the values have the documented encodings;
+// `docs/private-sync/dust/events.md`): each event's values are what the two Dust modules read for it (their rows'
+// values before the tables leave out a first coin's `dtime` and an update's record), the adapter reading the event's
+// bytes with each ledger 9 package; each kind is there; the values have the documented encodings;
 // and the leaf input, hashed with the ledger's `transientHash` and its byte 31 cleared, is its first coin's generation
 // leaf.
 
@@ -36,7 +37,7 @@ interface Vector {
 const VECTOR: Vector = JSON.parse(readFileSync(new URL("./vectors/dust-events/events.json", import.meta.url), "utf8")) as Vector;
 
 /**
- * The row a Dust module stores for `event`, read by `ledger`'s package, without where it is: the event in a block at
+ * The row a Dust module computes for `event`, read by `ledger`'s package, without where it is (its place and segments): the event in a block at
  * its place (events of another kind before it in its transaction), through the module of its kind.
  */
 function storedOf(ledger: Ledger, event: VectorEvent): Record<string, unknown> {
@@ -46,7 +47,7 @@ function storedOf(ledger: Ledger, event: VectorEvent): Record<string, unknown> {
   const [row] = [...dustSpendsOf(block), ...generations.firstCoins, ...generations.updates];
   if (row === undefined) throw new Error(`no row for the ${event.kind} at ${event.network} ${event.height}`);
   expect([row.transaction, row.eventIndex]).toEqual([event.txIndex, event.eventIndex]);
-  const { transaction: _transaction, eventIndex: _eventIndex, ...stored } = row;
+  const { transaction: _transaction, eventIndex: _eventIndex, logicalSegment: _logical, physicalSegment: _physical, ...stored } = row;
   return stored;
 }
 
@@ -77,7 +78,7 @@ describe("the Dust events vector", () => {
   });
 
   for (const ledger of ["v9-rc3", "v9-rc5", "v9"] as const) {
-    it(`${ledger}: each event's values are what the modules store for its bytes`, () => {
+    it(`${ledger}: each event's values are what the modules read from its bytes`, () => {
       for (const event of VECTOR.events) {
         const stored = storedOf(ledger, event);
         expect(Object.fromEntries(Object.entries(stored).map(([key, value]) => [key, text(value)])), `${event.network} ${event.height}`).toEqual(event.values);

@@ -41,8 +41,8 @@ The tree starts empty at the ledger era's first block (`eraFirstHeight`, [era.md
   `first-coins` (and so with `first-coins-changes`); a manifest that has it without `first-coins` is refused by a
   wallet's parser, and a server leaves it out.
 - `root`: the tree's root after the height's block, 64 lower-case hex digits of its 32 little-endian bytes: the root
-  `core-ledger-state` stored for that height (`dust_generation_root`). The server refuses to publish a tree that does
-  not reach it.
+  `core-ledger-state` stored for that height (`core_ledger_state.dust_generation_tree`, its last row at or below the
+  height). The server refuses to publish a tree that does not reach it.
 - `openRoot`: the root of group ⌊`first-coins.entries` / 256⌋, the one still filling; 64 zero digits when the size is a
   multiple of 256.
 - `changed`: per table and column block, the last height any cell of the block changed (a leaf appended or rewritten).
@@ -150,7 +150,7 @@ wallet.
 `mod-dust-generation-paths` (`src/features/mod-dust-generation-paths/`) reads the generation leaves the core stored:
 each first coin's `generation_leaf` (`core_dust_generations.first_coins`, appended at its `generation_index`) and each
 update's (`core_dust_generations.updates`, rewritten there), and the tree's size and root after each block
-(`core_ledger_state.states`). It keeps no table in the database. The rest is the module library's in-place path builder
+(`core_ledger_state.dust_generation_tree`, a row where they change). It keeps no table in the database. The rest is the module library's in-place path builder
 (`InPlacePathsBuilder`, `src/private-sync/tables/module/paths/in-place.ts`), with the ledger's hash.
 
 - **A block**: its first coins' leaves are appended (each at its generation index), then its updates' leaves are set in

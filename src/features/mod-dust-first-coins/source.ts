@@ -1,8 +1,8 @@
 /**
  * The first-coin table's records from the stored rows: the `RecordSource` the follower builds `first-coins` from.
  *
- * - **`count(h)`** is the generation tree's size after block h (`dust_generation_first_free`): the era's first coins up
- *   to h, the map's entries at h.
+ * - **`count(h)`** is the generation tree's size after block h (the `first_free` of its last
+ *   `core_ledger_state.dust_generation_tree` row at or below h): the era's first coins up to h, the map's entries at h.
  * - **`read(h, first, end)`** gives the records of indexes [first, end) as they were at h, in index order, in pieces:
  *   each first coin of the era with the spent time of its latest generation update at or below h (unspent when none).
  *   Both reads are bounded below by the era's first block. A missing index, an index out of order, and a value the
@@ -64,7 +64,7 @@ export function firstCoinSource(rows: FirstCoinRows, reads: ReadSource, era: num
   return {
     count: async (height: number) => {
       if (height < era) throw new RangeError(`mod-dust-first-coins: height ${height} is below the era's first block ${era}`);
-      return rows.treeSize(query, height);
+      return reads.read((read) => rows.treeSize(read, height));
     },
     read: (height: number, first: number, end: number) => firstCoinRecords(rows, query, { era, height, first, end, ...(piece === undefined ? {} : { piece }) }),
   };

@@ -32,6 +32,7 @@ import { FIXTURE_HEAD, type FixtureChain, fixtureChain } from "../mod-shielded/f
 import { StoredOutputs } from "./stored-outputs.js";
 import { fixtureOutputs, readHeight, sendCalls } from "./sync.js";
 import { type SettledCoin, settle } from "./wallet.js";
+import { STORED_HEIGHT } from "../../backbone/ledger-state-rows.js";
 
 /**
  * `mod-shielded-outputs` over the server's IPIR+SP add-on, with real requests built and answers decoded by the client's
@@ -150,7 +151,7 @@ describe.skipIf(addon === undefined)(`mod-shielded-outputs over the add-on${skip
     it("decodes records of both blocks at every height of the window, before and after the table grows into its second block", async () => {
       // 83,000 records at the start (one block of 83,968), then blocks that cross into the second.
       const outputs = new StoredOutputs("outputs two blocks wide", [40_000, 40_000, 3_000, 500, 0, 600, 30, 1]);
-      const database = await backend.database(LEDGER_TABLES_SQL);
+      const database = await backend.database(LEDGER_TABLES_SQL, STORED_HEIGHT);
       try {
         await outputs.write(database.db);
         const model = new ChainModel("outputs two blocks wide");

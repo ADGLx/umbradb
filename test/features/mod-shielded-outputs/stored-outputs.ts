@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto";
 
-import { insertEvents, STATES_TABLE } from "../../../src/backbone/core-ledger-state/sql.js";
+import { writeLedgerEvents } from "../../../src/backbone/core-ledger-state/events.js";
 import type { Database } from "../../../src/db/api.js";
 import type { LedgerEvent } from "../../../src/ledger/types.js";
 import { commitmentEntry, readRecord } from "../../../src/private-sync/tables/index.js";
 import type { ReadSource, RowRead } from "../../../src/private-sync/tables/module/index.js";
+import { STATE_ROW_SQL, writeZswapTree } from "../../backbone/ledger-state-rows.js";
 
 /**
- * Stored shielded outputs for the tests of `mod-shielded-outputs` without a ledger: the `zswap-output` rows of
- * `core_ledger_state.events` and the `zswap_first_free` of `core_ledger_state.states` that `core-ledger-state` would
- * store, written into a database holding only `core-ledger-state`'s tables (`LEDGER_TABLES_SQL` of
+ * Stored shielded outputs for the tests of `mod-shielded-outputs` without a ledger: the rows of
+ * `core_ledger_state.zswap_outputs` and the Zswap tree's size (`core_ledger_state.zswap_tree`, a row where it changes)
+ * that `core-ledger-state` would store, written into a database holding only `core-ledger-state`'s tables (`LEDGER_TABLES_SQL` of
  * `../mod-shielded-commitments/stored-rows.ts`). The outputs of each block are given by count, so a test can have
  * blocks of none, one or tens of thousands; each output's commitment (32 bytes) and ciphertext (224 bytes) are drawn
  * from the stream, except every `noneEvery`-th position, which has no ciphertext (evidence `none`).
@@ -125,14 +126,11 @@ export class StoredOutputs {
               ciphertext,
             });
           }
-          if (events.length > 0) await insertEvents(tx, BigInt(h), events, events.map(() => 0n));
+          if (events.length > 0) await writeLedgerEvents(tx, BigInt(h), events);
         }
         const key = drawn(`${this.stream}/state/${h}`, 32);
-        await tx.execute(
-          `INSERT INTO ${STATES_TABLE} (height, state_key, state_root, zswap_first_free, zswap_root, dust_commitment_first_free,
-             dust_commitment_root, dust_generation_first_free, dust_generation_root) VALUES ($1, $2, $2, $3, $2, 0, $2, 0, $2)`,
-          [BigInt(h), key, BigInt(this.sizes[h]!)],
-        );
+        await tx.execute(STATE_ROW_SQL, [BigInt(h), key, key]);
+        await writeZswapTree(tx, BigInt(h), BigInt(this.sizes[h]!));
       });
     }
   }

@@ -3,9 +3,9 @@ import { GroupedTree, NODE_BYTES, rootFromStored, type TreeHash } from "../../..
 import { RAW } from "../../ledger/adapter-fixtures.js";
 
 /**
- * The three ledger trees rebuilt from what `core-ledger-state` stores (`core_ledger_state.events`), for the tests that
- * hold the library's roots to the stored ones (`tape-roots.test.ts`) and for the script that extracts the chain-data
- * fixtures (`fixtures/extract.ts`). What each event gives:
+ * The three ledger trees rebuilt from the ledger events they take, for the tests that hold the library's roots to the
+ * stored ones (`tape-roots.test.ts`) and for the script that extracts the chain-data fixtures (`fixtures/extract.ts`).
+ * What each event gives:
  * - `zswap-output`: the Zswap tree's value at `tree_index`, its `commitment`;
  * - `dust-spend-processed`: the Dust commitment tree's value at `tree_index`, its `commitment` (the new coin's);
  * - `dust-initial-utxo` (its bytes): the Dust commitment tree's value at the output's `mtIndex`, the package's
@@ -17,18 +17,18 @@ import { RAW } from "../../ledger/adapter-fixtures.js";
  * empty before its first block's events; the Zswap tree goes on.
  */
 
-/** An event as `core_ledger_state.events` stores it, with its block's ledger. */
+/** A ledger event the trees take (its serialization, and the commitment and position the adapter extracted), with its block's ledger. */
 export interface StoredEvent {
   readonly height: bigint;
   readonly kind: string;
   readonly bytes: Uint8Array;
   readonly commitment: Uint8Array | null;
   readonly treeIndex: bigint | null;
-  /** The ledger version of its block: its `core_block_commit.runtimes` row's, the last at or below its height. */
+  /** The ledger version of its block (the `ledger-version` item; the last `core_block_commit.runtimes` row at or below its height). */
   readonly ledger: string;
 }
 
-/** A tree's size and stored root at a height, as `core_ledger_state.states` stores them. */
+/** A tree's size and stored root at a height, as its tree table gives them (its last row at or below the height). */
 export interface StoredTree {
   readonly size: bigint;
   readonly root: Uint8Array;

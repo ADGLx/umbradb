@@ -9,17 +9,17 @@ serialization. Two core modules write them (the [module guide](../../module-guid
 | `core-dust-generations` | `core_dust_generations.first_coins` | first coin (`dust-initial-utxo`) |
 | `core-dust-generations` | `core_dust_generations.updates` | generation update (`dust-generation-dtime-update`) |
 
-Each row is keyed `(height, tx_index, event_index)`, the key of the same event's row in `core_ledger_state.events`:
-the block, the transaction's index in it, and the event's number among that transaction's events (every kind but
-contract logs counted, from 0, in emission order). Key order is chain order. Contract logs are not counted: a client
+Each row is keyed `(height, tx_index, event_index)`: the block, the transaction's index in it, and the event's number
+among that transaction's events (every kind but contract logs counted, from 0, in emission order), the same numbering
+as `core-ledger-state`'s ledger event tables. Key order is chain order. Contract logs are not counted: a client
 that numbers a transaction's events from the ledger's own list skips them, or its numbers differ from the stored ones
 after the first contract log.
 
 ## The era
 
 The node's fork from ledger 8 to ledger 9 wipes the on-chain Dust state, so nothing of ledger 8's Dust exists after it:
-no coin, nullifier or generation record. The modules store the Dust events of ledger 9 and later only; ledger 8's stay
-as bytes in `core_ledger_state.events`.
+no coin, nullifier or generation record. The modules store the Dust events of ledger 9 and later only; ledger 8's are
+not stored.
 
 | Network | Era's first height | At that height |
 |---|---|---|
@@ -70,8 +70,10 @@ that they agree before it stores the row (below, "What a stored row holds to").
 | `commitment` | The coin's commitment, computed: the ledger's `dust_commitment` of the output | — |
 | `generation_index` | The record's index in the generation tree | `generation_index` |
 | `night_value` | The record's Night value, in stars | `generation.value` |
-| `dtime` | The record's `dtime`, null while the Night is unspent: every record is created unspent | `generation.dtime` |
 | `generation_leaf` | The record's leaf in the generation tree, computed (below) | — |
+
+The record's `dtime` (`generation.dtime`) is not stored: every record is created unspent, so it is null, and
+`core-dust-generations` stops at a first coin whose `dtime` is set.
 
 ## A generation update
 
@@ -82,10 +84,11 @@ its leaf changes. The tree is not append-only: a wallet that holds a record's le
 |---|---|---|
 | `generation_index` | The record's index, read from the event's insertion path (below) | `update.path` |
 | `dtime` | The record's new `dtime`: when its Night was spent | `update.leaf.1.dtime` |
-| `night_value` | The record's Night value, in stars | `update.leaf.1.value` |
-| `owner` | The record's owner | `update.leaf.1.owner` |
-| `initial_nonce` | The record's nonce | `update.leaf.1.nonce` |
 | `generation_leaf` | The record's new leaf, as the event carries it; checked to equal the record's hash (below) | `update.leaf.0` |
+
+The record's Night value, owner and nonce (`update.leaf.1.value`, `.owner`, `.nonce`) are its first coin's, and are
+not stored again: read them from the first coin of the same `generation_index` stored at or after the first height of
+the update's era (the index is reused in each era), at or before the update's height.
 
 - The index: the path has 32 entries from the leaf up, and entry k goes right (`goes_left` false) exactly where bit k
   of the index is set.
@@ -101,7 +104,10 @@ which is then not stored, with a message naming the event and the field. So ever
 | First coin | The record's owner is the coin's | `generation.owner` |
 | First coin | The record's nonce is the coin's initial nonce | `generation.nonce` |
 | First coin | The coin's `seq` is 0 | `output.seq` |
+| First coin | The record's `dtime` is null | `generation.dtime` |
 | Generation update | The record has a `dtime` | `update.leaf.1.dtime` |
+| Generation update | A first coin of its index is stored in its era | `update.path` |
+| Generation update | The record's Night value, owner and nonce are that first coin's | `update.leaf.1` |
 | Generation update | The path has the generation tree's 32 entries | `update.path` |
 | Generation update | The carried leaf is the record's hash | `update.leaf.0` |
 
@@ -126,12 +132,14 @@ whose byte 31 is 0.
 | 5 | `dtime` in seconds, or 2^64 − 1 (the ledger's `Timestamp::MAX`) while unspent |
 
 The tree's own node for a leaf is `degrade_to_transient` of these 32 bytes (bytes 0 to 30 as a field element). Built
-from the stored leaves, with an empty subtree hashed as 0, the generation tree has the root `core_ledger_state.states`
-stores; so does the commitment tree, from the first coins' and the spends' commitments at their positions.
+from the stored leaves, with an empty subtree hashed as 0, the generation tree has the root
+`core_ledger_state.dust_generation_tree` stores for the height (its last row at or below it); so does the commitment
+tree, from the first coins' and the spends' commitments at their positions (`dust_commitment_tree`).
 
 ## Test vector
 
 [`test/private-sync/vectors/dust-events/`](../../../test/private-sync/vectors/dust-events/) holds real events of
 Preprod and Mainnet, first coins, spends and generation updates: for each, its place, the event's own bytes and the
-values stored for it, and, for one first coin, the five elements its leaf hashes. A test checks the vector against each
+values the modules read from it (a first coin's `dtime` and an update's record included, which the tables leave
+out), and, for one first coin, the five elements its leaf hashes. A test checks the vector against each
 vendored ledger 9 package's reading of the bytes and against the ledger's hash.

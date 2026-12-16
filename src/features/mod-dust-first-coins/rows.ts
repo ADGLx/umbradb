@@ -2,19 +2,23 @@
  * What `mod-dust-first-coins` reads of the core: the stored first coins and generation updates of
  * `core-dust-generations` (the item `dust-generations`: `core_dust_generations.first_coins` and `.updates`, each keyed
  * `(height, tx_index, event_index)` and indexed by `(generation_index, height)`), and the generation tree's size after a
- * block (`dust_generation_first_free` of `core_ledger_state.states`, the item `ledger-state`).
+ * block (the last `core_ledger_state.dust_generation_tree` row at or below it, the item `ledger-state`, through
+ * `treeAt`, which refuses a height above the committed one or outside the heights `core-ledger-state` stored).
  *
  * Every statement selects rows by height, so a read whose committed height is later gives the heights asked; the
  * records of a height are read by the index on `generation_index`, bounded below by the ledger era's first block (the
- * generation indexes start again at 0 in each era).
+ * generation indexes start again at 0 in each era), so an update is joined to its first coin within the era only. A
+ * first coin's record is created unspent: its spent time is null until an update of the era at or below the height
+ * sets it.
  *
  * The builder takes the reads through {@link FirstCoinRows}, so its tests can give the rows without a database;
  * {@link STORED_FIRST_COIN_ROWS} is the SQL over the core's tables.
  */
 
 import { FIRST_COINS_TABLE, UPDATES_TABLE } from "../../backbone/core-dust-generations/sql.js";
-import { STATES_TABLE } from "../../backbone/core-ledger-state/sql.js";
+import { treeAt } from "../../backbone/core-ledger-state/sql.js";
 import type { FirstCoinValues } from "../../private-sync/tables/index.js";
+import type { RowRead } from "../../private-sync/tables/module/index.js";
 
 /** One statement and its parameters, run in a read. */
 export type Query = (sql: string, params: unknown[]) => Promise<Record<string, unknown>[]>;
@@ -26,7 +30,7 @@ export interface StoredFirstCoin {
   readonly index: number;
   /** Its owner's Dust public key, 32 bytes little-endian. */
   readonly owner: Uint8Array;
-  /** Its record's values; `spentTime` the row's own (null, as the ledger creates every record). */
+  /** Its record's values; `spentTime` null, as the ledger creates every record. */
   readonly values: FirstCoinValues;
 }
 
@@ -52,8 +56,8 @@ export interface FirstCoinRows {
   updates(query: Query, from: number, to: number): Promise<StoredUpdate[]>;
   /** How many generation updates blocks `from` to `to` hold. */
   updateCount(query: Query, from: number, to: number): Promise<number>;
-  /** The generation tree's size after block `height`; throws when no state of that height is stored. */
-  treeSize(query: Query, height: number): Promise<number>;
+  /** The generation tree's size after block `height`, read through `read`; throws where `treeAt` refuses. */
+  treeSize(read: RowRead, height: number): Promise<number>;
   /**
    * The records of indexes [`first`, `end`) at `height`, in index order, from the rows of blocks `era` to `height`:
    * each first coin with the spent time of its latest update at or below `height`. Gives what it finds; the caller
@@ -63,7 +67,7 @@ export interface FirstCoinRows {
 }
 
 const FIRST_COINS_SQL = `SELECT height, generation_index, owner, initial_nonce, initial_value, creation_time, commitment_index,
-    night_value, dtime
+    night_value
   FROM ${FIRST_COINS_TABLE}
   WHERE height >= $1::bigint AND height <= $2::bigint
   ORDER BY height, tx_index, event_index`;
@@ -75,14 +79,11 @@ const UPDATES_SQL = `SELECT height, generation_index, dtime
 
 const UPDATE_COUNT_SQL = `SELECT count(*) AS n FROM ${UPDATES_TABLE} WHERE height >= $1::bigint AND height <= $2::bigint`;
 
-const TREE_SIZE_SQL = `SELECT dust_generation_first_free FROM ${STATES_TABLE} WHERE height = $1::bigint`;
-
 /**
  * The records of indexes [$3, $4) as at height $2, from the era's first block $1: by the index on `(generation_index,
- * height)` of both tables, each first coin with the `dtime` of its latest update in [$1, $2].
+ * height)` of both tables, each first coin with the `dtime` of its latest update in [$1, $2], null without one.
  */
 const RECORDS_SQL = `SELECT f.generation_index, f.initial_nonce, f.initial_value, f.creation_time, f.commitment_index, f.night_value,
-    f.dtime,
     (SELECT u.dtime FROM ${UPDATES_TABLE} u
       WHERE u.generation_index = f.generation_index AND u.height >= $1::bigint AND u.height <= $2::bigint
       ORDER BY u.height DESC, u.tx_index DESC, u.event_index DESC LIMIT 1) AS spent
@@ -128,7 +129,7 @@ export const STORED_FIRST_COIN_ROWS: FirstCoinRows = Object.freeze({
       height: whole(row.height, "height"),
       index: whole(row.generation_index, "generation index"),
       owner: bytes(row.owner, "owner"),
-      values: valuesOf(row, row.dtime),
+      values: valuesOf(row, null),
     }));
   },
   async updates(query: Query, from: number, to: number): Promise<StoredUpdate[]> {
@@ -142,15 +143,13 @@ export const STORED_FIRST_COIN_ROWS: FirstCoinRows = Object.freeze({
     const [row] = await query(UPDATE_COUNT_SQL, [from, to]);
     return whole(row?.n ?? 0, "count of updates");
   },
-  async treeSize(query: Query, height: number): Promise<number> {
-    const [row] = await query(TREE_SIZE_SQL, [height]);
-    if (row === undefined) throw new Error(`no ledger state of height ${height} is stored`);
-    return whole(row.dust_generation_first_free, "generation tree's size");
+  async treeSize(read: RowRead, height: number): Promise<number> {
+    return whole((await treeAt(read, "dust-generation", BigInt(height))).firstFree, "generation tree's size");
   },
   async records(query: Query, era: number, height: number, first: number, end: number): Promise<StoredRecord[]> {
     return (await query(RECORDS_SQL, [era, height, first, end])).map((row) => ({
       index: whole(row.generation_index, "generation index"),
-      values: valuesOf(row, row.spent ?? row.dtime),
+      values: valuesOf(row, row.spent),
     }));
   },
 });

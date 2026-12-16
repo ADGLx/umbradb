@@ -6,7 +6,7 @@ import { blockTime, type DustCounts, type SpendRow, type StoredDust } from "./st
 
 /**
  * The Dust fixture world of the spend file: one wallet's Dust coins among other owners' spends, as the rows of
- * `core_dust_spends.spends` and the two Dust tree counts of `core_ledger_state.states` a chain would store, so that a
+ * `core_dust_spends.spends` and the two Dust tree counts of `core-ledger-state`'s tree tables a chain would store, so that a
  * test wallet can follow its chains through the file the server writes. The wallet's key comes from a fixed test value
  * (32 bytes of 9, no real wallet's); its coins, nullifiers, successors and commitments are the vendored ledger
  * package's own functions (`dustFirstNonce`, `dustNullifier`, `successorDustUtxo`, `dustCommitment`). The roots of

@@ -9,6 +9,7 @@ import { BACKENDS, type TestDatabase } from "../../db/backends.js";
 import { sha256, tempFolder } from "../../private-sync/tables/module/harness.js";
 import { ChainModel } from "../../private-sync/tables/module/model.js";
 import { type Damage, LEDGER_TABLES_SQL, readsOf, StoredChain } from "./stored-rows.js";
+import { STORED_HEIGHT } from "../../backbone/ledger-state-rows.js";
 
 /**
  * `mod-shielded-commitments`' builder over stored rows on both backends (`./stored-rows.ts`: the rows `core-ledger-state`
@@ -41,7 +42,7 @@ describe.each(BACKENDS)("mod-shielded-commitments' builder on $name", (backend) 
   const chain = new StoredChain(new ChainModel("commitments builder"));
   /** A database holding the chain's rows of 0 to `to`. */
   async function stored(to = HEAD + 10, damage: Damage = {}): Promise<TestDatabase> {
-    const database = await backend.database(LEDGER_TABLES_SQL);
+    const database = await backend.database(LEDGER_TABLES_SQL, STORED_HEIGHT);
     await chain.write(database.db, 0, to, damage);
     return database;
   }

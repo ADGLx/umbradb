@@ -26,7 +26,7 @@ export interface ChainParameters {
   readonly parameters: string;
 }
 
-/** A `param-change` event in the fixture, as `core_ledger_state.events` stores it. */
+/** A `param-change` event in the fixture: its place and its serialization. */
 export interface ChainParamChange {
   readonly network: string;
   readonly height: string;
