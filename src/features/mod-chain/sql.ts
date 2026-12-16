@@ -191,3 +191,141 @@ export async function providerRevisions(read: Read, items: readonly string[]): P
     provides: row.provides as string[],
   }));
 }
+
+/** A zswap input of a span: a nullifier with its place, and the contract that owns the coin or null. */
+export interface ZswapInputRow {
+  readonly height: bigint;
+  readonly txIndex: number;
+  readonly eventIndex: number;
+  readonly logicalSegment: number;
+  readonly physicalSegment: number;
+  readonly nullifier: Uint8Array;
+  readonly contract: Uint8Array | null;
+}
+
+/** A zswap output of a span: a commitment with its place and tree index, and the contract that owns the coin or null. */
+export interface ZswapOutputRow {
+  readonly height: bigint;
+  readonly txIndex: number;
+  readonly eventIndex: number;
+  readonly logicalSegment: number;
+  readonly physicalSegment: number;
+  readonly commitment: Uint8Array;
+  readonly treeIndex: bigint;
+  readonly contract: Uint8Array | null;
+}
+
+const EVENT_PLACE = "e.height::text AS height, e.tx_index, e.event_index, e.logical_segment, e.physical_segment";
+// $1: the first height; $2: the last height.
+const ZSWAP_INPUTS_IN_SQL = `SELECT ${EVENT_PLACE}, e.nullifier, e.contract_address
+  FROM core_ledger_state.zswap_inputs e WHERE e.height >= $1::bigint AND e.height <= $2::bigint
+ ORDER BY e.height, e.tx_index, e.event_index`;
+// $1: the first height; $2: the last height.
+const ZSWAP_OUTPUTS_IN_SQL = `SELECT ${EVENT_PLACE}, e.commitment, e.tree_index::text AS tree_index, e.contract_address
+  FROM core_ledger_state.zswap_outputs e WHERE e.height >= $1::bigint AND e.height <= $2::bigint
+ ORDER BY e.height, e.tx_index, e.event_index`;
+
+const placeOf = (row: Record<string, unknown>) => ({
+  height: BigInt(row.height as string),
+  txIndex: Number(row.tx_index),
+  eventIndex: Number(row.event_index),
+  logicalSegment: Number(row.logical_segment),
+  physicalSegment: Number(row.physical_segment),
+  contract: (row.contract_address as Uint8Array | null) ?? null,
+});
+
+/**
+ * The zswap inputs stored from `from` to `to`, by height, transaction and event: one statement, on the primary key of
+ * `core_ledger_state.zswap_inputs`. Needs `ledger-events`.
+ */
+export async function zswapInputsIn(read: Read, from: bigint, to: bigint): Promise<ZswapInputRow[]> {
+  return (await read.query(ZSWAP_INPUTS_IN_SQL, [from, to])).map((row) => ({ ...placeOf(row), nullifier: row.nullifier as Uint8Array }));
+}
+
+/**
+ * The zswap outputs stored from `from` to `to`, by height, transaction and event: one statement, on the primary key of
+ * `core_ledger_state.zswap_outputs`. Needs `ledger-events`.
+ */
+export async function zswapOutputsIn(read: Read, from: bigint, to: bigint): Promise<ZswapOutputRow[]> {
+  return (await read.query(ZSWAP_OUTPUTS_IN_SQL, [from, to])).map((row) => ({
+    ...placeOf(row),
+    commitment: row.commitment as Uint8Array,
+    treeIndex: BigInt(row.tree_index as string),
+  }));
+}
+
+/** A row of `core_ledger_state.zswap_tree`: the tree after the block at `height`, where it changed. */
+export interface ZswapTreeRow {
+  readonly height: bigint;
+  readonly firstFree: bigint;
+  readonly root: Uint8Array;
+}
+
+// $1: the first height; $2: the last height. The last row at or below $1, then every row above it up to $2.
+export const ZSWAP_TREE_IN_SQL = `SELECT t.height::text AS height, t.first_free::text AS first_free, t.root FROM core_ledger_state.zswap_tree t
+ WHERE t.height <= $2::bigint
+   AND t.height >= COALESCE((SELECT max(p.height) FROM core_ledger_state.zswap_tree p WHERE p.height <= $1::bigint), $1::bigint)
+ ORDER BY t.height`;
+
+/**
+ * The zswap tree rows that give the tree from `from` to `to`: the last row at or below `from`, and each row above it up
+ * to `to`, by height. One statement, on the table's primary key. Needs `ledger-state`.
+ */
+export async function zswapTreeIn(read: Read, from: bigint, to: bigint): Promise<ZswapTreeRow[]> {
+  return (await read.query(ZSWAP_TREE_IN_SQL, [from, to])).map((row) => ({
+    height: BigInt(row.height as string),
+    firstFree: BigInt(row.first_free as string),
+    root: row.root as Uint8Array,
+  }));
+}
+
+/** An unshielded output a span created (`side` `created`) or spent (`spent`). */
+export interface UnshieldedRow {
+  readonly side: "created" | "spent";
+  /** The block that created it, or spent it. */
+  readonly height: bigint;
+  /** The transaction that created it, or spent it. */
+  readonly txIndex: number;
+  readonly intentHash: Uint8Array;
+  readonly outputNo: number;
+  readonly owner: Uint8Array;
+  readonly tokenType: Uint8Array;
+  readonly value: bigint;
+  readonly createdHeight: bigint;
+  readonly createdTxIndex: number;
+}
+
+const OUTPUT_COLUMNS = `o.intent_hash, o.output_no, o.owner, o.token_type, o.value::text AS value, o.height::text AS created_height,
+    o.tx_index AS created_tx_index`;
+/**
+ * $1: the first height; $2: the last height. The outputs created in the span, through the module's index on
+ * `(height, tx_index, seq)`, and those spent in it, through its partial index on `(spent_height, spent_tx_index)`: the
+ * created ones by transaction and `seq`, the spent ones by spending transaction, intent hash and output number.
+ */
+export const UNSHIELDED_IN_SQL = `SELECT u.side, u.at_height::text AS at_height, u.at_tx_index, u.intent_hash, u.output_no, u.owner, u.token_type,
+    u.value, u.created_height, u.created_tx_index FROM (
+  SELECT 'created' AS side, o.height AS at_height, o.tx_index AS at_tx_index, o.seq, ${OUTPUT_COLUMNS}
+    FROM core_unshielded.outputs o WHERE o.height >= $1::bigint AND o.height <= $2::bigint
+  UNION ALL
+  SELECT 'spent' AS side, o.spent_height AS at_height, o.spent_tx_index AS at_tx_index, NULL AS seq, ${OUTPUT_COLUMNS}
+    FROM core_unshielded.outputs o WHERE o.spent_height IS NOT NULL AND o.spent_height >= $1::bigint AND o.spent_height <= $2::bigint
+) u ORDER BY u.at_height, u.side, u.at_tx_index, u.seq, u.intent_hash, u.output_no`;
+
+/**
+ * The unshielded outputs created or spent from `from` to `to` (one created and spent in the span comes twice), by
+ * height, then created before spent, each side in its order. One statement. Needs `unshielded-outputs`.
+ */
+export async function unshieldedIn(read: Read, from: bigint, to: bigint): Promise<UnshieldedRow[]> {
+  return (await read.query(UNSHIELDED_IN_SQL, [from, to])).map((row) => ({
+    side: row.side as UnshieldedRow["side"],
+    height: BigInt(row.at_height as string),
+    txIndex: Number(row.at_tx_index),
+    intentHash: row.intent_hash as Uint8Array,
+    outputNo: Number(row.output_no),
+    owner: row.owner as Uint8Array,
+    tokenType: row.token_type as Uint8Array,
+    value: BigInt(row.value as string),
+    createdHeight: BigInt(row.created_height as string),
+    createdTxIndex: Number(row.created_tx_index),
+  }));
+}
