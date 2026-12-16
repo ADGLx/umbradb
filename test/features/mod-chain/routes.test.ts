@@ -116,7 +116,7 @@ describe.each(BACKENDS)("mod-chain's routes on $name", (backend) => {
     }
   }
 
-  const OPTIONS: ChainRouteOptions = { segments: true, firstHeight: S };
+  const OPTIONS: ChainRouteOptions = { segments: true, firstHeight: S, provided: () => true, addressPrefix: null };
   type Routes = ReturnType<typeof routesOf>;
   type AnyRoute = Routes[keyof Routes];
   /** `route`'s answer to `input` read at committed height `at`, as its output schema writes it. */
@@ -276,7 +276,7 @@ describe.each(BACKENDS)("mod-chain's routes on $name", (backend) => {
 });
 
 describe("mod-chain's input schemas", () => {
-  const { getTransaction, getBlock, getHead } = routesOf({ segments: false, firstHeight: 0n });
+  const { getTransaction, getBlock, getHead } = routesOf({ segments: false, firstHeight: 0n, provided: () => false, addressPrefix: null });
   const hash = hex(bytes(0xab));
   it("take a hash as 0x and 64 lowercase hex digits, and a height as digits", () => {
     expect(getTransaction.input.parse({ hash })).toEqual({ hash });
