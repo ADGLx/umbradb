@@ -11,14 +11,18 @@
  *   `not-recorded`, naming the heights covered; a span that leaves the covered heights is cut before the first height
  *   it leaves them at ({@link coveredEnd}), as the byte bound cuts it, and the client asks again from `next`.
  * - **A part with no reader** in this build is refused before anything is read ({@link unservedPart}).
+ * - **An item that does not cut the span**: the states after each transaction of `contracts` are given where their
+ *   module was active at a block and the end-of-block states elsewhere, so their heights only say which a block gets
+ *   ({@link activeHeights}), by the same rule.
  */
 
+import { CONTRACT_STATES_ITEM, CORE_CONTRACT_STATES_ID } from "../../backbone/core-contract-states/core-contract-states.js";
 import { CORE_LEDGER_STATE_ID, LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
 import { CORE_UNSHIELDED_ID, UNSHIELDED_OUTPUTS_ITEM } from "../../backbone/core-unshielded/core-unshielded.js";
 import { lastHeights } from "../../config/history.js";
 import { RouteError } from "../../modules/route.js";
 import type { BlockPart } from "./schemas.js";
-import { providerRevisions } from "./sql.js";
+import { type ProviderRevision, providerRevisions } from "./sql.js";
 
 type Read = Parameters<typeof providerRevisions>[0];
 
@@ -32,6 +36,8 @@ export interface PartNeed {
 
 /** What each part this build reads needs: its table item and the core module that provides it. */
 export const PART_NEEDS: Readonly<Partial<Record<BlockPart, Omit<PartNeed, "part">>>> = Object.freeze({
+  // `core_contract_states.states`, whose provider requires `core-ledger-state`'s nodes, which the states load from.
+  contracts: { item: CONTRACT_STATES_ITEM, module: CORE_CONTRACT_STATES_ID },
   // `core_ledger_state.zswap_inputs` and `zswap_outputs`.
   zswap: { item: LEDGER_EVENTS_ITEM, module: CORE_LEDGER_STATE_ID },
   // `core_ledger_state.zswap_tree`.
@@ -44,14 +50,11 @@ export const PART_NEEDS: Readonly<Partial<Record<BlockPart, Omit<PartNeed, "part
 export const partUnavailable = (message: string): RouteError => new RouteError("failed-precondition", "part-unavailable", message);
 
 /**
- * The refusal of a part this build has no reader for, or null for one it reads. `contracts` and `mints` read tables no
- * core module of this build stores (the contract states after each transaction, the token mints), so every request
- * for either is refused here, before anything is read.
+ * The refusal of a part this build has no reader for, or null for one it reads. `mints` reads a table no core module of
+ * this build stores (the token mints), so every request for it is refused here, before anything is read.
  */
 export function unservedPart(part: BlockPart): RouteError | null {
   switch (part) {
-    case "contracts":
-      return partUnavailable("the part contracts is not served by this instance");
     case "mints":
       return partUnavailable("the part mints needs the core module core-token-mints, which this instance does not run");
     default:
@@ -77,6 +80,13 @@ function merged(revisions: readonly { readonly start: bigint; readonly stop: big
     out.push({ from: start, to: stop });
   }
   return out;
+}
+
+/** The heights at which `item` was provided, by `revisions`: each revision up to its last height, merged. */
+function intervalsOf(revisions: readonly ProviderRevision[], item: string): Interval[] {
+  // Each revision ends at its own stop or before the next revision of its entry starts, whichever is lower.
+  const lasts = lastHeights(revisions, (revision) => revision);
+  return merged(revisions.filter((revision) => revision.provides.includes(item)).map((revision) => ({ start: revision.start, stop: lasts.get(revision) ?? null })));
 }
 
 const covers = (interval: Interval, height: bigint): boolean => interval.from <= height && (interval.to === null || height <= interval.to);
@@ -107,13 +117,9 @@ export async function coveredEnd(
     if (!provided(need.item)) throw partUnavailable(`the part ${need.part} needs the core module ${need.module}, which this instance does not run`);
   }
   const revisions = await providerRevisions(read, [...new Set(needs.map((need) => need.item))]);
-  // Each revision ends at its own stop or before the next revision of its entry starts, whichever is lower.
-  const lasts = lastHeights(revisions, (revision) => revision);
   let last = end;
   for (const need of needs) {
-    const intervals = merged(
-      revisions.filter((revision) => revision.provides.includes(need.item)).map((revision) => ({ start: revision.start, stop: lasts.get(revision) ?? null })),
-    );
+    const intervals = intervalsOf(revisions, need.item);
     if (!intervals.some((interval) => covers(interval, committed))) {
       throw partUnavailable(`the part ${need.part} needs the core module ${need.module}, which is not active at the committed height`);
     }
@@ -124,4 +130,14 @@ export async function coveredEnd(
     if (at.to !== null && at.to < last) last = at.to;
   }
   return last;
+}
+
+/**
+ * Whether `item` was provided at a height, by the configuration history read through `read` (see the module comment):
+ * the rule of {@link coveredEnd}, as a test of single heights, for an item whose absence at a height changes what a
+ * block gets rather than where the span ends.
+ */
+export async function activeHeights(read: Read, item: string): Promise<(height: bigint) => boolean> {
+  const intervals = intervalsOf(await providerRevisions(read, [item]), item);
+  return (height) => intervals.some((interval) => covers(interval, height));
 }

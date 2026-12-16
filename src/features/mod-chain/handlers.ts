@@ -17,6 +17,7 @@
  */
 
 import { parentHashAt } from "../../backbone/core-block-commit/sql.js";
+import type { ContractStateReader } from "../../backbone/core-contract-states/read.js";
 import { invalidRequest, type RouteContext, RouteError } from "../../modules/route.js";
 import type { BlockRecord, BlockRequest, BlockResponse, BlockTransaction, HeadResponse, SegmentResult, TransactionRequest, TransactionResponse } from "./schemas.js";
 import {
@@ -46,6 +47,11 @@ export interface ChainRouteOptions {
    * provides `unshielded-outputs` and the network names none.
    */
   readonly addressPrefix: string | null;
+  /**
+   * Loads the contract states of `getBlocks`' part `contracts` from their stored nodes, refusing one over its bound
+   * with a `RangeError`: the process's shared `ContractStateReader` unless given.
+   */
+  readonly states?: Pick<ContractStateReader, "load">;
 }
 
 /** Bytes as a route writes them: `0x` and lowercase hex. */
