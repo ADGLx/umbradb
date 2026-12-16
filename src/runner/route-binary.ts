@@ -36,7 +36,15 @@
  * 429. A route may declare at most {@link REQUEST_BYTES_CEILING} and {@link ANSWER_BYTES_CEILING}.
  */
 
-import { type AnyBinaryQueryRoute, type AnyBinaryRoute, type BinaryFile, invalidRequest, RouteError } from "../modules/route.js";
+import {
+  type AnyBinaryQueryRoute,
+  type AnyBinaryRoute,
+  type BinaryFile,
+  DEFAULT_RANGE_BOUNDS,
+  invalidRequest,
+  type RangeBounds,
+  RouteError,
+} from "../modules/route.js";
 import {
   type ByteRangeSpec,
   type IfMatch,
@@ -162,7 +170,7 @@ const requestedIfMatch = (parameter: string | undefined, header: string | undefi
  * `route`, registered by `module`, checked and bound to HTTP (see the module comment). Throws a `TypeError` for a route
  * that cannot be served.
  */
-export function bindBinaryRoute(module: string, route: AnyBinaryRoute): BoundRoute {
+export function bindBinaryRoute(module: string, route: AnyBinaryRoute, range: RangeBounds = DEFAULT_RANGE_BOUNDS): BoundRoute {
   const bound = bindInput(module, route, "GET");
   const { id, inputOf } = bound;
   const { handle } = route;
@@ -230,7 +238,7 @@ export function bindBinaryRoute(module: string, route: AnyBinaryRoute): BoundRou
       headers["content-type"] = file.contentType;
       if (range.kind === "whole") return { status: 200, headers, body } satisfies Answer;
       return { status: 206, headers: { ...headers, "content-range": `bytes ${start}-${end - 1}/${file.size}` }, body } satisfies Answer;
-    });
+    }, range);
   return Object.freeze({ entry, handler });
 }
 
@@ -238,7 +246,7 @@ export function bindBinaryRoute(module: string, route: AnyBinaryRoute): BoundRou
  * `route`, a binary query route registered by `module`, checked and bound to HTTP (see the module comment). Throws a
  * `TypeError` for a route that cannot be served.
  */
-export function bindBinaryQueryRoute(module: string, route: AnyBinaryQueryRoute): BoundRoute {
+export function bindBinaryQueryRoute(module: string, route: AnyBinaryQueryRoute, range: RangeBounds = DEFAULT_RANGE_BOUNDS): BoundRoute {
   const bound = bindInput(module, route, "POST", "parameters");
   const { id, inputOf } = bound;
   const { handle } = route;
@@ -272,6 +280,6 @@ export function bindBinaryQueryRoute(module: string, route: AnyBinaryQueryRoute)
       const headers: Record<string, string> = { ...BINARY_HEADERS, ...chainHeaders, "content-type": file.contentType, "content-length": String(file.size) };
       if (file.etag !== undefined) headers.etag = `"${file.etag}"`;
       return { status: 200, headers, body: bytes } satisfies Answer;
-    });
+    }, range);
   return Object.freeze({ entry, handler });
 }

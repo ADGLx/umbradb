@@ -12,6 +12,7 @@
  */
 
 import type { ApiChannel } from "../library/channels.js";
+import type { RangeBounds } from "../modules/route.js";
 import { coreHeaders } from "./api-answers.js";
 import type { CorsOrigins } from "./api-cross-origin.js";
 import { connectChannel, connectionRules, type FetchHandler, moduleApiFetch, type ModuleApiLimits, type ServedConnection } from "./api-session.js";
@@ -72,6 +73,8 @@ export interface ModuleApiStart extends ApiStartup {
   readonly topics?: ModuleApiOptions["topics"];
   /** `apiDocs`; ignored when `routes` is given. */
   readonly docs?: ApiDocs;
+  /** `apiRangeHeights` and `apiRangeBytes`, in every route handler's context; the defaults unless given. Ignored when `routes` is given. */
+  readonly range?: RangeBounds;
 }
 
 /** The module API started. */
@@ -99,7 +102,11 @@ export interface StartedModuleApi {
  * the first failure of either.
  */
 export async function startModuleApi(input: ModuleApiStart): Promise<StartedModuleApi> {
-  const routes = await registerModuleApis(input, input.routes ?? new ApiRoutes(input.docs === undefined ? {} : { docs: input.docs }));
+  const routes = await registerModuleApis(
+    input,
+    input.routes ??
+      new ApiRoutes({ ...(input.docs === undefined ? {} : { docs: input.docs }), ...(input.range === undefined ? {} : { range: input.range }) }),
+  );
   const options: ModuleApiOptions = {
     db: input.db,
     timeoutMs: input.apiReadTimeoutMs,

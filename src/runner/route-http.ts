@@ -38,6 +38,9 @@
  *
  * **One height.** Each answer is read at the latest committed height and carries the chain-data headers
  * (`./envelope.ts`). Before block S commits, a route answers 503 `no-committed-height` without running its handler.
+ *
+ * **Range bounds.** Every handler's context carries the core entry's `apiRangeHeights` and `apiRangeBytes`
+ * (`RangeBounds`), given to the bind functions; their defaults where none are given.
  */
 
 import { z } from "zod";
@@ -48,7 +51,9 @@ import {
   type AnyBinaryQueryRoute,
   type AnyBinaryRoute,
   type AnyRoute,
+  DEFAULT_RANGE_BOUNDS,
   invalidRequest,
+  type RangeBounds,
   RouteError,
   type RouteContext,
   type RouteErrorKind,
@@ -361,13 +366,14 @@ export function routeErrorAnswer(error: RouteError, headers: Record<string, stri
 }
 
 /**
- * `answer` called at `read`'s committed height with its context and chain-data headers; a `RouteError` it throws is
- * answered as {@link routeErrorAnswer} says with those headers, and 503 `no-committed-height` before block S without
- * calling it.
+ * `answer` called at `read`'s committed height with its context (the `range` bounds in it) and chain-data headers; a
+ * `RouteError` it throws is answered as {@link routeErrorAnswer} says with those headers, and 503
+ * `no-committed-height` before block S without calling it.
  */
 export async function answerAtView(
   read: ReadHandle,
   answerWith: (context: RouteContext, headers: Record<string, string>) => Promise<Answer>,
+  range: RangeBounds = DEFAULT_RANGE_BOUNDS,
 ): Promise<Answer> {
   let view: Awaited<ReturnType<typeof readChainDataView>>;
   try {
@@ -378,7 +384,7 @@ export async function answerAtView(
   }
   const headers = chainDataHeaders(view);
   try {
-    const context = Object.freeze({ read, height: view.height, hash: headers[CHAIN_DATA_HEADERS.hash] as string });
+    const context = Object.freeze({ read, height: view.height, hash: headers[CHAIN_DATA_HEADERS.hash] as string, range });
     return await answerWith(context, headers);
   } catch (error) {
     if (error instanceof RouteError) return routeErrorAnswer(error, headers);
@@ -387,10 +393,10 @@ export async function answerAtView(
 }
 
 /**
- * `route`, registered by `module`, checked and bound to HTTP (see the module comment). Throws a `TypeError` for a route
- * that cannot be served.
+ * `route`, registered by `module`, checked and bound to HTTP (see the module comment), its handler given `range` in
+ * its context. Throws a `TypeError` for a route that cannot be served.
  */
-export function bindRoute(module: string, route: AnyRoute): BoundRoute {
+export function bindRoute(module: string, route: AnyRoute, range: RangeBounds = DEFAULT_RANGE_BOUNDS): BoundRoute {
   const bound = bindInput(module, route, "POST");
   const { id, inputOf } = bound;
   // Given through a variable or from JavaScript, where TypeScript does not see it, it would otherwise be ignored.
@@ -437,6 +443,6 @@ export function bindRoute(module: string, route: AnyRoute): BoundRoute {
         const why = error instanceof Error ? error.message : String(error);
         throw new Error(`the route ${id} built an answer JSON cannot carry (${why}): an output is a JSON value, null where there is none`);
       }
-    });
+    }, range);
   return Object.freeze({ entry, handler });
 }

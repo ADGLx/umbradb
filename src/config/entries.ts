@@ -92,6 +92,17 @@ export type CoreSettings = {
   /** A whole number from 1 to 2,147,483,647 (`./core-settings.ts`). */
   readonly apiReadTimeoutMs?: number;
   /**
+   * The most heights one answer of a route that serves a range of heights covers: a whole number of at least 1
+   * (1,000). Every route handler gets it in its context (`range.heights`).
+   */
+  readonly apiRangeHeights?: number;
+  /**
+   * The size in bytes after which an answer of a route that serves a range of heights stops: the answer ends after the
+   * block with which its written length reaches it, and always holds one block; a whole number of at least 65,536
+   * (16,777,216). Every route handler gets it in its context (`range.bytes`).
+   */
+  readonly apiRangeBytes?: number;
+  /**
    * The module API's documentation (`off`): `spec` serves `/openapi.json` and `/asyncapi.json`, `ui` also Swagger UI at
    * `/docs` and AsyncAPI's renderer at `/docs/events`.
    */

@@ -22,7 +22,7 @@ import type { BlockWriteHandle, ReadHandle, SchemaWriteHandle } from "../../src/
 import { FEE_PRICES_BYTES } from "../../src/ledger/types.js";
 import type { BlockContext, PointCallbacks, ProcessContext } from "../../src/modules/declaration.js";
 import type { TopicSink } from "../../src/modules/topic.js";
-import { RouteError } from "../../src/modules/route.js";
+import { DEFAULT_RANGE_BOUNDS, RouteError } from "../../src/modules/route.js";
 import { expectPackageValues, packageReading, read, renderedGlobalTtl } from "../ledger/parameter-checks.js";
 import { RAW } from "../ledger/adapter-fixtures.js";
 import { CHANGE, type ChainBlock, FORK, LAST, LEDGER_8_CHANGE, parameterChain } from "./ledger-parameters-chain.js";
@@ -228,7 +228,7 @@ describe("the route's handler (getParameters)", () => {
       }),
     };
   };
-  const context = (height: number) => ({ read: readHandle, height: BigInt(height), hash: `0x${"00".repeat(32)}` });
+  const context = (height: number) => ({ read: readHandle, height: BigInt(height), hash: `0x${"00".repeat(32)}`, range: DEFAULT_RANGE_BOUNDS });
 
   it("answers the latest committed height by default, and any height at or below it", async () => {
     const { route: getParameters, asked } = route();
