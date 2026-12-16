@@ -615,9 +615,17 @@ counts and queue (after a restart, for one).
     left out (refused, with `z.strictObject`). An answer it refuses is a bug: 500 `internal-error`, logged, never
     sent. So is one JSON has no value for: return `null`, not `undefined`, where there is nothing. A transform reads
     one way only, so an output takes none.
-  - **Handler:** `handle(input, { read, height, hash })`. Every answer is read at one committed height, `height`, whose
+  - **Handler:** `handle(input, { read, height, hash, range })`. Every answer is read at one committed height, `height`, whose
     block hash is `hash` (`0x` hex text). Before the first block commits, the route answers 503 `no-committed-height` without calling
-    you.
+    you. `range` holds the operator's bounds on an answer that covers a range of heights (below).
+  - **A route that answers a range of heights** (blocks from one height to another, a part of each) takes both of its
+    bounds from its context and holds no number of its own for either: `range.heights`, the most heights one answer
+    covers (the core entry's `apiRangeHeights`, 1,000 by default), and `range.bytes`, the size after which the answer
+    stops (`apiRangeBytes`, 16 MiB by default, never below 64 KiB). It covers at most `range.heights` heights from the
+    first one asked, writes them in height order, and stops after the height with which the UTF-8 length of what it
+    wrote reaches `range.bytes`, always giving at least one. It tells the client where to continue (the height after
+    the last one given). A route never adds a limit, queue or retry rule of its own: the operator sets the bounds, for
+    every such route at once.
   - **Documentation:** with the core setting `apiDocs: "spec"`, `GET /openapi.json` on the module API is an
     OpenAPI 3.1 document of every route, and `GET /asyncapi.json` an AsyncAPI 3.0 document of every topic, built from
     your schemas; `"ui"` also serves Swagger UI at `/docs` and AsyncAPI's renderer at `/docs/events`.
