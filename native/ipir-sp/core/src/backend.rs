@@ -1,6 +1,6 @@
 //! The seam between a table and what answers its requests: "answer these requests against this state of this
-//! table". The CPU's implementation is [`CpuBackend`], upstream's answer assembled from its public functions; a device
-//! backend answers all of a call's requests in one scan behind the same trait, without touching the callers.
+//! table". The CPU's implementation is [`CpuBackend`], which answers all of a call's requests in one pass over the
+//! table with upstream's words; a device backend does the same on its device behind the same trait.
 //!
 //! A backend is one per process and kind (`cpu`, `cuda`, `metal`, `wgpu`), shared by the tables
 //! placed on it, which it tells apart by their numbers. A table's part on a backend lives from [`AnswerBackend::open`]
@@ -217,9 +217,8 @@ pub fn encode_answers(
     Ok(bodies)
 }
 
-/// Upstream's answer on the CPU: per request, the first pass over every served column (`PreparedU16Query::dot`, as
-/// `NativeServer::respond` scans on hosts that keep the column-major layout), then every block's packing
-/// (`prepare_keys`, `prepare_pack`, `finish_two_mask`), on the current rayon pool.
+/// The CPU's answer: every request of a call in one pass over the table ([`crate::cpu`]), on the current rayon pool.
+/// Its words are those of upstream's answer, one request after another ([`CpuBackend::answer_each`]).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CpuBackend;
 
@@ -229,6 +228,37 @@ impl AnswerBackend for CpuBackend {
     }
 
     fn answer(
+        &self,
+        table: &TableView<'_>,
+        requests: &[CheckedRequest],
+    ) -> Result<Vec<Vec<u64>>, AnswerFailure> {
+        match crate::cpu::answer(table, requests, crate::cpu::Packing::Auto) {
+            Some(answers) => answers,
+            None => self.answer_each(table, requests),
+        }
+    }
+}
+
+impl CpuBackend {
+    /// The one-pass answer with every block's packing computed as `packing` says, whatever the host; `None` when the
+    /// table's modulus is not a power of two. For the check, on one host, of the paths another host takes. Not part of
+    /// the API.
+    #[doc(hidden)]
+    pub fn answer_packed(
+        &self,
+        table: &TableView<'_>,
+        requests: &[CheckedRequest],
+        packing: crate::cpu::Packing,
+    ) -> Option<Result<Vec<Vec<u64>>, AnswerFailure>> {
+        crate::cpu::answer(table, requests, packing)
+    }
+
+    /// Upstream's answer on the CPU, one request after another: per request, the first pass over every served column
+    /// (`PreparedU16Query::dot`, as `NativeServer::respond` scans on hosts that keep the column-major layout), then
+    /// every block's packing (`prepare_keys`, `prepare_pack`, `finish_two_mask`), on the current rayon pool. Each
+    /// request reads the whole table from memory. What [`AnswerBackend::answer`] is checked against, and the answer
+    /// of a table whose modulus is not a power of two.
+    pub fn answer_each(
         &self,
         table: &TableView<'_>,
         requests: &[CheckedRequest],
