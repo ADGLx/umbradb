@@ -307,6 +307,12 @@ describe("mod-contracts' topics in /asyncapi.json", () => {
     expect(filter.properties.eventType.anyOf[1]).toMatchObject({ type: "array", items: eventType, minItems: 1, maxItems: 11 });
   });
 
+  it("FR-032: each topic's description gives its catch-up order: the route from S up to the subscribed height H, then frames from H + 1", () => {
+    const [states, events] = [doc.components.schemas[STATES].description, doc.components.schemas[EVENTS].description];
+    expect(states).toContain("read getStates with since=S, keep the rows at or below H, the height of the subscribed answer, and apply frames from H + 1 only");
+    expect(events).toContain("read getEvents with fromHeight=S+1 and toHeight=H, the height of the subscribed answer, and apply frames from H + 1 only");
+  });
+
   it("SC-005: every reference in the document resolves within it", () => {
     const refs = JSON.stringify(doc).match(/"\$ref":"#\/[^"]+"/g) ?? [];
     expect(refs.length).toBeGreaterThan(0);
