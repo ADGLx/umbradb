@@ -462,6 +462,8 @@ export interface ParsedTransaction {
     segment: number;
     calls: { address: Uint8Array; entryPoint: Uint8Array }[];
     deploys: { address: Uint8Array }[];
+    /** The maintenance updates of the segment's intent, each by the address of the contract it updates. */
+    maintains: { address: Uint8Array }[];
   }[];
   /**
    * Its unshielded changes ({@link UnshieldedChange}), in the order the ledger applies them: segment 0 first, with the

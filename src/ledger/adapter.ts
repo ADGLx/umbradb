@@ -22,10 +22,10 @@
  * would come from the node store, which a parse at `on-parse`, with no database read open, cannot reach. The package's
  * `transactionHash()` exists only for proven, bound transactions, and agrees (`test/ledger/adapter-suite.ts`).
  *
- * **Unshielded changes.** The same walk over a parsed transaction's intents that reads its calls and deploys reads
- * its unshielded offers ({@link UnshieldedChange}), so nothing is deserialized again: every intent's guaranteed
- * offer under segment 0, intents ascending, then each intent's fallible offer under the intent's own segment, each
- * offer's inputs before its outputs. That is the order the ledger applies them in (`ledger/src/semantics.rs`
+ * **Unshielded changes.** The same walk over a parsed transaction's intents that reads its calls, deploys and
+ * maintenance updates reads its unshielded offers ({@link UnshieldedChange}), so nothing is deserialized again: every
+ * intent's guaranteed offer under segment 0, intents ascending, then each intent's fallible offer under the intent's
+ * own segment, each offer's inputs before its outputs. That is the order the ledger applies them in (`ledger/src/semantics.rs`
  * `apply_section`, `UtxoState::apply_offer`). A created output's intent hash is the package's
  * `Intent.intentHash(segment)` for the segment its offer applies in, read only for an offer that has outputs; a spent
  * output's owner is the package's `addressFromKey` of the spend's key. A claim (`Transaction.rewards`) gives the one
@@ -211,6 +211,7 @@ export interface RawLedgerPackage {
   readonly WellFormedStrictness: new () => RawStrictness;
   readonly ContractCall: Function;
   readonly ContractDeploy: Function;
+  readonly MaintenanceUpdate: Function;
   loadState(stateKey: Uint8Array, store: NodeStore): RawState;
   stateRoot(state: RawState): Uint8Array;
   stateKey(state: RawState): Uint8Array;
@@ -1085,6 +1086,9 @@ export function createLedgerAdapter(spec: AdapterSpec): LedgerPackage {
           }),
         deploys: actions
           .filter((action) => action instanceof raw.ContractDeploy)
+          .map((action) => ({ address: bytesOf((action as { address: string }).address) })),
+        maintains: actions
+          .filter((action) => action instanceof raw.MaintenanceUpdate)
           .map((action) => ({ address: bytesOf((action as { address: string }).address) })),
       };
       // The ledger applies a guaranteed offer in segment 0 and a fallible one in its intent's own.

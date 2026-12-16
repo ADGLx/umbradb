@@ -412,8 +412,8 @@ describe("core-ledger-state's parts", () => {
     const parsed = {
       ledger: "v9",
       transactions: [
-        { index: 0, segments: [{ segment: 0, calls: [{ address: hash(9), entryPoint: Uint8Array.of(1) }], deploys: [{ address: hash(2) }] }] },
-        { index: 1, segments: [{ segment: 1, calls: [{ address: hash(2), entryPoint: Uint8Array.of(1) }, { address: hash(5), entryPoint: Uint8Array.of(2) }], deploys: [] }] },
+        { index: 0, segments: [{ segment: 0, calls: [{ address: hash(9), entryPoint: Uint8Array.of(1) }], deploys: [{ address: hash(2) }], maintains: [] }] },
+        { index: 1, segments: [{ segment: 1, calls: [{ address: hash(2), entryPoint: Uint8Array.of(1) }, { address: hash(5), entryPoint: Uint8Array.of(2) }], deploys: [], maintains: [] }] },
       ],
     };
     const items = { "block-parsed": parsed, "tx-results": ["success", "success"] };
@@ -458,7 +458,7 @@ describe("core-ledger-state's parts", () => {
   it("halts with chain-event-shape on a ContractMaintain whose fields are not exactly the protocol's, a [v3] address among them", async () => {
     const tag = (text: string, bytes: Uint8Array) => Uint8Array.from([...Buffer.from(text, "latin1"), ...bytes]);
     const tagged = (address: Uint8Array) => tag("midnight:contract-address[v2]:", address);
-    const parsed = { ledger: "v9", transactions: [{ index: 0, segments: [{ segment: 1, calls: [{ address: hash(9), entryPoint: Uint8Array.of(1) }], deploys: [] }] }] };
+    const parsed = { ledger: "v9", transactions: [{ index: 0, segments: [{ segment: 1, calls: [{ address: hash(9), entryPoint: Uint8Array.of(1) }], deploys: [], maintains: [] }] }] };
     const items = { "block-parsed": parsed, "tx-results": ["success"] };
     // An untagged address, another tag, a short address, a missing field, an extra one.
     const odd = [
