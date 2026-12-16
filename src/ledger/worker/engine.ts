@@ -494,7 +494,14 @@ export class LedgerEngine {
     keys: Keys,
   ): Settled {
     const { state: after, output, transactionKeys } = timed("adapterApply", () => adapter.apply(state, input));
-    const settled = timed("settle", () => this.#settled(adapter, block, after, output, keys, transactionKeys));
+    let settled: Settled;
+    try {
+      settled = timed("settle", () => this.#settled(adapter, block, after, output, keys, transactionKeys));
+    } catch (error) {
+      // The block is refused: nothing holds the state its apply returned.
+      adapter.dispose(after);
+      throw error;
+    }
     endApply(block.height, input.transactions.length);
     return settled;
   }

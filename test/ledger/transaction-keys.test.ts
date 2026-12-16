@@ -358,16 +358,23 @@ describe("a contract's state after each transaction, through the ledger worker's
     expect(await engine.apply(applyBlock(1n, transactions.length, { contracts: [g.address], transactionContracts: lists(parsed) }))).toBe(applied);
   });
 
-  it("FR-006: a last key that differs from the end-of-block key fails the block, naming the height, the contract and the transaction, and persists nothing", { timeout: LONG }, async () => {
+  it("FR-006: a last key that differs from the end-of-block key fails the block, naming the height, the contract and the transaction, persists nothing and disposes the refused state", { timeout: LONG }, async () => {
     let tamper = true;
+    const refused: unknown[] = [];
+    const disposed = new Set<unknown>();
     // The real adapter, whose keys are made to disagree: the last one is replaced by the one before it.
     const load: LedgerLoader = async (ledger, options) => {
       const real = await loadLedgerPackage(ledger, options);
       return {
         ...real,
+        dispose(state) {
+          disposed.add(state);
+          real.dispose(state);
+        },
         apply(state, input) {
           const applied = real.apply(state, input);
           if (!tamper || applied.transactionKeys.length < 2) return applied;
+          refused.push(applied.state);
           const keys = [...applied.transactionKeys];
           keys[keys.length - 1] = { ...keys[keys.length - 1]!, stateKey: keys[keys.length - 2]!.stateKey };
           return { ...applied, transactionKeys: keys };
@@ -382,6 +389,8 @@ describe("a contract's state after each transaction, through the ledger worker's
       new RegExp(`^block 1: the state of contract ${hex(g.address)} after transaction 3, its last touching transaction of the block`),
     );
     expect(engine.holds().pending).toBeNull();
+    expect(refused).toHaveLength(1);
+    expect(disposed.has(refused[0])).toBe(true);
 
     // Applied again untampered: one root count per persist of this apply alone (the refusal left none for this
     // flush), and every node of every key in the batch.
