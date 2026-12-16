@@ -39,6 +39,7 @@ export { CORE_CHAIN_EVENTS } from "./backbone/core-chain-events/core-chain-event
 export { CORE_CONTRACT_LOGS_FAST } from "./backbone/core-contract-logs-fast/core-contract-logs-fast.js";
 export { CORE_CONTRACT_LOGS_FULL } from "./backbone/core-contract-logs-full/core-contract-logs-full.js";
 export { CORE_CONTRACT_STATES } from "./backbone/core-contract-states/core-contract-states.js";
+export { CORE_CONTRACT_TX_STATES } from "./backbone/core-contract-tx-states/core-contract-tx-states.js";
 export {
   type ContractStateAt,
   ContractStateReader,

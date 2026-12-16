@@ -440,6 +440,7 @@ describe("modules: the build's, or a host program's", () => {
       "core-tx-results",
       "core-ledger-state",
       "core-contract-states",
+      "core-contract-tx-states",
       "core-contract-logs-full",
       "core-contract-logs-fast",
       "core-dust-generations",
