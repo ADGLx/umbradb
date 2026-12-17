@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { CONTRACT_ADDRESS_TAG } from "../../src/backbone/core-chain-events/shapes.js";
 import { loadLedgerPackage } from "../../src/ledger/load.js";
 import type { ApplyInput, ApplyOutput, ChainOutcome, StateHandle, StateSummary } from "../../src/ledger/types.js";
 import type * as V9Package from "../../vendor/ledger/v9/pkg/midnight_ledger_wasm_v9_fs.js";
@@ -8,7 +9,7 @@ import { RAW, referenceReplay } from "../ledger/adapter-fixtures.js";
 import { runInFreshInstance } from "../ledger/fresh-instance.js";
 import { nodesOfTagged } from "../ledger/stored-values.js";
 import { E, type EventSpec, type TransactionSpec, transactionSpec } from "./chain-data-tapes.js";
-import { type EventsRuntime, eventsRuntime, eventsValue, finalizedWithEvents, remarkExtrinsic, RUNTIME_2_0, systemExtrinsic, V2_0 } from "./events-fixtures.js";
+import { type EventsRuntime, eventsRuntime, eventsValue, finalizedWithEvents, record, remarkExtrinsic, RUNTIME_2_0, systemExtrinsic, V2_0 } from "./events-fixtures.js";
 import { type ChainBlock, chainOf, compact, hex, ledgerTransaction, opening } from "./fetch-fixtures.js";
 
 /**
@@ -41,6 +42,11 @@ export interface LedgerTx {
   readonly bytes: Uint8Array;
   readonly kind: "regular" | "system";
   readonly outcome?: ChainOutcome;
+  /**
+   * The `Midnight::ContractCall` and `ContractDeploy` events the chain gives the transaction, before its applied event,
+   * each with the hash its applied event carries: `core_chain_events.contract_actions`' rows. None unless given.
+   */
+  readonly actions?: readonly { readonly kind: "call" | "deploy"; readonly address: Uint8Array }[];
 }
 
 /** What a scenario is made of. */
@@ -160,11 +166,29 @@ export function genesisNetworkId(ledger: "v8" | "v9", genesis: Uint8Array): stri
   return id;
 }
 
+/** `Midnight::ContractCall` (`call`) or `ContractDeploy` (`deploy`) at phase `i`, for the transaction `bytes`. */
+function actionEvent(i: number, bytes: Uint8Array, action: NonNullable<LedgerTx["actions"]>[number]): EventSpec {
+  const hash = new Uint8Array(createHash("sha256").update(bytes).digest());
+  const name = action.kind === "call" ? "ContractCall" : "ContractDeploy";
+  // The chain writes a contract address with its tag before the 32 bytes.
+  const address = [...new TextEncoder().encode(CONTRACT_ADDRESS_TAG), ...action.address];
+  return {
+    record: record(i, 5, action.kind === "call" ? 0 : 1, [...hash, ...compact(address.length), ...address]),
+    phase: "apply-extrinsic",
+    phaseIndex: i,
+    pallet: "Midnight",
+    name,
+    fields: { tx_hash: hex(hash), contract_address: hex(Uint8Array.from(address)) },
+    stored: null,
+  };
+}
+
 /** The chain events of a block after 0 for `transactions` (each regular one its own extrinsic, from 1). */
 function eventsOf(transactions: readonly LedgerTx[]): EventSpec[] {
   const events: EventSpec[] = [E.success(0)];
   transactions.forEach((transaction, index) => {
     const i = index + 1;
+    for (const action of transaction.actions ?? []) events.push(actionEvent(i, transaction.bytes, action));
     if (transaction.kind === "system") events.push(E.systemApplied(i, transaction.bytes), E.success(i));
     else if (transaction.outcome === "failure") events.push(E.moduleFailed(i, 5, 3));
     else if (transaction.outcome === "partial") events.push(E.txPartial(i, transaction.bytes), E.success(i));

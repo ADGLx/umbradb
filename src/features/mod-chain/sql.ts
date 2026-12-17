@@ -3,8 +3,10 @@
  * `block-parsed`), `core_block_commit.blocks` and `runtimes` (`core-block-commit`'s `blocks`), and, where a part
  * provides it, `core_ledger_state.segment_results` (`core-ledger-state`'s `segment-results`).
  *
- * `getBlocks` reads a span of heights with one statement per table, on each table's primary key, and the configuration
- * history (`core_chain.config`) for the heights at which the core modules of the parts it serves were active.
+ * `getBlocks` reads a span of heights with one statement per table, on each table's primary key or an index the module
+ * declares, and the configuration history (`core_chain.config`) for the heights at which the core modules of the parts
+ * it serves were active. Its part `contracts` reads `core_chain_events.contract_actions` joined to the transactions and
+ * `core_contract_states.states` and, where its module was active in the span, `core_contract_tx_states.states`.
  *
  * Every read takes the height it answers at and gives no row above it. A transaction's hash is looked up through the
  * index the module declares on `transactions (tx_hash)`, which is not unique: one hash may be stored at two heights.
@@ -335,5 +337,120 @@ export async function unshieldedIn(read: Read, from: bigint, to: bigint): Promis
     value: BigInt(row.value as string),
     createdHeight: BigInt(row.created_height as string),
     createdTxIndex: Number(row.created_tx_index),
+  }));
+}
+
+/** A contract action of a span, with the regular transaction it names. */
+export interface ContractActionRow {
+  readonly height: bigint;
+  readonly eventIndex: number;
+  readonly kind: "call" | "maintain" | "deploy";
+  readonly address: Uint8Array;
+  /** The index of the regular transaction at the event's height and phase; null where none is stored. */
+  readonly txIndex: number | null;
+  /** The event's transaction hash. */
+  readonly txHash: Uint8Array;
+  /** The hash of that transaction as `transactions` stores it; null where none is stored. */
+  readonly storedHash: Uint8Array | null;
+}
+
+const ACTION_COLUMNS = `a.height::text AS height, a.event_index, a.kind, a.contract_address, a.tx_hash, t.tx_index, t.tx_hash AS stored_hash
+  FROM core_chain_events.contract_actions a
+  LEFT JOIN core_block_parsed.transactions t ON t.height = a.height AND t.phase_index = a.phase_index AND t.kind = 'regular'`;
+/**
+ * $1: the first height; $2: the last height. The span's contract actions on the primary key of `contract_actions`, each
+ * with the regular transaction at its height and phase, by height, transaction and event.
+ */
+export const CONTRACT_ACTIONS_IN_SQL = `SELECT ${ACTION_COLUMNS}
+ WHERE a.height >= $1::bigint AND a.height <= $2::bigint ORDER BY a.height, t.tx_index, a.event_index`;
+/** As {@link CONTRACT_ACTIONS_IN_SQL}, for the contracts of $3 only. */
+export const CONTRACT_ACTIONS_OF_SQL = `SELECT ${ACTION_COLUMNS}
+ WHERE a.height >= $1::bigint AND a.height <= $2::bigint AND a.contract_address = ANY($3::bytea[]) ORDER BY a.height, t.tx_index, a.event_index`;
+
+/**
+ * The contract actions stored from `from` to `to` (of `addresses` only, when given), by height, transaction and event.
+ * One statement. Needs `chain-events` and `block-parsed`.
+ */
+export async function contractActionsIn(read: Read, from: bigint, to: bigint, addresses?: readonly Uint8Array[]): Promise<ContractActionRow[]> {
+  const rows = addresses === undefined ? await read.query(CONTRACT_ACTIONS_IN_SQL, [from, to]) : await read.query(CONTRACT_ACTIONS_OF_SQL, [from, to, [...addresses]]);
+  return rows.map((row) => ({
+    height: BigInt(row.height as string),
+    eventIndex: Number(row.event_index),
+    kind: row.kind as ContractActionRow["kind"],
+    address: row.contract_address as Uint8Array,
+    txIndex: row.tx_index === null || row.tx_index === undefined ? null : Number(row.tx_index),
+    txHash: row.tx_hash as Uint8Array,
+    storedHash: (row.stored_hash as Uint8Array | null | undefined) ?? null,
+  }));
+}
+
+/** A contract's state after a block of a span, as `core_contract_states.states` records it. */
+export interface ContractStateRow {
+  readonly height: bigint;
+  readonly address: Uint8Array;
+  readonly stateKey: Uint8Array;
+  /** The ledger version in force at the height: the last `runtimes` row at or below it; null where none is. */
+  readonly ledger: string | null;
+}
+
+const STATE_COLUMNS = `s.height::text AS height, s.contract_address, s.state_key,
+    (SELECT r.ledger_version FROM core_block_commit.runtimes r WHERE r.height <= s.height ORDER BY r.height DESC LIMIT 1) AS ledger_version
+  FROM core_contract_states.states s`;
+/**
+ * $1: the first height; $2: the last height. The span's end-of-block states through the module's index on
+ * `(height, contract_address)`, by height and address.
+ */
+export const CONTRACT_STATES_IN_SQL = `SELECT ${STATE_COLUMNS}
+ WHERE s.height >= $1::bigint AND s.height <= $2::bigint ORDER BY s.height, s.contract_address`;
+/** As {@link CONTRACT_STATES_IN_SQL}, for the contracts of $3 only, on the primary key `(contract_address, height)`. */
+export const CONTRACT_STATES_OF_SQL = `SELECT ${STATE_COLUMNS}
+ WHERE s.contract_address = ANY($3::bytea[]) AND s.height >= $1::bigint AND s.height <= $2::bigint ORDER BY s.height, s.contract_address`;
+
+/**
+ * The end-of-block contract states stored from `from` to `to` (of `addresses` only, when given), by height then
+ * address, each with the ledger version in force at its height. One statement. Needs `contract-states`.
+ */
+export async function contractStatesIn(read: Read, from: bigint, to: bigint, addresses?: readonly Uint8Array[]): Promise<ContractStateRow[]> {
+  const rows = addresses === undefined ? await read.query(CONTRACT_STATES_IN_SQL, [from, to]) : await read.query(CONTRACT_STATES_OF_SQL, [from, to, [...addresses]]);
+  return rows.map((row) => ({
+    height: BigInt(row.height as string),
+    address: row.contract_address as Uint8Array,
+    stateKey: row.state_key as Uint8Array,
+    ledger: (row.ledger_version as string | null | undefined) ?? null,
+  }));
+}
+
+/** A contract's state after one transaction of a block of a span, as `core_contract_tx_states.states` records it. */
+export interface ContractTxStateRow {
+  readonly height: bigint;
+  readonly address: Uint8Array;
+  readonly txIndex: number;
+  readonly stateKey: Uint8Array;
+}
+
+/**
+ * $1: the first height; $2: the last height. The span's states after each transaction through the module's index on
+ * `height`, by height, address and transaction.
+ */
+export const CONTRACT_TX_STATES_IN_SQL = `SELECT t.height::text AS height, t.contract_address, t.tx_index, t.state_key
+  FROM core_contract_tx_states.states t
+ WHERE t.height >= $1::bigint AND t.height <= $2::bigint ORDER BY t.height, t.contract_address, t.tx_index`;
+/** As {@link CONTRACT_TX_STATES_IN_SQL}, for the contracts of $3 only. */
+export const CONTRACT_TX_STATES_OF_SQL = `SELECT t.height::text AS height, t.contract_address, t.tx_index, t.state_key
+  FROM core_contract_tx_states.states t
+ WHERE t.height >= $1::bigint AND t.height <= $2::bigint AND t.contract_address = ANY($3::bytea[])
+ ORDER BY t.height, t.contract_address, t.tx_index`;
+
+/**
+ * The states after each transaction stored from `from` to `to` (of `addresses` only, when given), by height, address
+ * and transaction. One statement. Needs `contract-tx-states`.
+ */
+export async function contractTxStatesIn(read: Read, from: bigint, to: bigint, addresses?: readonly Uint8Array[]): Promise<ContractTxStateRow[]> {
+  const rows = addresses === undefined ? await read.query(CONTRACT_TX_STATES_IN_SQL, [from, to]) : await read.query(CONTRACT_TX_STATES_OF_SQL, [from, to, [...addresses]]);
+  return rows.map((row) => ({
+    height: BigInt(row.height as string),
+    address: row.contract_address as Uint8Array,
+    txIndex: Number(row.tx_index),
+    stateKey: row.state_key as Uint8Array,
   }));
 }

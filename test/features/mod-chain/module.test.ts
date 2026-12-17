@@ -40,7 +40,7 @@ describe("mod-chain's declaration", () => {
     expect(MOD_CHAIN).toMatchObject({
       id: "mod-chain",
       requires: ["blocks", "chain-identity", "block-parsed", "chain-events", "config"],
-      mayUse: ["segment-results", "ledger-state", "ledger-events", "contract-states", "unshielded-outputs"],
+      mayUse: ["segment-results", "ledger-state", "ledger-events", "contract-states", "contract-tx-states", "unshielded-outputs"],
       provides: [],
       migrations: [],
       startsMidChain: true,
@@ -48,12 +48,14 @@ describe("mod-chain's declaration", () => {
     expect(MOD_CHAIN.configSchema.parse({})).toEqual({});
     expect(Object.keys(MOD_CHAIN.points)).toEqual(["on-start-api"]);
     expect(MOD_CHAIN.entry({ start: 0, config: {} }).id).toBe("mod-chain");
-    // Transactions by hash, not unique as tx_hash is not; the outputs a span created and spent; the contracts it touched.
+    // Transactions by hash, not unique as tx_hash is not; the outputs a span created and spent; the contracts it
+    // touched; the states after each transaction by height.
     expect(MOD_CHAIN.tableIndexes).toEqual([
       { item: "block-parsed", table: "transactions", columns: ["tx_hash"] },
       { item: "unshielded-outputs", table: "outputs", columns: ["height", "tx_index", "seq"] },
       { item: "unshielded-outputs", table: "outputs", columns: ["spent_height", "spent_tx_index"], where: "spent_height IS NOT NULL" },
       { item: "contract-states", table: "states", columns: ["height", "contract_address"] },
+      { item: "contract-tx-states", table: "states", columns: ["height"] },
     ]);
     const build = resolveDeclarations({ userModules: [MOD_CHAIN] });
     expect(build.user.map((module) => module.id)).toEqual(["mod-chain"]);
