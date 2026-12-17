@@ -27,7 +27,7 @@
  * `umbradb run` in a `node:24.9.0-alpine` container on the same network, which reaches the database as
  * `<container>:5432`: from the host, through Docker Desktop's port, every database answer over ~8–16 KB costs ~14 ms,
  * which would measure Docker Desktop rather than UmbraDB. The build (read only) and the folder are mounted at their
- * own paths. Every core module but `core-contract-logs-fast` runs from 0; the configuration's `umbradb` import
+ * own paths. The chain, ledger and contract core modules run from 0; the configuration's `umbradb` import
  * resolves through the folder's `node_modules/umbradb`, a link to the build. The database's password is the
  * folder's `pg-password` (mode 600) while the database exists, given to both containers through their environment,
  * never on a command line. The admin listener and the database are published on 127.0.0.1, on ports Docker picks
@@ -98,10 +98,10 @@ const PROBE_EVERY_MS = 1000;
 const STOP_TIMEOUT_S = 300;
 const DATABASE_READY_MS = 120_000;
 const ADMIN_ANSWERS_MS = 600_000;
-/** Every core module but `core-contract-logs-fast`, from 0. */
+/** The chain, ledger and contract core modules, from 0. */
 const CORE_MODULES = Object.freeze([
   "CORE_CHAIN_EVENTS", "CORE_BLOCK_PARSED", "CORE_TX_RESULTS", "CORE_LEDGER_STATE", "CORE_CONTRACT_STATES",
-  "CORE_CONTRACT_LOGS_FULL",
+  "CORE_CONTRACT_LOGS",
 ]);
 /** The stored node count and the height it is read at, in one statement, so one snapshot. */
 const NODE_COUNT_SQL =
@@ -205,7 +205,7 @@ function commitOf(build) {
   return { commit: head.stdout.trim(), dirty: status.status === 0 ? status.stdout.trim() !== "" : null };
 }
 
-/** The configuration the run loads: the `core` entry and every core module but `-fast`, from 0. */
+/** The configuration the run loads: the `core` entry and the chain, ledger and contract core modules, from 0. */
 function configText({ stop, sweep, host }) {
   const core = {
     network: "preprod",

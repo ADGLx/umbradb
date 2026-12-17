@@ -909,15 +909,19 @@ export class LedgerEngine {
       const stateBefore = task.needsState && input.height > 0n ? this.#stateBefore(input, task.name) : undefined;
       let result: unknown;
       try {
-        result = await task.run(
-          Object.freeze({
-            height: input.height,
-            hash: input.hash,
-            ledger: input.ledger,
-            transactions,
-            packages,
-            ...(stateBefore === undefined ? {} : { stateBefore }),
-          }),
+        // The trace's `task.<module>.<task>`: the task's own work on this thread (for a task that returns a promise,
+        // its part before the first await).
+        result = await timed(`task.${input.module}.${task.name}`, () =>
+          task.run(
+            Object.freeze({
+              height: input.height,
+              hash: input.hash,
+              ledger: input.ledger,
+              transactions,
+              packages,
+              ...(stateBefore === undefined ? {} : { stateBefore }),
+            }),
+          ),
         );
       } catch (error) {
         if (error instanceof WebAssembly.RuntimeError) throw error;

@@ -363,7 +363,8 @@ Next: types §4, chain data §6 and §9, routes §7, settings §8, ready-made ta
   process in the same run of processing (its `COMMIT` answered, no failure, retry or restart since) and the writer
   still has the database session that committed it when your callback's context is made (at `on-compute` and
   `on-after-db-write` once its read is open). That session holds the writer lock, so no other writer can have changed
-  a row since, and what your module kept in memory while it processed that block is what the database holds. Then you
+  a row since (but your own API requests may have written your `deterministic: false` tables, §7), and what your
+  module kept in memory while it processed that block is what the database holds. Then you
   may use that memory instead of reading the block before from the database. It is false at the first height after a
   start or a retry, for a height processed again after a failure (§12), for the height after one whose `COMMIT` lost
   its answer, at the re-delivery after a restart, from the first context made after the writer's session was replaced
@@ -455,6 +456,7 @@ table: { schema: "keys", tables: ["requests"], kind: "append-only", deterministi
   the contents hash records its schema and name only, and `TRUNCATE` is not refused on it. The flag is per item, so
   every other table of the module is still checked.
 - **What it keeps.** Your role and schema, your migrations, and backups, which carry its rows.
+- **Who writes it.** Your points, as any table, and your API handlers with `queueWrite` (§7), which can write no other.
 - **Nothing deterministic may be computed from such a table.** Read it to answer API requests or for work outside the
   points. Data derived from a `db.read` belongs only in such a table too. A table that would hold both kinds of data:
   split it in two, one table in an item with the flag and one in an item without it.
@@ -529,7 +531,7 @@ counts and queue (after a restart, for one).
 | `block-body` | `core-block-fetch` | block | `on-fetch` | the extrinsics; an unsigned one's call decoded |
 | `runtime-metadata` | `core-block-fetch` | block | `on-fetch` | the runtime's `spec_version` and metadata bytes |
 | `ledger-version` | `core-block-fetch` | block | `on-fetch` | the block's ledger version (`v8`, `v9-rc3`, `v9-rc5`, `v9`) |
-| `blocks` | `core-block-commit` | table | any read | `core_block_commit.blocks`: hashes, versions, `block_time` |
+| `blocks` | `core-block-commit` | table | any read | `core_block_commit.blocks`: hash, `block_time`; `core_block_commit.runtimes`: versions where they change |
 | `chain-events` | `core-chain-events` | both | `on-fetch` | `System::Events`; the `core_chain_events` tables (below) |
 | `block-parsed` | `core-block-parsed` | both | `on-parse` | transactions, outcomes; `core_block_parsed.transactions` |
 | `tx-results` | `core-tx-results` | block | `on-parse` | one outcome each, `block-parsed`'s; no table of its own |
@@ -540,6 +542,10 @@ counts and queue (after a restart, for one).
   what they require: `core-block-parsed` needs `core-chain-events`, and `core-tx-results` needs `core-block-parsed`. A
   module that requires an
   item where its provider does not run is refused at startup (`item-no-provider`, `item-not-available`).
+- **`blocks`** is two tables. `core_block_commit.blocks` has one row per stored block: its `hash` (unique) and
+  `block_time`. `core_block_commit.runtimes` has a row at the first stored height and at each height where the
+  runtime's `spec_version` or the `ledger_version` the block was applied with changes, not one per block: a height's
+  versions are the last row at or below it (`WHERE height <= $1 ORDER BY height DESC LIMIT 1`).
 - **An event** has `index`, `phase` (`initialization`, `apply-extrinsic` or `finalization`), `phaseIndex` (under
   `apply-extrinsic`, the extrinsic's index as the chain stamped it; else null), `pallet`, `name`, `fields` and
   `topics`. Fields are decoded with the runtime that wrote them: integers up to 32 bits as numbers, wider ones as
@@ -766,6 +772,24 @@ counts and queue (after a restart, for one).
   from it ([operator guide](operator-guide.md#web-pages-on-another-origin-apicorsorigins)). A handler that throws is answered
   500 `internal-error` with a fixed message, its error going to the log. On PostgreSQL a request's read is bounded by
   the core entry's `apiReadTimeoutMs` (504 `query-timeout`).
+- **Writing from a request.** A handler writes your tables declared `deterministic: false` (§4.3), and no others, with
+  `queueWrite(sql, params?)`: a route's is in its context, a raw handler's in its third argument. To write another module's, call a function it gives you (§13).
+
+  ```ts
+  async handle({ text }, { queueWrite }) {
+    queueWrite("INSERT INTO my_module.notes (id, text) VALUES ($1, $2)", [randomUUID(), text]);
+    return { saved: true }; // sent once the note is committed
+  }
+  ```
+
+  - **When.** The statements run in order, in one transaction, after your handler returned and its read ended; then the
+    answer is sent. So you cannot see a statement's result: one that depends on rows reads them in its SQL
+    (`INSERT … SELECT`, `ON CONFLICT`). A handler that throws, a `RouteError` included, writes nothing.
+  - **When it fails,** nothing is kept, and the request is answered 500, or 504 `query-timeout` when it waited
+    `apiReadTimeoutMs` for the writer or (on PostgreSQL) a statement ran that long. What your handler already changed
+    in memory stays changed. A write to any other table is rolled back and answered 500.
+  - **Keep it short.** It shares the one writer with the blocks: it waits for the block being written, and the next
+    block waits for it. It needs no new block, and runs while processing is paused.
 - **Stating the height you read.** `answerChainData(read, answer)` as in §2.4. For other shapes:
   `readChainDataView(read)` gives `{ view, height, hash }`, `chainDataHeaders(view)` the three headers, and
   `withViewExtensions(body, view)` puts them in a GraphQL response's `extensions`, its `data` unchanged.
@@ -958,24 +982,24 @@ configSchema: z.object({
   `at(height, read)` for a committed height its revisions cover. Its route
   `GET /core-ledger-parameters/v1/parameters` (`?height=`, the latest by default) is in [`private-sync/common/parameters.md`](private-sync/common/parameters.md). It fails a block
   whose parameters the adapter did not read, naming why; a server without it applies such a block.
-- **Contract logs.** Require `contract-logs`, not a provider: the operator picks one, and one may hand over to the
-  other at a height. `core-contract-logs-full` (needs `vm-logs`; from 0 or a restored backup) stores the logs the ledger
-  emitted while applying the block. `core-contract-logs-fast` (development only; any start height) reads them from the
-  transcripts. A log site it cannot read that way is an **unresolved site**, never a log: a `log` of a value the
-  transcript does not push right before it (`not-a-literal`: read from the contract's state, or computed), one a
-  `branch` or `jmp` may skip (`conditional`), and one in a fallible segment of a partially successful transaction,
-  since the chain does not say which fallible segments failed (`partial-transaction`; the guaranteed section's logs are
-  read as usual). Both fill `contract_logs.logs`: `height`, `tx_index`, `log_index`, `contract_address`, `entry_point`,
-  `logical_segment`, `log_version`, `event_type`, `data`. Only `-fast` writes `contract_logs.unresolved`: `height`,
-  `tx_index`, `log_index`, `contract_address`, `entry_point`, `reason`, `segment`, `fallible`, `call_index`,
-  `op_index` (where the `log` op is in the transaction). `log_index` numbers the block's logs and unresolved sites
-  together in emission order, so a block without unresolved sites has the same rows with either provider, and in a
-  block with some, each `-fast` log keeps the number its site gives it. The `block` item, read from `on-compute` on, is
-  `{ logs, unresolved }`, read with `contractLogsItemOf(block, id)` and `unresolvedLogSitesOf(block, id)` (exported, with
-  the types `ContractLog` and `UnresolvedLogSite`): `logs`, each `{ transaction, index, address, entryPoint,
-  logicalSegment, version, eventType, data }`, and `unresolved`, each `{ transaction, index, address, entryPoint,
-  reason, segment, fallible, call, op }`;
-  `-full`'s has none. A module
+- **Contract logs.** Require `contract-logs`, which `core-contract-logs` gives. It may use `vm-logs`: with
+  `core-ledger-state` (from 0 or a restored backup) it stores the logs the ledger emitted while applying the block;
+  without it, it reads them from the transcripts and may start at any height. Read from the transcripts, a log site it
+  cannot read is an **unresolved site**, never a log: a `log` of a value the transcript does not push right before it
+  (`not-a-literal`: read from the contract's state, or computed), or one a `branch` or `jmp` may skip (`conditional`).
+  A partially successful transaction's fallible logs are taken as failed and give nothing, since the chain does not say
+  which fallible segments failed; its guaranteed logs are read as usual. So the transcript reading is best effort: the
+  logs of a fallible segment that applied are missing, with no mark. Both ways fill `contract_logs.logs`: `height`,
+  `tx_index`, `log_index`, `contract_address`, `entry_point`, `logical_segment`, `log_version`, `event_type`, `data`.
+  Only the transcript reading writes `contract_logs.unresolved`: `height`, `tx_index`, `log_index`,
+  `contract_address`, `entry_point`, `reason`, `segment`, `fallible`, `call_index`, `op_index` (where the `log` op is
+  in the transaction). `log_index` numbers the block's logs and unresolved sites together in emission order, so each
+  log keeps the number its site gives it. The numbers depend on the source where the two do not match site for site:
+  after a fallible log taken as failed, or after a `conditional` site the ledger skipped at run time. The `block` item, read from `on-compute` on, is `{ logs, unresolved }`, read
+  with `contractLogsItemOf(block, id)` and `unresolvedLogSitesOf(block, id)` (exported, with the types `ContractLog` and
+  `UnresolvedLogSite`): `logs`, each `{ transaction, index, address, entryPoint, logicalSegment, version, eventType,
+  data }`, and `unresolved`, each `{ transaction, index, address, entryPoint, reason, segment, fallible, call, op }`;
+  with `core-ledger-state` it has none. A module
   that derives state from logs should treat a contract with unresolved sites as not fully known. With the vendored v9
   ledger, `logical_segment` is 0 for every log, whichever segment emitted it: the ledger labels a fallible segment's
   contract events with the guaranteed segment, so the column cannot tell a guaranteed log from a fallible one.
@@ -1003,10 +1027,12 @@ configSchema: z.object({
     ('created' or 'spent'), intentHash, outputNo, owner, tokenType, value, txIndex, seq }`, `seq` null for a spend.
   - It refuses a block, storing nothing of it, when a created output's key is stored already, when a spend does not
     match exactly one unspent row with its key, owner, token type and value, and when the adapter did not read a
-    transaction's changes. The halt is a `callback-error` whose message names the block and what differs.
+    transaction's changes. The halt is a `callback-error` whose message names the block and what differs. A
+    transaction index outside 0 to 2^31 − 1, which the `integer` columns `tx_index` and `spent_tx_index` cannot hold,
+    halts the block with `position-out-of-range` instead, naming the column and the value.
 
 Their entries are written as for the others: `CORE_LEDGER_STATE.entry({ start: 0, config: {} })`,
-`CORE_CONTRACT_STATES`, `CORE_CONTRACT_LOGS_FULL`, `CORE_CONTRACT_LOGS_FAST`, `CORE_DUST_GENERATIONS`,
+`CORE_CONTRACT_STATES`, `CORE_CONTRACT_LOGS`, `CORE_DUST_GENERATIONS`,
 `CORE_DUST_SPENDS`, `CORE_LEDGER_PARAMETERS`, `CORE_UNSHIELDED`.
 
 ## 10. Ready-made tables: cursor and height-versioned
@@ -1392,11 +1418,11 @@ UmbraDB's package carries two modules that are not core modules, for the token m
 Both are modules written as this guide describes; read them as a larger example, and the pair as a pattern: one module
 owns and fills the tables, another reads them. Any module can require the two items to read the tables its own way.
 
-- **What they require:** the indexer `contract-logs` (either provider); the API the indexer's two items. A configuration enables them with their entries, and lists them in `modules`
+- **What they require:** the indexer `contract-logs` (`core-contract-logs`'s); the API the indexer's two items. A configuration enables them with their entries, and lists them in `modules`
   as any user module:
 
 ```ts
-import { CORE_BLOCK_PARSED, CORE_CHAIN_EVENTS, CORE_CONTRACT_LOGS_FAST, coreEntry, defineConfig, TOKEN_METADATA, TOKEN_METADATA_API } from "umbradb";
+import { CORE_BLOCK_PARSED, CORE_CHAIN_EVENTS, CORE_CONTRACT_LOGS, coreEntry, defineConfig, TOKEN_METADATA, TOKEN_METADATA_API } from "umbradb";
 
 export const modules = [TOKEN_METADATA, TOKEN_METADATA_API];
 
@@ -1407,17 +1433,20 @@ export default defineConfig({
     coreEntry({ start, config: { network: "preview", node: "wss://rpc.preview.midnight.network", database: { kind: "pglite", path: "data/preview" }, developmentOptIn: true } }),
     CORE_CHAIN_EVENTS.entry({ start, config: {} }),
     CORE_BLOCK_PARSED.entry({ start, config: {} }),
-    CORE_CONTRACT_LOGS_FAST.entry({ start, config: {} }),
+    CORE_CONTRACT_LOGS.entry({ start, config: {} }),
     TOKEN_METADATA.entry({ start, config: {} }),
     TOKEN_METADATA_API.entry({ start, config: {} }),
   ],
 });
 ```
 
-- **Every new database holds every event.** No MIP-0018 event exists before a network's first block with contract logs
-  (the first block of ledger v9: mainnet 3,346,139, preprod 3,348,434, preview 1,572), so the indexer declares those
-  heights as its `latestStarts` (§11): a new database configured above one starts there and backfills from the chain,
-  and every database started at or below it, on any machine, holds the same rows (`FIRST_CONTRACT_LOG_HEIGHTS`). The
+- **Every new database starts before the first event.** No MIP-0018 event exists before a network's first block with
+  contract logs (the first block of ledger v9: mainnet 3,346,139, preprod 3,348,434, preview 1,572), so the indexer
+  declares those heights as its `latestStarts` (§11): a new database configured above one starts there and backfills
+  from the chain, and every database started at or below it with the same logs source, on any machine, holds the same
+  rows (`FIRST_CONTRACT_LOG_HEIGHTS`). With `core-ledger-state` it holds every event; without it the logs come from the
+  transcripts, best effort: an applied fallible segment of a partly successful transaction loses its logs with no
+  mark, so a metadata change made there is missed. The
   node must serve those blocks and the state at their parents (an archive node, or one that kept that state).
 - **The indexer starts with its database, or later when that loses nothing.** Its rows are materialized state — each
   token's current fields — so they depend on where it started. It may start at any S (`startsMidChain: true`). A
@@ -1592,14 +1621,20 @@ name is published only beside `mod-dust-first-coins`.
 `confidential-holdings` (`src/features/confidential-holdings/`) is a hub: it provides the `process` item
 `holdings-hub`, with which source modules register a `HoldingsSource` from their `on-start-api`, and which
 frontend modules call at request time. A client opens a session with a credential per source; the session keeps the
-account each source opened for it until it is closed, with no expiry (in memory only for now, so a restart closes it).
+account each source opened for it until it is closed, with no expiry. Sessions are in memory, so a restart closes them
+unless `persistSessions` is set (default false). Then each change is stored in `confidential_holdings.sessions`
+(`deterministic: false`, §4.3) with the writes of the request that made it (`queueWrite`, §7), so before its answer is
+sent: a frontend hands the hub its `queueWrite`. A start takes the sessions back. The rows hold the credentials in clear,
+which every module, the database's administrator and its backups can read: set it only where the disk and the backups
+are private. A start without it deletes the rows.
 A frontend keeps its own data with a session (`attach`, `attachment`) under a kind it registers at `on-start-api`,
-named after its module, with a codec (`encode` to bytes, `decode`) for when sessions are stored: what the codec leaves
+named after its module, with a codec (`encode` to JSON, `decode`) for stored sessions, as a source gives one for its
+accounts (`encodeAccount`, `decodeAccount`): what the codec leaves
 out is a cache. It goes when the session closes. Where `token-metadata` runs (`mayUse`), the hub fills each of a
 ledger token's name, symbol and decimals its source left null from `token-metadata-lookup`.
 A source also returns a cache per account, which the hub drops when it is unused for `cacheIdleSeconds` or more than
 `maxCachedAccounts` are kept; the source rebuilds it from the account, unseen by the client. Its settings (all
-operational): `maxSessions`, `maxCredentials`, `cacheIdleSeconds` and `maxCachedAccounts`.
+operational): `maxSessions`, `maxCredentials`, `cacheIdleSeconds`, `maxCachedAccounts` and `persistSessions`.
 
 `holdings-oz-cft` is the source `oz-cft`: OpenZeppelin's ConfidentialFungibleToken v0.4, a credential being
 `{ contract, key }` with `key` = `ElGamal.secretToScalar(ek)`. It locates the contract's state with the shared

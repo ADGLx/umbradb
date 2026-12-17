@@ -14,6 +14,8 @@ export function fakeSource(name = "fake") {
       counts.built++;
       return { account: { id, reads: 0 }, cache: { reads: 0 } };
     },
+    encodeAccount: ({ id, reads }) => ({ id, reads }),
+    decodeAccount: (stored) => stored as { id: string; reads: number },
     async holdings(account, cache, _read, height) {
       if (cache === undefined) counts.built++;
       const next = { id: account.id, reads: account.reads + 1 };

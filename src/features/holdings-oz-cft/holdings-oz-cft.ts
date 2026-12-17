@@ -63,6 +63,9 @@ interface Account {
   readonly pending: bigint | null;
 }
 
+const amount = z.string().regex(/^\d+$/).transform(BigInt);
+const storedAccount = z.strictObject({ contract: z.string().regex(BYTES32), scalar: amount, spendable: amount.nullable(), pending: amount.nullable() });
+
 /** A contract's token state at a height, or null when no block at or below it touched the contract. */
 type StateReader = (read: ReadHandle, contract: string, fieldOffset: number | undefined, height: bigint) => Promise<CftState | null>;
 
@@ -103,6 +106,16 @@ export function ozCftSource(settings: z.output<typeof settingsSchema>, reader?: 
         throw new HoldingsRefusal("not-found", "unregistered-key", `the key is not registered with contract ${contract}`);
       }
       return { account: accountOf({ contract, scalar, spendable: null, pending: null }, holder), cache: holder };
+    },
+    encodeAccount: ({ contract, scalar, spendable, pending }) => ({
+      contract,
+      scalar: String(scalar),
+      spendable: spendable?.toString() ?? null,
+      pending: pending?.toString() ?? null,
+    }),
+    decodeAccount(stored) {
+      const account = storedAccount.parse(stored);
+      return offsets.has(account.contract) ? account : null;
     },
     async holdings(account, cache, read, height) {
       const holder = cache ?? new CftHolder(account.scalar, { searchBound, spendable: account.spendable, pending: account.pending });

@@ -1285,6 +1285,11 @@ fn on_device_thread(job: Job) -> std::result::Result<(), Job> {
 /// failed) is queued on rayon's pool and holds no thread for device calls; a call made against the blocks the GPU
 /// holds keeps them there until it is answered. Every request is checked first; one the scheme refuses refuses the
 /// call (`[refused]`).
+///
+/// A call the CPU answers that is made while its table is answering waits for that answer to end, and shares the next
+/// pass over the table with the other calls that wait then (`Table::respond_merged`): the table is read from memory
+/// once for all of them. A call made to a table that is not answering starts at once; no call waits on purpose. The
+/// answers are the bytes each call gets alone.
 #[napi(ts_return_type = "Promise<Answers>")]
 pub fn respond<'env>(env: &'env Env, handle: u32, call: Uint8Array) -> Result<Object<'env>> {
     let table = table(handle)?;
@@ -1296,21 +1301,9 @@ pub fn respond<'env>(env: &'env Env, handle: u32, call: Uint8Array) -> Result<Ob
     let asked = table.ask(requests);
     let on_device = asked.on_device();
     let (deferred, promise) = env.create_deferred::<Answers, Resolver<Answers>>()?;
-    let job: Job = Box::new(move || {
-        let result = guarded("answer", || {
-            hold::point(hold::Work::Answers);
-            table.respond_at(asked.snapshot(), &call)
-        });
-        if on_device
-            && result
-                .as_ref()
-                .is_ok_and(|output| output.backend == ipir_sp_core::CPU)
-        {
-            CPU_ANSWERS_ON_DEVICE_THREADS.fetch_add(1, Ordering::SeqCst);
-        }
+    let settle = move |result: Result<ipir_sp_core::Answers>| {
         // Counted out before the promise settles, so that a call made when it settles finds the room.
         drop(ticket);
-        drop((table, asked, call));
         match result {
             Ok(output) => deferred.resolve(Box::new(move |_env| {
                 Ok(Answers {
@@ -1325,13 +1318,45 @@ pub fn respond<'env>(env: &'env Env, handle: u32, call: Uint8Array) -> Result<Ob
             })),
             Err(error) => deferred.reject(error),
         }
-    });
-    if on_device {
-        // A process that cannot start a thread answers on the pool rather than not at all.
-        if let Err(job) = on_device_thread(job) {
-            rayon::spawn(job);
+    };
+    if !on_device {
+        // A call the CPU answers shares its pass over the table with the calls that wait when the pass starts.
+        if !hold::any() {
+            table.respond_merged(asked, call, move |result| {
+                settle(result.map_err(core_error))
+            });
+            return Ok(promise);
         }
-    } else {
+        // A test holds the answers: each call waits at the hold point on the pool, as it did when it was answered there.
+        rayon::spawn(move || {
+            match guarded("answer", || {
+                hold::point(hold::Work::Answers);
+                Ok(())
+            }) {
+                Ok(()) => table.respond_merged(asked, call, move |result| {
+                    settle(result.map_err(core_error))
+                }),
+                Err(error) => settle(Err(error)),
+            }
+        });
+        return Ok(promise);
+    }
+    let job: Job = Box::new(move || {
+        let result = guarded("answer", || {
+            hold::point(hold::Work::Answers);
+            table.respond_at(asked.snapshot(), &call)
+        });
+        if result
+            .as_ref()
+            .is_ok_and(|output| output.backend == ipir_sp_core::CPU)
+        {
+            CPU_ANSWERS_ON_DEVICE_THREADS.fetch_add(1, Ordering::SeqCst);
+        }
+        drop((table, asked, call));
+        settle(result);
+    });
+    // A process that cannot start a thread answers on the pool rather than not at all.
+    if let Err(job) = on_device_thread(job) {
         rayon::spawn(job);
     }
     Ok(promise)

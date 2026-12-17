@@ -92,7 +92,7 @@ describe.each(PROCESS_BACKENDS)("bounded cost on $name", (backend: ProcessBacken
           return out;
         },
       };
-      const got = await handler({ params: tokensParams(body as object), body: undefined }, counting);
+      const got = await handler({ params: tokensParams(body as object), body: undefined }, counting, { queueWrite: () => {} });
       const text = got.body as string;
       return { status: got.status, size: text.length, json: JSON.parse(text), rows, statements };
     });

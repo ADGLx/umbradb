@@ -48,6 +48,23 @@ export interface BlockWriteHandle extends ReadHandle {
  */
 export interface SchemaWriteHandle extends BlockWriteHandle {}
 
+/** A statement a module API request queued, with its parameters. */
+export interface QueuedWrite {
+  readonly sql: string;
+  readonly params: readonly unknown[];
+}
+
+/**
+ * How a module API handler writes: to its own module's tables declared `deterministic: false`, and no others. The
+ * request's writes run in one transaction after the handler returned and its read ended, and the answer is sent once
+ * they committed. If they fail, none is kept and the request is answered with the failure. Nothing is written when the
+ * handler throws.
+ */
+export interface RequestWrites {
+  /** Queues one statement. The handler cannot see its result: a write that depends on rows reads them in its SQL. */
+  readonly queueWrite: (sql: string, params?: readonly unknown[]) => void;
+}
+
 /** One transaction on the writer connection: what the write handles, migrations and the runner's commit build on. */
 export interface Transaction {
   /**
@@ -91,6 +108,15 @@ export interface ReadOptions {
   readonly timeoutMs?: number;
 }
 
+/** Options of one transaction (`Database.transaction`). */
+export interface TransactionOptions {
+  /**
+   * On PostgreSQL, a statement of the transaction that runs this many milliseconds fails with `query-timeout`, and the
+   * writer keeps its session. PGlite does not bound it, as it does not a read ({@link ReadOptions.timeoutMs}).
+   */
+  readonly statementTimeoutMs?: number;
+}
+
 /** A database, opened on one backend. */
 export interface Database {
   /**
@@ -110,7 +136,7 @@ export interface Database {
    * `connection-lost` (retryable), and the next transaction opens a new connection; PGlite runs in the process and has
    * no connection to lose.
    */
-  transaction<T>(body: (tx: Transaction) => Promise<T>): Promise<T>;
+  transaction<T>(body: (tx: Transaction) => Promise<T>, options?: TransactionOptions): Promise<T>;
   /**
    * Which session the writer has: a number that changes whenever the writer's session is replaced, and stays the same
    * while it is not; null while the writer has none it can use (before its first transaction, once the session it had
@@ -127,7 +153,7 @@ export interface Database {
 /**
  * The `db` item: a database a module reads through for work outside the points, such as a timer, a background job or a
  * check at startup. It offers {@link Database.read} and nothing that writes, opens a transaction or closes the
- * database; modules write only through the handles the runner gives their callbacks. Made by `readOnlyDatabase`
+ * database; modules write only through what the runner gives their callbacks and API handlers. Made by `readOnlyDatabase`
  * (`./read-only.ts`).
  *
  * Inside a callback a module uses the handle it was given. On PGlite a `read` from inside a callback that runs in a job

@@ -26,7 +26,9 @@
  *
  * **A request** ({@link ModuleApi.answer}) gets one read of the latest committed height, and the handler runs inside it.
  * The read is bounded by `apiReadTimeoutMs` (`db.read(…, { timeoutMs })`, on PostgreSQL only). So on PGlite a
- * `db.read` from a handler fails with `nested-call` rather than waiting.
+ * `db.read` from a handler fails with `nested-call` rather than waiting. What the handler queued to write
+ * (`RequestWrites`) runs after the read ended, as PGlite runs no transaction inside a read, and the answer waits for
+ * its commit (`../db/request-writes.ts`).
  *
  * **The answer is the module's.** The module API adds no header and no `extensions` to it, treats a GraphQL response
  * like any other, and calls the handler before block S commits too. Only its HTTP listener sets `X-Umbra-Version`, the
@@ -61,7 +63,7 @@
  * - a method the path lacks: 405 `method-not-allowed`, with `Allow`;
  * - a path or body that cannot be read: 400 `invalid-request`;
  * - a body over the route's or the transport's limit: 413 `request-too-large`;
- * - the read's timeout: 504 `query-timeout`, with the database API's message;
+ * - the read's timeout, or the queued writes': 504 `query-timeout`, with the database API's message;
  * - a `no-committed-height` the handler did not catch: 503 `no-committed-height`, with the envelope's message;
  * - anything else (a handler that throws or answers what is no answer, a database error): 500 `internal-error` with a
  *   fixed message, so no exception text, which may hold a credential, reaches a client. The error itself goes to
@@ -74,8 +76,9 @@
  * (`./topic-bus.ts`), which the subscription protocol (`./api-session.ts`) serves.
  */
 
-import type { ReadHandle, ReadOptions } from "../db/api.js";
+import type { ReadHandle, ReadOptions, RequestWrites } from "../db/api.js";
 import { UmbraError } from "../db/errors.js";
+import type { RequestWriter } from "../db/request-writes.js";
 import { parseJsonLossless } from "../deterministic-postgresql/index.js";
 import type { ApiRegistry, RequestHeaders } from "../modules/declaration.js";
 import type { ResolvedGraph } from "../modules/graph.js";
@@ -88,6 +91,7 @@ import type { ProcessContexts } from "./process-context.js";
 import { TopicBus } from "./topic-bus.js";
 import { bindBinaryQueryRoute, bindBinaryRoute } from "./route-binary.js";
 import { type BoundRoute, bindRoute, type RouteEntry } from "./route-http.js";
+import { WriteQueue } from "./write-queue.js";
 
 export { encodeJson } from "./api-json.js";
 export type { JsonSchema, RouteEntry } from "./route-http.js";
@@ -186,6 +190,8 @@ export interface ModuleApiOptions {
   readonly db: { read<T>(body: (read: ReadHandle) => Promise<T>, options?: ReadOptions): Promise<T> };
   /** `apiReadTimeoutMs`: each request's read is bounded by it. */
   readonly timeoutMs: number;
+  /** Runs what a request queued to write; without it, such a request fails. */
+  readonly write?: RequestWriter;
   /** Told of every failure answered 500, with the route: the runner logs it (redacted). */
   readonly onError?: (error: unknown, where: { readonly module: string; readonly route: string }) => void;
   /** The process's topic bus; one with no topics unless given. */
@@ -477,10 +483,18 @@ export class ModuleApi {
     }
     const req = Object.freeze({ params: Object.freeze(params), body, headers: Object.freeze(headers) });
     try {
-      const answered = await this.#options.db.read((read) => this.handle(route, req, read), {
+      const queue = new WriteQueue();
+      const answered = await this.#options.db.read((read) => this.handle(route, req, read, queue), {
         timeoutMs: this.#options.timeoutMs,
       });
-      return this.#encode(answered);
+      const writes = queue.close();
+      // Before the writes, so that an answer that cannot be sent writes nothing.
+      const response = this.#encode(answered);
+      if (writes.length > 0) {
+        if (this.#options.write === undefined) throw new Error("this module API runs no writes");
+        await this.#options.write(route.module, writes);
+      }
+      return response;
     } catch (error) {
       if (error instanceof UmbraError && error.code === "query-timeout") return apiErrorResponse("query-timeout", error.message);
       // The view of a read before block S (`readChainDataView`), which the handler did not catch.
@@ -506,8 +520,8 @@ export class ModuleApi {
    * API adds nothing to it. The listener's `X-Umbra-Version` is set where it sends. Protected for the negative
    * controls, which add the envelope back or set the version here.
    */
-  protected async handle(route: HttpRoute, req: Parameters<HttpHandler>[0], read: ReadHandle): Promise<ChainDataAnswer> {
-    const answer: unknown = await route.handler(req, read);
+  protected async handle(route: HttpRoute, req: Parameters<HttpHandler>[0], read: ReadHandle, writes: RequestWrites): Promise<ChainDataAnswer> {
+    const answer: unknown = await route.handler(req, read, writes);
     const where = `the handler of ${route.method} ${route.path}`;
     if (typeof answer !== "object" || answer === null) {
       throw new Error(`${where} answered ${answer === null ? "null" : String(answer)}, not { status, headers?, body }`);

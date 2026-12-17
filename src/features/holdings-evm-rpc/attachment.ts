@@ -17,7 +17,7 @@ export interface Attached {
 
 const HEX20 = /^0x[0-9a-f]{40}$/;
 
-const stored = z.strictObject({
+const storedAttachment = z.strictObject({
   holder: z.string().regex(HEX20).nullable(),
   tokens: z.array(
     z.strictObject({
@@ -32,10 +32,12 @@ const stored = z.strictObject({
 export function evmAttachment(name: string): HoldingsAttachment<Attached> {
   return {
     name,
-    encode: ({ holder, seen }) =>
-      new TextEncoder().encode(JSON.stringify({ holder: holder === null ? null : `0x${Buffer.from(holder).toString("hex")}`, tokens: seen.all() })),
-    decode(bytes) {
-      const { holder, tokens } = stored.parse(JSON.parse(new TextDecoder().decode(bytes)));
+    encode: ({ holder, seen }) => ({
+      holder: holder === null ? null : `0x${Buffer.from(holder).toString("hex")}`,
+      tokens: seen.all().map((token) => ({ ...token, metadata: { ...token.metadata } })),
+    }),
+    decode(stored) {
+      const { holder, tokens } = storedAttachment.parse(stored);
       return { holder: holder === null ? null : new Uint8Array(Buffer.from(holder.slice(2), "hex")), seen: new SeenTokens(tokens), last: null };
     },
   };

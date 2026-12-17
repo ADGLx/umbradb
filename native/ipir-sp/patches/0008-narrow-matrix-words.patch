@@ -1,0 +1,52 @@
+--- a/reinspiring/src/native_matrix.rs
++++ b/reinspiring/src/native_matrix.rs
+@@ -518,3 +518,49 @@ mod tests {
+         assert!(NativeMatrix::from_blocks(vec![a, bad]).is_err());
+     }
+ }
++
++// UmbraDB patch 0008: two read-only accessors for the CPU's answer to a call in
++// one pass. They are added at the end of the file so that no line of upstream's
++// code moves: the wallet's WebAssembly, built from this crate too, holds the
++// file's line numbers in its panic locations, and its committed bytes stay the
++// same.
++impl NativeMatrix {
++    /// The entries as signed 32-bit words, row-major (`rows × cols`), read only,
++    /// when the host keeps the matrix so (`NativeMatrixStorage::I32`); `None`
++    /// for a bit-packed or a 64-bit matrix. Not part of the API.
++    #[doc(hidden)]
++    pub fn narrow_words(&self) -> Option<&[i32]> {
++        match &self.words {
++            Words::Narrow(x) => Some(x),
++            _ => None,
++        }
++    }
++
++    /// Whole rows from `first_row` on, as signed 32-bit words, row-major, into
++    /// `out` (a multiple of `cols` words, within the matrix): the bit-packed
++    /// entries unpacked, or the 32-bit words copied. `false`, with `out`
++    /// untouched, for a 64-bit matrix or rows the matrix does not have. Not
++    /// part of the API.
++    #[doc(hidden)]
++    pub fn unpack_rows(&self, first_row: usize, out: &mut [i32]) -> bool {
++        let first = first_row * self.cols;
++        if out.len() % self.cols != 0 || first + out.len() > self.rows * self.cols {
++            return false;
++        }
++        match &self.words {
++            Words::Narrow(x) => out.copy_from_slice(&x[first..first + out.len()]),
++            Words::Packed { bits: 27, data } => {
++                for (i, dst) in out.iter_mut().enumerate() {
++                    *dst = crate::native_kernel::read_packed::<27>(data, first + i);
++                }
++            }
++            Words::Packed { data, .. } => {
++                for (i, dst) in out.iter_mut().enumerate() {
++                    *dst = crate::native_kernel::read_packed::<28>(data, first + i);
++                }
++            }
++            Words::Wide(_) => return false,
++        }
++        true
++    }
++}

@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { CORE_BLOCK_PARSED } from "../../src/backbone/core-block-parsed/core-block-parsed.js";
 import { CORE_CHAIN_EVENTS } from "../../src/backbone/core-chain-events/core-chain-events.js";
-import { CORE_CONTRACT_LOGS_FAST } from "../../src/backbone/core-contract-logs-fast/core-contract-logs-fast.js";
+import { CORE_CONTRACT_LOGS } from "../../src/backbone/core-contract-logs/core-contract-logs.js";
 import { CORE_TX_RESULTS } from "../../src/backbone/core-tx-results/core-tx-results.js";
 import { type LedgerHost, startLedgerWorker } from "../../src/ledger/worker/host.js";
 import type { ModuleDeclaration } from "../../src/modules/declaration.js";
@@ -32,8 +32,8 @@ export const TASK_MODULES = new URL("../ledger/fixtures/task-modules.ts", import
 /** The test loader, counting the package's deserializations in the worker. */
 const LOADER = new URL("../ledger/fixtures/ledger-test-loader.ts", import.meta.url);
 
-/** The ledger's core modules with `-fast` (which reads `block-parsed` and runs a ledger task of its own). */
-export const TASKS_CORE: readonly ModuleDeclaration[] = Object.freeze([...LEDGER_CORE, CORE_CONTRACT_LOGS_FAST]);
+/** The ledger's core modules with `core-contract-logs` (which reads `block-parsed` and runs a ledger task of its own). */
+export const TASKS_CORE: readonly ModuleDeclaration[] = Object.freeze([...LEDGER_CORE, CORE_CONTRACT_LOGS]);
 
 /** The core modules without `core-ledger-state`: `block-parsed` and what it requires (a task without the state). */
 export const PARSE_CORE: readonly ModuleDeclaration[] = Object.freeze([CORE_CHAIN_EVENTS, CORE_BLOCK_PARSED, CORE_TX_RESULTS]);
@@ -115,6 +115,7 @@ export function plainWatchModule(seen: TaskSeen, requires: readonly string[]): M
         for (const [item, value] of b.items) {
           const problem = roundTripProblem(value);
           if (problem !== null) seen.notPlain.push(`${b.height} ${item}: ${problem}`);
+          if (item === "contract-log-sites") seen.logSites.set(b.height, (value as readonly (readonly unknown[])[]).flat().length);
         }
       },
     },

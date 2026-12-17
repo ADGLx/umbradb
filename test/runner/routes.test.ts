@@ -350,11 +350,11 @@ describe("a route's answer", () => {
     expect(response.headers).toEqual({ ...JSON_HEADERS, "X-Umbra-View": "finalized", "X-Umbra-Height": "7", "X-Umbra-Hash": HEX });
   });
 
-  it("gives the handler the request's read, its committed height and that block's hash as hex text", async () => {
+  it("gives the handler the request's read, its committed height, that block's hash as hex text and queueWrite", async () => {
     const contexts: unknown[] = [];
     const { api, read } = apiOf((registry) => registry.route(hello(async (_input, context) => (contexts.push(context), { greeting: "" }))));
     await api.answer(post("/m/hello", { name: "a" }));
-    expect(contexts).toEqual([{ read, height: 7n, hash: HEX, range: DEFAULT_RANGE_BOUNDS }]);
+    expect(contexts).toEqual([{ read, height: 7n, hash: HEX, range: DEFAULT_RANGE_BOUNDS, queueWrite: expect.any(Function) }]);
     expect(Object.isFrozen(contexts[0])).toBe(true);
   });
 
