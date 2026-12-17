@@ -21,6 +21,7 @@
  * - addresses are `host:port`: a host name, an IPv4 address or a bracketed IPv6 address, and a port from 0 to 65535;
  * - the integers are the plain data's (0 to 2^53 − 1), and `apiReadTimeoutMs` is from 1 to
  *   {@link MAX_READ_TIMEOUT_MS}, the read option's bounds;
+ * - `apiRangeHeights` is at least 1 and `apiRangeBytes` at least 65,536, so a range's answer is never cut to nothing;
  * - every nested object is strict: a field it does not have is rejected, not dropped;
  * - `apiCorsOrigins` is `"*"` or a non-empty list of origins as a browser sends them in `Origin` ({@link isOrigin}),
  *   with no default: absent, the module API's listener answers no cross-origin request.
@@ -52,6 +53,7 @@ import {
 } from "./database-parts.js";
 import { ledgerTableIssuesOf, ledgerTableOf } from "../ledger/networks.js";
 import type { ConfiguredLedgerTable } from "../ledger/version-table.js";
+import { DEFAULT_RANGE_BYTES, DEFAULT_RANGE_HEIGHTS, MIN_RANGE_BYTES } from "../modules/route.js";
 import { SEMVER } from "../modules/validation.js";
 
 /** Byte values: `0x`, then two lowercase hex digits a byte. */
@@ -263,6 +265,10 @@ export const CORE_SCHEMA = z
     backupOnSignal: text().optional().meta(OPERATIONAL),
     livenessTimeoutMs: count().default(30_000).meta(OPERATIONAL),
     apiReadTimeoutMs: z.number().int().min(1).max(MAX_READ_TIMEOUT_MS).default(30_000).meta(OPERATIONAL),
+    // The bounds of one answer of a route that serves a range of heights: the most heights it covers, and the size in
+    // bytes after which it stops (`../modules/route.ts`, `RangeBounds`). Every route handler gets both in its context.
+    apiRangeHeights: z.number().int().min(1).default(DEFAULT_RANGE_HEIGHTS).meta(OPERATIONAL),
+    apiRangeBytes: z.number().int().min(MIN_RANGE_BYTES).default(DEFAULT_RANGE_BYTES).meta(OPERATIONAL),
     // `spec` serves /openapi.json and /asyncapi.json on the module API; `ui` also their UIs at /docs and /docs/events.
     apiDocs: z.enum(["off", "spec", "ui"]).default("off").meta(OPERATIONAL),
     // The origins whose pages the module API's listener answers cross-origin (`../runner/api-cross-origin.ts`).

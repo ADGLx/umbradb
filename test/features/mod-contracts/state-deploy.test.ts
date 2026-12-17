@@ -9,7 +9,7 @@ import { CORE_LEDGER_STATE_MIGRATIONS } from "../../../src/backbone/core-ledger-
 import type { Database, ReadHandle } from "../../../src/db/api.js";
 import { blockTimeText, type StateSource } from "../../../src/features/mod-contracts/handlers.js";
 import { routesOf } from "../../../src/features/mod-contracts/routes.js";
-import { RouteError } from "../../../src/modules/route.js";
+import { DEFAULT_RANGE_BOUNDS, RouteError } from "../../../src/modules/route.js";
 import { BACKENDS } from "../../db/backends.js";
 
 /**
@@ -158,7 +158,7 @@ describe.each(BACKENDS)("mod-contracts' getState and getDeploy on $name", (backe
   /** `route`'s answer to `input` read at committed height `at`, as its output schema writes it. */
   const ask = (route: AnyRoute, input: Record<string, unknown>, at = HEAD) =>
     db.read(async (read) => {
-      const answer = await route.handle(route.input.parse(input) as never, { read, height: at, hash: hex(blockHash(at)), queueWrite: () => { throw new Error("the route wrote"); } });
+      const answer = await route.handle(route.input.parse(input) as never, { read, height: at, hash: hex(blockHash(at)), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => { throw new Error("the route wrote"); } });
       return z.encode(route.output as z.ZodType, answer) as Record<string, unknown>;
     });
   /** The refusal of `route` for `input`. */

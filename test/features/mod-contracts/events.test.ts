@@ -13,7 +13,7 @@ import { EventFields, EventMessage } from "../../../src/features/mod-contracts/s
 import { UMBRADB_VERSION } from "../../../src/config/build.js";
 import type { ProcessContext } from "../../../src/modules/declaration.js";
 import type { LogEventType } from "../../../src/ledger/types.js";
-import { RouteError } from "../../../src/modules/route.js";
+import { DEFAULT_RANGE_BOUNDS, RouteError } from "../../../src/modules/route.js";
 import { BACKENDS } from "../../db/backends.js";
 import { DECODER_CASES } from "./decoder-cases.js";
 
@@ -173,7 +173,7 @@ describe.each(BACKENDS)("mod-contracts' getEvents on $name", (backend) => {
   /** The answer to `input` read at committed height `at`, as the output schema writes it. */
   const ask = (input: Record<string, unknown>, at = HEAD) =>
     db.read(async (read) => {
-      const answer = await getEvents.handle(getEvents.input.parse(input), { read, height: at, hash: hex(blockHash(at)), queueWrite: () => { throw new Error("the route wrote"); } });
+      const answer = await getEvents.handle(getEvents.input.parse(input), { read, height: at, hash: hex(blockHash(at)), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => { throw new Error("the route wrote"); } });
       return z.encode(getEvents.output, answer) as unknown as Answer;
     });
   /** Every page of a pass from `input`, following the cursors; `at` gives each page's committed height. */

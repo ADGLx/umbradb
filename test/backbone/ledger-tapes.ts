@@ -60,6 +60,13 @@ export interface LedgerScenarioOptions {
   readonly rootsOnly?: boolean;
   /** Contracts whose state and zswap state the reference replay serializes after every block. */
   readonly contracts?: readonly Uint8Array[];
+  /**
+   * Also serialize each of {@link contracts}' state after every transaction of a block after 0
+   * ({@link LedgerHeight.afterTransactions}): the reference replay of the block's first k + 1 transactions, from the
+   * state before the block, for each k. The post-block update changes no contract, so that is its state after
+   * transaction k.
+   */
+  readonly perTransaction?: boolean;
 }
 
 /** One height of a scenario, as the node and the oracles see it. */
@@ -85,6 +92,11 @@ export interface LedgerHeight {
    * tagged serializations of its state and of its zswap state (the commitment tree filtered to it).
    */
   readonly contracts: ReadonlyMap<string, { readonly state: Uint8Array; readonly zswap: Uint8Array }>;
+  /**
+   * With {@link LedgerScenarioOptions.perTransaction}, for each transaction of the block, each of the contracts the
+   * state after it holds, by its `0x` hex address: the tagged serialization of its state. Empty otherwise.
+   */
+  readonly afterTransactions: readonly ReadonlyMap<string, Uint8Array>[];
 }
 
 /** A tape from genesis and what the database must hold after it. */
@@ -189,6 +201,7 @@ export async function ledgerScenario(options: LedgerScenarioOptions): Promise<Le
   const transactions: TransactionSpec[] = [];
   let reference: InstanceType<RawPackageClass["LedgerState"]> | undefined;
   let state: StateHandle | undefined;
+  const afterTransactions: ReadonlyMap<string, Uint8Array>[] = [];
   for (const block of chain) {
     const txs = blocks[Number(block.height)] as readonly LedgerTx[];
     const runtime = runtimeOf(block.height);
@@ -236,7 +249,22 @@ export async function ledgerScenario(options: LedgerScenarioOptions): Promise<Le
         }
       }
     } else {
-      replay = referenceReplay(raw, reference as InstanceType<RawPackageClass["LedgerState"]>, input);
+      const before = reference as InstanceType<RawPackageClass["LedgerState"]>;
+      if (options.perTransaction === true) {
+        for (let k = 0; k < txs.length; k++) {
+          const prefix = { ...input, transactions: input.transactions.slice(0, k + 1), outcomes: input.outcomes?.slice(0, k + 1) };
+          const after = referenceReplay(raw, before, prefix).state;
+          const held = new Map<string, Uint8Array>();
+          for (const address of options.contracts ?? []) {
+            const contract = after.index(hex(address).slice(2));
+            if (contract === undefined) continue;
+            held.set(hex(address), contract.serialize());
+            (contract as unknown as { free(): void }).free();
+          }
+          afterTransactions.push(held);
+        }
+      }
+      replay = referenceReplay(raw, before, input);
       reference = replay.state;
       if (options.rootsOnly === true) output = NO_OUTPUT;
       else {
@@ -260,6 +288,7 @@ export async function ledgerScenario(options: LedgerScenarioOptions): Promise<Le
       height: block.height,
       ledger: now,
       contracts,
+      afterTransactions: afterTransactions.splice(0),
       root,
       stateKey: raw.stateKey(reference),
       zswapFirstFree: reference.zswap.firstFree,

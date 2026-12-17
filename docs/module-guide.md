@@ -621,9 +621,17 @@ counts and queue (after a restart, for one).
     left out (refused, with `z.strictObject`). An answer it refuses is a bug: 500 `internal-error`, logged, never
     sent. So is one JSON has no value for: return `null`, not `undefined`, where there is nothing. A transform reads
     one way only, so an output takes none.
-  - **Handler:** `handle(input, { read, height, hash })`. Every answer is read at one committed height, `height`, whose
+  - **Handler:** `handle(input, { read, height, hash, range })`. Every answer is read at one committed height, `height`, whose
     block hash is `hash` (`0x` hex text). Before the first block commits, the route answers 503 `no-committed-height` without calling
-    you.
+    you. `range` holds the operator's bounds on an answer that covers a range of heights (below).
+  - **A route that answers a range of heights** (blocks from one height to another, a part of each) takes both of its
+    bounds from its context and holds no number of its own for either: `range.heights`, the most heights one answer
+    covers (the core entry's `apiRangeHeights`, 1,000 by default), and `range.bytes`, the size after which the answer
+    stops (`apiRangeBytes`, 16 MiB by default, never below 64 KiB). It covers at most `range.heights` heights from the
+    first one asked, writes them in height order, and stops after the height with which the UTF-8 length of what it
+    wrote reaches `range.bytes`, always giving at least one. It tells the client where to continue (the height after
+    the last one given). A route never adds a limit, queue or retry rule of its own: the operator sets the bounds, for
+    every such route at once.
   - **Documentation:** with the core setting `apiDocs: "spec"`, `GET /openapi.json` on the module API is an
     OpenAPI 3.1 document of every route, and `GET /asyncapi.json` an AsyncAPI 3.0 document of every topic, built from
     your schemas; `"ui"` also serves Swagger UI at `/docs` and AsyncAPI's renderer at `/docs/events`.
@@ -1464,16 +1472,21 @@ export default defineConfig({
 
 ### `mod-chain`: transactions, blocks and the head
 
-`mod-chain` (`src/features/mod-chain/`) serves core tables on three routes: `GET /mod-chain/v1/transaction?hash=`
+`mod-chain` (`src/features/mod-chain/`) serves core tables on four routes: `GET /mod-chain/v1/transaction?hash=`
 (every stored transaction with a hash, by height), `GET /mod-chain/v1/block?height=` or `?hash=` (a block's header
-and transactions) and `GET /mod-chain/v1/head` ([docs/mod-chain.md](mod-chain.md)). It requires `blocks`,
-`chain-identity` and `block-parsed` (so `core-block-parsed` runs where it runs), and may use `segment-results`
-(`core-ledger-state`): without it every `segments` is null. It owns no table and declares one index on a core table,
-`core_block_parsed.transactions (tx_hash)` (`tableIndexes`, §7), not unique. Start it at `core-block-parsed`'s first
-height: below its own first height it answers a block with no transaction row with `transactions: null`. It also
-answers the official indexer's GraphQL path, `POST` and `GET /api/<version>/graphql`, with one GraphQL error that names
-what to use instead (raw HTTP handlers, `api.http`); the core closes a GraphQL WebSocket client with the same text
-(A.5).
+and transactions), `GET /mod-chain/v1/blocks?from=&to=&include=` (a range of blocks with the parts a sync asks for,
+bounded by the core's `apiRangeHeights` and `apiRangeBytes`, §7) and `GET /mod-chain/v1/head`
+([docs/mod-chain.md](mod-chain.md)). It requires `blocks`, `chain-identity`, `config`, `chain-events` and
+`block-parsed` (so `core-block-parsed` runs where it runs), and may use `segment-results`, `ledger-state` and
+`ledger-events` (`core-ledger-state`), `contract-states` (`core-contract-states`) and `unshielded-outputs`
+(`core-unshielded`): without `segment-results` every `segments` is null, and a range's part is served only where its
+item is provided. It owns no table and declares indexes on core tables (`tableIndexes`, §7), each built only where its
+table's module runs: `core_block_parsed.transactions (tx_hash)`, not unique, and the reads by height of
+`core_unshielded.outputs` and `core_contract_states.states`. Its one setting, `networkId`, names the network of
+unshielded addresses on a `custom` network. Start it at `core-block-parsed`'s first height: below its own first height
+it answers a block with no transaction row with `transactions: null`, and refuses a range. It also answers the official
+indexer's GraphQL path, `POST` and `GET /api/<version>/graphql`, with one GraphQL error that names what to use instead
+(raw HTTP handlers, `api.http`); the core closes a GraphQL WebSocket client with the same text (A.5).
 
 ### `mod-shielded`: private shielded sync
 

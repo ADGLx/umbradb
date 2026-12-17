@@ -188,7 +188,7 @@ export function describeLedgerPackage(subject: AdapterSubject): void {
         kind: "regular",
         size: contract.deploy.length,
         bytes: contract.deploy,
-        segments: [{ segment: 1, calls: [], deploys: [{ address: contract.address }] }],
+        segments: [{ segment: 1, calls: [], deploys: [{ address: contract.address }], maintains: [] }],
         unshielded: [],
       });
       expect(hex(parsed.hash)).toBe(hex(sha256(contract.deploy)));
@@ -208,7 +208,7 @@ export function describeLedgerPackage(subject: AdapterSubject): void {
         [2, "system", system.length, hex(sha256(system))],
       ]);
       expect(parsed[0]!.segments).toEqual([
-        { segment: 1, calls: [{ address: contract.address, entryPoint: utf8("emit") }], deploys: [] },
+        { segment: 1, calls: [{ address: contract.address, entryPoint: utf8("emit") }], deploys: [], maintains: [] },
       ]);
       expect(parsed[1]!.segments).toEqual([]);
       expect(parsed[2]!.segments).toEqual([]);
@@ -253,8 +253,8 @@ export function describeLedgerPackage(subject: AdapterSubject): void {
     }, async () => {
       const two = await twoSegmentDeploy(raw);
       expect(adapter.parseTransaction(two.bytes, 0).segments).toEqual([
-        { segment: 1, calls: [], deploys: [{ address: two.addresses[0] }] },
-        { segment: 2, calls: [], deploys: [{ address: two.addresses[1] }] },
+        { segment: 1, calls: [], deploys: [{ address: two.addresses[0] }], maintains: [] },
+        { segment: 2, calls: [], deploys: [{ address: two.addresses[1] }], maintains: [] },
       ]);
       const contract = await contractFixture(raw);
       const binary = Uint8Array.of(0xff, 0xfe, 0x00);
@@ -267,16 +267,24 @@ export function describeLedgerPackage(subject: AdapterSubject): void {
       expect(adapter.parseTransaction(accented, 0).segments[0]!.calls[0]!.entryPoint).toEqual(utf8("émit"));
     });
 
-    it("lists an intent's calls and deploys, and neither for a maintenance update", { timeout: LONG }, async () => {
+    it("FR-001: lists an intent's calls, deploys and maintenance updates, each under its own kind", { timeout: LONG }, async () => {
       const contract = await contractFixture(raw);
       const mixed = mixedIntent(raw, contract);
-      expect(adapter.parseTransaction(mixed.bytes, 0).segments).toEqual([
-        {
-          segment: 1,
-          calls: [{ address: contract.address, entryPoint: utf8("emit") }],
-          deploys: [{ address: mixed.deployed }],
-        },
-      ]);
+      const native = vi.spyOn(raw.Transaction, "deserialize");
+      try {
+        expect(adapter.parseTransaction(mixed.bytes, 0).segments).toEqual([
+          {
+            segment: 1,
+            calls: [{ address: contract.address, entryPoint: utf8("emit") }],
+            deploys: [{ address: mixed.deployed }],
+            maintains: [{ address: contract.address }],
+          },
+        ]);
+        // One deserialization: the maintenance updates come from the same walk over the native intents.
+        expect(native).toHaveBeenCalledTimes(1);
+      } finally {
+        native.mockRestore();
+      }
     });
 
     it("refuses bytes that are not a transaction of this ledger version, and an index that is not one", async () => {

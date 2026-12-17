@@ -16,7 +16,7 @@ import { routesOf } from "../../../src/features/mod-chain/routes.js";
 import { TRANSACTIONS_BY_HASH_SQL } from "../../../src/features/mod-chain/sql.js";
 import { tableIndexRequests } from "../../../src/modules/adapters.js";
 import type { ModuleDeclaration } from "../../../src/modules/declaration.js";
-import { RouteError } from "../../../src/modules/route.js";
+import { DEFAULT_RANGE_BOUNDS, RouteError } from "../../../src/modules/route.js";
 import { BACKENDS } from "../../db/backends.js";
 
 /**
@@ -116,13 +116,13 @@ describe.each(BACKENDS)("mod-chain's routes on $name", (backend) => {
     }
   }
 
-  const OPTIONS: ChainRouteOptions = { segments: true, firstHeight: S };
+  const OPTIONS: ChainRouteOptions = { segments: true, firstHeight: S, provided: () => true, addressPrefix: null };
   type Routes = ReturnType<typeof routesOf>;
   type AnyRoute = Routes[keyof Routes];
   /** `route`'s answer to `input` read at committed height `at`, as its output schema writes it. */
   const ask = (db: Database, route: AnyRoute, input: Record<string, unknown>, at = 104n): Promise<any> =>
     db.read(async (read) => {
-      const answer = await route.handle(route.input.parse(input) as never, { read, height: at, hash: hex(blockHash(at)), queueWrite: () => { throw new Error("the route wrote"); } });
+      const answer = await route.handle(route.input.parse(input) as never, { read, height: at, hash: hex(blockHash(at)), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => { throw new Error("the route wrote"); } });
       return z.encode(route.output as z.ZodType, answer);
     });
   const refusal = async (db: Database, route: AnyRoute, input: Record<string, unknown>, at = 104n): Promise<RouteError> => {
@@ -276,7 +276,7 @@ describe.each(BACKENDS)("mod-chain's routes on $name", (backend) => {
 });
 
 describe("mod-chain's input schemas", () => {
-  const { getTransaction, getBlock, getHead } = routesOf({ segments: false, firstHeight: 0n });
+  const { getTransaction, getBlock, getHead } = routesOf({ segments: false, firstHeight: 0n, provided: () => false, addressPrefix: null });
   const hash = hex(bytes(0xab));
   it("take a hash as 0x and 64 lowercase hex digits, and a height as digits", () => {
     expect(getTransaction.input.parse({ hash })).toEqual({ hash });

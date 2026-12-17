@@ -309,7 +309,7 @@ describe("unshielded changes: a field in another form than the one read", () => 
     const utxo: v9.Utxo = { value: 1n, owner: owner.address, type: NIGHT_HEX, intentHash: "11".repeat(32), outputNo: 0 };
     const spending = offersTransaction(raw, "v9", new Map([[1, { guaranteed: { spends: [{ utxo, by: owner }], outputs: [] } }]]));
     const parsed = adapter.parseTransaction(spending, 0);
-    expect(parsed.segments).toEqual([{ segment: 1, calls: [], deploys: [] }]);
+    expect(parsed.segments).toEqual([{ segment: 1, calls: [], deploys: [], maintains: [] }]);
     expect(parsed.unshielded).toEqual({
       unread: "the address of the key of input 0 of segment 0's unshielded offer is not 32 bytes of hexadecimal: not an address",
     });

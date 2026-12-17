@@ -247,8 +247,11 @@ interface Span {
 
 const lower = (a: bigint | null, b: bigint | null): bigint | null => (a === null ? b : b === null || a < b ? a : b);
 
-/** Each item's last height: its own stop, or the next start − 1 of its id when that is lower. */
-function lastHeights<T>(items: readonly T[], span: (item: T) => Span): Map<T, bigint | null> {
+/**
+ * Each item's last height: its own stop, or the next start − 1 of its id when that is lower (see **Effective stops**
+ * in the module comment). Items are revisions of any shape: `span` gives each one's id, start and own stop.
+ */
+export function lastHeights<T>(items: readonly T[], span: (item: T) => Span): Map<T, bigint | null> {
   const byId = new Map<string, { readonly item: T; readonly span: Span }[]>();
   for (const item of items) {
     const of = span(item);

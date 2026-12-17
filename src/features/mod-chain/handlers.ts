@@ -1,5 +1,5 @@
 /**
- * What `mod-chain`'s three routes answer (`./routes.ts`), each read at the request's committed height and stating it
+ * What `mod-chain`'s `getTransaction`, `getBlock` and `getHead` answer (`./routes.ts`; `getBlocks`' is `./blocks.ts`), each read at the request's committed height and stating it
  * with its block hash (`height`, `hash`), as the routes of `mod-unshielded` do. Nothing above that height is shown.
  *
  * - **A transaction by hash** is every stored transaction with that hash, by height then index: a hash may name two
@@ -34,8 +34,18 @@ import {
 export interface ChainRouteOptions {
   /** Whether a part provides `segment-results`: segments are listed, else null. */
   readonly segments: boolean;
-  /** The first height of the module's own entry: below it a block with no transaction row has `transactions: null`. */
+  /**
+   * The first height of the module's own entry: below it a block with no transaction row has `transactions: null`, and
+   * `getBlocks` refuses a range that starts below it.
+   */
   readonly firstHeight: bigint;
+  /** Whether some part of this process provides an item: `getBlocks` serves a part only where its item is provided. */
+  readonly provided: (item: string) => boolean;
+  /**
+   * The prefix of the unshielded addresses `getBlocks` writes (`mn_addr`, `mn_addr_preprod`); null where no part
+   * provides `unshielded-outputs` and the network names none.
+   */
+  readonly addressPrefix: string | null;
 }
 
 /** Bytes as a route writes them: `0x` and lowercase hex. */

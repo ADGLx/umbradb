@@ -99,6 +99,15 @@ export interface ApplyInput {
    * formed at the parent block's timestamp + 12,000 ms.
    */
   firstRegularAtParentTime: boolean;
+  /**
+   * For each transaction, in {@link transactions}' order, the contracts (32-byte addresses) whose state after it is
+   * taken ({@link AppliedBlock.transactionKeys}): those it names in a call, a deploy or a maintenance update. Absent,
+   * no such state is taken. Only a listed contract that the transaction touched gets a key: one of its actions on the
+   * contract applied. A call applied when its guaranteed transcript ran (segment 0 succeeded) or its intent's segment
+   * succeeded; a deploy or a maintenance update when its intent's segment succeeded. A transaction whose result is a
+   * `failure` touches nothing.
+   */
+  transactionContracts?: readonly (readonly Uint8Array[])[];
 }
 
 /** How a transaction applied, and each of its segments: 0, the guaranteed one, then the fallible ones in order. */
@@ -402,10 +411,29 @@ export interface ApplyOutput {
   parameterValues: LedgerParameterValues | UnreadParameterValues;
 }
 
+/**
+ * A contract's state key after one transaction that touched it ({@link ApplyInput.transactionContracts}): taken with
+ * the package's `contractStateKey` on the state after that transaction. The key holds its node in the package until
+ * the next flush, so it can still be persisted after that state is freed.
+ */
+export interface TransactionContractKey {
+  /** The contract's address (32 bytes). */
+  readonly address: Uint8Array;
+  /** The index of the transaction in {@link ApplyInput.transactions}. */
+  readonly txIndex: number;
+  /** The key of the contract's state after the transaction (32 bytes). */
+  readonly stateKey: Uint8Array;
+}
+
 /** {@link LedgerPackage.apply}'s result: the state after the block, which stays in the worker, and the plain output. */
 export interface AppliedBlock {
   state: StateHandle;
   output: ApplyOutput;
+  /**
+   * The key of each contract {@link ApplyInput.transactionContracts} lists after each transaction that touched it,
+   * ordered by address bytes, then by transaction index; none when nothing is listed.
+   */
+  transactionKeys: TransactionContractKey[];
 }
 
 /**
@@ -462,6 +490,8 @@ export interface ParsedTransaction {
     segment: number;
     calls: { address: Uint8Array; entryPoint: Uint8Array }[];
     deploys: { address: Uint8Array }[];
+    /** The maintenance updates of the segment's intent, each by the address of the contract it updates. */
+    maintains: { address: Uint8Array }[];
   }[];
   /**
    * Its unshielded changes ({@link UnshieldedChange}), in the order the ledger applies them: segment 0 first, with the

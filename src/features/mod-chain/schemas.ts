@@ -1,5 +1,5 @@
 /**
- * The shapes of `mod-chain`'s three routes, as zod schemas. The core checks every input and writes every output with
+ * The shapes of `mod-chain`'s four routes, as zod schemas. The core checks every input and writes every output with
  * them, and the TypeScript types come from the same schemas.
  *
  * - **Hashes** (a transaction's, a block's) are `0x` and 64 lowercase hex digits on both sides: a hash in another
@@ -116,3 +116,114 @@ export const HeadResponse = z.strictObject({
   protocolVersion: protocolVersion(),
 });
 export type HeadResponse = z.output<typeof HeadResponse>;
+
+/** The parts a `getBlocks` request names in `include`, each one field of every block of the answer. */
+export const BLOCK_PARTS = Object.freeze(["contracts", "zswap", "unshielded", "zswap-root", "mints"] as const);
+export type BlockPart = (typeof BLOCK_PARTS)[number];
+
+/** The most contract addresses one `getBlocks` request's `contract` names: about 6.7 KB of query text. */
+export const MAX_CONTRACT_FILTER = 100;
+
+/**
+ * `getBlocks`' input. `include` and `contract` are comma-separated lists, read by the handler, which refuses an
+ * unknown or repeated part, a malformed address and more than {@link MAX_CONTRACT_FILTER} of them.
+ */
+export const BlocksRequest = z.strictObject({
+  from: height().describe("the first height of the range"),
+  to: height().optional().describe("the last height of the range; the committed height without it"),
+  include: z
+    .string()
+    .optional()
+    .describe("the parts each block carries, comma-separated: contracts, zswap, unshielded, zswap-root, mints; none without it"),
+  contract: z
+    .string()
+    .optional()
+    .describe(`only with include=contracts: 1 to ${MAX_CONTRACT_FILTER} contract addresses, comma-separated, each 0x and 64 lowercase hex digits`),
+  skip: z
+    .enum(["empty"])
+    .optional()
+    .describe("empty: leave out each block with no transaction and nothing in the requested parts, except the answer's last block"),
+});
+export type BlocksRequest = z.output<typeof BlocksRequest>;
+
+/** 32 bytes of a part (a nullifier, a commitment, a root, an intent hash, a token type, a contract address). */
+const partBytes = () => hashHex();
+/** A contract address, or null for a coin no contract owns. */
+const owningContract = () => hashHex().nullable().describe("the contract that owns the coin, 32 bytes as 0x hex; null for a user's coin");
+/** Where a zswap event is: its transaction, its index among the transaction's events, and both segments. */
+const eventPlace = {
+  txIndex: count(),
+  eventIndex: count(),
+  logicalSegment: count(),
+  physicalSegment: count(),
+} as const;
+
+/** A zswap input: a nullifier. */
+export const ZswapInput = z.strictObject({ ...eventPlace, nullifier: partBytes(), contract: owningContract() });
+export type ZswapInput = z.output<typeof ZswapInput>;
+
+/** A zswap output: a commitment and its index in the commitment tree. */
+export const ZswapOutput = z.strictObject({ ...eventPlace, commitment: partBytes(), treeIndex: uintText(64), contract: owningContract() });
+export type ZswapOutput = z.output<typeof ZswapOutput>;
+
+/** The part `zswap`: a block's zswap inputs and outputs, each by transaction then event. */
+export const ZswapPart = z.strictObject({ inputs: z.array(ZswapInput), outputs: z.array(ZswapOutput) });
+export type ZswapPart = z.output<typeof ZswapPart>;
+
+/** The part `zswap-root`: the zswap commitment tree's root and size (its first free index) after the block. */
+export const ZswapRootPart = z.strictObject({
+  root: partBytes().describe("the tree's root after the block, 32 bytes as 0x hex"),
+  firstFree: uintText(64).describe("the tree's first free index after the block: its size"),
+});
+export type ZswapRootPart = z.output<typeof ZswapRootPart>;
+
+/** An unshielded output a block created. */
+export const CreatedOutput = z.strictObject({
+  txIndex: count().describe("the transaction that created it"),
+  intentHash: partBytes(),
+  outputNo: count(),
+  owner: z.string().describe("the owner's unshielded address, Bech32m: mn_addr1… on Mainnet, mn_addr_<network>1… elsewhere"),
+  tokenType: partBytes(),
+  value: uintText(128),
+});
+export type CreatedOutput = z.output<typeof CreatedOutput>;
+
+/** An unshielded output a block spent, with where it was created. */
+export const SpentOutput = z.strictObject({
+  ...CreatedOutput.shape,
+  txIndex: count().describe("the transaction that spent it"),
+  createdHeight: height(),
+  createdTxIndex: count(),
+});
+export type SpentOutput = z.output<typeof SpentOutput>;
+
+/**
+ * The part `unshielded`: the outputs a block created, by transaction and position, and those it spent, by spending
+ * transaction, intent hash and output number, every address.
+ */
+export const UnshieldedPart = z.strictObject({ created: z.array(CreatedOutput), spent: z.array(SpentOutput) });
+export type UnshieldedPart = z.output<typeof UnshieldedPart>;
+
+/** A block of a range: `getBlock`'s block, with one field per requested part; a part not requested is left out. */
+export const RangeBlock = z.strictObject({
+  ...BlockRecord.shape,
+  zswap: ZswapPart.optional(),
+  unshielded: UnshieldedPart.optional(),
+  zswapRoot: ZswapRootPart.optional(),
+});
+export type RangeBlock = z.output<typeof RangeBlock>;
+
+/**
+ * `getBlocks`' output: the height and hash read at, the range asked from, the last height given (`to`), the height to
+ * ask from next (null when `to` is the request's `to`, or the committed height without one), and the blocks in height
+ * order.
+ */
+export const BlocksResponse = z.strictObject({
+  height: height(),
+  hash: bytes32(),
+  from: height(),
+  to: height(),
+  next: height().nullable().describe("the height after to; null when to is the request's to (the committed height without one)"),
+  blocks: z.array(RangeBlock),
+});
+export type BlocksResponse = z.output<typeof BlocksResponse>;

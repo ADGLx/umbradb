@@ -3,7 +3,18 @@ import { z } from "zod";
 import type { ReadHandle } from "../../src/db/api.js";
 import { bigintText, uintText } from "../../src/helpers/bigint-text.js";
 import type { ApiRegistry } from "../../src/modules/declaration.js";
-import { defineRoute, invalidRequest, ROUTE_ERROR_KINDS, type Route, RouteError } from "../../src/modules/route.js";
+import {
+  binaryData,
+  DEFAULT_RANGE_BOUNDS,
+  defineBinaryQueryRoute,
+  defineBinaryRoute,
+  defineRoute,
+  invalidRequest,
+  type RangeBounds,
+  ROUTE_ERROR_KINDS,
+  type Route,
+  RouteError,
+} from "../../src/modules/route.js";
 import { type ApiRequest, type ApiResponse, ApiRoutes, ModuleApi } from "../../src/runner/module-api.js";
 import { JSON_HEADERS, ROUTE_ERROR_STATUS } from "../../src/runner/route-http.js";
 
@@ -23,8 +34,8 @@ const HASH = new Uint8Array(32).fill(0xab);
 const HEX = `0x${"ab".repeat(32)}`;
 
 /** A module API over `register`'s registrations of module `m`, reading at committed `height` (null: before S). */
-function apiOf(register: (api: ApiRegistry) => void, height: bigint | null = 7n) {
-  const routes = new ApiRoutes();
+function apiOf(register: (api: ApiRegistry) => void, height: bigint | null = 7n, range?: RangeBounds) {
+  const routes = new ApiRoutes(range === undefined ? {} : { range });
   const registration = routes.open("m");
   register(registration.registry);
   registration.close();
@@ -343,8 +354,31 @@ describe("a route's answer", () => {
     const contexts: unknown[] = [];
     const { api, read } = apiOf((registry) => registry.route(hello(async (_input, context) => (contexts.push(context), { greeting: "" }))));
     await api.answer(post("/m/hello", { name: "a" }));
-    expect(contexts).toEqual([{ read, height: 7n, hash: HEX, queueWrite: expect.any(Function) }]);
+    expect(contexts).toEqual([{ read, height: 7n, hash: HEX, range: DEFAULT_RANGE_BOUNDS, queueWrite: expect.any(Function) }]);
     expect(Object.isFrozen(contexts[0])).toBe(true);
+  });
+
+  it("FR-002: gives every handler the core's range bounds in its context: a route's, a binary route's and a binary query route's", async () => {
+    const range = { heights: 10, bytes: 65_536 };
+    const seen: unknown[] = [];
+    const { api } = apiOf((registry) => {
+      registry.route(hello(async (_input, context) => (seen.push(context.range), { greeting: "" })));
+      registry.binaryRoute(
+        defineBinaryRoute({ name: "blob", input: z.object({}), handle: async (_input, context) => (seen.push(context.range), binaryData(new Uint8Array(1), "application/octet-stream")) }),
+      );
+      registry.binaryQueryRoute(
+        defineBinaryQueryRoute({ name: "query", input: z.object({}), handle: async (_input, _body, context) => (seen.push(context.range), binaryData(new Uint8Array(1), "application/octet-stream")) }),
+      );
+    }, 7n, range);
+    expect((await api.answer(post("/m/hello", { name: "a" }))).status).toBe(200);
+    expect((await api.answer(get("/m/blob"))).status).toBe(200);
+    expect((await api.answer(request("POST", "/m/query", { body: new Uint8Array(0) }))).status).toBe(200);
+    expect(seen).toEqual([range, range, range]);
+    // Without bounds of its own, the module API gives the core's defaults.
+    const defaults: unknown[] = [];
+    const plain = apiOf((registry) => registry.route(hello(async (_input, context) => (defaults.push(context.range), { greeting: "" }))));
+    await plain.api.answer(post("/m/hello", { name: "a" }));
+    expect(defaults).toEqual([{ heights: 1_000, bytes: 16_777_216 }]);
   });
 
   it("is sent as the output schema parsed it: a field the schema does not declare is left out", async () => {
