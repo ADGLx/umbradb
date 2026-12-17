@@ -160,8 +160,9 @@ range at a time and continues from `next`.
 | `skip` | `empty`: leave out each block with no transaction and nothing in the requested parts, except the answer's last block |
 
 - **The bounds are the core's.** An answer covers `from` up to the smallest of `to`, the committed height and
-  `from + apiRangeHeights − 1`, and stops after the block with which the UTF-8 length of the blocks written so far
-  reaches `apiRangeBytes`; it always holds at least one block. Both are settings of the `core` entry (1,000 heights
+  `from + apiRangeHeights − 1`, and stops after the block with which its UTF-8 length (the whole answer ending at
+  that block: its fields, its blocks and the commas between them) reaches `apiRangeBytes`. So no answer passes
+  `apiRangeBytes` by more than its last block, and it always holds at least one block. Both are settings of the `core` entry (1,000 heights
   and 16 MiB by default); the module holds no limit of its own.
 - **`to` and `next`.** `to` is the last height given, and `next` the height after it, or `null` when `to` is the
   request's `to` (the committed height when the request gives none). A client asks again from `next`; a `next` above
@@ -171,8 +172,38 @@ range at a time and continues from `next`.
   a revision stopped below the committed height, is refused `part-unavailable`. A `from` at which the module was not
   active is refused `not-recorded`, naming the heights it covers; a range that passes a height at which it stops is
   cut there, as the byte bound cuts it, and `next` says where to continue.
-- **Parts this build does not serve:** `contracts`, `zswap`, `unshielded`, `zswap-root` and `mints` are refused
-  `part-unavailable`.
+- **Parts this build does not serve:** `contracts` and `mints` are refused `part-unavailable`.
+
+| Part (`include`) | Field of each block | Read from | Core module it needs |
+|---|---|---|---|
+| `zswap` | `zswap`: `inputs` (nullifiers) and `outputs` (commitments with their tree index), each with `txIndex`, `eventIndex`, `logicalSegment`, `physicalSegment` and `contract` (the owning contract, or `null` for a user's coin), by transaction then event | `core_ledger_state.zswap_inputs`, `zswap_outputs` | `core-ledger-state` |
+| `zswap-root` | `zswapRoot`: `root` and `firstFree` (the tree's size) of the zswap commitment tree after the block | `core_ledger_state.zswap_tree`, its last row at or below the block | `core-ledger-state` |
+| `unshielded` | `unshielded`: `created` (by transaction and position) and `spent` (by spending transaction, intent hash and output number, with `createdHeight` and `createdTxIndex`), each with `txIndex`, `intentHash`, `outputNo`, `owner`, `tokenType` and `value`, every address | `core_unshielded.outputs`, by `height` and by `spent_height` | `core-unshielded` |
+
+```jsonc
+// GET /mod-chain/v1/blocks?from=3672993&to=3672993&include=zswap,zswap-root,unshielded  (one block's parts)
+"zswap": {
+  "inputs":  [ { "txIndex": 0, "eventIndex": 0, "logicalSegment": 0, "physicalSegment": 0,
+                 "nullifier": "0x9e02…44", "contract": null } ],
+  "outputs": [ { "txIndex": 0, "eventIndex": 1, "logicalSegment": 0, "physicalSegment": 0,
+                 "commitment": "0x1c7d…e8", "treeIndex": "61234", "contract": null } ] },
+"unshielded": {
+  "created": [ { "txIndex": 0, "intentHash": "0x…", "outputNo": 1, "owner": "mn_addr_preprod1q…7k",
+                 "tokenType": "0x00…00", "value": "400000" } ],
+  "spent":   [ { "txIndex": 0, "intentHash": "0x…", "outputNo": 0, "owner": "mn_addr_preprod1q…7k",
+                 "tokenType": "0x00…00", "value": "1000000", "createdHeight": "3650112", "createdTxIndex": 1 } ] },
+"zswapRoot": { "root": "0x0b5e…d1", "firstFree": "61236" }
+```
+
+- **Values:** an unshielded owner is its Bech32m address of the instance's network (`networkId` on a `custom`
+  network); contract addresses, nullifiers, commitments, roots, intent hashes and token types are `0x` and lowercase
+  hex; tree indexes, values and heights are digits in a string; transaction, event and output indexes and segments
+  are JSON numbers.
+- **With `skip=empty`** a block is left out only when it has no transaction and nothing in any requested part;
+  for `zswap-root`, a block has something only where the tree changed at it.
+- **An output created and spent in one block** is in that block's `created` and `spent`. Spent outputs of one
+  transaction are listed by intent hash and output number, not in the order the ledger spent them: no column holds
+  that order.
 
 ## `getHead`
 

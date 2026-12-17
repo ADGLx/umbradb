@@ -193,6 +193,9 @@ describe.each(PROCESS_BACKENDS)("mod-chain in the process on $name", (backend) =
       expect(await refused("/mod-chain/v1/blocks?from=22&include=logs")).toEqual([400, "invalid-request"]);
       expect(await refused("/mod-chain/v1/blocks?from=22&include=contracts")).toEqual([400, "part-unavailable"]);
       expect(await refused("/mod-chain/v1/blocks?from=22&include=mints")).toEqual([400, "part-unavailable"]);
+      // Neither core-ledger-state nor core-unshielded runs here.
+      expect(await refused("/mod-chain/v1/blocks?from=22&include=zswap")).toEqual([400, "part-unavailable"]);
+      expect(await refused("/mod-chain/v1/blocks?from=22&include=unshielded")).toEqual([400, "part-unavailable"]);
 
       // The GraphQL path: one POST or GET, status 200, one GraphQL error and no data, at v4 and its alias v3.
       const refusal = { errors: [{ message: GRAPHQL_REFUSAL_TEXT, extensions: { code: "UMBRADB_GRAPHQL_NOT_IMPLEMENTED" } }] };

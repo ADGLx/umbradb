@@ -146,9 +146,70 @@ export const BlocksRequest = z.strictObject({
 });
 export type BlocksRequest = z.output<typeof BlocksRequest>;
 
-/** A block of a range: `getBlock`'s block, with one field per requested part. */
+/** 32 bytes of a part (a nullifier, a commitment, a root, an intent hash, a token type, a contract address). */
+const partBytes = () => hashHex();
+/** A contract address, or null for a coin no contract owns. */
+const owningContract = () => hashHex().nullable().describe("the contract that owns the coin, 32 bytes as 0x hex; null for a user's coin");
+/** Where a zswap event is: its transaction, its index among the transaction's events, and both segments. */
+const eventPlace = {
+  txIndex: count(),
+  eventIndex: count(),
+  logicalSegment: count(),
+  physicalSegment: count(),
+} as const;
+
+/** A zswap input: a nullifier. */
+export const ZswapInput = z.strictObject({ ...eventPlace, nullifier: partBytes(), contract: owningContract() });
+export type ZswapInput = z.output<typeof ZswapInput>;
+
+/** A zswap output: a commitment and its index in the commitment tree. */
+export const ZswapOutput = z.strictObject({ ...eventPlace, commitment: partBytes(), treeIndex: uintText(64), contract: owningContract() });
+export type ZswapOutput = z.output<typeof ZswapOutput>;
+
+/** The part `zswap`: a block's zswap inputs and outputs, each by transaction then event. */
+export const ZswapPart = z.strictObject({ inputs: z.array(ZswapInput), outputs: z.array(ZswapOutput) });
+export type ZswapPart = z.output<typeof ZswapPart>;
+
+/** The part `zswap-root`: the zswap commitment tree's root and size (its first free index) after the block. */
+export const ZswapRootPart = z.strictObject({
+  root: partBytes().describe("the tree's root after the block, 32 bytes as 0x hex"),
+  firstFree: uintText(64).describe("the tree's first free index after the block: its size"),
+});
+export type ZswapRootPart = z.output<typeof ZswapRootPart>;
+
+/** An unshielded output a block created. */
+export const CreatedOutput = z.strictObject({
+  txIndex: count().describe("the transaction that created it"),
+  intentHash: partBytes(),
+  outputNo: count(),
+  owner: z.string().describe("the owner's unshielded address, Bech32m: mn_addr1… on Mainnet, mn_addr_<network>1… elsewhere"),
+  tokenType: partBytes(),
+  value: uintText(128),
+});
+export type CreatedOutput = z.output<typeof CreatedOutput>;
+
+/** An unshielded output a block spent, with where it was created. */
+export const SpentOutput = z.strictObject({
+  ...CreatedOutput.shape,
+  txIndex: count().describe("the transaction that spent it"),
+  createdHeight: height(),
+  createdTxIndex: count(),
+});
+export type SpentOutput = z.output<typeof SpentOutput>;
+
+/**
+ * The part `unshielded`: the outputs a block created, by transaction and position, and those it spent, by spending
+ * transaction, intent hash and output number, every address.
+ */
+export const UnshieldedPart = z.strictObject({ created: z.array(CreatedOutput), spent: z.array(SpentOutput) });
+export type UnshieldedPart = z.output<typeof UnshieldedPart>;
+
+/** A block of a range: `getBlock`'s block, with one field per requested part; a part not requested is left out. */
 export const RangeBlock = z.strictObject({
   ...BlockRecord.shape,
+  zswap: ZswapPart.optional(),
+  unshielded: UnshieldedPart.optional(),
+  zswapRoot: ZswapRootPart.optional(),
 });
 export type RangeBlock = z.output<typeof RangeBlock>;
 
