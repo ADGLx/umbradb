@@ -150,7 +150,7 @@ describe.each(BACKENDS)("mod-chain's routes on $name", (backend) => {
   it("getTransaction gives every stored transaction with the hash, lower height first, and an empty list for one not stored", async () => {
     await withChain(true, async (db) => {
       const { getTransaction } = routesOf(OPTIONS);
-      expect(await ask(db, getTransaction, { hash: hex(A) })).toEqual({ height: "104", hash: hex(blockHash(104n)), transactions: [located(101n, txOf(101n, 0))] });
+      expect(await ask(db, getTransaction, { hash: hex(A) })).toEqual({ transactions: [located(101n, txOf(101n, 0))] });
       // One hash at two heights: two rows, by height; the runtime changed between them.
       const twice = await ask(db, getTransaction, { hash: hex(D) });
       expect(twice.transactions).toEqual([located(101n, txOf(101n, 1)), located(103n, txOf(103n, 0))]);
@@ -161,9 +161,9 @@ describe.each(BACKENDS)("mod-chain's routes on $name", (backend) => {
       // A system transaction has no segment: an empty list where core-ledger-state runs.
       expect((await ask(db, getTransaction, { hash: hex(SYSTEM) })).transactions).toEqual([located(100n, txOf(100n, 0))]);
       expect(txOf(100n, 0).segments).toEqual([]);
-      // Not stored, and stored only above the read's height: an empty list with the height read at.
-      expect(await ask(db, getTransaction, { hash: hex(bytes(0x77)) })).toEqual({ height: "104", hash: hex(blockHash(104n)), transactions: [] });
-      expect(await ask(db, getTransaction, { hash: hex(C) })).toEqual({ height: "104", hash: hex(blockHash(104n)), transactions: [] });
+      // Not stored, and stored only above the read's height: an empty list, without the read's height (the headers carry it).
+      expect(await ask(db, getTransaction, { hash: hex(bytes(0x77)) })).toEqual({ transactions: [] });
+      expect(await ask(db, getTransaction, { hash: hex(C) })).toEqual({ transactions: [] });
       expect((await ask(db, getTransaction, { hash: hex(C) }, 105n)).transactions).toEqual([located(105n, txOf(105n, 0))]);
       // Read at 102, only the first of the two.
       expect((await ask(db, getTransaction, { hash: hex(D) }, 102n)).transactions).toEqual([located(101n, txOf(101n, 1))]);
@@ -184,8 +184,6 @@ describe.each(BACKENDS)("mod-chain's routes on $name", (backend) => {
       const { getBlock } = routesOf(OPTIONS);
       const byHeight = await ask(db, getBlock, { height: "101" });
       expect(byHeight).toEqual({
-        height: "104",
-        hash: hex(blockHash(104n)),
         block: {
           height: "101",
           hash: hex(blockHash(101n)),
