@@ -765,7 +765,7 @@ counts and queue (after a restart, for one).
   500 `internal-error` with a fixed message, its error going to the log. On PostgreSQL a request's read is bounded by
   the core entry's `apiReadTimeoutMs` (504 `query-timeout`).
 - **Writing from a request.** A handler writes your tables declared `deterministic: false` (§4.3), and no others, with
-  `queueWrite(sql, params?)`: a route's is in its context, a raw handler's in its third argument.
+  `queueWrite(sql, params?)`: a route's is in its context, a raw handler's in its third argument. To write another module's, call a function it gives you (§13).
 
   ```ts
   async handle({ text }, { queueWrite }) {
@@ -1600,14 +1600,20 @@ name is published only beside `mod-dust-first-coins`.
 `confidential-holdings` (`src/features/confidential-holdings/`) is a hub: it provides the `process` item
 `holdings-hub`, with which source modules register a `HoldingsSource` from their `on-start-api`, and which
 frontend modules call at request time. A client opens a session with a credential per source; the session keeps the
-account each source opened for it until it is closed, with no expiry (in memory only for now, so a restart closes it).
+account each source opened for it until it is closed, with no expiry. Sessions are in memory, so a restart closes them
+unless `persistSessions` is set (default false). Then each change is stored in `confidential_holdings.sessions`
+(`deterministic: false`, §4.3) with the writes of the request that made it (`queueWrite`, §7), so before its answer is
+sent: a frontend hands the hub its `queueWrite`. A start takes the sessions back. The rows hold the credentials in clear,
+which every module, the database's administrator and its backups can read: set it only where the disk and the backups
+are private. A start without it deletes the rows.
 A frontend keeps its own data with a session (`attach`, `attachment`) under a kind it registers at `on-start-api`,
-named after its module, with a codec (`encode` to bytes, `decode`) for when sessions are stored: what the codec leaves
+named after its module, with a codec (`encode` to JSON, `decode`) for stored sessions, as a source gives one for its
+accounts (`encodeAccount`, `decodeAccount`): what the codec leaves
 out is a cache. It goes when the session closes. Where `token-metadata` runs (`mayUse`), the hub fills each of a
 ledger token's name, symbol and decimals its source left null from `token-metadata-lookup`.
 A source also returns a cache per account, which the hub drops when it is unused for `cacheIdleSeconds` or more than
 `maxCachedAccounts` are kept; the source rebuilds it from the account, unseen by the client. Its settings (all
-operational): `maxSessions`, `maxCredentials`, `cacheIdleSeconds` and `maxCachedAccounts`.
+operational): `maxSessions`, `maxCredentials`, `cacheIdleSeconds`, `maxCachedAccounts` and `persistSessions`.
 
 `holdings-oz-cft` is the source `oz-cft`: OpenZeppelin's ConfidentialFungibleToken v0.4, a credential being
 `{ contract, key }` with `key` = `ElGamal.secretToScalar(ek)`. It locates the contract's state with the shared
