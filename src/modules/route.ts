@@ -166,6 +166,31 @@ export class RouteError extends Error {
 /** An `invalid-argument` with the code `invalid-request`, the module API's own code for a request it cannot answer as sent. */
 export const invalidRequest = (message: string): RouteError => new RouteError("invalid-argument", "invalid-request", message);
 
+/** The most heights one answer of a range covers, unless the core entry's `apiRangeHeights` sets it. */
+export const DEFAULT_RANGE_HEIGHTS = 1_000;
+/** The size after which an answer of a range stops, in bytes, unless the core entry's `apiRangeBytes` sets it. */
+export const DEFAULT_RANGE_BYTES = 16_777_216;
+/** The smallest `apiRangeBytes` the core takes: an answer of a range is never cut below 64 KiB. */
+export const MIN_RANGE_BYTES = 65_536;
+
+/**
+ * How much one answer of a route that serves a range of heights may hold, set by the operator in the core entry
+ * (`apiRangeHeights`, `apiRangeBytes`). A route takes both from its context and holds no number of its own for either.
+ */
+export interface RangeBounds {
+  /** The most heights one answer covers: an integer of at least 1. */
+  readonly heights: number;
+  /**
+   * The size after which an answer stops: the route ends its answer after the item (a block) with which the UTF-8
+   * length of what it wrote reaches this many bytes, and always gives at least one item. An integer of at least
+   * {@link MIN_RANGE_BYTES}.
+   */
+  readonly bytes: number;
+}
+
+/** The bounds of a range at the core's defaults. */
+export const DEFAULT_RANGE_BOUNDS: RangeBounds = Object.freeze({ heights: DEFAULT_RANGE_HEIGHTS, bytes: DEFAULT_RANGE_BYTES });
+
 /** What a handler is given beside its input. */
 export interface RouteContext extends RequestWrites {
   /** The request's read, at one committed height. */
@@ -174,6 +199,8 @@ export interface RouteContext extends RequestWrites {
   readonly height: bigint;
   /** That block's hash, as bytes are written in a route: `0x` and lowercase hex. */
   readonly hash: string;
+  /** The core's bounds on an answer that covers a range of heights ({@link RangeBounds}). */
+  readonly range: RangeBounds;
 }
 
 /** The HTTP adapter's hint: the method, and the path under `/<module-id>` (`/v1/blocks/:height`). */

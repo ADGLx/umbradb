@@ -7,7 +7,7 @@ import { routesOf } from "../../../src/features/mod-unshielded/routes.js";
 import { DEFAULT_LIMIT, MAX_LIMIT, type Output } from "../../../src/features/mod-unshielded/schemas.js";
 import { encodeBech32m, encodeUnshieldedAddress } from "../../../src/helpers/bech32m.js";
 import { pageCursor } from "../../../src/helpers/page-cursor.js";
-import { RouteError } from "../../../src/modules/route.js";
+import { DEFAULT_RANGE_BOUNDS, RouteError } from "../../../src/modules/route.js";
 import { BACKENDS } from "../../db/backends.js";
 
 /**
@@ -108,7 +108,7 @@ describe.each(BACKENDS)("mod-unshielded's routes on $name", (backend) => {
   /** `route`'s answer to `input` read at committed height `at`, as its output schema writes it. */
   const ask = (db: Database, route: Route, input: Record<string, unknown>, at = 120n) =>
     db.read(async (read) => {
-      const answer = await route.handle(route.input.parse(input) as never, { read, height: at, hash: blockHash(at), queueWrite: () => {} });
+      const answer = await route.handle(route.input.parse(input) as never, { read, height: at, hash: blockHash(at), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => {} });
       return z.encode(route.output, answer) as { height: string; hash: string; outputs: Record<string, unknown>[]; nextCursor: string | null };
     });
   const row = (output: UnshieldedBlockChange, height: bigint, spent: [string, number] | null = null) => ({

@@ -82,7 +82,7 @@ import type { RequestWriter } from "../db/request-writes.js";
 import { parseJsonLossless } from "../deterministic-postgresql/index.js";
 import type { ApiRegistry, RequestHeaders } from "../modules/declaration.js";
 import type { ResolvedGraph } from "../modules/graph.js";
-import type { BinaryQueryRoute, BinaryRoute, Route } from "../modules/route.js";
+import { type BinaryQueryRoute, type BinaryRoute, DEFAULT_RANGE_BOUNDS, type RangeBounds, type Route } from "../modules/route.js";
 import { type ApiDocs, DocsAnswers, docsPaths } from "./api-docs.js";
 import { encodeJson, readExactNumber, UnreadableNumber } from "./api-json.js";
 import { runSchedule, seriesOf } from "./dispatch.js";
@@ -277,10 +277,13 @@ export class ApiRoutes {
   readonly #routes = new Map<string, RouteEntry>();
   /** The `apiDocs` setting: what documentation the module API serves. */
   readonly docs: ApiDocs;
+  /** The `apiRangeHeights` and `apiRangeBytes` settings, given to every route's handler in its context. */
+  readonly range: RangeBounds;
   readonly #reserved: ReadonlySet<string>;
 
-  constructor(options: { readonly docs?: ApiDocs } = {}) {
+  constructor(options: { readonly docs?: ApiDocs; readonly range?: RangeBounds } = {}) {
     this.docs = options.docs ?? "off";
+    this.range = Object.freeze({ ...(options.range ?? DEFAULT_RANGE_BOUNDS) });
     this.#reserved = new Set(docsPaths(this.docs));
   }
 
@@ -327,9 +330,9 @@ export class ApiRoutes {
         }),
       });
     };
-    const route = (declared: Route | BinaryRoute | BinaryQueryRoute, bind: (module: string, route: never) => BoundRoute): void => {
+    const route = (declared: Route | BinaryRoute | BinaryQueryRoute, bind: (module: string, route: never, range: RangeBounds) => BoundRoute): void => {
       if (!open) throw after(`the route ${String((declared as { name?: unknown } | null)?.name)}`);
-      const bound = bind(module, declared as never);
+      const bound = bind(module, declared as never, this.range);
       const { id, kind, maxRequestBytes } = bound.entry;
       if (this.#routes.has(id)) throw new TypeError(`${module} registered the route ${bound.entry.name} twice: a route's name is registered once`);
       http(bound.entry.http.method, bound.entry.http.path, bound.handler, true, { bytes: kind === "binary-query", maxRequestBytes });

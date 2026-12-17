@@ -184,6 +184,8 @@ The `core` entry's settings, the main ones (`GET /config` shows them all, with t
 | `livenessTimeoutMs` | `30000` | `/health/live` answers 503 when the main loop is stuck longer |
 | `slowBlockMs` | `60000` | The `slow-block` condition after a height runs longer |
 | `apiReadTimeoutMs` | `30000` | A module API request's read, on PostgreSQL (504 `query-timeout`) |
+| `apiRangeHeights` | `1000` | The most heights one answer of a route that serves a range of heights covers (`mod-chain`'s `getBlocks`); at least 1 |
+| `apiRangeBytes` | `16777216` | The size in bytes after which such an answer stops: it ends after the block with which it reaches this size, and always holds one block; at least 65,536 |
 | `apiDocs` | `"off"` | The module API's documentation: `"spec"` serves the routes' OpenAPI 3.1 document at `/openapi.json` and the topics' AsyncAPI 3.0 document at `/asyncapi.json`; `"ui"` also serves Swagger UI at `/docs` and AsyncAPI's renderer at `/docs/events` |
 | `apiCorsOrigins` | none | The origins whose web pages may call the module API from a browser (CORS): `"*"` or a list such as `["https://wallet.example"]`; none answered without it ([operator guide](docs/operator-guide.md#web-pages-on-another-origin-apicorsorigins)) |
 

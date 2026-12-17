@@ -1921,6 +1921,7 @@ class Process implements ProcessHandle {
       ...(address === undefined ? {} : { address }),
       apiReadTimeoutMs: settings.apiReadTimeoutMs as number,
       docs: settings.apiDocs as ApiDocs,
+      range: { heights: settings.apiRangeHeights as number, bytes: settings.apiRangeBytes as number },
       ...(settings.apiCorsOrigins === undefined ? {} : { corsOrigins: settings.apiCorsOrigins as CorsOrigins }),
       configHash,
       onError: (error, where) => this.#log(`module API: ${where.route} of ${where.module} failed: ${messageOf(error)}`),
