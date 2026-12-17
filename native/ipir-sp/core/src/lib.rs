@@ -51,8 +51,9 @@
 //! a second pool of a quarter of the cores whose threads run at a lower priority ([`pools::spawn_build`]), so that a
 //! build gives way to answers. A table's bytes are the same whichever pool built it.
 //!
-//! `unsafe` code is denied but in three modules: the private one of the two system calls a thread's priority takes on
-//! Linux and on macOS, [`metal`]'s calls into Metal, and [`cuda`]'s calls into CUDA.
+//! `unsafe` code is denied but in four places: the private module of the two system calls a thread's priority takes on
+//! Linux and on macOS, [`metal`]'s calls into Metal, [`cuda`]'s calls into CUDA, and, on x86-64, the CPU answer's two
+//! calls into its loop compiled for AVX2 and for AVX-512, made after the CPU said it has them.
 //! The answer backends ([`probe`]): `cpu`, always; `cuda` with the feature `cuda-13` or `cuda-12` ([`cuda`]: an NVIDIA
 //! card through CUDA, called directly); `metal` on macOS with the feature of that name ([`metal`]: Apple's GPU through
 //! Metal, called directly); `wgpu` with the feature of that name ([`gpu`]: Metal on macOS, Vulkan on Linux). A process
@@ -63,12 +64,14 @@
 #![deny(unsafe_code)]
 
 mod backend;
+mod cpu;
 #[cfg(feature = "cuda")]
 pub mod cuda;
 pub mod device;
 mod error;
 #[cfg(feature = "wgpu")]
 pub mod gpu;
+mod hints;
 mod lane;
 #[cfg(all(feature = "metal", target_os = "macos"))]
 pub mod metal;
@@ -78,12 +81,16 @@ mod priority;
 pub mod probe;
 mod request;
 mod table;
+mod together;
 
 pub use backend::{
     backend, backends, encode_answers, AnswerBackend, AnswerFailure, Ask, CpuBackend, Encoded,
     TableChange, CPU,
 };
+#[doc(hidden)]
+pub use cpu::Packing as CpuPacking;
 pub use error::{Error, ErrorKind};
+pub use hints::{HintsInfo, CANDIDATES as HINT_CANDIDATES, CROSSOVER as HINT_CROSSOVER, HINTS_ENV};
 pub use past::{CellBefore, PastBlock, PastCall, PastInfo, PastState};
 pub use pools::{Pool, PoolStatus};
 pub use priority::Priority;

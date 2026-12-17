@@ -43,7 +43,7 @@
 import { z } from "zod";
 import { UmbraError } from "../db/errors.js";
 import type { ApiRegistry } from "../modules/declaration.js";
-import type { ReadHandle } from "../db/api.js";
+import type { ReadHandle, RequestWrites } from "../db/api.js";
 import {
   type AnyBinaryQueryRoute,
   type AnyBinaryRoute,
@@ -57,6 +57,7 @@ import {
 import { writtenSide } from "../helpers/bigint-text.js";
 import { encodeAsciiJson, readExactNumber } from "./api-json.js";
 import { CHAIN_DATA_HEADERS, chainDataHeaders, NO_COMMITTED_HEIGHT_STATUS, readChainDataView } from "./envelope.js";
+import { WriteQueue } from "./write-queue.js";
 
 /** A JSON Schema, as `z.toJSONSchema` writes it. */
 export type JsonSchema = Readonly<Record<string, unknown>>;
@@ -362,11 +363,12 @@ export function routeErrorAnswer(error: RouteError, headers: Record<string, stri
 
 /**
  * `answer` called at `read`'s committed height with its context and chain-data headers; a `RouteError` it throws is
- * answered as {@link routeErrorAnswer} says with those headers, and 503 `no-committed-height` before block S without
+ * answered as {@link routeErrorAnswer} says with those headers and drops what the handler queued to write, and 503 `no-committed-height` before block S without
  * calling it.
  */
 export async function answerAtView(
   read: ReadHandle,
+  writes: RequestWrites,
   answerWith: (context: RouteContext, headers: Record<string, string>) => Promise<Answer>,
 ): Promise<Answer> {
   let view: Awaited<ReturnType<typeof readChainDataView>>;
@@ -377,10 +379,15 @@ export async function answerAtView(
     return answer(NO_COMMITTED_HEIGHT_STATUS, { error: { code: error.code, message: error.message } });
   }
   const headers = chainDataHeaders(view);
+  const queue = new WriteQueue();
   try {
-    const context = Object.freeze({ read, height: view.height, hash: headers[CHAIN_DATA_HEADERS.hash] as string });
-    return await answerWith(context, headers);
+    const { queueWrite } = queue;
+    const context = Object.freeze({ read, height: view.height, hash: headers[CHAIN_DATA_HEADERS.hash] as string, queueWrite });
+    const answered = await answerWith(context, headers);
+    for (const { sql, params } of queue.close()) writes.queueWrite(sql, params);
+    return answered;
   } catch (error) {
+    queue.close();
     if (error instanceof RouteError) return routeErrorAnswer(error, headers);
     throw error;
   }
@@ -423,8 +430,8 @@ export function bindRoute(module: string, route: AnyRoute): BoundRoute {
     }
   };
 
-  const handler: BoundRoute["handler"] = (request, read) =>
-    answerAtView(read, async (context, headers) => {
+  const handler: BoundRoute["handler"] = (request, read, writes) =>
+    answerAtView(read, writes, async (context, headers) => {
       const result = await handle.call(route, inputOf(request), context);
       const written = write(result);
       if (!written.success) {

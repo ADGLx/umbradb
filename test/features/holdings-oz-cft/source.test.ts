@@ -50,6 +50,13 @@ describe("the oz-cft source", () => {
     }
   });
 
+  it("stores an account, and takes it back only while its contract is served", () => {
+    const s = source(new Map());
+    const account = { contract: CONTRACT, scalar: SCALAR, spendable: 1n << 100n, pending: null };
+    expect(s.decodeAccount(s.encodeAccount(account))).toEqual(account);
+    expect(s.decodeAccount(s.encodeAccount({ ...account, contract: `0x${"ee".repeat(32)}` }))).toBeNull();
+  });
+
   it("opens the account the key registered, and reads its amounts as one holding with the token's metadata", async () => {
     const calls: unknown[][] = [];
     const s = source(new Map([[5n, stateOf([holder({ spendable: 700n, pending: 30n, credits: [30n], escrow: { ["bb".repeat(32)]: 4n } })])]]), calls);

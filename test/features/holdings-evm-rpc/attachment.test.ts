@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SourcedHolding } from "../../../src/features/confidential-holdings/hub.js";
+import type { JsonValue } from "../../../src/features/confidential-holdings/source.js";
 import { evmAttachment } from "../../../src/features/holdings-evm-rpc/attachment.js";
 import { SeenTokens } from "../../../src/features/holdings-evm-rpc/tokens.js";
 
@@ -28,9 +29,10 @@ describe("the EVM attachment's codec", () => {
     expect(kind.decode(kind.encode({ holder: null, seen: new SeenTokens(), last: null }))).toEqual({ holder: null, seen: new SeenTokens(), last: null });
   });
 
-  it("refuses bytes that are not what it encodes", () => {
-    for (const text of ["{", "{}", JSON.stringify({ holder: "0x12", tokens: [] }), JSON.stringify({ holder: null, tokens: [{ address: "0x00" }] })]) {
-      expect(() => kind.decode(new TextEncoder().encode(text))).toThrow();
+  it("refuses what it does not encode", () => {
+    const others: JsonValue[] = [null, {}, { holder: "0x12", tokens: [] }, { holder: null, tokens: [{ address: "0x00" }] }];
+    for (const stored of others) {
+      expect(() => kind.decode(stored)).toThrow();
     }
   });
 });

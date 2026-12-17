@@ -108,7 +108,7 @@ describe.each(BACKENDS)("mod-unshielded's routes on $name", (backend) => {
   /** `route`'s answer to `input` read at committed height `at`, as its output schema writes it. */
   const ask = (db: Database, route: Route, input: Record<string, unknown>, at = 120n) =>
     db.read(async (read) => {
-      const answer = await route.handle(route.input.parse(input) as never, { read, height: at, hash: blockHash(at) });
+      const answer = await route.handle(route.input.parse(input) as never, { read, height: at, hash: blockHash(at), queueWrite: () => {} });
       return z.encode(route.output, answer) as { height: string; hash: string; outputs: Record<string, unknown>[]; nextCursor: string | null };
     });
   const row = (output: UnshieldedBlockChange, height: bigint, spent: [string, number] | null = null) => ({

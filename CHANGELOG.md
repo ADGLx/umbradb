@@ -35,6 +35,13 @@ adheres to [Semantic Versioning](https://semver.org/).
 - The four vendored ledger packages are rebuilt with one more patch each, which gives a claim's output hash
   (`claimIntentHash`; it reads and changes nothing), so their identities change again. `ParsedTransaction` has a new
   required field, `unshielded`.
+- `core-contract-logs-full` and `core-contract-logs-fast` are one module, `core-contract-logs` (`CORE_CONTRACT_LOGS`,
+  in place of `CORE_CONTRACT_LOGS_FULL` and `CORE_CONTRACT_LOGS_FAST`), which may use `vm-logs`: with
+  `core-ledger-state` it stores the ledger's logs, and without it reads them from the transcripts and starts at any
+  height. Read from the transcripts, a partially successful transaction's fallible logs are taken as failed, also
+  those of a segment that applied (best effort), so an unresolved site's `reason` is `not-a-literal` or `conditional`,
+  no longer `partial-transaction` (`contract_logs` migration `002` changed). A database that ran either earlier module
+  is refused at startup and must be synced again.
 - Chain events are stored in typed tables, and each transaction's outcome on its own row. A database synced by an
   earlier build must be synced again, as above (`core-chain-events`' migration `001` changed):
   - `core_chain_events.events` is replaced by one table per kind of event, a column per field: `extrinsics`
@@ -50,8 +57,7 @@ adheres to [Semantic Versioning](https://semver.org/).
   - `core_block_parsed.transactions` holds each transaction's `outcome` and the `event_index` and `phase_index` of the
     chain event that placed it (null at block 0, and `phase_index` null for a system transaction applied outside an
     extrinsic). `core_tx_results.results` is removed: `core-tx-results` provides `tx-results` from `block-parsed`
-    and has no table, and without `core-block-parsed` no outcome is stored. `core-contract-logs-fast` requires only
-    `block-parsed`;
+    and has no table, and without `core-block-parsed` no outcome is stored;
   - an event's index under `apply-extrinsic` is `phaseIndex` (`phase_index`; only `extrinsics` has
     `extrinsic_index`): the `chain-events` item's `extrinsicIndex` and `bytes` are removed, and `block-parsed`'s
     transactions have `phaseIndex` and `outcome`;
@@ -85,6 +91,10 @@ adheres to [Semantic Versioning](https://semver.org/).
     `zswap_inputs` and on `zswap_outputs` in place of `events`. A module declaring a `tableIndexes` entry on
     `ledger-events`' `events` table is refused at start (`invalid-declaration`): name the kind's table instead.
 
+### Changed
+- The transcript reading of `core-contract-logs` is linear in a program's length (one pass), where it scanned the
+  operations before each `log`.
+
 ### Added
 - `mod-chain` (`MOD_CHAIN`, a feature module without state): `GET /mod-chain/v1/transaction?hash=` (every stored
   transaction with a hash, by height, with its block, protocol version, kind, size, outcome and segment results),
@@ -105,6 +115,9 @@ adheres to [Semantic Versioning](https://semver.org/).
   filtered by address ([docs/mod-unshielded.md](docs/mod-unshielded.md), module guide §9, operator guide).
   An address is Midnight's Bech32m text of the configured network, `mn_addr1…` or `mn_addr_<network>1…`
   (`src/helpers/bech32m.ts`, over `@scure/base`, a new runtime dependency).
+- API handlers can write: `queueWrite(sql, params?)`, in a route's context and a raw handler's third argument, writes the
+  module's tables declared `deterministic: false` once the handler returned, and the answer is sent once they are
+  committed. No block is needed; a write to any other table is rolled back (module guide §7).
 - `mayUse` in a module declaration: items a module reads only when some part provides them. Where a provider
   is active the item counts as required (order, cycles, mid-chain starts, process items); where none is, startup
   accepts the module and the item is absent, and an index it declares on the item is built only once some part
@@ -119,8 +132,8 @@ adheres to [Semantic Versioning](https://semver.org/).
   startup as the table's owner, shares between modules declaring the same one, and drops once none does (module guide
   §14).
 - Confidential holdings, a hub with pluggable sources and frontends: `confidential-holdings` (`CONFIDENTIAL_HOLDINGS`)
-  holds sessions in memory, opened with a credential per source and open until closed, dropping only each account's
-  cache when it is idle; `holdings-oz-cft` (`HOLDINGS_OZ_CFT`) reads
+  holds sessions, opened with a credential per source and open until closed, dropping only each account's cache when it
+  is idle, in memory or, with `persistSessions`, also in a table that keeps them over a restart; `holdings-oz-cft` (`HOLDINGS_OZ_CFT`) reads
   OpenZeppelin's ConfidentialFungibleToken v0.4 balances with a holder's key; `holdings-rest-api` (`HOLDINGS_REST_API`)
   serves sessions and holdings as JSON routes. `src/standards/oz-cft/` decodes the token's state and decrypts amounts
   with no ledger package, for wallets to reuse. `holdings-passport` (`HOLDINGS_PASSPORT`) reads a Passport account's

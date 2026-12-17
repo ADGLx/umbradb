@@ -110,6 +110,12 @@ describe("the passport source", () => {
     }
   });
 
+  it("stores an account with every secret", () => {
+    const s = source(chain([]));
+    const account = { contract: CONTRACT, secrets: [SECRET, new Uint8Array(randomBytes(32))] };
+    expect(s.decodeAccount(s.encodeAccount(account))).toEqual(account);
+  });
+
   it("refuses a key that is not the account's, an unknown contract, a state it does not read and an inbox past the limit", async () => {
     const credential = { contract: CONTRACT, secrets: [SECRET] };
     expect(await refusal(source(chain([[5n, stateOf([], { encKey: encKeyOf(new Uint8Array(randomBytes(32))) })]])).open(credential, READ, 5n))).toBe("wrong-key");

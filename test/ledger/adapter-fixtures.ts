@@ -242,6 +242,32 @@ export function emitCall(
   );
 }
 
+/** One call of {@link segmentedCallTransaction}: a contract and its transcripts' programs. */
+export interface SegmentCall {
+  readonly contract: ContractFixture;
+  readonly guaranteed: v9.Op<v9.AlignedValue>[] | undefined;
+  readonly fallible?: v9.Op<v9.AlignedValue>[];
+}
+
+/**
+ * One proof-erased transaction of an intent per call, the calls' intents at segments 1, 2, …, each a call of
+ * `entryPoint` as {@link callTransaction} makes it. Each fallible transcript is its own segment, applied or failed on
+ * its own.
+ */
+export function segmentedCallTransaction(
+  raw: RawPackage,
+  calls: readonly SegmentCall[],
+  ttlMs: number = T0 + 60_000,
+  entryPoint: string | Uint8Array = "emit",
+): Uint8Array {
+  const intents = calls.map(({ contract, guaranteed, fallible }) =>
+    raw.Intent.new(new Date(ttlMs)).addCall(emitCall(raw, contract, guaranteed, fallible, entryPoint)),
+  );
+  const unproven = raw.Transaction.fromParts(NETWORK_ID, undefined, undefined, intents[0]);
+  unproven.intents = new Map(intents.map((intent, i) => [i + 1, intent]));
+  return unproven.eraseProofs().serialize();
+}
+
 /** A proof-erased transaction with only a guaranteed zswap output of 10 units of the shielded native token. */
 export function zswapOutputTransaction(raw: RawPackage): Uint8Array {
   const token = raw.shieldedToken().raw;

@@ -38,8 +38,7 @@ const WITHOUT_MIGRATIONS: readonly string[] = ["core-block-fetch", "core-config"
 
 /** The parts with migrations after `001`, and theirs: `contract-logs`' `002`, the unresolved log sites' table. */
 const LATER_MIGRATIONS: Readonly<Record<string, readonly string[]>> = {
-  "core-contract-logs-full": ["001", "002"],
-  "core-contract-logs-fast": ["001", "002"],
+  "core-contract-logs": ["001", "002"],
 };
 
 /** The files under `src/`, relative to the repository, with `/` separators. */
@@ -89,7 +88,7 @@ describe("the runtime sweep removed", () => {
     const parts = new Map<string, readonly string[]>();
     for (const part of partsOf()) parts.set(part.id, part.migrations.map((migration) => migration.id));
     // The backbone and every core module.
-    for (const id of ["core-chain", "core-digest", "core-ledger-state", "core-contract-logs-full"]) {
+    for (const id of ["core-chain", "core-digest", "core-ledger-state", "core-contract-logs"]) {
       expect(parts.has(id), id).toBe(true);
     }
     const without = [...parts].filter(([, ids]) => ids.length === 0).map(([id]) => id).sort();

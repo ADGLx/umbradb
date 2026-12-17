@@ -228,7 +228,7 @@ describe("the route's handler (getParameters)", () => {
       }),
     };
   };
-  const context = (height: number) => ({ read: readHandle, height: BigInt(height), hash: `0x${"00".repeat(32)}` });
+  const context = (height: number) => ({ read: readHandle, height: BigInt(height), hash: `0x${"00".repeat(32)}`, queueWrite: () => {} });
 
   it("answers the latest committed height by default, and any height at or below it", async () => {
     const { route: getParameters, asked } = route();
