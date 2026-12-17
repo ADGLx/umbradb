@@ -1,0 +1,44 @@
+/**
+ * The routes of `mod-contracts` (`../../modules/route.ts`): each an operation with a name, its input and output
+ * schemas (`./schemas.ts`) and its handler (`./handlers.ts`), and no transport. The module registers them with the
+ * core from `on-start-api` (`api.route`); `http` only says where HTTP serves each, under `/mod-contracts`.
+ *
+ * {@link routesOf} takes where the state route reads a contract's state and the ledger parameters, which the module
+ * builds from its process context and its setting `maxStateBytes`.
+ */
+
+import { defineRoute } from "../../modules/route.js";
+import { type ParametersAt, selectDeploy, selectState, type StateSource } from "./handlers.js";
+import { DeployRequest, DeployResponse, StateRequest, StateResponse } from "./schemas.js";
+
+/** What the routes read beside their tables: a contract's state, and the ledger parameters at a height. */
+export interface RouteSources {
+  readonly states: StateSource;
+  readonly parametersAt: ParametersAt;
+}
+
+/** The module's routes over `sources`. */
+export function routesOf(sources: RouteSources) {
+  /** `mod-contracts.getState`, over HTTP `GET /mod-contracts/v1/state`, its input in the query. */
+  const getState = defineRoute({
+    name: "getState",
+    description:
+      "A contract's state at a height (the committed one by default): the state's bytes and the block it was recorded at, the asked block's hash and protocol version, and the ledger parameters in force after it.",
+    input: StateRequest,
+    output: StateResponse,
+    http: { method: "GET", path: "/v1/state" },
+    handle: (input, context) => selectState(sources.states, sources.parametersAt, input, context),
+  });
+
+  /** `mod-contracts.getDeploy`, over HTTP `GET /mod-contracts/v1/deploy`, its input in the query. */
+  const getDeploy = defineRoute({
+    name: "getDeploy",
+    description: "Where a contract was deployed: the block, its time, the transaction, its outcome and the deploy's segment.",
+    input: DeployRequest,
+    output: DeployResponse,
+    http: { method: "GET", path: "/v1/deploy" },
+    handle: selectDeploy,
+  });
+
+  return { getState, getDeploy } as const;
+}
