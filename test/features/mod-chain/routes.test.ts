@@ -122,7 +122,7 @@ describe.each(BACKENDS)("mod-chain's routes on $name", (backend) => {
   /** `route`'s answer to `input` read at committed height `at`, as its output schema writes it. */
   const ask = (db: Database, route: AnyRoute, input: Record<string, unknown>, at = 104n): Promise<any> =>
     db.read(async (read) => {
-      const answer = await route.handle(route.input.parse(input) as never, { read, height: at, hash: hex(blockHash(at)) });
+      const answer = await route.handle(route.input.parse(input) as never, { read, height: at, hash: hex(blockHash(at)), queueWrite: () => { throw new Error("the route wrote"); } });
       return z.encode(route.output as z.ZodType, answer);
     });
   const refusal = async (db: Database, route: AnyRoute, input: Record<string, unknown>, at = 104n): Promise<RouteError> => {
