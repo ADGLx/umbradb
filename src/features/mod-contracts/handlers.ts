@@ -15,6 +15,9 @@
  * and its transaction. None is `contract-not-found`. It gives no state: `getState` at the deploy's height gives the
  * state after the deploy's block.
  *
+ * **`getStates`** reads a contract's `core_contract_states.states` rows above a height a page at a time
+ * ({@link selectStates}): the heights at which its state was recorded, with each block's hash and the state's key.
+ *
  * **`getEvents`** reads a contract's `contract_logs.logs` rows a page at a time ({@link selectEvents}), each with its
  * data decoded into its type's fields (`./decode.ts`).
  */
@@ -24,10 +27,11 @@ import type { LedgerParametersAt } from "../../backbone/core-ledger-parameters/c
 import type { ReadHandle } from "../../db/api.js";
 import { pageCursor } from "../../helpers/page-cursor.js";
 import type { LogEventType } from "../../ledger/types.js";
-import { type RouteContext, RouteError } from "../../modules/route.js";
+import { invalidRequest, type RouteContext, RouteError } from "../../modules/route.js";
 import { decodeEventFields } from "./decode.js";
 import {
   DEFAULT_EVENTS_LIMIT,
+  DEFAULT_STATES_LIMIT,
   type DeployRequest,
   type DeployResponse,
   type Event,
@@ -36,6 +40,9 @@ import {
   type EventsResponse,
   type StateRequest,
   type StateResponse,
+  StatesCursor,
+  type StatesRequest,
+  type StatesResponse,
 } from "./schemas.js";
 import {
   beforeHeight,
@@ -45,6 +52,7 @@ import {
   type EventRow,
   eventsOf,
   type SitePosition,
+  statesOf,
   throughHeight,
   unresolvedSitesBetween,
 } from "./sql.js";
@@ -133,10 +141,67 @@ export async function selectDeploy(input: DeployRequest, context: RouteContext):
   };
 }
 
-const eventsCursors = pageCursor(EventsCursor);
-
 /** `cursor-mismatch`: a cursor given with another address, or beside a selection it carries. */
 const cursorMismatch = (message: string): RouteError => new RouteError("invalid-argument", "cursor-mismatch", message);
+
+/** `invalid-cursor`: text that is not a cursor this route gave. */
+const invalidCursor = (): RouteError => new RouteError("invalid-argument", "invalid-cursor", "cursor: not a cursor of this route");
+
+const statesCursors = pageCursor(StatesCursor);
+
+/** What a page of `getStates` reads: the rows above `after` and at or below `at`, the pass's committed height. */
+interface StatesPass {
+  readonly after: bigint;
+  readonly at: bigint;
+}
+
+/** The pass of a first page, from its `since`, or the one a later page's cursor carries (see {@link selectStates}). */
+function statesPassOf(input: StatesRequest, committed: bigint): StatesPass {
+  if (input.cursor === undefined) {
+    if (input.since === undefined) throw invalidRequest("since: required on a first page, which gives no cursor");
+    if (input.since > committed) throw heightAhead("since");
+    return { after: input.since, at: committed };
+  }
+  if (input.since !== undefined) throw cursorMismatch("cursor: since travels in the cursor and is not given beside it");
+  let cursor: StatesCursor;
+  try {
+    cursor = statesCursors.decode(input.cursor);
+  } catch {
+    throw invalidCursor();
+  }
+  if (cursor.a !== input.address) throw cursorMismatch("cursor: not a cursor this route gave for this address");
+  if (cursor.h > committed) throw heightAhead("the cursor's pass");
+  return { after: cursor.k, at: cursor.h };
+}
+
+/**
+ * The handler of `getStates`: the contract's recorded states with a height above `since` and at or below the pass's
+ * committed height, in height order, a page at a time; each the block's height and hash and the state's key, as the
+ * topic `mod-contracts.states` gives the key at that height.
+ *
+ * - **A first page** takes `since`, which it requires: a client that reconnects reads the rows above the last height it
+ *   holds. A `since` above the committed height is `height-ahead`; one at it gives an empty page.
+ * - **A later page** gives the same `address` and the `cursor`, which carries the committed height of the pass's first
+ *   page and the last height given: every page of a pass shows no row above that height, while `height` and `hash`
+ *   are each request's own read. `since` beside a cursor, or another address, is `cursor-mismatch`; text that is not a
+ *   cursor of this route is `invalid-cursor`; a cursor whose pass is above this database's committed height (another
+ *   server's) is `height-ahead`.
+ */
+export async function selectStates(input: StatesRequest, context: RouteContext): Promise<StatesResponse> {
+  const limit = input.limit ?? DEFAULT_STATES_LIMIT;
+  const pass = statesPassOf(input, context.height);
+  const rows = await statesOf(context.read, bytesOf(input.address), pass.after, pass.at, limit + 1);
+  const page = rows.slice(0, limit);
+  const last = page.at(-1);
+  return {
+    height: context.height,
+    hash: context.hash,
+    states: page.map((row) => ({ height: row.height, blockHash: hex0x(row.blockHash), stateKey: hex0x(row.stateKey) })),
+    nextCursor: rows.length > limit && last !== undefined ? statesCursors.encode({ a: input.address, h: pass.at, k: last.height }) : null,
+  };
+}
+
+const eventsCursors = pageCursor(EventsCursor);
 
 /** An entry point's bytes as an answer gives them: hex, and the text when they are UTF-8. */
 function entryPointJson(bytes: Uint8Array): { hex: string; utf8: string | null } {
@@ -193,7 +258,7 @@ function passOf(input: EventsRequest, committed: bigint): EventsPass {
   try {
     cursor = eventsCursors.decode(input.cursor);
   } catch {
-    throw new RouteError("invalid-argument", "invalid-cursor", "cursor: not a cursor of this route");
+    throw invalidCursor();
   }
   if (cursor.a !== input.address) throw cursorMismatch("cursor: not a cursor this route gave for this address");
   if (cursor.h > committed) throw heightAhead("the cursor's pass");

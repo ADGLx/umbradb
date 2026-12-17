@@ -8,8 +8,16 @@
  *   - `getState`, `GET /mod-contracts/v1/state`: a contract's state at a height, with the block it was recorded at,
  *     the asked block's hash and protocol version, and the ledger parameters in force after it;
  *   - `getDeploy`, `GET /mod-contracts/v1/deploy`: where a contract was deployed;
+ *   - `getStates`, `GET /mod-contracts/v1/states`: the heights above a given one at which a contract's state was
+ *     recorded, with each block's hash and the state's key, for a subscriber that reconnects;
  *   - `getEvents`, `GET /mod-contracts/v1/events`: a contract's MIP-0002 events a page at a time, each with its data
  *     decoded into its type's fields (`./decode.ts`).
+ * - **A topic**, `mod-contracts.states` ({@link MOD_CONTRACTS_STATES}): at `on-db-write` of each block, one message per
+ *   row of the block's `contract-states` item, in the item's order (the addresses' byte order): the contract's address
+ *   and its state's key ({@link stateMessages}). Read from the block item alone: no table is read and no state is
+ *   loaded to emit. The topic declares a filter on the message's `address`, which a subscription must give, so the
+ *   core sends each subscriber the messages of its contracts only (`../../modules/topic.ts`). The module emits at every
+ *   block it writes, knows no subscriber, and leaves delivery to the core.
  * - **One index** on a core table, `contract_logs.logs (contract_address, height, tx_index, log_index)` ({@link
  *   EVENTS_INDEX}), which UmbraDB builds at startup. The deploy and state reads use the tables' own keys.
  * - **Requires** `contract-states` (`core_contract_states.states`), `ledger-state` (the stored nodes a state is read
@@ -20,22 +28,27 @@
  *   genesis, or was restored from a backup that did.
  * - **One setting**, `maxStateBytes` (operational): the most bytes of nodes one state read may take, 16 MiB by
  *   default. The module reads states with its own `ContractStateReader`, built with it.
- * - **Holds no state**: no table and no migration, and no callback but `on-start-api`. It may start at any height.
- *   Its routes only read, and it holds no admission, queueing or retry rule.
- * - **Files by role**: `./schemas.ts` the request and answer schemas, `./routes.ts` the routes, `./handlers.ts` what
- *   each route answers, `./sql.ts` the statements it sends, and `./decode.ts` the decoder of an event's fields.
+ * - **Holds no state**: no table and no migration; its callbacks are `on-start-api` and `on-db-write`, which only
+ *   emits. It may start at any height. Its routes only read, and it holds no admission, queueing or retry rule.
+ * - **Files by role**: `./schemas.ts` the request, answer and message schemas, `./routes.ts` the routes,
+ *   `./handlers.ts` what each route answers, `./sql.ts` the statements it sends, `./decode.ts` the decoder of an
+ *   event's fields, and this file the declaration, its topics and what it emits.
  */
 
 import { z } from "zod";
 import { CONTRACT_LOGS_ITEM } from "../../backbone/contract-logs/contract-logs.js";
 import { BLOCK_PARSED_ITEM } from "../../backbone/core-block-parsed/core-block-parsed.js";
-import { CONTRACT_STATES_ITEM } from "../../backbone/core-contract-states/core-contract-states.js";
+import { CONTRACT_STATES_ITEM, contractStatesItemOf } from "../../backbone/core-contract-states/core-contract-states.js";
+import type { ContractStateRow } from "../../backbone/core-contract-states/sql.js";
 import { ContractStateReader } from "../../backbone/core-contract-states/read.js";
 import { LEDGER_PARAMETERS_ITEM, ledgerParameterReaderOf } from "../../backbone/core-ledger-parameters/core-ledger-parameters.js";
 import { LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
 import { UMBRADB_VERSION } from "../../config/build.js";
 import { defineModule, type ProcessContext } from "../../modules/declaration.js";
+import { defineTopic } from "../../modules/topic.js";
+import { hex0x } from "./handlers.js";
 import { routesOf } from "./routes.js";
+import { MAX_FILTER_ADDRESSES, StateMessage } from "./schemas.js";
 
 /** The module's id. */
 export const MOD_CONTRACTS_ID = "mod-contracts";
@@ -57,6 +70,18 @@ export function settingsOf(p: ProcessContext): ModContractsSettings {
 /** The index `getEvents` reads a contract's logs in order with: `contract_logs.logs (contract_address, height, tx_index, log_index)`. */
 export const EVENTS_INDEX = Object.freeze({ item: CONTRACT_LOGS_ITEM, table: "logs", columns: ["contract_address", "height", "tx_index", "log_index"] });
 
+/** The topic `mod-contracts.states`: its message, and its filter on the message's `address`, which a subscription must give. */
+export const MOD_CONTRACTS_STATES = defineTopic("states", StateMessage, {
+  description: "A contract whose state the block recorded, with the state's key, for the contracts a subscription names.",
+  filter: { address: { max: MAX_FILTER_ADDRESSES } },
+  indexBy: "address",
+});
+
+/** The messages of a block's `contract-states` rows: one per row, in the rows' order, its address and state key. */
+export function stateMessages(rows: readonly ContractStateRow[]): StateMessage[] {
+  return rows.map((row) => ({ address: hex0x(row.address), stateKey: hex0x(row.stateKey) }));
+}
+
 /** The `mod-contracts` module. */
 export const MOD_CONTRACTS = defineModule({
   id: MOD_CONTRACTS_ID,
@@ -67,16 +92,21 @@ export const MOD_CONTRACTS = defineModule({
   configSchema: settingsSchema,
   migrations: [],
   tableIndexes: [EVENTS_INDEX],
+  topics: [MOD_CONTRACTS_STATES],
   points: {
     async "on-start-api"(p, api) {
       const states = new ContractStateReader({ maxBytes: settingsOf(p).maxStateBytes });
-      const { getState, getDeploy, getEvents } = routesOf({
+      const { getState, getDeploy, getStates, getEvents } = routesOf({
         states,
         parametersAt: (height, read) => ledgerParameterReaderOf(p).at(height, read),
       });
       api.route(getState);
       api.route(getDeploy);
+      api.route(getStates);
       api.route(getEvents);
+    },
+    async "on-db-write"(_p, b, _w, topics) {
+      for (const message of stateMessages(contractStatesItemOf(b))) topics.emit(MOD_CONTRACTS_STATES, message);
     },
   },
 });

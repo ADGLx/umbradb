@@ -5,11 +5,13 @@
  *   version in force at a height (the runtimes row at or below it);
  * - `core_ledger_state.contract_deploys` (`ledger-events`), by its unique `contract_address`, with its transaction's
  *   hash and outcome from `core_block_parsed.transactions` (`block-parsed`);
+ * - `core_contract_states.states` (`contract-states`) by contract in height order, through its primary key, each row
+ *   with its block's hash;
  * - `contract_logs.logs` (`contract-logs`) by contract in position order, through the module's index on
  *   `(contract_address, height, tx_index, log_index)`, each log with its transaction's hash, its block's hash and the
  *   spec version at its height; and the count of `contract_logs.unresolved`'s sites between two positions.
  *
- * A contract's state is read by `core-contract-states`' reader (`ContractStateReader`), not here.
+ * A contract's state's bytes are read by `core-contract-states`' reader (`ContractStateReader`), not here.
  */
 
 import type { ReadHandle } from "../../db/api.js";
@@ -80,6 +82,35 @@ export async function deployOf(read: Read, address: Uint8Array, at: bigint): Pro
     txHash: row.tx_hash as Uint8Array,
     outcome: row.outcome as Outcome,
   };
+}
+
+// $1: the address; $2: the height to read above; $3: the highest height read; $4: the page. The table's primary key
+// `(contract_address, height)` gives the rows in order.
+const STATES_SQL = `SELECT s.height::text AS height, s.state_key, b.hash AS block_hash
+  FROM core_contract_states.states s
+  JOIN core_block_commit.blocks b ON b.height = s.height
+  WHERE s.contract_address = $1 AND s.height > $2::bigint AND s.height <= $3::bigint
+  ORDER BY s.height
+  LIMIT $4`;
+
+/** A row of `core_contract_states.states` as `getStates` reads it, with its block's hash. */
+export interface StateKeyRow {
+  readonly height: bigint;
+  readonly stateKey: Uint8Array;
+  readonly blockHash: Uint8Array;
+}
+
+/**
+ * Up to `limit` recorded states of the contract at `address` with a height above `after` and at or below `through`, in
+ * height order, each with the hash of its block (`core-block-commit` stores a block at every height a row has).
+ */
+export async function statesOf(read: Read, address: Uint8Array, after: bigint, through: bigint, limit: number): Promise<StateKeyRow[]> {
+  const rows = await read.query(STATES_SQL, [address, after, through, limit]);
+  return rows.map((row) => ({
+    height: BigInt(row.height as string),
+    stateKey: row.state_key as Uint8Array,
+    blockHash: row.block_hash as Uint8Array,
+  }));
 }
 
 /** A position in a contract's events: the height, the transaction's index, the log's index in the block. */
