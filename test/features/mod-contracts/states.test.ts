@@ -13,7 +13,7 @@ import { UMBRADB_VERSION } from "../../../src/config/build.js";
 import type { ProcessContext } from "../../../src/modules/declaration.js";
 import { RouteError } from "../../../src/modules/route.js";
 import { BACKENDS } from "../../db/backends.js";
-import { hash, hex, stateRow, unusableWrite } from "./block-fixtures.js";
+import { hash, hex, NO_LOGS, stateRow, unusableWrite } from "./block-fixtures.js";
 
 /**
  * `mod-contracts`' `getStates` over `core_contract_states.states`, on PostgreSQL and PGlite, and its agreement with the
@@ -71,7 +71,7 @@ async function writeChain(db: Database): Promise<Map<bigint, StateMessage[]>> {
         height,
         hash: blockHash(height),
         parentHash: blockHash(height - 1n),
-        items: new Map<string, unknown>([["contract-states", Object.freeze(rowsAt(height))]]),
+        items: new Map<string, unknown>([["contract-states", Object.freeze(rowsAt(height))], ...Object.entries(NO_LOGS)]),
         settings: {},
         active: () => true,
         continues: true,

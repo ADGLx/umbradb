@@ -2,15 +2,16 @@
 
 The API of the `mod-contracts` module over the contract core tables: a contract's state, the ledger parameters and the
 block they are read at, in one request; where a contract was deployed; the heights at which a contract's state was
-recorded; a contract's MIP-0002 events with their fields decoded; and a topic that pushes each recorded state to the
-subscribers of its contract.
+recorded; a contract's MIP-0002 events with their fields decoded; and two topics that push each recorded state and
+each event to the subscribers of its contract.
 
 - **Routes:** `mod-contracts.getState`, `mod-contracts.getDeploy`, `mod-contracts.getStates` and
   `mod-contracts.getEvents`, registered with the core (module guide §7), which serves them over HTTP at
   `GET /mod-contracts/v1/state`, `GET /mod-contracts/v1/deploy`, `GET /mod-contracts/v1/states` and
   `GET /mod-contracts/v1/events` on the module API (`listen.api`). Implementation: `src/features/mod-contracts/`.
-- **Topic:** `mod-contracts.states`, filtered by contract address, on the module API's subscriptions (module guide §7,
-  topic filters); described in `/asyncapi.json` and at `/docs/events`.
+- **Topics:** `mod-contracts.states` and `mod-contracts.events`, filtered by contract address (and the events by type),
+  on the module API's subscriptions (module guide §7, topic filters); described in `/asyncapi.json` and at
+  `/docs/events`.
 - **One index** on a core table, `contract_logs.logs (contract_address, height, tx_index, log_index)`, which UmbraDB
   builds at startup (module guide, table indexes).
 - **A feature module:** it owns no table, has no migration, and may be added at any height. It emits at every block it
@@ -164,15 +165,51 @@ digits.
   conversion block every contract has a state recorded, so the frame carries one message per contract followed.
 - Nothing is kept for a subscriber that was not connected, and a restart drops every subscription: catch up as below.
 
+## The topic `mod-contracts.events`
+
+For each block, one message per MIP-0002 event the block's contracts logged, in emission order: the event exactly as
+`getEvents` gives it at the same position, with `address`, the contract that logged it. The topic declares a filter on
+`address`, required, 1 to 256 contracts, and on `eventType`, optional, 1 to 11 of the event types: a subscription
+receives the events of its contracts, of its types when it names some.
+
+```jsonc
+→ { "type": "subscribe", "topics": { "mod-contracts.events": {
+     "address": ["0x5c1f…e2a0", "0x91d0…4b7e"], "eventType": ["Misc", "UnshieldedReceive"] } } }
+← { "type": "subscribed", "topics": ["mod-contracts.events"], "height": "3705915" }
+
+← { "type": "height", "height": "3705918", "hash": "0x0a…5f", "messages": [
+     { "topic": "mod-contracts.events", "value": {
+         "address": "0x5c1f…e2a0", "height": "3705918", "txIndex": 0, "logIndex": 2, "txHash": "0x41…9e",
+         "blockHash": "0x0a…5f", "protocolVersion": 2001100,
+         "entryPoint": { "hex": "0x7472616e73666572", "utf8": "transfer" }, "segment": 0, "version": 1,
+         "eventType": "UnshieldedReceive",
+         "fields": { "recipient": { "kind": "user", "value": "0x1f…a2" }, "domainSep": "0x00…00",
+                     "tokenType": "0x2b…e4", "amount": "400000" },
+         "data": "0x6d69646e696768743a…" } } ] }
+```
+
+- Each field is as in [`getEvents`](#getevents), [Fields](#fields) included: an event whose data does not decode has
+  `"fields": null`, `fieldsError` and its `data`, and its block commits as any other.
+- Only events of applied segments: a fallible segment that failed logged nothing. Under the development-only
+  `core-contract-logs-fast`, a log site it could not read is no event and gives no message; `getEvents` counts such
+  sites.
+- An event type that is not one of the 11 names, and an address that is not `0x` and 64 lowercase hex digits, are
+  refused, as are the list form of `subscribe` and a filter without `address`.
+- A block with many events of a contract gives one message per event, each a few KiB at most. A subscriber that holds
+  more than 1 MiB unsent is disconnected, as for every topic.
+
+**Order in a frame:** a block's `mod-contracts.states` messages, in address order, then its `mod-contracts.events`
+messages, in emission order.
+
 ### Catching up
 
 S is the last height a client applied in full. Subscribe, and let H be the height of the `subscribed` answer:
 
-1. Read `getStates` with `since=S`, following its cursors, and keep the rows at or below H; hold the frames that arrive
-   meanwhile.
+1. Read `getStates` with `since=S` and `getEvents` with `fromHeight=S+1&toHeight=H`, following their cursors, and keep
+   the state rows at or below H; hold the frames that arrive meanwhile.
 2. Apply the frames from H + 1 on.
 
-The route covers (S, H] and the frames H + 1 onward, so no height comes from both. Each route request reads at its
+The routes cover (S, H] and the frames H + 1 onward, so no height comes from both. Each route request reads at its
 own committed height, at or above H; the bound H keeps every contract the client follows at one end height. With
 H ≤ S, read no route and apply only the frames above S. After any disconnect, catching up included, repeat from S.
 

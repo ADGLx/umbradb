@@ -237,6 +237,13 @@ export const Event = z.strictObject({
 export type Event = z.output<typeof Event>;
 
 /**
+ * A message of the topic `mod-contracts.events`: one event of a contract, the `getEvents` item at the same position with
+ * `address`, the contract, added. `fields` is null with `fieldsError` for data that does not decode, as in `getEvents`.
+ */
+export const EventMessage = z.strictObject({ address: address(), ...Event.shape });
+export type EventMessage = z.output<typeof EventMessage>;
+
+/**
  * `getEvents`' answer: the committed height and block hash read at, a page of events, the cursor of the next page
  * (null on the last), and the number of unresolved log sites of the contract in the positions the page covers (0 but
  * under the development-only `core-contract-logs-fast`).
