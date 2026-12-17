@@ -1,0 +1,113 @@
+/**
+ * The parts of `getBlocks` (`./blocks.ts`): what each needs, and the heights at which a request for it can be answered.
+ *
+ * - **What a part needs**: the `table` item it reads ({@link PartNeed}) and the core module that provides it, named in a
+ *   refusal. A part whose item no part of this process provides is refused `failed-precondition`, code
+ *   `part-unavailable`, naming the part and the module.
+ * - **The heights it covers** come from the configuration history (`core_chain.config`), read in the request's read:
+ *   the revisions whose `provides` holds the item. A part whose item no revision provides at the read's committed height
+ *   (its module stopped below it) is `part-unavailable` too. A `from` no revision covers is refused `out-of-range`, code
+ *   `not-recorded`, naming the heights covered; a span that leaves the covered heights is cut before the first height
+ *   it leaves them at ({@link coveredEnd}), as the byte bound cuts it, and the client asks again from `next`.
+ * - **A part with no reader** in this build is refused before anything is read ({@link unservedPart}).
+ */
+
+import { RouteError } from "../../modules/route.js";
+import type { BlockPart } from "./schemas.js";
+import { providerRevisions } from "./sql.js";
+
+type Read = Parameters<typeof providerRevisions>[0];
+
+/** What a part reads: the `table` item whose providers' history says which heights it covers, and their module. */
+export interface PartNeed {
+  readonly part: BlockPart;
+  readonly item: string;
+  /** The core module that provides the item, as a refusal names it. */
+  readonly module: string;
+}
+
+/** The refusal of a part this instance cannot serve at all. */
+export const partUnavailable = (message: string): RouteError => new RouteError("failed-precondition", "part-unavailable", message);
+
+/**
+ * The refusal of a part this build has no reader for, or null for one it reads. `contracts` and `mints` read tables no
+ * core module of this build stores (the contract states after each transaction, the token mints), so every request
+ * for either is refused here, before anything is read. `zswap`, `unshielded` and `zswap-root` have no reader either.
+ */
+export function unservedPart(part: BlockPart): RouteError | null {
+  switch (part) {
+    case "contracts":
+      return partUnavailable("the part contracts is not served by this instance");
+    case "mints":
+      return partUnavailable("the part mints needs the core module core-token-mints, which this instance does not run");
+    case "zswap":
+    case "unshielded":
+    case "zswap-root":
+      return partUnavailable(`the part ${part} is not served by this instance`);
+    default:
+      return null;
+  }
+}
+
+/** A closed interval of heights; `to` null for no end. */
+interface Interval {
+  readonly from: bigint;
+  readonly to: bigint | null;
+}
+
+/** `revisions`' intervals merged where they overlap or touch, by start. */
+function merged(revisions: readonly { readonly start: bigint; readonly stop: bigint | null }[]): Interval[] {
+  const out: { from: bigint; to: bigint | null }[] = [];
+  for (const { start, stop } of [...revisions].sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0))) {
+    const last = out.at(-1);
+    if (last !== undefined && (last.to === null || start <= last.to + 1n)) {
+      if (last.to !== null && (stop === null || stop > last.to)) last.to = stop;
+      continue;
+    }
+    out.push({ from: start, to: stop });
+  }
+  return out;
+}
+
+const covers = (interval: Interval, height: bigint): boolean => interval.from <= height && (interval.to === null || height <= interval.to);
+
+/** `intervals` up to `committed`, as a refusal names them: `a–b`, comma-separated. */
+function heightsText(intervals: readonly Interval[], committed: bigint): string {
+  return intervals
+    .filter((interval) => interval.from <= committed)
+    .map(({ from, to }) => `${from}–${to === null || to > committed ? committed : to}`)
+    .join(", ");
+}
+
+/**
+ * The last height of the span `from` to `end` that every part of `needs` covers, by the configuration history read
+ * through `read` at committed height `committed` (see the module comment). `provided` tells whether a part of this
+ * process provides an item. Throws the `RouteError` of the first part that cannot be served: `part-unavailable` or
+ * `not-recorded`.
+ */
+export async function coveredEnd(
+  read: Read,
+  needs: readonly PartNeed[],
+  provided: (item: string) => boolean,
+  from: bigint,
+  end: bigint,
+  committed: bigint,
+): Promise<bigint> {
+  for (const need of needs) {
+    if (!provided(need.item)) throw partUnavailable(`the part ${need.part} needs the core module ${need.module}, which this instance does not run`);
+  }
+  const revisions = await providerRevisions(read, [...new Set(needs.map((need) => need.item))]);
+  let last = end;
+  for (const need of needs) {
+    const intervals = merged(revisions.filter((revision) => revision.provides.includes(need.item)));
+    if (!intervals.some((interval) => covers(interval, committed))) {
+      throw partUnavailable(`the part ${need.part} needs the core module ${need.module}, which is not active at the committed height`);
+    }
+    const at = intervals.find((interval) => covers(interval, from));
+    if (at === undefined) {
+      throw new RouteError("out-of-range", "not-recorded", `from: the part ${need.part} needs ${need.module}, active at heights ${heightsText(intervals, committed)}`);
+    }
+    if (at.to !== null && at.to < last) last = at.to;
+  }
+  return last;
+}

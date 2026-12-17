@@ -3,6 +3,9 @@
  * `block-parsed`), `core_block_commit.blocks` and `runtimes` (`core-block-commit`'s `blocks`), and, where a part
  * provides it, `core_ledger_state.segment_results` (`core-ledger-state`'s `segment-results`).
  *
+ * `getBlocks` reads a span of heights with one statement per table, on each table's primary key, and the configuration
+ * history (`core_chain.config`) for the heights at which the core modules of the parts it serves were active.
+ *
  * Every read takes the height it answers at and gives no row above it. A transaction's hash is looked up through the
  * index the module declares on `transactions (tx_hash)`, which is not unique: one hash may be stored at two heights.
  * A block's protocol version is the spec version of the last `runtimes` row at or below its height.
@@ -137,4 +140,54 @@ const BLOCK_SEGMENTS_SQL = `SELECT s.height::text AS height, s.tx_index, s.segme
 /** The segment results of the transactions stored at `height`. Needs `segment-results`. */
 export async function segmentsAt(read: Read, height: bigint): Promise<SegmentRow[]> {
   return (await read.query(BLOCK_SEGMENTS_SQL, [height])).map(segmentOf);
+}
+
+// $1: the first height; $2: the last height.
+const BLOCKS_IN_SQL = `SELECT ${BLOCK_COLUMNS} FROM core_block_commit.blocks b
+ WHERE b.height >= $1::bigint AND b.height <= $2::bigint ORDER BY b.height`;
+
+/** The blocks stored from `from` to `to`, both included, by height: one statement, on the blocks' primary key. */
+export async function blocksIn(read: Read, from: bigint, to: bigint): Promise<BlockRow[]> {
+  return (await read.query(BLOCKS_IN_SQL, [from, to])).map(blockOf);
+}
+
+// $1: the first height; $2: the last height.
+const TRANSACTIONS_IN_SQL = `SELECT t.height::text AS height, t.tx_index, t.tx_hash, t.kind, t.size, t.outcome
+  FROM core_block_parsed.transactions t WHERE t.height >= $1::bigint AND t.height <= $2::bigint ORDER BY t.height, t.tx_index`;
+
+/** The transactions stored from `from` to `to`, by height then index: one statement, on the primary key. */
+export async function transactionsIn(read: Read, from: bigint, to: bigint): Promise<TransactionRow[]> {
+  return (await read.query(TRANSACTIONS_IN_SQL, [from, to])).map(transactionOf);
+}
+
+// $1: the first height; $2: the last height.
+const SEGMENTS_IN_SQL = `SELECT s.height::text AS height, s.tx_index, s.segment, s.success
+  FROM core_ledger_state.segment_results s WHERE s.height >= $1::bigint AND s.height <= $2::bigint
+ ORDER BY s.height, s.tx_index, s.segment`;
+
+/** The segment results stored from `from` to `to`: one statement, on the primary key. Needs `segment-results`. */
+export async function segmentsIn(read: Read, from: bigint, to: bigint): Promise<SegmentRow[]> {
+  return (await read.query(SEGMENTS_IN_SQL, [from, to])).map(segmentOf);
+}
+
+/** A revision of a configuration entry that provides some of the items asked: its heights and the items. */
+export interface ProviderRevision {
+  readonly start: bigint;
+  /** The last height it covers; null for no end. */
+  readonly stop: bigint | null;
+  readonly provides: readonly string[];
+}
+
+// $1: the items.
+const PROVIDER_REVISIONS_SQL = `SELECT k.start::text AS start, k.stop::text AS stop, k.provides
+  FROM core_chain.config k WHERE k.provides && $1::text[] ORDER BY k.start`;
+
+/** The revisions of the configuration history (`core_chain.config`) that provide any of `items`, by start. */
+export async function providerRevisions(read: Read, items: readonly string[]): Promise<ProviderRevision[]> {
+  if (items.length === 0) return [];
+  return (await read.query(PROVIDER_REVISIONS_SQL, [[...items]])).map((row) => ({
+    start: BigInt(row.start as string),
+    stop: row.stop === null || row.stop === undefined ? null : BigInt(row.stop as string),
+    provides: row.provides as string[],
+  }));
 }

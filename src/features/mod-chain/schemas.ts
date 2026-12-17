@@ -1,5 +1,5 @@
 /**
- * The shapes of `mod-chain`'s three routes, as zod schemas. The core checks every input and writes every output with
+ * The shapes of `mod-chain`'s four routes, as zod schemas. The core checks every input and writes every output with
  * them, and the TypeScript types come from the same schemas.
  *
  * - **Hashes** (a transaction's, a block's) are `0x` and 64 lowercase hex digits on both sides: a hash in another
@@ -116,3 +116,53 @@ export const HeadResponse = z.strictObject({
   protocolVersion: protocolVersion(),
 });
 export type HeadResponse = z.output<typeof HeadResponse>;
+
+/** The parts a `getBlocks` request names in `include`, each one field of every block of the answer. */
+export const BLOCK_PARTS = Object.freeze(["contracts", "zswap", "unshielded", "zswap-root", "mints"] as const);
+export type BlockPart = (typeof BLOCK_PARTS)[number];
+
+/** The most contract addresses one `getBlocks` request's `contract` names: about 6.7 KB of query text. */
+export const MAX_CONTRACT_FILTER = 100;
+
+/**
+ * `getBlocks`' input. `include` and `contract` are comma-separated lists, read by the handler, which refuses an
+ * unknown or repeated part, a malformed address and more than {@link MAX_CONTRACT_FILTER} of them.
+ */
+export const BlocksRequest = z.strictObject({
+  from: height().describe("the first height of the range"),
+  to: height().optional().describe("the last height of the range; the committed height without it"),
+  include: z
+    .string()
+    .optional()
+    .describe("the parts each block carries, comma-separated: contracts, zswap, unshielded, zswap-root, mints; none without it"),
+  contract: z
+    .string()
+    .optional()
+    .describe(`only with include=contracts: 1 to ${MAX_CONTRACT_FILTER} contract addresses, comma-separated, each 0x and 64 lowercase hex digits`),
+  skip: z
+    .enum(["empty"])
+    .optional()
+    .describe("empty: leave out each block with no transaction and nothing in the requested parts, except the answer's last block"),
+});
+export type BlocksRequest = z.output<typeof BlocksRequest>;
+
+/** A block of a range: `getBlock`'s block, with one field per requested part. */
+export const RangeBlock = z.strictObject({
+  ...BlockRecord.shape,
+});
+export type RangeBlock = z.output<typeof RangeBlock>;
+
+/**
+ * `getBlocks`' output: the height and hash read at, the range asked from, the last height given (`to`), the height to
+ * ask from next (null when `to` is the request's `to`, or the committed height without one), and the blocks in height
+ * order.
+ */
+export const BlocksResponse = z.strictObject({
+  height: height(),
+  hash: bytes32(),
+  from: height(),
+  to: height(),
+  next: height().nullable().describe("the height after to; null when to is the request's to (the committed height without one)"),
+  blocks: z.array(RangeBlock),
+});
+export type BlocksResponse = z.output<typeof BlocksResponse>;
