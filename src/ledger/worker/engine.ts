@@ -65,7 +65,13 @@
  *   flushed with the nodes they reach;
  * - each such contract's keys ({@link ContractKeys}); its zswap state key is built again only when the state's zswap
  *   tree changed since it was last built for that contract, on the chain of states the engine holds, or when it was
- *   dropped as the least recently used of the {@link ZSWAP_KEYS_KEPT} kept (`#zswapKey`).
+ *   dropped as the least recently used of the {@link ZSWAP_KEYS_KEPT} kept (`#zswapKey`);
+ * - the state key of each contract {@link ApplyBlock.transactionContracts} lists after each transaction that touched
+ *   it ({@link AppliedState.transactionKeys}), which the adapter takes while it applies the block. Before anything is
+ *   persisted, each contract's last one is checked against the contract's key in the state after the block, and a
+ *   difference fails the block, naming the height, the contract and the transaction. They are then persisted, never
+ *   released, in the block's batch, so the nodes they reach flush with it: each key holds its node in the package until
+ *   the flush. A key equal to the end-of-block key, or to an earlier transaction's, adds a root count and no node.
  *
  * **A retained state** ({@link LedgerEngine.retained}) is loaded by its key beside the held states, its root read, and
  * the state dropped. The states the engine holds are left as they are.
@@ -112,6 +118,7 @@ import type {
   StateSummary,
   StoredNode,
   LedgerTask,
+  TransactionContractKey,
 } from "../types.js";
 import { plainDataProblem } from "../plain-data.js";
 import { endApply, timed } from "../../trace/worker-trace.js";
@@ -177,6 +184,11 @@ export interface ApplyBlock extends BlockId {
   readonly release?: readonly Uint8Array[];
   /** The contracts whose state and zswap-state keys the block persists, never to be released. */
   readonly contracts?: readonly Uint8Array[];
+  /**
+   * For each transaction, the contracts whose state after it the block persists, never to be released, when the
+   * transaction touched them (`ApplyInput.transactionContracts`); none when absent.
+   */
+  readonly transactionContracts?: readonly (readonly Uint8Array[])[];
 }
 
 /** A contract's keys after a block: null for a contract the state does not hold. */
@@ -246,6 +258,12 @@ export interface AppliedState extends BlockId {
   readonly batch: NodeBatch;
   /** The keys of each contract {@link ApplyBlock.contracts} named, in its order; none for block 0. */
   readonly contracts: readonly ContractKeys[];
+  /**
+   * The state key of each contract {@link ApplyBlock.transactionContracts} lists after each transaction that touched
+   * it, ordered by address bytes, then transaction index; each contract's last is its key after the block. None for
+   * block 0.
+   */
+  readonly transactionKeys: readonly TransactionContractKey[];
 }
 
 /** What {@link LedgerEngine.load} gave: the state's root, and whether it was read from the node store. */
@@ -338,6 +356,24 @@ interface Kept {
 const hexOf = (bytes: Uint8Array): string => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((byte, i) => byte === b[i]);
 const same = (a: BlockId, b: BlockId): boolean => a.height === b.height && sameBytes(a.hash, b.hash);
+
+/**
+ * Throws unless each contract's last key of `transactionKeys` (ordered by address, then transaction index) is the
+ * contract's key in `state`, the state after block `height`, naming the height, the contract and the transaction.
+ */
+function checkLastKeys(adapter: LedgerPackage, height: bigint, state: StateHandle, transactionKeys: readonly TransactionContractKey[]): void {
+  transactionKeys.forEach((taken, i) => {
+    const next = transactionKeys[i + 1];
+    if (next !== undefined && sameBytes(next.address, taken.address)) return;
+    const after = adapter.contractStateKey(state, taken.address);
+    if (after !== null && sameBytes(after, taken.stateKey)) return;
+    throw new Error(
+      `block ${height}: the state of contract ${hexOf(taken.address)} after transaction ${taken.txIndex}, its last ` +
+        `touching transaction of the block, has the key ${hexOf(taken.stateKey)}, and the state after the block ` +
+        (after === null ? "holds no such contract" : `has the key ${hexOf(after)}`),
+    );
+  });
+}
 const idOf = (block: BlockId): BlockId => Object.freeze({ height: block.height, hash: block.hash });
 
 /** Block 0's keys: nothing released, no contract. */
@@ -457,15 +493,15 @@ export class LedgerEngine {
     input: ApplyInput,
     keys: Keys,
   ): Settled {
-    const { state: after, output } = timed("adapterApply", () => adapter.apply(state, input));
-    const settled = timed("settle", () => this.#settled(adapter, block, after, output, keys));
+    const { state: after, output, transactionKeys } = timed("adapterApply", () => adapter.apply(state, input));
+    const settled = timed("settle", () => this.#settled(adapter, block, after, output, keys, transactionKeys));
     endApply(block.height, input.transactions.length);
     return settled;
   }
 
   /**
-   * `state` after `block` persisted, `keys.release` released and `keys.contracts`' keys persisted, flushed, and
-   * described as plain data.
+   * `state` after `block` persisted, `keys.release` released, `keys.contracts`' keys and `transactionKeys` persisted,
+   * flushed, and described as plain data. `transactionKeys` are checked first (see the module comment).
    */
   #settled(
     adapter: LedgerPackage,
@@ -473,9 +509,12 @@ export class LedgerEngine {
     state: StateHandle,
     output: ApplyOutput,
     keys: Keys,
+    transactionKeys: readonly TransactionContractKey[] = [],
   ): Settled {
     const key = timed("stateKey", () => adapter.stateKey(state));
     this.#installStore(adapter, key);
+    // Before any persist: a block refused here leaves no root-count change for a later flush to carry.
+    timed("transactionKeysCheck", () => checkLastKeys(adapter, block.height, state, transactionKeys));
     // Read before the flush, while every node of the state is still pending in memory (see the module comment).
     const stateRoot = timed("stateRoot", () => adapter.stateRoot(state));
     const summary = timed("summary", () => adapter.stateSummary(state));
@@ -492,6 +531,9 @@ export class LedgerEngine {
           return { address, stateKey, zswapStateKey };
         }),
       );
+      timed("transactionKeys", () => {
+        for (const taken of transactionKeys) adapter.persist(taken.stateKey);
+      });
       timed("release", () => {
         for (const released of keys.release) adapter.release(released);
       });
@@ -511,6 +553,7 @@ export class LedgerEngine {
       output,
       batch,
       contracts,
+      transactionKeys: Object.freeze([...transactionKeys]),
     };
     return { result, state, key };
   }
@@ -670,6 +713,7 @@ export class LedgerEngine {
     const block: ApplyInput = {
       transactions: [...transactions],
       ...(input.outcomes === undefined ? {} : { outcomes: input.outcomes }),
+      ...(input.transactionContracts === undefined ? {} : { transactionContracts: input.transactionContracts }),
       height: input.height,
       hash: input.hash,
       parentHash: input.parentHash,

@@ -443,7 +443,7 @@ describe("core-contract-logs's transcript rows and unresolved sites per outcome"
 
 describe("core-contract-logs's transcript reading of a block", () => {
   it("asks its reader for the transactions that call a contract only, and gives each its own sites; the outcomes are the chain events'", async () => {
-    const calls = (n: number) => [{ segment: 1, calls: Array.from({ length: n }, () => ({ address: ADDRESS, entryPoint: utf8("emit") })), deploys: [] }];
+    const calls = (n: number) => [{ segment: 1, calls: Array.from({ length: n }, () => ({ address: ADDRESS, entryPoint: utf8("emit") })), deploys: [], maintains: [] }];
     const parsed = (index: number, n: number, outcome: BlockTransaction["outcome"] = "success"): BlockTransaction => ({
       ...tx(index),
       segments: n === 0 ? [] : calls(n),

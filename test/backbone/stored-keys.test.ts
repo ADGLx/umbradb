@@ -198,6 +198,7 @@ function appliedAt(height: bigint, empty: boolean, releasing = false): AppliedSt
     },
     output: { results: [], events: [], logs: [], parameters: Uint8Array.of(1), parameterValues: { unread: "a test output" } },
     contracts: [],
+    transactionKeys: [],
     batch: empty
       ? { inserts: [], rootCounts: [] }
       : { inserts: [{ key: fresh.keyBytes, data: fresh.data, children: fresh.children }], rootCounts: [{ key: fresh.keyBytes, delta: 1 }, ...released] },
