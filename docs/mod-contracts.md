@@ -17,19 +17,19 @@ each event to the subscribers of its contract.
 - **A feature module:** it owns no table, has no migration, and may be added at any height. It emits at every block it
   writes, whether or not anyone subscribes, and reads nothing from a table to emit. It needs the core modules
   that store contracts, each from genesis: `core-ledger-state` (the stored nodes, the deploys), `core-ledger-parameters`,
-  `core-contract-states` and `core-contract-logs-full`, with what they need. A configuration enables them together:
+  `core-contract-states` and `core-contract-logs`, with what they need. A configuration enables them together:
 
   ```ts
   CORE_LEDGER_STATE.entry({ start: 0, config: {} }),
   CORE_LEDGER_PARAMETERS.entry({ start: 0, config: {} }),
   CORE_CONTRACT_STATES.entry({ start: 0, config: {} }),
-  CORE_CONTRACT_LOGS_FULL.entry({ start: 0, config: {} }),
+  CORE_CONTRACT_LOGS.entry({ start: 0, config: {} }),
   MOD_CONTRACTS.entry({ start: 0, config: {} }),
   ```
 
-  Those core modules are off by default and cannot start mid-chain: an instance serves contracts only if it synced
-  with them from genesis, or was restored from a backup that did. Without one of them, startup refuses the module and
-  names the item it misses (`item-no-provider`).
+  Those core modules are off by default, and all but `core-contract-logs` cannot start mid-chain: an instance serves
+  contracts only if it synced with them from genesis, or was restored from a backup that did. Without one of them,
+  startup refuses the module and names the item it misses (`item-no-provider`).
 - **One setting**, `maxStateBytes` (operational): the most bytes of stored nodes one state read may take; 16,777,216
   (16 MiB) by default, at least 1. A larger state is refused `state-too-large`.
 - **Bytes and integers:** a contract address, a block hash and a transaction hash are 32 bytes, `0x` and 64 lowercase
@@ -37,7 +37,10 @@ each event to the subscribers of its contract.
   these values as hex, never Bech32m. A height is digits in a string, which no JSON reader rounds; a transaction's
   index, a log's index, a segment, a log version and a protocol version are JSON integers; an amount in an event's
   fields is digits in a string.
-- **One state per answer:** each answer is one read at the latest committed height, given as `height` and `hash`.
+- **One state per answer:** each answer is one read at the latest committed height. Every answer's headers give that
+  height and its block hash, `X-Umbra-Height` and `X-Umbra-Hash` (module guide §7). `getStates` and `getEvents` give
+  them in the body too, as `height` and `hash`, because a client continues from them; `getState` and `getDeploy` do
+  not repeat them.
 
 ## `getState`
 
@@ -55,20 +58,26 @@ GET /mod-contracts/v1/state?address=0x5c1f…e2a0&height=3650112
 
 ```jsonc
 {
-  "height": "3705915",                          // the committed height the request was read at, and its hash
-  "hash": "0x9a…41",
   "block": { "height": "3705915", "hash": "0x9a…41", "protocolVersion": 2001100 },   // the asked block
   "state": { "height": "3705012", "hash": "0x51…c8", "protocolVersion": 2001100, "bytes": "0x6d69646e696768743a…" },
   "parameters": "0x6d69646e696768743a…"
 }
 ```
 
-- `block`: the asked height, its hash, and its protocol version: the runtime's spec version in force there. A page
-  builds its call on `block.hash`.
+- `block`: the asked height, its hash, and its protocol version: the runtime's spec version in force there. Without
+  `height` it is the committed block the answer was read at, the one the headers name. A page builds its call on
+  `block.hash`, and takes from `block.protocolVersion` the ledger version to build it under and to deserialize
+  `parameters` with, without a second request for the block.
 - `state.height`: the last block at or below the asked one that touched the contract (called it, deployed it, or
-  maintained it); `state.hash` and `state.protocolVersion` are that block's. `state.bytes`: the contract's state after that block, as
-  `ContractState.serialize` gives it, for `ContractState.deserialize`. Two transactions of one block that touch a
-  contract give one state, the one after both.
+  maintained it); `state.hash` and `state.protocolVersion` are that block's. `state.bytes`: the contract's state after
+  that block, as `ContractState.serialize` gives it, for `ContractState.deserialize`. Two transactions of one block
+  that touch a contract give one state, the one after both.
+  - A client that polls compares `state.height` with the last one it saw: equal is the same record, higher is a new
+    one. `height` set to `state.height - 1` reads the record before it.
+  - `state.hash` names the record's block without a request for it: a midnight-js provider gives it as the block hash
+    of each state it streams.
+  - `state.protocolVersion` differs from `block.protocolVersion` when a runtime upgrade lies between the two blocks: it
+    is the version the state was recorded under.
 - `parameters`: the ledger parameters in force after the asked block, in the ledger's tagged serialization, for
   `LedgerParameters.deserialize`.
 
@@ -85,7 +94,6 @@ GET /mod-contracts/v1/deploy?address=0x5c1f…e2a0
 
 ```json
 {
-  "height": "3705915", "hash": "0x9a…41",
   "deploy": { "height": "3650112", "blockHash": "0x3e…07", "blockTime": "2026-11-28T09:12:36Z",
               "txIndex": 1, "txHash": "0x7d…c3", "outcome": "success", "segment": 0 }
 }
@@ -190,9 +198,9 @@ receives the events of its contracts, of its types when it names some.
 
 - Each field is as in [`getEvents`](#getevents), [Fields](#fields) included: an event whose data does not decode has
   `"fields": null`, `fieldsError` and its `data`, and its block commits as any other.
-- Only events of applied segments: a fallible segment that failed logged nothing. Under the development-only
-  `core-contract-logs-fast`, a log site it could not read is no event and gives no message; `getEvents` counts such
-  sites.
+- Only events of applied segments: a fallible segment that failed logged nothing. The module runs only where
+  `core-ledger-state` does, so the core module `core-contract-logs` gives it the ledger's own logs there, and no log
+  site is unresolved.
 - An event type that is not one of the 11 names, and an address that is not `0x` and 64 lowercase hex digits, are
   refused, as are the list form of `subscribe` and a filter without `address`.
 - A block with many events of a contract gives one message per event, each a few KiB at most. A subscriber that holds
@@ -265,10 +273,12 @@ GET /mod-contracts/v1/events?address=0x5c1f…e2a0&cursor=<nextCursor>&limit=2
 - `fields`: the event's fields by name, as the table below gives them; `null` when the data does not decode, with
   `fieldsError` the reason. `data`: the logged value as stored, the ledger's tagged serialization.
 - `nextCursor`: send it as `cursor` for the next page; `null` on the last page.
-- `unresolvedSites`: under the development-only `core-contract-logs-fast`, the number of the contract's log sites it
-  could not read, in the positions this page covers (after the previous page's last event, through this page's last
+- `unresolvedSites`: the number of the contract's log sites that `core-contract-logs` could not read from the
+  transcripts, in the positions this page covers (after the previous page's last event, through this page's last
   event, or through the highest height on the last page), whatever `types` holds: a pass counts each site once. Such a
-  site is no event. 0 under `core-contract-logs-full`.
+  site is no event. `core-contract-logs` reads the transcripts only at a height where `core-ledger-state` does not
+  run; where it runs, the logs are the ledger's and no site is unresolved, so the count is 0 over the heights
+  `mod-contracts` runs at.
 
 **A pass is one height.** A cursor carries the committed height of the pass's first page: no later page gives an
 event above it, however many blocks commit meanwhile, while each answer's `height` and `hash` are its own read. Start

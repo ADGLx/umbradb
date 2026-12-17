@@ -27,7 +27,7 @@ export function routesOf(options: ChainRouteOptions) {
   const getTransaction = defineRoute({
     name: "getTransaction",
     description:
-      "Every stored transaction with a hash, by height then index, each with its block, protocol version, kind, size, outcome and segment results; an empty list when none is stored. With the committed height and block hash read.",
+      "Every stored transaction with a hash, by height then index, each with its block, protocol version, kind, size, outcome and segment results; an empty list when none is stored.",
     input: TransactionRequest,
     output: TransactionResponse,
     http: { method: "GET", path: "/v1/transaction" },
@@ -38,7 +38,7 @@ export function routesOf(options: ChainRouteOptions) {
   const getBlock = defineRoute({
     name: "getBlock",
     description:
-      "A block by its height or by its hash (exactly one): its hash, parent hash, time, protocol version and transactions by index, with the committed height and block hash read.",
+      "A block by its height or by its hash (exactly one): its hash, parent hash, time, protocol version and transactions by index.",
     input: BlockRequest,
     output: BlockResponse,
     http: { method: "GET", path: "/v1/block" },
@@ -59,7 +59,7 @@ export function routesOf(options: ChainRouteOptions) {
   const getBlocks = defineRoute({
     name: "getBlocks",
     description:
-      "A range of blocks in height order, each with its header and transactions and the parts include names, read at one committed height; it covers at most the core's apiRangeHeights heights, stops after the block with which it reaches apiRangeBytes, and gives the height to ask from next.",
+      "A range of blocks in height order, each with its header and transactions and the parts include names, read at one committed height; it covers at most the core's apiRangeHeights heights, stops after the block with which it reaches apiRangeBytes, and gives the height to ask from next. A contract state given without its bytes (refused) is read, when it is the state after the block, through mod-contracts' getState at the block's height; a refused state after an earlier transaction of the block has no other route yet.",
     input: BlocksRequest,
     output: BlocksResponse,
     http: { method: "GET", path: "/v1/blocks" },

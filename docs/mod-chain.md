@@ -30,6 +30,7 @@ stored, then reads its block, outcome and segment results. A sync reads a range 
   | `ledger-state`, `ledger-events`, if a part provides them | `core-ledger-state` | `getBlocks`' parts `zswap-root` and `zswap` |
   | `unshielded-outputs`, if a part provides it | `core-unshielded` (off by default) | `getBlocks`' part `unshielded` |
   | `contract-states`, if a part provides it | `core-contract-states` (off by default) | `getBlocks`' part `contracts` |
+  | `contract-tx-states`, if a part provides it | `core-contract-tx-states` (off by default) | `getBlocks`' part `contracts`: the states after each transaction |
 
   Without `core-ledger-state`, every `segments` is `null`; the outcome is still given.
 - **One setting**, `networkId` (operational): the network identifier of the unshielded addresses `getBlocks` writes
@@ -44,6 +45,7 @@ stored, then reads its block, outcome and segment results. A sync reads a range 
   | `core_unshielded.outputs (height, tx_index, seq)` | `getBlocks`: the outputs a range created |
   | `core_unshielded.outputs (spent_height, spent_tx_index) WHERE spent_height IS NOT NULL` | `getBlocks`: the outputs a range spent |
   | `core_contract_states.states (height, contract_address)` | `getBlocks`: the contracts a range touched |
+  | `core_contract_tx_states.states (height)` | `getBlocks`: the states after each transaction a range recorded |
 - **Start it with `core-block-parsed`.** A configuration enables the module with the core modules it needs, from the
   same height:
 
@@ -64,22 +66,23 @@ stored, then reads its block, outcome and segment results. A sync reads a range 
   string; a transaction's index, its size, a segment's number and a protocol version are JSON numbers. A block time is
   RFC 3339 in UTC, with milliseconds when it has any. The protocol version is the spec version of the runtime in force
   at the block's height, the official indexer's `protocolVersion`.
-- **One read per answer.** Each answer is read at the latest committed height and states it with its block hash
-  (`height`, `hash`); nothing above that height is shown.
+- **One read per answer.** Each answer is read at the latest committed height; nothing above that height is shown.
+  Every answer's headers give that height and its block hash, `X-Umbra-Height` and `X-Umbra-Hash` (module guide §7).
+  Only `getHead`, whose answer they are, gives them in the body.
 
 ## `getTransaction`
 
 Every stored transaction with a hash, by height, then index. A hash with no stored transaction gives an empty list,
-status 200, so a client that polls after a submission gets the height read either way.
+status 200, so a client that polls after a submission gets the height read, in `X-Umbra-Height`, either way.
 
 ```jsonc
 // GET /mod-chain/v1/transaction?hash=0x5b1e…09c4, before the block that holds it commits
-{ "height": "3672992", "hash": "0x8d0f…a1", "transactions": [] }
+// X-Umbra-Height: 3672992
+{ "transactions": [] }
 
 // The same request one block later
+// X-Umbra-Height: 3672993
 {
-  "height": "3672993",
-  "hash": "0x2c4b…7e",
   "transactions": [
     { "height": "3672993", "txIndex": 0, "blockHash": "0x2c4b…7e", "blockTime": "2026-12-02T14:03:12Z",
       "protocolVersion": 2001100, "kind": "regular", "size": 2201, "outcome": "success",
@@ -110,9 +113,8 @@ without the block's own fields. By height and by its hash, the answer is the sam
 
 ```jsonc
 // GET /mod-chain/v1/block?height=3672993  (or ?hash=0x2c4b…7e)
+// X-Umbra-Height: 3705915, the committed height read at; the body holds the block asked for
 {
-  "height": "3705915",
-  "hash": "0x91aa…03",
   "block": {
     "height": "3672993", "hash": "0x2c4b…7e", "parentHash": "0x8d0f…a1", "blockTime": "2026-12-02T14:03:12Z",
     "protocolVersion": 2001100,
@@ -137,7 +139,6 @@ range at a time and continues from `next`.
 ```jsonc
 // GET /mod-chain/v1/blocks?from=3672992&to=3672993
 {
-  "height": "3705915", "hash": "0x91aa…03",
   "from": "3672992", "to": "3672993", "next": null,
   "blocks": [
     { "height": "3672992", "hash": "0x8d0f…a1", "parentHash": "0x55e2…10", "blockTime": "2026-12-02T14:03:06Z",
@@ -162,20 +163,24 @@ range at a time and continues from `next`.
 - **The bounds are the core's.** An answer covers `from` up to the smallest of `to`, the committed height and
   `from + apiRangeHeights − 1`, and stops after the block with which its UTF-8 length (the whole answer ending at
   that block: its fields, its blocks and the commas between them) reaches `apiRangeBytes`. So no answer passes
-  `apiRangeBytes` by more than its last block, and it always holds at least one block. Both are settings of the `core` entry (1,000 heights
-  and 16 MiB by default); the module holds no limit of its own.
+  `apiRangeBytes` by more than its last block, and it always holds at least one block. A block whose contract states
+  do not all fit is left for the next answer; only an answer's first block can hold states without their bytes
+  (`refused` `answer-full`). Both are settings of the `core` entry (1,000 heights and 16 MiB by default); the module
+  holds no limit of its own.
 - **`to` and `next`.** `to` is the last height given, and `next` the height after it, or `null` when `to` is the
   request's `to` (the committed height when the request gives none). A client asks again from `next`; a `next` above
   the committed height is answered once `getHead` passes it.
-- **One read.** Every block of an answer is read at one committed height, `height`, so none is newer than it.
+- **One read.** Every block of an answer is read at one committed height, the one in `X-Umbra-Height`, so none is
+  newer than it.
 - **A part's core module** must run where the part is read. A part whose module this instance does not run, or which
   a revision stopped below the committed height, is refused `part-unavailable`. A `from` at which the module was not
   active is refused `not-recorded`, naming the heights it covers; a range that passes a height at which it stops is
   cut there, as the byte bound cuts it, and `next` says where to continue.
-- **Parts this build does not serve:** `contracts` and `mints` are refused `part-unavailable`.
+- **A part this build does not serve:** `mints` is refused `part-unavailable`.
 
 | Part (`include`) | Field of each block | Read from | Core module it needs |
 |---|---|---|---|
+| `contracts` | `contracts`: `perTransaction`, `actions` (each chain event naming a transaction that called, maintained or deployed a contract: `txIndex`, `eventIndex`, `kind`, `address`, by transaction then event) and `states` (by contract address: the state after the block, or, where `core-contract-tx-states` was active at the block, after each transaction that touched the contract, in transaction order) | `core_chain_events.contract_actions` with `core_block_parsed.transactions`; `core_contract_states.states`; `core_contract_tx_states.states`; the stored nodes | `core-contract-states` (`core-contract-tx-states` for the states after each transaction) |
 | `zswap` | `zswap`: `inputs` (nullifiers) and `outputs` (commitments with their tree index), each with `txIndex`, `eventIndex`, `logicalSegment`, `physicalSegment` and `contract` (the owning contract, or `null` for a user's coin), by transaction then event | `core_ledger_state.zswap_inputs`, `zswap_outputs` | `core-ledger-state` |
 | `zswap-root` | `zswapRoot`: `root` and `firstFree` (the tree's size) of the zswap commitment tree after the block | `core_ledger_state.zswap_tree`, its last row at or below the block | `core-ledger-state` |
 | `unshielded` | `unshielded`: `created` (by transaction and position) and `spent` (by spending transaction, intent hash and output number, with `createdHeight` and `createdTxIndex`), each with `txIndex`, `intentHash`, `outputNo`, `owner`, `tokenType` and `value`, every address | `core_unshielded.outputs`, by `height` and by `spent_height` | `core-unshielded` |
@@ -195,12 +200,51 @@ range at a time and continues from `next`.
 "zswapRoot": { "root": "0x0b5e…d1", "firstFree": "61236" }
 ```
 
+```jsonc
+// GET /mod-chain/v1/blocks?from=3673010&to=3673010&include=contracts&contract=0x3f7a…c2
+// Where core-contract-tx-states was not active at the block: one state, after the block
+"contracts": {
+  "perTransaction": false,
+  "actions": [
+    { "txIndex": 0, "eventIndex": 4, "kind": "call", "address": "0x3f7a…c2" },
+    { "txIndex": 2, "eventIndex": 9, "kind": "call", "address": "0x3f7a…c2" } ],
+  "states": [ { "address": "0x3f7a…c2", "txIndex": null, "ledger": "v9", "state": "0x…" } ] }
+
+// Where it was active: a state after each touching transaction, the last the state after the block
+  "perTransaction": true,
+  "states": [
+    { "address": "0x3f7a…c2", "txIndex": 0, "ledger": "v9", "state": "0x…" },
+    { "address": "0x3f7a…c2", "txIndex": 2, "ledger": "v9", "state": "0x…" } ]
+```
+
+- **`contracts`, actions.** Each `contract_actions` row of the block, with the regular transaction at the same height
+  and phase; its stored hash must be the event's, or the request fails as a defect. These are the node's events: a
+  call whose own segment failed is not among them, even when its guaranteed transcript ran.
+- **`contracts`, states.** One entry per contract `core_contract_states` has a row for at the block, `txIndex` null,
+  where `core-contract-tx-states` was not active at the block (`perTransaction` false). Where it was, by the
+  configuration history with each revision ended at the next revision of its entry, the module's rows in transaction
+  order, each with its `txIndex` (`perTransaction` true); a contract the module has no row for there (only actions
+  that did not apply named it) gets its state after the block, `txIndex` null, and `perTransaction` stays true. That
+  module does not cut a range: a block where it was not active gets the states after the block.
+- **Only while `core-contract-tx-states` is in the build.** The states after each transaction are served only while
+  the instance's build runs that module. Once it is removed, the blocks it recorded earlier are answered with their
+  states after the block (`perTransaction` false), though its rows stay in the database. At the ledger 8 → 9 conversion block every contract
+  has a state and most have no action.
+- **A state entry** gives `address`, `txIndex`, `ledger` (the ledger version its bytes decode with) and `state`, the
+  state's tagged serialization as `ContractState.serialize` gives it, in `0x` hex, as `mod-contracts`' `getState`
+  gives it. Without its bytes, `state` is `null` and `refused` says why: `ledger-v8` (a ledger 8 state, which is not
+  loaded), `too-large` (over the state reader's bound, 16 MiB of nodes), `answer-full` (the answer reached
+  `apiRangeBytes` before it, in the answer's first block only). `mod-contracts`' `getState` serves the state after a block only: a refused entry's
+  state after the block (`txIndex` null, or the block's last transaction for the contract) is read through `getState`
+  at the block's height; a refused state after an earlier transaction of the block has no other route yet.
+- **`contract`** keeps only the actions and states of the contracts it names.
 - **Values:** an unshielded owner is its Bech32m address of the instance's network (`networkId` on a `custom`
   network); contract addresses, nullifiers, commitments, roots, intent hashes and token types are `0x` and lowercase
   hex; tree indexes, values and heights are digits in a string; transaction, event and output indexes and segments
   are JSON numbers.
 - **With `skip=empty`** a block is left out only when it has no transaction and nothing in any requested part;
-  for `zswap-root`, a block has something only where the tree changed at it.
+  for `zswap-root`, a block has something only where the tree changed at it; for `contracts`, where it has an action or
+  a state (the conversion block has states and no transaction).
 - **An output created and spent in one block** is in that block's `created` and `spent`. Spent outputs of one
   transaction are listed by intent hash and output number, not in the order the ledger spent them: no column holds
   that order.
@@ -256,7 +300,7 @@ echoes the input.
 | 400 | `height-ahead` | `getBlock` with a height above the committed height; `getBlocks` with a `from` above it |
 | 400 | `before-start` | `getBlocks` with a `from` below `mod-chain`'s own first height, where a block may not have been parsed |
 | 400 | `not-recorded` | `getBlocks` with a `from` at which a requested part's core module was not active |
-| 400 | `part-unavailable` | `getBlocks` with a part whose core module this instance does not run at the committed height, or which this build does not serve |
+| 400 | `part-unavailable` | `getBlocks` with a part whose core module this instance does not run at the committed height, or which this build does not serve (`mints`) |
 | 400 | `invalid-request` (`getBlocks`) | a `from` above `to`, an unknown or repeated part, a `contract` without `include=contracts`, more than 100 contracts, a malformed value |
 | 404 | `no-block` | `getBlock` with a height below the first stored block, or a hash no stored block has |
 

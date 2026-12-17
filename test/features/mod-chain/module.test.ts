@@ -40,7 +40,7 @@ describe("mod-chain's declaration", () => {
     expect(MOD_CHAIN).toMatchObject({
       id: "mod-chain",
       requires: ["blocks", "chain-identity", "block-parsed", "chain-events", "config"],
-      mayUse: ["segment-results", "ledger-state", "ledger-events", "contract-states", "unshielded-outputs"],
+      mayUse: ["segment-results", "ledger-state", "ledger-events", "contract-states", "contract-tx-states", "unshielded-outputs"],
       provides: [],
       migrations: [],
       startsMidChain: true,
@@ -48,12 +48,14 @@ describe("mod-chain's declaration", () => {
     expect(MOD_CHAIN.configSchema.parse({})).toEqual({});
     expect(Object.keys(MOD_CHAIN.points)).toEqual(["on-start-api"]);
     expect(MOD_CHAIN.entry({ start: 0, config: {} }).id).toBe("mod-chain");
-    // Transactions by hash, not unique as tx_hash is not; the outputs a span created and spent; the contracts it touched.
+    // Transactions by hash, not unique as tx_hash is not; the outputs a span created and spent; the contracts it
+    // touched; the states after each transaction by height.
     expect(MOD_CHAIN.tableIndexes).toEqual([
       { item: "block-parsed", table: "transactions", columns: ["tx_hash"] },
       { item: "unshielded-outputs", table: "outputs", columns: ["height", "tx_index", "seq"] },
       { item: "unshielded-outputs", table: "outputs", columns: ["spent_height", "spent_tx_index"], where: "spent_height IS NOT NULL" },
       { item: "contract-states", table: "states", columns: ["height", "contract_address"] },
+      { item: "contract-tx-states", table: "states", columns: ["height"] },
     ]);
     const build = resolveDeclarations({ userModules: [MOD_CHAIN] });
     expect(build.user.map((module) => module.id)).toEqual(["mod-chain"]);
@@ -144,6 +146,11 @@ describe.each(PROCESS_BACKENDS)("mod-chain in the process on $name", (backend) =
         return { status: answer.status, json: await answer.json() };
       };
       const hashOf = (height: bigint): string => hex(inMemoryBlock(height).hash);
+      /** The committed height and block hash an answer was read at, from its headers: no body but getHead's repeats them. */
+      const readOf = async (path: string): Promise<(string | null)[]> => {
+        const { headers } = await fetch(`${origin}${path}`);
+        return [headers.get("x-umbra-height"), headers.get("x-umbra-hash")];
+      };
 
       const head = await get("/mod-chain/v1/head");
       expect(head.status).toBe(200);
@@ -154,22 +161,23 @@ describe.each(PROCESS_BACKENDS)("mod-chain in the process on $name", (backend) =
       const byHeight = await get("/mod-chain/v1/block?height=22");
       expect(byHeight.status).toBe(200);
       expect(byHeight.json).toEqual({
-        height: "24",
-        hash: hashOf(HEAD),
         block: { height: "22", hash: hashOf(22n), parentHash: hashOf(21n), blockTime: expect.any(String), protocolVersion: head.json.protocolVersion, transactions: [] },
       });
       expect(await get(`/mod-chain/v1/block?hash=${hashOf(22n)}`)).toEqual(byHeight);
+      expect(await readOf("/mod-chain/v1/block?height=22")).toEqual(["24", hashOf(HEAD)]);
       // Block S: its parent hash is the one the chain gave with it.
       expect((await get(`/mod-chain/v1/block?height=${S}`)).json.block).toMatchObject({ height: "20", parentHash: hashOf(19n) });
       // The head by height is the head.
       expect((await get("/mod-chain/v1/block?height=24")).json.block).toMatchObject({ hash: head.json.hash, blockTime: head.json.blockTime });
 
-      expect(await get(`/mod-chain/v1/transaction?hash=${hex(new Uint8Array(32).fill(0x77))}`)).toEqual({ status: 200, json: { height: "24", hash: hashOf(HEAD), transactions: [] } });
+      expect(await get(`/mod-chain/v1/transaction?hash=${hex(new Uint8Array(32).fill(0x77))}`)).toEqual({ status: 200, json: { transactions: [] } });
+      expect(await readOf(`/mod-chain/v1/transaction?hash=${hex(new Uint8Array(32).fill(0x77))}`)).toEqual(["24", hashOf(HEAD)]);
 
       // A range: two heights at a time, as the core entry's apiRangeHeights says; each block as getBlock gives it.
       const range = await get("/mod-chain/v1/blocks?from=21&to=24");
       expect(range.status).toBe(200);
-      expect(range.json).toMatchObject({ height: "24", hash: hashOf(HEAD), from: "21", to: "22", next: "23" });
+      expect({ ...range.json, blocks: undefined }).toEqual({ from: "21", to: "22", next: "23", blocks: undefined });
+      expect(await readOf("/mod-chain/v1/blocks?from=21&to=24")).toEqual(["24", hashOf(HEAD)]);
       expect(range.json.blocks).toEqual([(await get("/mod-chain/v1/block?height=21")).json.block, byHeight.json.block]);
       expect(await get("/mod-chain/v1/blocks?from=23")).toMatchObject({ status: 200, json: { from: "23", to: "24", next: null } });
 

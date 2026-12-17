@@ -7,11 +7,12 @@
  * - **Heights** are a `bigint` to the handler and digits in a string to a client (`uintText`). A transaction's index,
  *   its size, a segment's number and a protocol version are JSON numbers.
  * - **A block's time** is RFC 3339 in UTC, with milliseconds when it has any.
- * - **Every answer** states the committed height and block hash it was read at (`height`, `hash`).
+ * - **The committed height and block hash an answer was read at** are in its `X-Umbra-Height` and `X-Umbra-Hash`
+ *   headers, which the core adds. Only `getHead`, whose answer they are, gives them in the body.
  */
 
 import { z } from "zod";
-import { hashHex } from "../../config/core-settings.js";
+import { hashHex, hexBytes } from "../../config/core-settings.js";
 import { uintText } from "../../helpers/bigint-text.js";
 
 /** 32 bytes: `0x` and 64 lowercase hex digits. */
@@ -57,10 +58,8 @@ export const TransactionRecord = z.strictObject({
 });
 export type TransactionRecord = z.output<typeof TransactionRecord>;
 
-/** `getTransaction`'s output: the height and hash read at, and every stored transaction with the hash, by height. */
+/** `getTransaction`'s output: every stored transaction with the hash, by height. */
 export const TransactionResponse = z.strictObject({
-  height: height(),
-  hash: bytes32(),
   transactions: z.array(TransactionRecord),
 });
 export type TransactionResponse = z.output<typeof TransactionResponse>;
@@ -97,10 +96,8 @@ export const BlockRecord = z.strictObject({
 });
 export type BlockRecord = z.output<typeof BlockRecord>;
 
-/** `getBlock`'s output: the height and hash read at, and the block. */
+/** `getBlock`'s output: the block. */
 export const BlockResponse = z.strictObject({
-  height: height(),
-  hash: bytes32(),
   block: BlockRecord,
 });
 export type BlockResponse = z.output<typeof BlockResponse>;
@@ -204,9 +201,57 @@ export type SpentOutput = z.output<typeof SpentOutput>;
 export const UnshieldedPart = z.strictObject({ created: z.array(CreatedOutput), spent: z.array(SpentOutput) });
 export type UnshieldedPart = z.output<typeof UnshieldedPart>;
 
+/** A contract action's kind, as the chain event names it. */
+export const ContractActionKind = z.enum(["call", "maintain", "deploy"]);
+
+/** A contract action: a chain event naming a transaction that called, maintained or deployed a contract. */
+export const ContractAction = z.strictObject({
+  txIndex: count().describe("the regular transaction the event names"),
+  eventIndex: count().describe("the event's index in the block"),
+  kind: ContractActionKind,
+  address: partBytes().describe("the contract's address, 32 bytes as 0x hex"),
+});
+export type ContractAction = z.output<typeof ContractAction>;
+
+/** Why a contract state entry has no bytes. */
+export const StateRefusal = z.enum(["too-large", "ledger-v8", "answer-full"]);
+export type StateRefusal = z.output<typeof StateRefusal>;
+
+/**
+ * A contract's state after a transaction of the block (`txIndex`), or after the whole block (`txIndex` null). Without
+ * its bytes (`state` null) it says why (`refused`). `mod-contracts`' state route serves the state after a block only,
+ * so a refused state after an earlier transaction than the contract's last of the block has no other route.
+ */
+export const ContractStateEntry = z.strictObject({
+  address: partBytes().describe("the contract's address, 32 bytes as 0x hex"),
+  txIndex: count().nullable().describe("the transaction the state is after; null for the state after the whole block"),
+  ledger: z.string().describe("the ledger version the state's bytes decode with (v9)"),
+  state: hexBytes().nullable().describe("the state's tagged serialization, as ContractState.serialize gives it; null when refused"),
+  refused: StateRefusal.optional().describe(
+    "why state is null: too-large (over the state reader's bound), ledger-v8 (ledger 8 states are not loaded), answer-full (the answer reached apiRangeBytes; first block only)",
+  ),
+});
+export type ContractStateEntry = z.output<typeof ContractStateEntry>;
+
+/**
+ * The part `contracts`: the block's contract actions by transaction then event, and its contracts' states by address.
+ * `perTransaction` says whether the states are after each touching transaction, or after the whole block.
+ */
+export const ContractsPart = z.strictObject({
+  perTransaction: z
+    .boolean()
+    .describe(
+      "true where the states after each transaction were recorded at the block, false where only the state after the block was. They are served only while core-contract-tx-states is in the instance's build: once it is removed, the blocks it recorded are answered with the states after the block.",
+    ),
+  actions: z.array(ContractAction),
+  states: z.array(ContractStateEntry),
+});
+export type ContractsPart = z.output<typeof ContractsPart>;
+
 /** A block of a range: `getBlock`'s block, with one field per requested part; a part not requested is left out. */
 export const RangeBlock = z.strictObject({
   ...BlockRecord.shape,
+  contracts: ContractsPart.optional(),
   zswap: ZswapPart.optional(),
   unshielded: UnshieldedPart.optional(),
   zswapRoot: ZswapRootPart.optional(),
@@ -214,13 +259,10 @@ export const RangeBlock = z.strictObject({
 export type RangeBlock = z.output<typeof RangeBlock>;
 
 /**
- * `getBlocks`' output: the height and hash read at, the range asked from, the last height given (`to`), the height to
- * ask from next (null when `to` is the request's `to`, or the committed height without one), and the blocks in height
- * order.
+ * `getBlocks`' output: the range asked from, the last height given (`to`), the height to ask from next (null when `to`
+ * is the request's `to`, or the committed height without one), and the blocks in height order.
  */
 export const BlocksResponse = z.strictObject({
-  height: height(),
-  hash: bytes32(),
   from: height(),
   to: height(),
   next: height().nullable().describe("the height after to; null when to is the request's to (the committed height without one)"),

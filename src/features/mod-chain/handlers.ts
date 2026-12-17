@@ -1,6 +1,8 @@
 /**
- * What `mod-chain`'s `getTransaction`, `getBlock` and `getHead` answer (`./routes.ts`; `getBlocks`' is `./blocks.ts`), each read at the request's committed height and stating it
- * with its block hash (`height`, `hash`), as the routes of `mod-unshielded` do. Nothing above that height is shown.
+ * What `mod-chain`'s `getTransaction`, `getBlock` and `getHead` answer (`./routes.ts`; `getBlocks`' is `./blocks.ts`),
+ * each read at the request's committed height and showing nothing above it. The core gives that height and its block
+ * hash in the answer's `X-Umbra-Height` and `X-Umbra-Hash` headers; only `getHead`, whose answer they are, gives them
+ * in the body.
  *
  * - **A transaction by hash** is every stored transaction with that hash, by height then index: a hash may name two
  *   (Preprod holds one 86-byte transaction at heights 232,486 and 232,495), and none is an empty list.
@@ -17,6 +19,7 @@
  */
 
 import { parentHashAt } from "../../backbone/core-block-commit/sql.js";
+import type { ContractStateReader } from "../../backbone/core-contract-states/read.js";
 import { invalidRequest, type RouteContext, RouteError } from "../../modules/route.js";
 import type { BlockRecord, BlockRequest, BlockResponse, BlockTransaction, HeadResponse, SegmentResult, TransactionRequest, TransactionResponse } from "./schemas.js";
 import {
@@ -46,6 +49,11 @@ export interface ChainRouteOptions {
    * provides `unshielded-outputs` and the network names none.
    */
   readonly addressPrefix: string | null;
+  /**
+   * Loads the contract states of `getBlocks`' part `contracts` from their stored nodes, refusing one over its bound
+   * with a `RangeError`: the process's shared `ContractStateReader` unless given.
+   */
+  readonly states?: Pick<ContractStateReader, "load">;
 }
 
 /** Bytes as a route writes them: `0x` and lowercase hex. */
@@ -79,13 +87,11 @@ function segmentsByTransaction(rows: readonly SegmentRow[]): Map<string, Segment
 }
 
 /** The handler of `getTransaction`: every stored transaction with the hash, at or below the read's height. */
-export async function selectTransaction(options: ChainRouteOptions, input: TransactionRequest, { read, height, hash }: RouteContext): Promise<TransactionResponse> {
+export async function selectTransaction(options: ChainRouteOptions, input: TransactionRequest, { read, height }: RouteContext): Promise<TransactionResponse> {
   const txHash = bytesOf(input.hash);
   const rows = await transactionsByHash(read, txHash, height);
   const segments = options.segments && rows.length > 0 ? segmentsByTransaction(await segmentsByHash(read, txHash, height)) : undefined;
   return {
-    height,
-    hash,
     transactions: rows.map((row) => ({
       height: row.height,
       txIndex: row.txIndex,
@@ -147,7 +153,7 @@ export async function selectBlock(options: ChainRouteOptions, input: BlockReques
     block = await blockByHash(context.read, bytesOf(input.hash as string), context.height);
     if (block === undefined) throw noBlock("hash: no stored block has it");
   }
-  return { height: context.height, hash: context.hash, block: await blockRecord(options, block, context) };
+  return { block: await blockRecord(options, block, context) };
 }
 
 /** The handler of `getHead`: the read's committed block, its hash, time and protocol version. */

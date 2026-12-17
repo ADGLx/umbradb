@@ -1,20 +1,34 @@
 /**
  * What `getBlocks` answers (`./routes.ts`): a range of blocks, each with its header and transactions as `getBlock`
- * gives them and the parts the request names, all read at the request's committed height.
+ * gives them and the parts the request names, all read at the request's committed height. That height and its block
+ * hash are in the answer's `X-Umbra-Height` and `X-Umbra-Hash` headers, not in the body.
  *
  * - **The span** runs from `from` to the smallest of `to` (the committed height without it), the committed height and
  *   `from + range.heights − 1`, `range` being the core's bounds in the route's context; then it is cut where a part's
  *   core module was not active (`./parts.ts`).
  * - **The reads**: one statement per table for the whole span, by height on each table's primary key or on an index
  *   the module declares (`./sql.ts`).
- * - **The parts**: `zswap` (each block's zswap inputs and outputs), `zswap-root` (the commitment tree's root and size
- *   after the block, from its last row at or below it) and `unshielded` (the outputs created and spent, owners as
- *   Bech32m addresses of the instance's network). For `skip=empty`, `zswap-root` has nothing at a block where the tree
- *   has no row of its own.
+ * - **The parts**: `contracts` (each block's contract actions and its contracts' states, see below), `zswap` (each
+ *   block's zswap inputs and outputs), `zswap-root` (the commitment tree's root and size after the block, from its last
+ *   row at or below it) and `unshielded` (the outputs created and spent, owners as Bech32m addresses of the instance's
+ *   network). For `skip=empty`, `zswap-root` has nothing at a block where the tree has no row of its own.
+ * - **`contracts`**: `actions` are the chain's contract events of the block, each with the regular transaction at its
+ *   height and phase, whose stored hash must be the event's; `states` are, by contract address, the state after the
+ *   block of each contract `core_contract_states` has a row for at the block (`txIndex` null), or, where
+ *   `core-contract-tx-states` provided its item at the block by the configuration history, the state after each
+ *   transaction that touched it, in transaction order (`perTransaction` true). A contract with an end-of-block row and
+ *   no row of its own there (only actions that did not apply named it) gets its end-of-block state. Where that module
+ *   was not active the block gets the end-of-block states: it does not cut the span. With `contract`, both lists hold
+ *   only those contracts. A state's bytes are loaded only for a block given; a ledger 8 state is not loaded
+ *   (`refused` `ledger-v8`), nor one past the state reader's bound (`too-large`).
  * - **The byte bound**: the blocks are written in height order, and the answer stops after the block with which its
  *   UTF-8 length reaches `range.bytes`: the whole answer as the output schema writes it, ending at that block (its
- *   `height`, `hash`, `from`, `to`, `next`, the blocks and the commas between them). So an answer passes `range.bytes`
- *   by at most its last block, and it holds at least one block.
+ *   `from`, `to`, `next`, the blocks and the commas between them). So an answer passes `range.bytes`
+ *   by at most its last block, and it holds at least one block. A block is given with every state the bound allows or
+ *   not at all: where the answer up to a state about to be written has reached `range.bytes`, a block after the
+ *   answer's first is left out and the answer ends at the block given before it, so `next` leads to it. Only the
+ *   answer's first block, which must be given, has that state and its later ones without bytes (`refused`
+ *   `answer-full`): a block whose states pass `range.bytes` by themselves.
  * - **`skip=empty`** leaves out each block with no transaction and nothing in the requested parts, except the span's
  *   last block; the byte bound counts only the blocks given.
  * - **`to`** is the last height given, and **`next`** the height after it, or null when `to` is the request's `to`
@@ -26,15 +40,21 @@
 
 import { z } from "zod";
 import { parentHashAt } from "../../backbone/core-block-commit/sql.js";
+import { type ContractStateRef, sharedContractStateReader } from "../../backbone/core-contract-states/read.js";
+import { CONTRACT_TX_STATES_ITEM } from "../../backbone/core-contract-tx-states/core-contract-tx-states.js";
+import type { LedgerName } from "../../ledger/types.js";
 import { invalidRequest, type RouteContext, RouteError } from "../../modules/route.js";
 import { blockTimeText, type ChainRouteOptions, hex0x } from "./handlers.js";
 import { encodeUnshieldedAddress } from "../../helpers/bech32m.js";
-import { coveredEnd, PART_NEEDS, type PartNeed, unservedPart } from "./parts.js";
+import { activeHeights, coveredEnd, PART_NEEDS, type PartNeed, unservedPart } from "./parts.js";
 import {
   BLOCK_PARTS,
   type BlockPart,
   type BlocksRequest,
   BlocksResponse,
+  type ContractAction,
+  ContractStateEntry,
+  type ContractsPart,
   MAX_CONTRACT_FILTER,
   RangeBlock,
   type SegmentResult,
@@ -45,6 +65,10 @@ import {
 import {
   type BlockRow,
   blocksIn,
+  contractActionsIn,
+  contractStatesIn,
+  type ContractTxStateRow,
+  contractTxStatesIn,
   segmentsIn,
   type TransactionRow,
   transactionsIn,
@@ -166,6 +190,95 @@ async function unshieldedSpan(read: RouteContext["read"], from: bigint, end: big
   };
 }
 
+/** A state a block's `contracts` part gives: the contract, the transaction it is after (null: the block), where it is. */
+interface StateToGive {
+  readonly address: string;
+  readonly txIndex: number | null;
+  readonly ref: ContractStateRef;
+}
+
+/** A block's `contracts` part before its states' bytes are loaded. */
+interface ContractsPlan {
+  readonly perTransaction: boolean;
+  readonly actions: ContractAction[];
+  readonly states: StateToGive[];
+}
+
+/** The part `contracts` for the span (see the module comment): what each block holds, before any state is loaded. */
+interface ContractsSpan {
+  empty(height: bigint): boolean;
+  plan(height: bigint): Promise<ContractsPlan>;
+}
+
+/**
+ * The part `contracts` for the span from `from` to `end`, of `addresses` only when given: one statement for each of its
+ * tables, whatever the number of contracts. The states after each transaction are read only where a part of the
+ * process provides their item, and given at the heights the configuration history says it was provided.
+ */
+async function contractsSpan(
+  options: ChainRouteOptions,
+  read: RouteContext["read"],
+  from: bigint,
+  end: bigint,
+  addresses: readonly Uint8Array[] | undefined,
+): Promise<ContractsSpan> {
+  const actions = byHeight(await contractActionsIn(read, from, end, addresses));
+  const states = byHeight(await contractStatesIn(read, from, end, addresses));
+  const recorded = options.provided(CONTRACT_TX_STATES_ITEM) ? await activeHeights(read, CONTRACT_TX_STATES_ITEM) : () => false;
+  let anyRecorded = false;
+  for (let height = from; height <= end && !anyRecorded; height++) anyRecorded = recorded(height);
+  const steps = anyRecorded ? byHeight(await contractTxStatesIn(read, from, end, addresses)) : new Map<bigint, ContractTxStateRow[]>();
+  return {
+    empty: (height) => !actions.has(height) && !states.has(height),
+    async plan(height) {
+      const given = (actions.get(height) ?? []).map((row): ContractAction => {
+        if (row.txIndex === null || row.storedHash === null || !Buffer.from(row.storedHash).equals(Buffer.from(row.txHash))) {
+          throw new Error(`mod-chain: the contract action at height ${height}, event ${row.eventIndex}, names no stored regular transaction with its hash`);
+        }
+        return { txIndex: row.txIndex, eventIndex: row.eventIndex, kind: row.kind, address: hex0x(row.address) };
+      });
+      const ends: StateToGive[] = (states.get(height) ?? []).map((row) => {
+        if (row.ledger === null) throw new Error(`mod-chain: block ${height} has no runtimes row at or below it in core_block_commit.runtimes`);
+        return { address: hex0x(row.address), txIndex: null, ref: { height, ledger: row.ledger as LedgerName, key: row.stateKey } };
+      });
+      if (!recorded(height)) return { perTransaction: false, actions: given, states: ends };
+      // Each contract's rows after its transactions, in transaction order, replace its end-of-block entry, which stays
+      // where it has none; they are at the same height, so of the same ledger.
+      const byContract = new Map<string, ContractTxStateRow[]>();
+      for (const row of steps.get(height) ?? []) {
+        const address = hex0x(row.address);
+        byContract.set(address, [...(byContract.get(address) ?? []), row]);
+      }
+      const out: StateToGive[] = [];
+      for (const entry of ends) {
+        const rows = byContract.get(entry.address);
+        byContract.delete(entry.address);
+        if (rows === undefined) out.push(entry);
+        else for (const row of rows) out.push({ address: entry.address, txIndex: row.txIndex, ref: { ...entry.ref, key: row.stateKey } });
+      }
+      const orphan = byContract.keys().next();
+      if (!orphan.done) throw new Error(`mod-chain: contract ${orphan.value} has a state after a transaction at height ${height} and no state after the block`);
+      return { perTransaction: true, actions: given, states: out };
+    },
+  };
+}
+
+/**
+ * The entry of `state`: its bytes loaded with `states`, or none with the reason: a ledger 8 state, which is not loaded;
+ * `full`, the answer having reached its byte bound; a state the loader refuses as over its bound (a `RangeError`).
+ */
+async function stateEntry(states: NonNullable<ChainRouteOptions["states"]>, read: RouteContext["read"], state: StateToGive, full: boolean): Promise<ContractStateEntry> {
+  const entry = { address: state.address, txIndex: state.txIndex, ledger: state.ref.ledger };
+  if (state.ref.ledger === "v8") return { ...entry, state: null, refused: "ledger-v8" };
+  if (full) return { ...entry, state: null, refused: "answer-full" };
+  try {
+    return { ...entry, state: hex0x(await states.load(read, state.ref)) };
+  } catch (error) {
+    if (error instanceof RangeError) return { ...entry, state: null, refused: "too-large" };
+    throw error;
+  }
+}
+
 /** The UTF-8 length of `value` as `schema` writes it, in JSON with no whitespace. */
 const writtenLength = (schema: z.ZodType, value: unknown): number => Buffer.byteLength(JSON.stringify(z.encode(schema, value as never)), "utf8");
 
@@ -189,8 +302,8 @@ function protocolVersionOf(block: BlockRow): number {
 /** The handler of `getBlocks` (see the module comment). */
 export async function selectBlocks(options: ChainRouteOptions, input: BlocksRequest, context: RouteContext): Promise<BlocksResponse> {
   const parts = partsOf(input.include);
-  const contracts = contractsOf(input.contract);
-  if (contracts !== undefined && !parts.includes("contracts")) throw invalidRequest("contract: given without include=contracts");
+  const filter = contractsOf(input.contract);
+  if (filter !== undefined && !parts.includes("contracts")) throw invalidRequest("contract: given without include=contracts");
   const { from } = input;
   if (input.to !== undefined && from > input.to) throw invalidRequest("from: above to");
   const { read, height: committed, range } = context;
@@ -219,6 +332,9 @@ export async function selectBlocks(options: ChainRouteOptions, input: BlocksRequ
   if (parentOfFirst === null) throw new Error(`mod-chain: block ${from} has no parent hash stored`);
   const transactions = byHeight(await transactionsIn(read, from, end));
   const segments = options.segments ? byHeight(await segmentsIn(read, from, end)) : undefined;
+  const contracts = parts.includes("contracts")
+    ? await contractsSpan(options, read, from, end, filter?.map((address) => Uint8Array.from(Buffer.from(address.slice(2), "hex"))))
+    : undefined;
   const zswap = parts.includes("zswap") ? await zswapSpan(read, from, end) : undefined;
   const zswapRoot = parts.includes("zswap-root") ? await zswapRootSpan(read, from, end) : undefined;
   let unshielded: PartSpan<UnshieldedPart> | undefined;
@@ -229,28 +345,33 @@ export async function selectBlocks(options: ChainRouteOptions, input: BlocksRequ
 
   /** The answer that ends at block `to`, its blocks left out: `[]` holds them, with a comma between two. */
   const answerEndingAt = (to: bigint, blocks: RangeBlock[]): BlocksResponse => ({
-    height: committed,
-    hash: context.hash,
     from,
     to,
     next: to === asked ? null : to + 1n,
     blocks,
   });
+  const states = options.states ?? sharedContractStateReader();
   const given: RangeBlock[] = [];
   let blockBytes = 0;
   let parentHash = parentOfFirst;
   for (const block of blocks) {
+    const parent = parentHash;
+    parentHash = block.hash;
     const rows: readonly TransactionRow[] = transactions.get(block.height) ?? [];
+    const empty = rows.length === 0 && [contracts, zswap, unshielded, zswapRoot].every((part) => part === undefined || part.empty(block.height));
+    if (input.skip === "empty" && empty && block.height !== end) continue;
     const results = new Map<number, SegmentResult[]>();
     for (const row of segments?.get(block.height) ?? []) {
       let list = results.get(row.txIndex);
       if (list === undefined) results.set(row.txIndex, (list = []));
       list.push({ segment: row.segment, success: row.success });
     }
+    const plan = contracts === undefined ? undefined : await contracts.plan(block.height);
+    const part: ContractsPart | undefined = plan === undefined ? undefined : { perTransaction: plan.perTransaction, actions: plan.actions, states: [] };
     const written: RangeBlock = {
       height: block.height,
       hash: hex0x(block.hash),
-      parentHash: hex0x(parentHash),
+      parentHash: hex0x(parent),
       blockTime: blockTimeText(block.blockTimeMs),
       protocolVersion: protocolVersionOf(block),
       transactions: rows.map((row) => ({
@@ -261,17 +382,33 @@ export async function selectBlocks(options: ChainRouteOptions, input: BlocksRequ
         outcome: row.outcome,
         segments: segments === undefined ? null : (results.get(row.txIndex) ?? []),
       })),
+      ...(part === undefined ? {} : { contracts: part }),
       ...(zswap === undefined ? {} : { zswap: zswap.at(block.height) }),
       ...(unshielded === undefined ? {} : { unshielded: unshielded.at(block.height) }),
       ...(zswapRoot === undefined ? {} : { zswapRoot: zswapRoot.at(block.height) }),
     };
-    parentHash = block.hash;
-    const empty = rows.length === 0 && [zswap, unshielded, zswapRoot].every((part) => part === undefined || part.empty(block.height));
-    if (input.skip === "empty" && empty && block.height !== end) continue;
+    // The answer that would end at this block, up to here: its envelope, the blocks before it with their commas, and
+    // this block with no state yet.
+    const before = writtenLength(BlocksResponse, answerEndingAt(block.height, [])) + blockBytes + given.length;
+    let whole = true;
+    if (plan !== undefined && part !== undefined) {
+      let upToState = before + writtenLength(RangeBlock, written);
+      for (const state of plan.states) {
+        const entry = await stateEntry(states, read, state, upToState >= range.bytes);
+        // A block after the answer's first is not given with a state the byte bound left out: the answer ends before it.
+        if (entry.refused === "answer-full" && given.length > 0) {
+          whole = false;
+          break;
+        }
+        upToState += writtenLength(ContractStateEntry, entry) + (part.states.length > 0 ? 1 : 0);
+        part.states.push(entry);
+      }
+    }
+    if (!whole) break;
     given.push(written);
-    blockBytes += writtenLength(RangeBlock, written);
-    const answerBytes = writtenLength(BlocksResponse, answerEndingAt(block.height, [])) + blockBytes + (given.length - 1);
-    if (answerBytes >= range.bytes) break;
+    const length = writtenLength(RangeBlock, written);
+    blockBytes += length;
+    if (before + length >= range.bytes) break;
   }
 
   return answerEndingAt((given.at(-1) as RangeBlock).height, given);
