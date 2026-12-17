@@ -158,7 +158,7 @@ describe.each(BACKENDS)("mod-contracts' getState and getDeploy on $name", (backe
   /** `route`'s answer to `input` read at committed height `at`, as its output schema writes it. */
   const ask = (route: AnyRoute, input: Record<string, unknown>, at = HEAD) =>
     db.read(async (read) => {
-      const answer = await route.handle(route.input.parse(input) as never, { read, height: at, hash: hex(blockHash(at)) });
+      const answer = await route.handle(route.input.parse(input) as never, { read, height: at, hash: hex(blockHash(at)), queueWrite: () => { throw new Error("the route wrote"); } });
       return z.encode(route.output as z.ZodType, answer) as Record<string, unknown>;
     });
   /** The refusal of `route` for `input`. */
