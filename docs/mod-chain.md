@@ -164,10 +164,13 @@ range at a time and continues from `next`.
 - **The bounds are the core's.** An answer covers `from` up to the smallest of `to`, the committed height and
   `from + apiRangeHeights − 1`, and stops after the block with which its UTF-8 length (the whole answer ending at
   that block: its fields, its blocks and the commas between them) reaches `apiRangeBytes`. So no answer passes
-  `apiRangeBytes` by more than its last block, and it always holds at least one block. Within a block, once the
-  answer up to a contract state reaches `apiRangeBytes`, that state and the block's later ones are given without their
-  bytes (`refused` `answer-full`). Both are settings of the `core` entry (1,000 heights and 16 MiB by default); the
-  module holds no limit of its own.
+  `apiRangeBytes` by more than its last block, and it always holds at least one block. A block comes with all its
+  contract states or not at all: where the answer reaches `apiRangeBytes` before one of a block's states, that block
+  is left out and the answer ends at the block given before it, so a client that follows `next` gets the block whole.
+  The one exception is the answer's first block, which is always given: there, that state and the block's later ones
+  come without their bytes (`refused` `answer-full`). So `answer-full` marks a block whose states pass `apiRangeBytes`
+  by themselves, and the client asks for that block again with `contract`. Both bounds are settings of the `core`
+  entry (1,000 heights and 16 MiB by default); the module holds no limit of its own.
 - **`to` and `next`.** `to` is the last height given, and `next` the height after it, or `null` when `to` is the
   request's `to` (the committed height when the request gives none). A client asks again from `next`; a `next` above
   the committed height is answered once `getHead` passes it.
@@ -234,7 +237,7 @@ range at a time and continues from `next`.
   state's tagged serialization as `ContractState.serialize` gives it, in `0x` hex, as `mod-contracts`' `getState`
   gives it. Without its bytes, `state` is `null` and `refused` says why: `ledger-v8` (a ledger 8 state, which is not
   loaded), `too-large` (over the state reader's bound, 16 MiB of nodes), `answer-full` (the answer reached
-  `apiRangeBytes` before it). `mod-contracts`' `getState` serves the state after a block only: a refused entry's
+  `apiRangeBytes` before it, in the answer's first block only). `mod-contracts`' `getState` serves the state after a block only: a refused entry's
   state after the block (`txIndex` null, or the block's last transaction for the contract) is read through `getState`
   at the block's height; a refused state after an earlier transaction of the block has no other route yet.
 - **`contract`** keeps only the actions and states of the contracts it names.

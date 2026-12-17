@@ -231,7 +231,7 @@ export const ContractStateEntry = z.strictObject({
   ledger: z.string().describe("the ledger version the state's bytes decode with (v9)"),
   state: hexBytes().nullable().describe("the state's tagged serialization, as ContractState.serialize gives it; null when refused"),
   refused: StateRefusal.optional().describe(
-    "only with state null: too-large (over the state reader's bound), ledger-v8 (a ledger 8 state, which is not loaded), answer-full (the answer reached apiRangeBytes before this state). A refused state after the block (txIndex null, or the block's last transaction for the contract) is read through mod-contracts' getState at the block's height; a refused state after an earlier transaction of the block has no other route yet.",
+    "only with state null: too-large (over the state reader's bound), ledger-v8 (a ledger 8 state, which is not loaded), answer-full (the answer reached apiRangeBytes before this state; only in the answer's first block, a later block being left for the next answer). A refused state after the block (txIndex null, or the block's last transaction for the contract) is read through mod-contracts' getState at the block's height; a refused state after an earlier transaction of the block has no other route yet.",
   ),
 });
 export type ContractStateEntry = z.output<typeof ContractStateEntry>;

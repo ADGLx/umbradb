@@ -215,11 +215,19 @@ describe.each(PROCESS_BACKENDS)("mod-chain's getBlocks part contracts through th
     expect(small!.answer).toEqual({ ...full, blocks: [{ ...full.blocks[0], contracts: { ...full.blocks[0].contracts, states: refused("too-large") } }] });
   }, PATIENCE_MS * 2);
 
-  it("FR-021, FR-032, SC-003: within a block, each state reached once the answer's written bytes reach the bound is answer-full, and the counted size is the written answer's length", async () => {
+  it("FR-021, FR-032, SC-003: within the answer's first block, each state reached once the answer's written bytes reach the bound is answer-full; a later block the bound would cut is left for the next answer; the counted size is the written answer's length", async () => {
     const expected = await scenario();
     // First the answer that ends at block 2 of the request below (to 2, next 3), to measure it.
     const ask = { from: "2", to: "4", include: "contracts" };
-    const [first] = await answers(expected, { start: 0 }, [{ input: ask, range: { heights: 1, bytes: DEFAULT_RANGE_BOUNDS.bytes } }]);
+    // And the answers to measure a later block with: blocks 1 and 2 of a request from 1, block 1 alone, and blocks 2
+    // and 4 of the request that skips the empty block 3.
+    const fromOne = { from: "1", to: "4", include: "contracts" };
+    const [first, firstTwo, firstOne, firstSkipped] = await answers(expected, { start: 0 }, [
+      { input: ask, range: { heights: 1, bytes: DEFAULT_RANGE_BOUNDS.bytes } },
+      { input: fromOne, range: { heights: 2, bytes: DEFAULT_RANGE_BOUNDS.bytes } },
+      { input: fromOne, range: { heights: 1, bytes: DEFAULT_RANGE_BOUNDS.bytes } },
+      { input: { ...ask, skip: "empty" } },
+    ]);
     const full = first!.answer;
     const states = full.blocks[0].contracts.states as any[];
     const withStates = (list: unknown[]) => ({ ...full, blocks: [{ ...full.blocks[0], contracts: { ...full.blocks[0].contracts, states: list } }] });
@@ -230,8 +238,28 @@ describe.each(PROCESS_BACKENDS)("mod-chain's getBlocks part contracts through th
     expect(written(full)).toBe(none + states.reduce((sum, state) => sum + written(state), 0) + states.length - 1);
     const answerFull = (from: number) => states.map((state, i) => (i < from ? state : { ...state, state: null, refused: "answer-full" }));
     const bounds = [1, none, none + 1, one + 1, written(full), written(full) + 1];
-    const got = await answers(expected, { start: 0 }, bounds.map((bytes) => ({ input: ask, range: { heights: 1_000, bytes } })));
-    const [b1, bNone, bNonePlus, bOnePlus, bFull, bAbove] = got.map((entry) => entry.answer);
+    // A later block: block 2 as the second of the answer from 1, its length with no state and up to its last state.
+    const [two, oneBlock, skipped] = [firstTwo!.answer, firstOne!.answer, firstSkipped!.answer];
+    expect(two.blocks.map((block: any) => block.height)).toEqual(["1", "2"]);
+    expect(two.blocks[1]).toEqual(full.blocks[0]);
+    expect([oneBlock.to, oneBlock.next]).toEqual(["1", "2"]);
+    expect(skipped.blocks.map((block: any) => block.height)).toEqual(["2", "4"]);
+    const withoutLastStates = (answer: any) => ({ ...answer, blocks: answer.blocks.map((block: any, i: number) => (i < answer.blocks.length - 1 ? block : { ...block, contracts: { ...block.contracts, states: [] } })) });
+    const noneTwo = written(withoutLastStates(two));
+    const upToLast = noneTwo + states.slice(0, -1).reduce((sum, state) => sum + written(state), 0) + states.length - 2;
+    const noneFour = written(withoutLastStates(skipped));
+    expect(skipped.blocks[1].contracts.states).toHaveLength(1);
+    const later: Ask[] = [
+      { input: fromOne, range: { heights: 1_000, bytes: noneTwo } },
+      { input: fromOne, range: { heights: 1_000, bytes: upToLast } },
+      { input: fromOne, range: { heights: 1_000, bytes: upToLast + 1 } },
+      { input: ask, range: { heights: 1_000, bytes: upToLast } },
+      { input: { ...ask, skip: "empty" }, range: { heights: 1_000, bytes: noneFour } },
+      { input: { ...ask, skip: "empty" }, range: { heights: 1_000, bytes: noneFour + 1 } },
+    ];
+    const got = await answers(expected, { start: 0 }, [...bounds.map((bytes): Ask => ({ input: ask, range: { heights: 1_000, bytes } })), ...later]);
+    for (const entry of got) expect(entry.error).toBeUndefined();
+    const [b1, bNone, bNonePlus, bOnePlus, bFull, bAbove, cutAtNone, cutAtLast, notCut, fromNext, cutSkipped, notCutSkipped] = got.map((entry) => entry.answer);
     // Reached before any state: every state answer-full; the answer stops after block 2.
     expect([full.to, full.next]).toEqual(["2", "3"]);
     for (const answer of [b1, bNone]) expect(answer).toEqual(withStates(answerFull(0)));
@@ -243,6 +271,17 @@ describe.each(PROCESS_BACKENDS)("mod-chain's getBlocks part contracts through th
     expect(written(bFull)).toBe(written(full));
     // One byte more: block 3 is given too.
     expect(bAbove.blocks.map((block: any) => block.height)).toEqual(["2", "3"]);
+
+    // Block 2 as the answer's second block: the bound reached before any of its states, or before its last one, leaves
+    // the whole block out, and the answer is the one that ends at block 1, whose next is 2.
+    for (const answer of [cutAtNone, cutAtLast]) expect(answer).toEqual(oneBlock);
+    // Under the bound before its last state: the block is given with every state.
+    expect(notCut).toEqual(two);
+    // The request from that next, under the same bound, starts with block 2 whole.
+    expect(fromNext.blocks[0]).toEqual(full.blocks[0]);
+    // With skip=empty the answer ends at the last block given, 2, though block 3 was passed over; one byte more gives 4.
+    expect(cutSkipped).toEqual(full);
+    expect(notCutSkipped).toEqual(skipped);
   }, PATIENCE_MS * 3);
 
   it("FR-031: with the module active, a contract the block's state row names but no transaction touched gets its state after the block, txIndex null, and perTransaction stays true", async () => {

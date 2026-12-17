@@ -23,9 +23,11 @@
  * - **The byte bound**: the blocks are written in height order, and the answer stops after the block with which its
  *   UTF-8 length reaches `range.bytes`: the whole answer as the output schema writes it, ending at that block (its
  *   `height`, `hash`, `from`, `to`, `next`, the blocks and the commas between them). So an answer passes `range.bytes`
- *   by at most its last block, and it holds at least one block. Within a block, once the answer up to the state about
- *   to be written reaches `range.bytes`, that state and the block's later ones are given without bytes (`refused`
- *   `answer-full`).
+ *   by at most its last block, and it holds at least one block. A block is given with every state the bound allows or
+ *   not at all: where the answer up to a state about to be written has reached `range.bytes`, a block after the
+ *   answer's first is left out and the answer ends at the block given before it, so `next` leads to it. Only the
+ *   answer's first block, which must be given, has that state and its later ones without bytes (`refused`
+ *   `answer-full`): a block whose states pass `range.bytes` by themselves.
  * - **`skip=empty`** leaves out each block with no transaction and nothing in the requested parts, except the span's
  *   last block; the byte bound counts only the blocks given.
  * - **`to`** is the last height given, and **`next`** the height after it, or null when `to` is the request's `to`
@@ -389,14 +391,21 @@ export async function selectBlocks(options: ChainRouteOptions, input: BlocksRequ
     // The answer that would end at this block, up to here: its envelope, the blocks before it with their commas, and
     // this block with no state yet.
     const before = writtenLength(BlocksResponse, answerEndingAt(block.height, [])) + blockBytes + given.length;
+    let whole = true;
     if (plan !== undefined && part !== undefined) {
       let upToState = before + writtenLength(RangeBlock, written);
       for (const state of plan.states) {
         const entry = await stateEntry(states, read, state, upToState >= range.bytes);
+        // A block after the answer's first is not given with a state the byte bound left out: the answer ends before it.
+        if (entry.refused === "answer-full" && given.length > 0) {
+          whole = false;
+          break;
+        }
         upToState += writtenLength(ContractStateEntry, entry) + (part.states.length > 0 ? 1 : 0);
         part.states.push(entry);
       }
     }
+    if (!whole) break;
     given.push(written);
     const length = writtenLength(RangeBlock, written);
     blockBytes += length;
