@@ -305,6 +305,27 @@ MOD_UNSHIELDED.entry({ start: 0, config: {} }),
 - **Size.** One row per output the chain ever created, spent or not, with two indexes by owner. The table is not
   partitioned by height.
 
+## Transactions, blocks and the head: `mod-chain`
+
+`mod-chain`, a public feature module, serves a transaction by its hash, a block by its height or hash, and the head
+on the module API (`listen.api`), in [mod-chain.md](mod-chain.md). It needs `core-block-parsed`, and
+`core-ledger-state` for each transaction's segment results. The configuration file imports `MOD_CHAIN` from `umbradb`,
+lists it in its `modules` export, and adds its entry with the core modules', from the same height:
+
+```ts
+export const modules = [MOD_CHAIN];
+// in `entries`, each from the same start:
+CORE_CHAIN_EVENTS.entry({ start, config: {} }),
+CORE_BLOCK_PARSED.entry({ start, config: {} }),
+CORE_LEDGER_STATE.entry({ start, config: {} }), // optional: segment results
+MOD_CHAIN.entry({ start, config: {} }),
+```
+
+- **Start it with `core-block-parsed`.** Below its own first height the module cannot tell a block that was not
+  parsed from an empty one, and answers `transactions: null` there.
+- **One index.** At startup UmbraDB builds the index the module declares on `core_block_parsed.transactions (tx_hash)`;
+  a database that ran without the module gets it at its first start with it.
+
 ## Web pages on another origin: `apiCorsOrigins`
 
 A browser lets a page call a server of another origin only when the server's answers allow the page's origin (CORS).
