@@ -1470,7 +1470,10 @@ and transactions) and `GET /mod-chain/v1/head` ([docs/mod-chain.md](mod-chain.md
 `chain-identity` and `block-parsed` (so `core-block-parsed` runs where it runs), and may use `segment-results`
 (`core-ledger-state`): without it every `segments` is null. It owns no table and declares one index on a core table,
 `core_block_parsed.transactions (tx_hash)` (`tableIndexes`, §7), not unique. Start it at `core-block-parsed`'s first
-height: below its own first height it answers a block with no transaction row with `transactions: null`.
+height: below its own first height it answers a block with no transaction row with `transactions: null`. It also
+answers the official indexer's GraphQL path, `POST` and `GET /api/<version>/graphql`, with one GraphQL error that names
+what to use instead (raw HTTP handlers, `api.http`); the core closes a GraphQL WebSocket client with the same text
+(A.5).
 
 ### `mod-shielded`: private shielded sync
 
@@ -1708,4 +1711,7 @@ read-only. Settings (operational): `chainId`, `chainName`, `nativeCurrency` and 
   `height` the committed one); then `height` (`height`, `hash`, `messages`: `{ topic, value }`) for every committed
   height; `unsubscribe` (`topics`) is answered `unsubscribed`, and stops the frames once no topic is left (`[]` stops a
   heights-only subscription); what cannot be done, `error`. A message has at
-  most 64 KiB.
+  most 64 KiB. An upgrade that offers the GraphQL subprotocol `graphql-transport-ws` or `graphql-ws` is completed with
+  the first of those offered and closed at once with code 4400 and the text `UmbraDB does not serve the Midnight
+  indexer GraphQL API. Use the UmbraDB public data provider instead.`; an upgrade offering other subprotocols is
+  answered with the first offered.

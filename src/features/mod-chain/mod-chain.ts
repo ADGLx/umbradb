@@ -11,6 +11,9 @@
  * - **Requires** the core's `blocks` (`core_block_commit.blocks` and `runtimes`), `chain-identity` (block S's parent
  *   hash) and `core-block-parsed`'s table item `block-parsed` (`core_block_parsed.transactions`, with each outcome).
  *   **May use** `core-ledger-state`'s `segment-results`: without it every `segments` is null.
+ * - **The GraphQL path**, `POST` and `GET /api/:version/graphql` (raw HTTP handlers, `./graphql.ts`): every request
+ *   is answered with one GraphQL error naming what to use instead, so a client built for the official indexer's
+ *   GraphQL API fails at once with a plain message. An instance a wallet reports as its `indexerUri` runs this module.
  * - **One index** on a core table, declared through `tableIndexes`: `core_block_parsed.transactions (tx_hash)`, not
  *   unique, since one hash may be stored at two heights.
  * - **Holds no state**: no table, no migration, no setting, and it may start at any height. Below its own first height
@@ -24,6 +27,7 @@ import { BLOCK_PARSED_ITEM } from "../../backbone/core-block-parsed/core-block-p
 import { SEGMENT_RESULTS_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
 import { UMBRADB_VERSION } from "../../config/build.js";
 import { defineModule } from "../../modules/declaration.js";
+import { registerGraphqlRefusal } from "./graphql.js";
 import { routesOf } from "./routes.js";
 
 /** The module's id. */
@@ -49,6 +53,7 @@ export const MOD_CHAIN = defineModule({
       api.route(getTransaction);
       api.route(getBlock);
       api.route(getHead);
+      registerGraphqlRefusal(api);
     },
   },
 });

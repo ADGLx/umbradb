@@ -100,6 +100,11 @@ adheres to [Semantic Versioning](https://semver.org/).
   transaction with a hash, by height, with its block, protocol version, kind, size, outcome and segment results),
   `GET /mod-chain/v1/block?height=` or `?hash=` (a block's header and transactions) and `GET /mod-chain/v1/head`
   ([docs/mod-chain.md](docs/mod-chain.md)). It declares an index on `core_block_parsed.transactions (tx_hash)`.
+- A GraphQL client pointed at UmbraDB fails at once with one plain message: `mod-chain` answers `POST` and
+  `GET /api/<version>/graphql` with status 200 and one GraphQL error (`UMBRADB_GRAPHQL_NOT_IMPLEMENTED`), and the
+  module API's WebSocket listener completes an upgrade offering `graphql-transport-ws` or `graphql-ws` with that
+  subprotocol and closes it with code 4400 and the same text. An upgrade offering other subprotocols is answered with
+  the first offered, as before.
 - Unshielded outputs by address, in two modules. `core-unshielded` (`CORE_UNSHIELDED`, a core module, off by default,
   from height 0 only) keeps one row per unshielded output in `core_unshielded.outputs`, inserted when the output is
   created and updated once when it is spent, and refuses a block whose spend matches no unspent row or whose created

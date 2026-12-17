@@ -14,6 +14,8 @@ its block, outcome and segment results.
   | `getHead` | `GET /mod-chain/v1/head` |
 
   They are listed in `/openapi.json` (with `apiDocs` on). Implementation: `src/features/mod-chain/`.
+- **The GraphQL path**, `POST` and `GET /api/<version>/graphql`: a GraphQL client pointed at UmbraDB fails at once with
+  a plain message ([below](#a-graphql-client)).
 - **A feature module:** it owns no table, has no setting and may start at any height. It reads the core's tables:
 
   | Item it requires | Core module | What each answer reads |
@@ -120,6 +122,37 @@ The committed height a read sees, its block hash, time and protocol version.
 // GET /mod-chain/v1/head
 { "height": "3705915", "hash": "0x91aa…03", "blockTime": "2026-12-08T10:41:30Z", "protocolVersion": 2001100 }
 ```
+
+## A GraphQL client
+
+A client built for the official Midnight indexer's GraphQL API (midnight-js's `indexerPublicDataProvider`,
+effectstream's batcher) that is pointed at UmbraDB gets one plain error naming what to use instead, over HTTP and over
+WebSocket. UmbraDB serves no part of that API.
+
+| Where | Answer |
+|---|---|
+| `POST` or `GET /api/<version>/graphql` (`mod-chain`'s, `/api/v4/graphql` and its alias `/api/v3/graphql` among them) | status 200, `Content-Type: application/json; charset=utf-8`, the body below, whatever the query, variables, operation name or headers; nothing is read |
+| A WebSocket upgrade offering `graphql-transport-ws` or `graphql-ws`, at any path (the core's) | completed with the first of those offered, then closed at once with code 4400 and the same text; no subscription is made |
+
+```jsonc
+// POST /api/v4/graphql  {"query":"query { block { protocolVersion } }"}
+{ "errors": [ {
+    "message": "UmbraDB does not serve the Midnight indexer GraphQL API. Use the UmbraDB public data provider instead.",
+    "extensions": { "code": "UMBRADB_GRAPHQL_NOT_IMPLEMENTED" } } ] }
+```
+
+- **Status 200, on purpose.** Apollo's `RetryLink`, which midnight-js uses, sends a request that got 300 or more four
+  more times, up to 10 s apart, before the dApp sees an error. A 200 answer's errors reach it after one request:
+  `queryLatestProtocolVersion` rejects with Apollo's `CombinedGraphQLErrors`, whose message is the text.
+- **Code 4400.** `graphql-ws` does not reconnect after it, and keeps the reason, which is 102 bytes. midnight-js offers
+  `graphql-transport-ws+deflate, graphql-transport-ws`; the answer is `graphql-transport-ws`. An upgrade with no
+  GraphQL subprotocol is UmbraDB's own subscription protocol, as before.
+- **The URLs a wallet reports** for an UmbraDB instance, in the official indexer's layout: `indexerUri`
+  `<UmbraDB API base>/api/v4/graphql` and `indexerWsUri` `<UmbraDB API base, ws or wss>/api/v4/graphql/ws`.
+- **An instance a wallet reports as its `indexerUri` runs `mod-chain`.** Without it the GraphQL path answers 404 and a
+  dApp sees no explanation; the WebSocket close is the core's and needs no module.
+- A body that is not JSON, or over the 1 MiB limit, gets the module API's own 400 or 413 before the handler runs, as on
+  every path.
 
 ## Errors
 
