@@ -42,7 +42,7 @@ const context = (settings: Record<string, unknown> = {}): ProcessContext => ({
 });
 
 /** The core modules an instance that serves contracts runs, from genesis. */
-const CONTRACT_CORE = ["core-chain-events", "core-block-parsed", "core-tx-results", "core-ledger-state", "core-ledger-parameters", "core-contract-states", "core-contract-logs-full"];
+const CONTRACT_CORE = ["core-chain-events", "core-block-parsed", "core-tx-results", "core-ledger-state", "core-ledger-parameters", "core-contract-states", "core-contract-logs"];
 
 /** The graph of `MOD_CONTRACTS` with the core modules `core`, each from 0. */
 const graphOf = (core: readonly string[]) =>
