@@ -38,13 +38,11 @@ export type StateRequest = z.output<typeof StateRequest>;
 const Block = z.strictObject({ height: height(), hash: bytes32(), protocolVersion: protocolVersion() });
 
 /**
- * `getState`'s answer: the committed height and block hash read at; the asked block; the contract's state after the
- * last block at or below it that touched the contract, with that block's height, hash and protocol version; and the ledger
- * parameters in force after the asked block.
+ * `getState`'s answer: the asked block; the contract's state after the last block at or below it that touched the
+ * contract, with that block's height, hash and protocol version; and the ledger parameters in force after the asked
+ * block. The committed height read at is in the answer's headers, not here.
  */
 export const StateResponse = z.strictObject({
-  height: height(),
-  hash: bytes32(),
   block: Block.describe("the asked block: the request's height, or the committed one"),
   state: z
     .strictObject({
@@ -65,10 +63,8 @@ export type DeployRequest = z.output<typeof DeployRequest>;
 /** A transaction's outcome, as `core-block-parsed` stores it: every segment applied, some of them, or none. */
 export const Outcome = z.enum(["success", "partial", "failure"]);
 
-/** `getDeploy`'s answer: the committed height and block hash read at, and where the contract was deployed. */
+/** `getDeploy`'s answer: where the contract was deployed. The committed height read at is in the answer's headers. */
 export const DeployResponse = z.strictObject({
-  height: height(),
-  hash: bytes32(),
   deploy: z.strictObject({
     height: height(),
     blockHash: bytes32(),

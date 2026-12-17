@@ -37,7 +37,10 @@ each event to the subscribers of its contract.
   these values as hex, never Bech32m. A height is digits in a string, which no JSON reader rounds; a transaction's
   index, a log's index, a segment, a log version and a protocol version are JSON integers; an amount in an event's
   fields is digits in a string.
-- **One state per answer:** each answer is one read at the latest committed height, given as `height` and `hash`.
+- **One state per answer:** each answer is one read at the latest committed height. Every answer's headers give that
+  height and its block hash, `X-Umbra-Height` and `X-Umbra-Hash` (module guide §7). `getStates` and `getEvents` give
+  them in the body too, as `height` and `hash`, because a client continues from them; `getState` and `getDeploy` do
+  not repeat them.
 
 ## `getState`
 
@@ -55,20 +58,26 @@ GET /mod-contracts/v1/state?address=0x5c1f…e2a0&height=3650112
 
 ```jsonc
 {
-  "height": "3705915",                          // the committed height the request was read at, and its hash
-  "hash": "0x9a…41",
   "block": { "height": "3705915", "hash": "0x9a…41", "protocolVersion": 2001100 },   // the asked block
   "state": { "height": "3705012", "hash": "0x51…c8", "protocolVersion": 2001100, "bytes": "0x6d69646e696768743a…" },
   "parameters": "0x6d69646e696768743a…"
 }
 ```
 
-- `block`: the asked height, its hash, and its protocol version: the runtime's spec version in force there. A page
-  builds its call on `block.hash`.
+- `block`: the asked height, its hash, and its protocol version: the runtime's spec version in force there. Without
+  `height` it is the committed block the answer was read at, the one the headers name. A page builds its call on
+  `block.hash`, and takes from `block.protocolVersion` the ledger version to build it under and to deserialize
+  `parameters` with, without a second request for the block.
 - `state.height`: the last block at or below the asked one that touched the contract (called it, deployed it, or
-  maintained it); `state.hash` and `state.protocolVersion` are that block's. `state.bytes`: the contract's state after that block, as
-  `ContractState.serialize` gives it, for `ContractState.deserialize`. Two transactions of one block that touch a
-  contract give one state, the one after both.
+  maintained it); `state.hash` and `state.protocolVersion` are that block's. `state.bytes`: the contract's state after
+  that block, as `ContractState.serialize` gives it, for `ContractState.deserialize`. Two transactions of one block
+  that touch a contract give one state, the one after both.
+  - A client that polls compares `state.height` with the last one it saw: equal is the same record, higher is a new
+    one. `height` set to `state.height - 1` reads the record before it.
+  - `state.hash` names the record's block without a request for it: a midnight-js provider gives it as the block hash
+    of each state it streams.
+  - `state.protocolVersion` differs from `block.protocolVersion` when a runtime upgrade lies between the two blocks: it
+    is the version the state was recorded under.
 - `parameters`: the ledger parameters in force after the asked block, in the ledger's tagged serialization, for
   `LedgerParameters.deserialize`.
 
@@ -85,7 +94,6 @@ GET /mod-contracts/v1/deploy?address=0x5c1f…e2a0
 
 ```json
 {
-  "height": "3705915", "hash": "0x9a…41",
   "deploy": { "height": "3650112", "blockHash": "0x3e…07", "blockTime": "2026-11-28T09:12:36Z",
               "txIndex": 1, "txHash": "0x7d…c3", "outcome": "success", "segment": 0 }
 }
