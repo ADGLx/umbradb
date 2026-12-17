@@ -226,7 +226,7 @@ describe.each(BACKENDS)("mod-contracts' getEvents on $name", (backend) => {
       blockHash: hex(blockHash(1n)),
       protocolVersion: SPEC_A,
       entryPoint: { hex: hex(TRANSFER), utf8: "transfer" },
-      segment: 0,
+      logicalSegment: 0,
       physicalSegment: 1,
       version: 1,
       eventType: log.eventType,
@@ -339,7 +339,7 @@ describe.each(BACKENDS)("mod-contracts' getEvents on $name", (backend) => {
     });
     const { events } = await ask({ address: hex(earlier) });
     expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ height: "3", logIndex: 90, segment: 0, physicalSegment: null });
+    expect(events[0]).toMatchObject({ height: "3", logIndex: 90, logicalSegment: 0, physicalSegment: null });
   });
 });
 

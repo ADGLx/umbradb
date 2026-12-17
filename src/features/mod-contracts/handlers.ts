@@ -223,7 +223,7 @@ export function eventJson(row: EventRow): Event {
     blockHash: hex0x(row.blockHash),
     protocolVersion: row.specVersion,
     entryPoint: entryPointJson(row.entryPoint),
-    segment: row.segment,
+    logicalSegment: row.logicalSegment,
     physicalSegment: row.physicalSegment,
     version: row.version,
     eventType: row.eventType as LogEventType,

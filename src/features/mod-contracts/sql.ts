@@ -147,7 +147,8 @@ export interface EventRow {
   readonly txIndex: number;
   readonly logIndex: number;
   readonly entryPoint: Uint8Array;
-  readonly segment: number;
+  /** The logical segment: 0 for every contract log. */
+  readonly logicalSegment: number;
   /** The physical segment; null on a row written before the column (`contract-logs`' migration `003`). */
   readonly physicalSegment: number | null;
   readonly version: number;
@@ -179,7 +180,7 @@ export async function eventsOf(
     txIndex: Number(row.tx_index),
     logIndex: Number(row.log_index),
     entryPoint: row.entry_point as Uint8Array,
-    segment: Number(row.logical_segment),
+    logicalSegment: Number(row.logical_segment),
     physicalSegment: row.physical_segment === null ? null : Number(row.physical_segment),
     version: Number(row.log_version),
     eventType: row.event_type as string,

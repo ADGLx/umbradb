@@ -234,7 +234,7 @@ for (const carrier of CARRIERS) {
           blockHash: hex(blockHashAt(1n)),
           protocolVersion: 2_001_100,
           entryPoint: { hex: "0x7472616e73666572", utf8: "transfer" },
-          segment: 0,
+          logicalSegment: 0,
           physicalSegment: 1,
           version: 1,
           eventType: "UnshieldedReceive",

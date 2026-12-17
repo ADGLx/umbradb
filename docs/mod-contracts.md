@@ -189,8 +189,8 @@ receives the events of its contracts, of its types when it names some.
      { "topic": "mod-contracts.events", "value": {
          "address": "0x5c1f…e2a0", "height": "3705918", "txIndex": 0, "logIndex": 2, "txHash": "0x41…9e",
          "blockHash": "0x0a…5f", "protocolVersion": 2001100,
-         "entryPoint": { "hex": "0x7472616e73666572", "utf8": "transfer" }, "segment": 0,
-         "physicalSegment": 1, "version": 1, "eventType": "UnshieldedReceive",
+         "entryPoint": { "hex": "0x7472616e73666572", "utf8": "transfer" },
+         "logicalSegment": 0, "physicalSegment": 1, "version": 1, "eventType": "UnshieldedReceive",
          "fields": { "recipient": { "kind": "user", "value": "0x1f…a2" }, "domainSep": "0x00…00",
                      "tokenType": "0x2b…e4", "amount": "400000" },
          "data": "0x011f…a2…2b…e4801a06" } } ] }
@@ -248,13 +248,13 @@ GET /mod-contracts/v1/events?address=0x5c1f…e2a0&cursor=<nextCursor>&limit=2
     { "height": "3650140", "txIndex": 0, "logIndex": 0, "txHash": "0x41…9e", "blockHash": "0x0b…d2",
       "protocolVersion": 2001100,
       "entryPoint": { "hex": "0x7075626c6973684d65746164617461", "utf8": "publishMetadata" },
-      "segment": 0, "physicalSegment": 1, "version": 1, "eventType": "Misc",
+      "logicalSegment": 0, "physicalSegment": 1, "version": 1, "eventType": "Misc",
       "fields": { "name": "0x6d69702d30303138000000…00", "payload": "0x01…00" },
       "data": "0x6d69702d30303138…" },
     { "height": "3650201", "txIndex": 2, "logIndex": 3, "txHash": "0x88…10", "blockHash": "0x6f…3a",
       "protocolVersion": 2001100,
       "entryPoint": { "hex": "0x7472616e73666572", "utf8": "transfer" },
-      "segment": 0, "physicalSegment": 2, "version": 1, "eventType": "UnshieldedReceive",
+      "logicalSegment": 0, "physicalSegment": 2, "version": 1, "eventType": "UnshieldedReceive",
       "fields": { "recipient": { "kind": "user", "value": "0x1f…a2" }, "domainSep": "0x00…00",
                   "tokenType": "0x2b…e4", "amount": "400000" },
       "data": "0x011f…a2…2b…e4801a06" }
@@ -270,9 +270,9 @@ GET /mod-contracts/v1/events?address=0x5c1f…e2a0&cursor=<nextCursor>&limit=2
 - `txHash`, `blockHash`: the event's transaction and block; `protocolVersion`: the spec version at its height.
 - `entryPoint`: the entry point of the call that logged it, as hex, and as text when the bytes are UTF-8 (else
   `null`). `version`: the MIP-0002 log version.
-- `segment`: the logical segment, 0 for every contract log. `physicalSegment`: the segment of the intent whose call
-  logged it, in its guaranteed or its fallible part alike; `null` for an event stored before `contract_logs.logs` had
-  the column, which a new sync fills.
+- `logicalSegment`: the logical segment, 0 for every contract log. `physicalSegment`: the segment of the intent whose
+  call logged it, in its guaranteed or its fallible part alike; `null` for an event stored before `contract_logs.logs`
+  had the column, which a new sync fills.
 - `fields`: the event's fields by name, as the table below gives them; `null` when the data does not decode, with
   `fieldsError` the reason.
 - `data`: the logged value's bytes, the struct as Compact lays it out with its trailing zero bytes dropped (see

@@ -733,7 +733,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 - `contract_logs.logs` stores each log's physical segment, the segment of the intent whose call logged it, in the new
   column `physical_segment` (the shared item's migration `003`), from both providers. A row written before the
   migration has none. `mod-contracts` gives it as `physicalSegment` on each event of `getEvents` and of the topic
-  `mod-contracts.events`: null for such a row.
+  `mod-contracts.events`: null for such a row. The event's logical segment is now `logicalSegment` (it was `segment`).
 - Fewer node calls per block: about 3 in a catch-up and 2 at the tip, down from 4 without the ledger state and 5 with
   it. Stored data is unchanged.
   - The runtime version is asked once per runtime, at its first block, not at every block. A block whose extrinsics or
