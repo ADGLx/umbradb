@@ -38,6 +38,7 @@ export { CORE_BLOCK_PARSED } from "./backbone/core-block-parsed/core-block-parse
 export { CORE_CHAIN_EVENTS } from "./backbone/core-chain-events/core-chain-events.js";
 export { CORE_CONTRACT_LOGS } from "./backbone/core-contract-logs/core-contract-logs.js";
 export { CORE_CONTRACT_STATES } from "./backbone/core-contract-states/core-contract-states.js";
+export { CORE_CONTRACT_TX_STATES } from "./backbone/core-contract-tx-states/core-contract-tx-states.js";
 export {
   type ContractStateAt,
   ContractStateReader,

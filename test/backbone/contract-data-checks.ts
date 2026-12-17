@@ -47,6 +47,11 @@ import { type LedgerScenario, ledgerScenario, type LedgerTx, RUNTIME_2_1 } from 
  *   deploy that did not apply leaves none), and, at the v8 → v9 upgrade's F, of every contract deployed before it.
  *   Their keys must rebuild, from the stored nodes alone, into the reference replay's contract state and zswap state
  *   after the block.
+ * - The per-transaction rows expected (`core-contract-tx-states`) are, in each block, one per contract and transaction
+ *   that touched it: a deploy that applied; a call whose transaction the chain did not fail, unless it is a partial
+ *   success and the call has no guaranteed transcript (its fallible one failed). Their keys must rebuild, from the
+ *   stored nodes alone, into the reference replay's contract state after that transaction; each contract's last one
+ *   in a block is its `core_contract_states` key.
  */
 
 /** A transcript program, as the package takes it. */
@@ -107,6 +112,8 @@ export interface ContractScenarioOptions {
    * ledger worker gives the reference's (as a probe showed), so such a scenario holds the process to the reference only.
    */
   readonly rootsOnly?: boolean;
+  /** Also expect the per-transaction rows ({@link ContractScenario.txStates}); ledger v9 without an upgrade only. */
+  readonly perTransaction?: boolean;
 }
 
 /** A row of `contract_logs.logs`, as text: `height tx log address entry segment version type data` (hex without `0x`). */
@@ -130,6 +137,12 @@ export interface ContractScenario {
   readonly unresolved: readonly UnresolvedLine[];
   /** By height, the contracts (`0x` hex, byte order) whose row of `core_contract_states.states` the block writes. */
   readonly states: ReadonlyMap<bigint, readonly string[]>;
+  /**
+   * By height, the rows of `core_contract_tx_states.states` the block writes (see the module comment), by address
+   * (`0x` hex) then transaction, each with the reference's contract state after its transaction; only with
+   * {@link ContractScenarioOptions.perTransaction}.
+   */
+  readonly txStates: ReadonlyMap<bigint, readonly { readonly address: string; readonly txIndex: number; readonly state: Uint8Array }[]>;
 }
 
 const plain = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");
@@ -232,17 +245,26 @@ export async function contractScenario(options: ContractScenarioOptions): Promis
     contracts: [...contracts.values()].map((contract) => contract.address),
     ...(options.upgradeAt === undefined ? {} : { upgrade: { at: options.upgradeAt, runtime: RUNTIME_2_1 } }),
     ...(options.rootsOnly === true ? { rootsOnly: true } : {}),
+    ...(options.perTransaction === true ? { perTransaction: true } : {}),
   });
   const logs: LogLine[] = [];
   const transcriptLogs: LogLine[] = [];
   const unresolvedRows: UnresolvedLine[] = [];
   const states = new Map<bigint, string[]>();
+  const txStates = new Map<bigint, { address: string; txIndex: number; state: Uint8Array }[]>();
   const deployed: string[] = [];
   options.blocks.forEach((txs, i) => {
     const height = BigInt(i + 1);
     const ledger = scenario.heights[i + 1]?.ledger;
     const reference = scenario.heights[i + 1] as LedgerScenario["heights"][number];
     const touched = new Set<string>();
+    const steps: { address: string; txIndex: number; state: Uint8Array }[] = [];
+    const step = (address: string, t: number): void => {
+      if (options.perTransaction !== true) return;
+      const state = reference.afterTransactions[t]?.get(address);
+      if (state === undefined) throw new Error(`contractScenario: the reference holds no ${address} after transaction ${t} at ${height}`);
+      steps.push({ address, txIndex: t, state });
+    };
     let index = 0;
     let transcriptIndex = 0;
     txs.forEach((tx, t) => {
@@ -253,12 +275,17 @@ export async function contractScenario(options: ContractScenarioOptions): Promis
         if (type === "success") {
           touched.add(address);
           deployed.push(address);
+          step(address, t);
         }
         return;
       }
       touched.add(address);
       for (const segment of tx.nextSegments ?? []) touched.add(hex(segment.contract.address));
       const outcome = outcomeOf(tx);
+      if (options.perTransaction === true && tx.nextSegments !== undefined) {
+        throw new Error(`contractScenario: transaction ${t} at ${height} has further segments, which the per-transaction rows do not cover: a fixture problem`);
+      }
+      if (outcome === "success" || (outcome === "partial" && programsOf(tx).guaranteed !== undefined)) step(address, t);
       const expectedType = outcome === "failure" ? "chain-failure" : outcome === "partial" ? "partialSuccess" : "success";
       if (type !== expectedType) throw new Error(`contractScenario: transaction ${t} at ${height} is a ${type}, not ${expectedType}: a fixture problem`);
       const contract = plain(tx.contract.address);
@@ -306,8 +333,10 @@ export async function contractScenario(options: ContractScenarioOptions): Promis
     });
     if (options.upgradeAt !== undefined && i + 1 === options.upgradeAt) for (const address of deployed) touched.add(address);
     if (touched.size > 0) states.set(height, [...touched].sort());
+    steps.sort((a, b) => (a.address < b.address ? -1 : a.address > b.address ? 1 : a.txIndex - b.txIndex));
+    if (steps.length > 0) txStates.set(height, steps);
   });
-  return { scenario, contracts: [...contracts.values()], logs, transcriptLogs, unresolved: unresolvedRows, states };
+  return { scenario, contracts: [...contracts.values()], logs, transcriptLogs, unresolved: unresolvedRows, states, txStates };
 }
 
 /**
@@ -448,6 +477,62 @@ export async function stateProblems(db: ProcessDatabase, status: ProcessStatus, 
         }
       }
     }
+  }
+  return problems;
+}
+
+/** The rows of `core_contract_tx_states.states`: by height, `address tx key` lines (`0x` hex address), in key order. */
+export async function txStateRows(db: Pick<ProcessDatabase, "query">): Promise<Map<bigint, { address: string; txIndex: number; stateKey: string }[]>> {
+  const rows = await db.query(
+    `SELECT height::text AS h, encode(contract_address, 'hex') AS a, tx_index AS t, encode(state_key, 'hex') AS s
+     FROM core_contract_tx_states.states ORDER BY height, contract_address, tx_index`,
+  );
+  const byHeight = new Map<bigint, { address: string; txIndex: number; stateKey: string }[]>();
+  for (const row of rows) {
+    const height = BigInt(row.h as string);
+    byHeight.set(height, [...(byHeight.get(height) ?? []), { address: `0x${row.a as string}`, txIndex: Number(row.t), stateKey: row.s as string }]);
+  }
+  return byHeight;
+}
+
+/**
+ * The per-transaction oracle: the process reached the head, and `core_contract_tx_states.states` holds exactly the
+ * rows the scenario expects (see the module comment), heights `from` on. Each key is held (a positive root count) and
+ * rebuilds, from the stored nodes alone, into the reference's contract state after its transaction; each contract's
+ * last row in a block has the key of its `core_contract_states` row.
+ */
+export async function txStateProblems(db: ProcessDatabase, status: ProcessStatus, expected: ContractScenario, from = 0n): Promise<string[]> {
+  const problems = reachedProblems(status, expected.scenario.head);
+  const rows = await txStateRows(db);
+  const ends = await stateRows(db);
+  const nodeRows = await db.query("SELECT encode(node_key, 'hex') AS k, data, children FROM core_ledger_state.nodes");
+  const nodes = new Map(nodeRows.map((row) => [row.k as string, { data: Uint8Array.from(row.data as Uint8Array), children: Uint8Array.from(row.children as Uint8Array) }]));
+  const counts = new Map((await db.query("SELECT encode(node_key, 'hex') AS k, count FROM core_ledger_state.root_counts")).map((row) => [row.k as string, Number(row.count)]));
+  const wanted = new Map([...expected.txStates].filter(([height]) => height >= from));
+  const heights = new Set([...rows.keys(), ...wanted.keys()]);
+  for (const height of [...heights].sort((a, b) => (a < b ? -1 : 1))) {
+    const stored = rows.get(height) ?? [];
+    const want = wanted.get(height) ?? [];
+    const line = (row: { address: string; txIndex: number }) => `${row.address}@${row.txIndex}`;
+    if (JSON.stringify(stored.map(line)) !== JSON.stringify(want.map(line))) {
+      problems.push(`at ${height} the rows are ${stored.map(line).join(", ") || "none"}, not ${want.map(line).join(", ") || "none"}`);
+      continue;
+    }
+    stored.forEach((row, i) => {
+      if ((counts.get(row.stateKey) ?? 0) < 1) problems.push(`${line(row)}'s key at ${height} is not held`);
+      const value = (want[i] as (typeof want)[number]).state;
+      try {
+        const rebuilt = rebuildTagged(nodesOfTagged(value).tag, Uint8Array.from(Buffer.from(row.stateKey, "hex")), (k) => nodes.get(k));
+        if (plain(rebuilt) !== plain(value)) problems.push(`${line(row)}'s state at ${height} loads as another value than the reference's`);
+      } catch (error) {
+        problems.push(`${line(row)}'s state at ${height} does not load from its key: ${String(error)}`);
+      }
+      const next = stored[i + 1];
+      if (next === undefined || next.address !== row.address) {
+        const end = ends.get(height)?.find((other) => other.address === row.address);
+        if (end?.stateKey !== row.stateKey) problems.push(`${line(row)}'s key at ${height} is not its core_contract_states key`);
+      }
+    });
   }
   return problems;
 }

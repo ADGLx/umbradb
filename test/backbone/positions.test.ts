@@ -3,6 +3,7 @@ import { CONTRACT_LOGS_MIGRATIONS, insertLogRows, insertUnresolvedRows } from ".
 import { CORE_BLOCK_PARSED_MIGRATIONS, insertTransactionRows } from "../../src/backbone/core-block-parsed/sql.js";
 import { CORE_CHAIN_EVENTS } from "../../src/backbone/core-chain-events/core-chain-events.js";
 import { CORE_CHAIN_EVENTS_MIGRATIONS, insertChainEvents } from "../../src/backbone/core-chain-events/sql.js";
+import { CONTRACT_TX_STATES_MIGRATIONS, insertTxStateRows } from "../../src/backbone/core-contract-tx-states/sql.js";
 import { DUST_GENERATIONS_MIGRATIONS, insertFirstCoinRows, insertUpdateRows } from "../../src/backbone/core-dust-generations/sql.js";
 import { DUST_SPENDS_MIGRATIONS, insertSpendRows } from "../../src/backbone/core-dust-spends/sql.js";
 import {
@@ -53,6 +54,7 @@ const SETUP = (
     ["core_dust_spends", DUST_SPENDS_MIGRATIONS],
     ["core_dust_generations", DUST_GENERATIONS_MIGRATIONS],
     ["contract_logs", CONTRACT_LOGS_MIGRATIONS],
+    ["core_contract_tx_states", CONTRACT_TX_STATES_MIGRATIONS],
     ["core_unshielded", UNSHIELDED_MIGRATIONS],
   ] as const
 )
@@ -232,6 +234,10 @@ const CASES: readonly PositionCase[] = [
   { column: "contract_logs.logs.log_index", write: (tx, h, p) => insertLogRows(tx, h, [log(0, p)]) },
   { column: "contract_logs.unresolved.tx_index", write: (tx, h, p) => insertUnresolvedRows(tx, h, [site(p, 0)]) },
   { column: "contract_logs.unresolved.log_index", write: (tx, h, p) => insertUnresolvedRows(tx, h, [site(0, p)]) },
+  {
+    column: "core_contract_tx_states.states.tx_index",
+    write: (tx, h, p) => insertTxStateRows(tx, h, [{ address: BYTES32, txIndex: p, stateKey: BYTES32 }]),
+  },
   { column: "core_unshielded.outputs.tx_index", write: (tx, h, p) => writeUnshieldedBlock(tx, h, [unshieldedOutput(h, p)]) },
   {
     column: "core_unshielded.outputs.spent_tx_index",
