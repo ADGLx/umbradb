@@ -15,7 +15,7 @@ import { bigintText } from "../../src/helpers/bigint-text.js";
 import { defineTopic } from "../../src/modules/topic.js";
 import { TopicBus } from "../../src/runner/topic-bus.js";
 import { UMBRADB_VERSION } from "../../src/config/build.js";
-import type { BlockWriteHandle, Database, ReadHandle, ReadOptions } from "../../src/db/api.js";
+import type { BlockWriteHandle, Database, ReadHandle, ReadOptions, RequestWrites } from "../../src/db/api.js";
 import { UmbraError } from "../../src/db/errors.js";
 import { type Statement, statementText } from "../../src/db/repeated-statements.js";
 import type { ApiRegistry, ModuleDeclaration } from "../../src/modules/declaration.js";
@@ -495,8 +495,8 @@ class AcceptsDuplicates extends ApiRoutes {
 
 /** A negative control: an earlier module API, which put the envelope's headers on every answer (`answerChainData`). */
 class AddsHeaders extends ModuleApi {
-  protected override handle(route: HttpRoute, req: Parameters<HttpHandler>[0], read: ReadHandle): Promise<ChainDataAnswer> {
-    return answerChainData(read, () => super.handle(route, req, read));
+  protected override handle(route: HttpRoute, req: Parameters<HttpHandler>[0], read: ReadHandle, writes: RequestWrites): Promise<ChainDataAnswer> {
+    return answerChainData(read, () => super.handle(route, req, read, writes));
   }
 }
 
@@ -515,8 +515,9 @@ class AddsExtensions extends ModuleApi {
     route: HttpRoute,
     req: Parameters<HttpHandler>[0],
     read: ReadHandle,
+    writes: RequestWrites,
   ): Promise<ChainDataAnswer> {
-    const answered = await super.handle(route, req, read);
+    const answered = await super.handle(route, req, read, writes);
     if (!graphQLShaped(answered.body)) return answered;
     return { ...answered, body: withViewExtensions(answered.body, await readChainDataView(read)) };
   }
@@ -531,8 +532,9 @@ class VersionsAnswersOnly extends ModuleApi {
     route: HttpRoute,
     req: Parameters<HttpHandler>[0],
     read: ReadHandle,
+    writes: RequestWrites,
   ): Promise<ChainDataAnswer> {
-    const answered = await super.handle(route, req, read);
+    const answered = await super.handle(route, req, read, writes);
     const own = Object.entries(answered.headers ?? {}).filter(([name]) => !isVersion(name));
     return { ...answered, headers: { ...Object.fromEntries(own), [VERSION_HEADER]: UMBRADB_VERSION } };
   }

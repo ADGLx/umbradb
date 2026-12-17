@@ -55,6 +55,8 @@ export interface MountedApiSeams extends ModuleApiLimits {
 export interface ModuleApiStart extends ApiStartup {
   /** The database each request reads (the core's, or its read-only item). */
   readonly db: ModuleApiOptions["db"];
+  /** Runs what a request queued to write; without it, such a request fails. */
+  readonly write?: ModuleApiOptions["write"];
   /** `listen.api`: none, no listener — `on-start-api` and its checks still run. */
   readonly address?: string;
   /** `apiReadTimeoutMs`. */
@@ -103,6 +105,7 @@ export async function startModuleApi(input: ModuleApiStart): Promise<StartedModu
   const options: ModuleApiOptions = {
     db: input.db,
     timeoutMs: input.apiReadTimeoutMs,
+    ...(input.write === undefined ? {} : { write: input.write }),
     ...(input.onError === undefined ? {} : { onError: input.onError }),
     ...(input.topics === undefined ? {} : { topics: input.topics }),
   };

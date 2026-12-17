@@ -279,6 +279,7 @@ import { configRedactor, type Redactor, redactor } from "../config/redact.js";
 import type { CheckedConfig, CheckedEntry } from "../config/validate.js";
 import type { Database, ReadHandle } from "../db/api.js";
 import { checkFirstApplied, type MigrationPart, startDatabase } from "../db/migrate.js";
+import { requestWriter } from "../db/request-writes.js";
 import { startWriter } from "../db/writer-lock.js";
 import { checkLedgerPackages, type VerifyLedgerPackagesOptions } from "../ledger/identity.js";
 import type { LedgerTable } from "../ledger/version-table.js";
@@ -1916,6 +1917,7 @@ class Process implements ProcessHandle {
       graph,
       contexts,
       db,
+      write: requestWriter(db, plan, settings.apiReadTimeoutMs as number),
       ...(address === undefined ? {} : { address }),
       apiReadTimeoutMs: settings.apiReadTimeoutMs as number,
       docs: settings.apiDocs as ApiDocs,

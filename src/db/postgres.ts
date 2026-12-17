@@ -50,9 +50,9 @@ import postgres, { type Sql } from "postgres";
 import type { SslMode } from "../config/database-parts.js";
 import { mapRows, parameterText, type Row, SESSION_SETTINGS } from "../deterministic-postgresql/index.js";
 import { RepeatedStatement, type Statement, statementText } from "./repeated-statements.js";
-import type { CommittedHeight, Database, ReadHandle, ReadOptions, Transaction } from "./api.js";
+import type { CommittedHeight, Database, ReadHandle, ReadOptions, Transaction, TransactionOptions } from "./api.js";
 import { type DurabilityWarning, probeDurability } from "./durability-probe.js";
-import { commitRolledBack, handleClosed, queryTimeout, statementRefused, UmbraError } from "./errors.js";
+import { commitRolledBack, handleClosed, queryTimeout, statementRefused, UmbraError, writeTimeout } from "./errors.js";
 import { allowCopyIn } from "./copy-in.js";
 import { allowMultiStatement } from "./multi-statement.js";
 import { readTimeoutMs } from "./read-options.js";
@@ -569,6 +569,9 @@ const READ_BEGIN = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
 const READ_TIMEOUTS =
   "SELECT set_config('statement_timeout', $1, true), set_config('idle_in_transaction_session_timeout', $1, true)";
 
+/** Sets a bounded transaction's statement timeout, for it only. */
+const WRITE_TIMEOUT = "SELECT set_config('statement_timeout', $1, true)";
+
 /**
  * A read bounded by the read option, on its session. Its transaction starts with `statement_timeout` and
  * `idle_in_transaction_session_timeout` set to the timeout (right after its `BEGIN`, for that transaction only, so they
@@ -706,8 +709,8 @@ class Writer {
     private readonly fullPageWritesOffAllowed: boolean,
   ) {}
 
-  transaction<T>(body: (tx: Transaction) => Promise<T>): Promise<T> {
-    return this.enqueue(() => this.run(body));
+  transaction<T>(body: (tx: Transaction) => Promise<T>, options: TransactionOptions = {}): Promise<T> {
+    return this.enqueue(() => this.run(body, options.statementTimeoutMs));
   }
 
   /** Opens the writer's session now, if it has none: the lock, and the first time the probe. */
@@ -763,13 +766,18 @@ class Writer {
     return session;
   }
 
-  private async run<T>(body: (tx: Transaction) => Promise<T>): Promise<T> {
+  private async run<T>(body: (tx: Transaction) => Promise<T>, timeoutMs: number | undefined): Promise<T> {
     const session = await this.ready();
     await session.run("BEGIN", [], true);
     let ended = false;
-    const statement = (sql: Statement, params: unknown[] | undefined) => {
+    const statement = async (sql: Statement, params: unknown[] | undefined) => {
       if (ended) throw handleClosed("transaction");
-      return session.run(sql, params);
+      try {
+        return await session.run(sql, params);
+      } catch (error) {
+        if (timeoutMs === undefined || !(error instanceof UmbraError) || error.details.sqlstate !== "57014") throw error;
+        throw writeTimeout(timeoutMs, "statement_timeout", error);
+      }
     };
     const tx: Transaction = {
       query: async (sql, params) => (await statement(sql, params)).rows,
@@ -785,6 +793,7 @@ class Writer {
     });
     let result: T;
     try {
+      if (timeoutMs !== undefined) await session.run(WRITE_TIMEOUT, [String(timeoutMs)]);
       result = await body(tx);
     } catch (error) {
       ended = true;
@@ -855,9 +864,9 @@ export function openPostgres(options: PostgresOptions): Database {
         pool.release(reader);
       }
     },
-    transaction<T>(body: (tx: Transaction) => Promise<T>): Promise<T> {
+    transaction<T>(body: (tx: Transaction) => Promise<T>, transactionOptions?: TransactionOptions): Promise<T> {
       if (closed) return Promise.reject(handleClosed("database"));
-      return writer.transaction(body);
+      return writer.transaction(body, transactionOptions);
     },
     writerSession: () => (closed ? null : writer.writerSession()),
     async close(): Promise<void> {
