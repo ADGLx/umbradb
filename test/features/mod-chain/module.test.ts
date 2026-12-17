@@ -111,7 +111,7 @@ describe("mod-chain's declaration", () => {
       { params: { version: "v4" }, body: { query: "subscription { blocks { height } }", variables: { a: 1 }, operationName: "X" } },
     ];
     for (const request of requests) {
-      const answer = await answerGraphql(request, read as never);
+      const answer = await answerGraphql(request, read as never, { queueWrite: () => { throw new Error("the GraphQL handler wrote"); } });
       expect(answer).toEqual({ status: 200, body: { errors: [{ message: GRAPHQL_REFUSAL_TEXT, extensions: { code: "UMBRADB_GRAPHQL_NOT_IMPLEMENTED" } }] } });
       expect("data" in (answer.body as object)).toBe(false);
     }

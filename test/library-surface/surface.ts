@@ -22,7 +22,7 @@ export interface Surface {
  */
 export const EXPORTED_SURFACE: Surface = Object.freeze({
   values: Object.freeze([
-    "CONFIDENTIAL_HOLDINGS", "CORE_BLOCK_PARSED", "CORE_CHAIN_EVENTS", "CORE_CONTRACT_LOGS_FAST", "CORE_CONTRACT_LOGS_FULL",
+    "CONFIDENTIAL_HOLDINGS", "CORE_BLOCK_PARSED", "CORE_CHAIN_EVENTS", "CORE_CONTRACT_LOGS",
     "CORE_CONTRACT_STATES", "CORE_CONTRACT_TX_STATES", "CORE_DUST_GENERATIONS", "CORE_DUST_SPENDS", "CORE_LEDGER_PARAMETERS",
     "CORE_LEDGER_STATE", "CORE_TX_RESULTS", "CORE_UNSHIELDED", "ContractStateReader", "HOLDINGS_EVM_RPC", "HOLDINGS_OZ_CFT", "HOLDINGS_PASSPORT", "HOLDINGS_REST_API", "InMemoryBlockSource", "MOD_CHAIN", "MOD_CONTRACTS", "MOD_DUST", "MOD_DUST_FIRST_COINS",
     "MOD_DUST_GENERATION_PATHS", "MOD_DUST_PATHS", "MOD_DUST_SPENDS", "MOD_SHIELDED", "MOD_SHIELDED_COMMITMENTS",
@@ -43,7 +43,7 @@ export const EXPORTED_SURFACE: Surface = Object.freeze({
     "ItemDeclaration", "ItemSink", "LedgerEvent", "LedgerPackage", "LedgerParameterReader", "LedgerParametersAt",
     "LedgerTask", "Lifetime", "Migration", "ModuleDeclaration", "NodeHttpHandler",
     "NodeUpgradeHandler", "PageCursor", "ParsedTransaction", "PointCallbacks", "PointName",
-    "ProcessContext", "ReadHandle", "Revision", "Route", "RouteContext", "RouteErrorHttp", "RouteErrorKind",
+    "ProcessContext", "ReadHandle", "RequestWrites", "Revision", "Route", "RouteContext", "RouteErrorHttp", "RouteErrorKind",
     "SchemaWriteHandle", "TableIndexDeclaration", "TableIndexParam", "Topic", "TopicSink", "UmbraConfig", "UmbraDBBackup", "UmbraDBCondition", "UmbraDBEnd",
     "UmbraDBHandle", "UmbraDBNetwork", "UmbraDBOptions", "UmbraDBReason", "UmbraDBStarted", "UmbraDBStatus",
     "UnreadDustFields", "UnreadUnshieldedChanges", "UnresolvedLogSite", "UnshieldedBlockChange", "UnshieldedChange",
@@ -135,8 +135,7 @@ export const CORE_MODULE_EXPORTS: Readonly<Record<string, string>> = Object.free
   CORE_LEDGER_STATE: "core-ledger-state",
   CORE_CONTRACT_STATES: "core-contract-states",
   CORE_CONTRACT_TX_STATES: "core-contract-tx-states",
-  CORE_CONTRACT_LOGS_FULL: "core-contract-logs-full",
-  CORE_CONTRACT_LOGS_FAST: "core-contract-logs-fast",
+  CORE_CONTRACT_LOGS: "core-contract-logs",
   CORE_DUST_GENERATIONS: "core-dust-generations",
   CORE_DUST_SPENDS: "core-dust-spends",
   CORE_LEDGER_PARAMETERS: "core-ledger-parameters",

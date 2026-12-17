@@ -25,6 +25,8 @@
  *   other error is a bug: the client is told nothing of it. A refusal whose HTTP answer the kind does not give (a 410,
  *   a 409 with `Retry-After`, a body of the module's own) carries an HTTP hint ({@link RouteErrorHttp}), as a route
  *   carries `http`: the HTTP adapter answers with it, and every other transport still writes the kind.
+ * - **Writes.** A handler may queue writes to the module's tables declared `deterministic: false`
+ *   ({@link RequestWrites}). They commit before the answer is sent.
  * - **`http`** is a hint for the HTTP adapter only, and optional: the method and the path under `/<module-id>`.
  *   Without it the route is `POST /<module-id>/<name>`.
  * - **Binary routes** ({@link BinaryRoute}, `api.binaryRoute`) answer bytes instead of JSON, whole or a byte range
@@ -34,7 +36,7 @@
  */
 
 import type { z } from "zod";
-import type { ReadHandle } from "../db/api.js";
+import type { ReadHandle, RequestWrites } from "../db/api.js";
 
 /**
  * The kinds of a request a handler refuses. Each transport writes them its own way; the names are those of the RPC
@@ -190,7 +192,7 @@ export interface RangeBounds {
 export const DEFAULT_RANGE_BOUNDS: RangeBounds = Object.freeze({ heights: DEFAULT_RANGE_HEIGHTS, bytes: DEFAULT_RANGE_BYTES });
 
 /** What a handler is given beside its input. */
-export interface RouteContext {
+export interface RouteContext extends RequestWrites {
   /** The request's read, at one committed height. */
   readonly read: ReadHandle;
   /** The committed height the answer is read at. A handler never runs before block S commits. */

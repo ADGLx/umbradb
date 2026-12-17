@@ -10,7 +10,7 @@ import { servedGroups, servedIdentities } from "./served-state.js";
 
 /**
  * Real MIP-0018 events, replayed. `test/fixtures/mip0018/real-events/` holds the contract logs of two public
- * networks at the heights where 15 contracts emitted `Misc` events, byte for byte as `core-contract-logs-full` stored
+ * networks at the heights where 15 contracts emitted `Misc` events, byte for byte as `core-contract-logs` stored
  * them, with what the MIP's reference tool concludes for each contract (`mip0018 list`): how many events it accepts,
  * rejects and ignores, and each token's fields.
  *

@@ -54,7 +54,7 @@ function reading(head: bigint, asks: readonly Ask[], mayUse: readonly string[], 
           const options: ChainRouteOptions = { segments: false, firstHeight: 0n, provided: (item) => p.provided(item), addressPrefix: null, states: reader };
           const { getBlocks } = routesOf(options);
           try {
-            const answer = await getBlocks.handle(getBlocks.input.parse(ask.input), { read, height: head, hash: hexOf(b.hash), range: ask.range ?? DEFAULT_RANGE_BOUNDS });
+            const answer = await getBlocks.handle(getBlocks.input.parse(ask.input), { read, height: head, hash: hexOf(b.hash), range: ask.range ?? DEFAULT_RANGE_BOUNDS, queueWrite: () => { throw new Error("the route wrote"); } });
             got.push({ answer: z.encode(getBlocks.output, answer) });
           } catch (error) {
             got.push({ error });

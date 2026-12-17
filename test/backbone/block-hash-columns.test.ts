@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CORE_CONTRACT_LOGS_FAST } from "../../src/backbone/core-contract-logs-fast/core-contract-logs-fast.js";
 import { CORE_MODULES } from "../../src/cli/build-modules.js";
 import { PROCESS_BACKENDS, type ProcessDatabase } from "../runner/process-backends.js";
 import { a109Scenario, runRange } from "./contract-data-checks.js";
@@ -7,7 +6,7 @@ import { PATIENCE_MS } from "./ingest-harness.js";
 
 /**
  * A block's hash is stored once, in `core_block_commit.blocks.hash`: no other table holds the hashes of the stored
- * blocks. A process with every core module, the full log provider among them, runs a synthetic chain from 0 to its
+ * blocks. A process with every core module runs a synthetic chain from 0 to its
  * head; then every `bytea` column of every table is searched for the hash of each stored block.
  *
  * Left out of the search:
@@ -19,8 +18,8 @@ import { PATIENCE_MS } from "./ingest-harness.js";
 /** The tables every search leaves out (see the module comment). */
 const LEFT_OUT = ["core_chain.identity", "watch.rows"];
 
-/** Every core module the command's build ships, with the full log provider and not the fast one. */
-const EVERY_CORE = CORE_MODULES.filter((part) => part.id !== CORE_CONTRACT_LOGS_FAST.id);
+/** Every core module the command's build ships. */
+const EVERY_CORE = CORE_MODULES;
 
 /** Every `bytea` column of every table, the system catalogs left out. */
 const COLUMNS_SQL = `SELECT c.table_schema AS s, c.table_name AS t, c.column_name AS c FROM information_schema.columns c

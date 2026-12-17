@@ -526,7 +526,7 @@ UmbraDB's core modules provide the chain data; each runs only where the configur
 | `core-ledger-state` | The ledger state per height; checks the state root every block |
 | `core-contract-states` | Contract state keys per height |
 | `core-contract-tx-states` | Contract state keys after each transaction that touched the contract |
-| `core-contract-logs-full`, `core-contract-logs-fast` | Contract logs; the fast one is for development |
+| `core-contract-logs` | Contract logs: the ledger's with `core-ledger-state`; without it read from the transcripts, best effort (an applied fallible segment of a partly successful transaction loses its logs, so token metadata can miss a change) |
 
 The blocks table (`core_block_commit.blocks`) and the digests are always there. To build a module, read the
 [module guide](docs/module-guide.md).

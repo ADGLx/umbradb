@@ -36,8 +36,7 @@ export {
 } from "./backbone/contract-logs/contract-logs.js";
 export { CORE_BLOCK_PARSED } from "./backbone/core-block-parsed/core-block-parsed.js";
 export { CORE_CHAIN_EVENTS } from "./backbone/core-chain-events/core-chain-events.js";
-export { CORE_CONTRACT_LOGS_FAST } from "./backbone/core-contract-logs-fast/core-contract-logs-fast.js";
-export { CORE_CONTRACT_LOGS_FULL } from "./backbone/core-contract-logs-full/core-contract-logs-full.js";
+export { CORE_CONTRACT_LOGS } from "./backbone/core-contract-logs/core-contract-logs.js";
 export { CORE_CONTRACT_STATES } from "./backbone/core-contract-states/core-contract-states.js";
 export { CORE_CONTRACT_TX_STATES } from "./backbone/core-contract-tx-states/core-contract-tx-states.js";
 export {
@@ -99,7 +98,7 @@ export { MOD_CHAIN } from "./features/mod-chain/mod-chain.js";
 export { MOD_CONTRACTS } from "./features/mod-contracts/mod-contracts.js";
 export { hexBytes } from "./config/core-settings.js";
 export { coreEntry, defineConfig, type Entry, type UmbraConfig, versionEntry } from "./config/entries.js";
-export type { BlockWriteHandle, ReadHandle, SchemaWriteHandle } from "./db/api.js";
+export type { BlockWriteHandle, ReadHandle, RequestWrites, SchemaWriteHandle } from "./db/api.js";
 export { type ErrorCode, UmbraError } from "./db/errors.js";
 export { contentsHash } from "./library/contents-hash.js";
 export { encodeCanonical, encodeRow } from "./determinism/cbor.js";

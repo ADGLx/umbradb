@@ -8,7 +8,7 @@ import { TOKEN_METADATA_API } from "../../../src/features/token-metadata-api/tok
 import { FIRST_CONTRACT_LOG_HEIGHTS, TOKEN_METADATA } from "../../../src/features/token-metadata/token-metadata.js";
 import type { ModuleDeclaration } from "../../../src/modules/declaration.js";
 import { TapeNode, type TapeRecord } from "../../../tools/tape/index.js";
-import { FAST_CORE } from "../../backbone/contract-data-checks.js";
+import { logLines, TRANSCRIPT_CORE, unresolvedLines } from "../../backbone/contract-data-checks.js";
 import { genesisRecords, tokensUrl } from "../token-metadata/harness.js";
 import { committed, ingest } from "../../backbone/ingest-harness.js";
 import { BROWSER_TEST_TIMEOUT_MS, call, eventWhen, pageUrl, statusWhen, tabReport } from "../../browser/browser-harness.js";
@@ -19,7 +19,7 @@ import { findTape } from "../../tape/real/real-tapes.js";
 
 /**
  * The browser build in headless Chrome, served the preprod tape `preprod-3348334-3348534` by a tape node, with a
- * configuration listing `core-contract-logs-fast`, `token-metadata` and `token-metadata-api`
+ * configuration listing `core-contract-logs`, `token-metadata` and `token-metadata-api`
  * (`./fixtures/browser-configuration.ts`). The page asks to start above preprod's first block with contract logs (as a
  * page starting at the node's finalized head would), so the database starts at that block, the indexer's latest start,
  * and backfills from it (its database records that block as its start); it then answers the tokens route as the server does:
@@ -42,7 +42,7 @@ const BODIES = [{ contract: `0x${"00".repeat(32)}` }, { colors: [`0x${"00".repea
 
 const PRESENT = findTape(TAPE).found;
 
-/** This is only for core-contract-logs-fast */
+/** With `core-contract-logs` reading the transcripts: the page has no `core-ledger-state`. */
 (PRESENT ? describe : describe.skip)("token-metadata in the browser build", () => {
   let server: PageServer;
   let node: TapeNode;
@@ -95,7 +95,7 @@ const PRESENT = findTape(TAPE).found;
         const run = await ingest(db, records, {
           start: BigInt(ASKED),
           stop: BigInt(STOP),
-          core: FAST_CORE,
+          core: TRANSCRIPT_CORE,
           user: [TOKEN_METADATA as ModuleDeclaration, TOKEN_METADATA_API as ModuleDeclaration],
           settings: { network: "preprod", listen: { api: "127.0.0.1:0" } },
         });
@@ -104,6 +104,12 @@ const PRESENT = findTape(TAPE).found;
           const api = run.handle.listening().api!;
           const origin = `http://${api.host.includes(":") ? `[${api.host}]` : api.host}:${api.port}`;
           expect(await db.query("SELECT start_height::int AS s FROM core_chain.identity")).toEqual([{ s: S }]);
+          // The page stores the same contract logs and unresolved sites as the server. This tape holds no contract log
+          // (its range ends 100 blocks after preprod's first ledger-v9 block), so the check cannot yet catch a page that
+          // drops its logs: that needs a tape whose range holds logs.
+          const page = { query: async (sql: string) => (await call<{ rows: Record<string, unknown>[] }>(tab, "core", "read", sql))!.rows };
+          expect(await logLines(page)).toEqual(await logLines(db));
+          expect(await unresolvedLines(page)).toEqual(await unresolvedLines(db));
           for (const [i, request] of BODIES.entries()) {
             const at = JSON.stringify(request);
             const response = await fetch(`${origin}${tokensUrl(request)}`);
