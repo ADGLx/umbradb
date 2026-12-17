@@ -66,22 +66,23 @@ stored, then reads its block, outcome and segment results. A sync reads a range 
   string; a transaction's index, its size, a segment's number and a protocol version are JSON numbers. A block time is
   RFC 3339 in UTC, with milliseconds when it has any. The protocol version is the spec version of the runtime in force
   at the block's height, the official indexer's `protocolVersion`.
-- **One read per answer.** Each answer is read at the latest committed height and states it with its block hash
-  (`height`, `hash`); nothing above that height is shown.
+- **One read per answer.** Each answer is read at the latest committed height; nothing above that height is shown.
+  Every answer's headers give that height and its block hash, `X-Umbra-Height` and `X-Umbra-Hash` (module guide §7).
+  Only `getHead`, whose answer they are, gives them in the body.
 
 ## `getTransaction`
 
 Every stored transaction with a hash, by height, then index. A hash with no stored transaction gives an empty list,
-status 200, so a client that polls after a submission gets the height read either way.
+status 200, so a client that polls after a submission gets the height read, in `X-Umbra-Height`, either way.
 
 ```jsonc
 // GET /mod-chain/v1/transaction?hash=0x5b1e…09c4, before the block that holds it commits
-{ "height": "3672992", "hash": "0x8d0f…a1", "transactions": [] }
+// X-Umbra-Height: 3672992
+{ "transactions": [] }
 
 // The same request one block later
+// X-Umbra-Height: 3672993
 {
-  "height": "3672993",
-  "hash": "0x2c4b…7e",
   "transactions": [
     { "height": "3672993", "txIndex": 0, "blockHash": "0x2c4b…7e", "blockTime": "2026-12-02T14:03:12Z",
       "protocolVersion": 2001100, "kind": "regular", "size": 2201, "outcome": "success",
@@ -112,9 +113,8 @@ without the block's own fields. By height and by its hash, the answer is the sam
 
 ```jsonc
 // GET /mod-chain/v1/block?height=3672993  (or ?hash=0x2c4b…7e)
+// X-Umbra-Height: 3705915, the committed height read at; the body holds the block asked for
 {
-  "height": "3705915",
-  "hash": "0x91aa…03",
   "block": {
     "height": "3672993", "hash": "0x2c4b…7e", "parentHash": "0x8d0f…a1", "blockTime": "2026-12-02T14:03:12Z",
     "protocolVersion": 2001100,
@@ -139,7 +139,6 @@ range at a time and continues from `next`.
 ```jsonc
 // GET /mod-chain/v1/blocks?from=3672992&to=3672993
 {
-  "height": "3705915", "hash": "0x91aa…03",
   "from": "3672992", "to": "3672993", "next": null,
   "blocks": [
     { "height": "3672992", "hash": "0x8d0f…a1", "parentHash": "0x55e2…10", "blockTime": "2026-12-02T14:03:06Z",
@@ -171,7 +170,8 @@ range at a time and continues from `next`.
 - **`to` and `next`.** `to` is the last height given, and `next` the height after it, or `null` when `to` is the
   request's `to` (the committed height when the request gives none). A client asks again from `next`; a `next` above
   the committed height is answered once `getHead` passes it.
-- **One read.** Every block of an answer is read at one committed height, `height`, so none is newer than it.
+- **One read.** Every block of an answer is read at one committed height, the one in `X-Umbra-Height`, so none is
+  newer than it.
 - **A part's core module** must run where the part is read. A part whose module this instance does not run, or which
   a revision stopped below the committed height, is refused `part-unavailable`. A `from` at which the module was not
   active is refused `not-recorded`, naming the heights it covers; a range that passes a height at which it stops is

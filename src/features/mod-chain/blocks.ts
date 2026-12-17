@@ -1,6 +1,7 @@
 /**
  * What `getBlocks` answers (`./routes.ts`): a range of blocks, each with its header and transactions as `getBlock`
- * gives them and the parts the request names, all read at the request's committed height.
+ * gives them and the parts the request names, all read at the request's committed height. That height and its block
+ * hash are in the answer's `X-Umbra-Height` and `X-Umbra-Hash` headers, not in the body.
  *
  * - **The span** runs from `from` to the smallest of `to` (the committed height without it), the committed height and
  *   `from + range.heights − 1`, `range` being the core's bounds in the route's context; then it is cut where a part's
@@ -22,7 +23,7 @@
  *   (`refused` `ledger-v8`), nor one past the state reader's bound (`too-large`).
  * - **The byte bound**: the blocks are written in height order, and the answer stops after the block with which its
  *   UTF-8 length reaches `range.bytes`: the whole answer as the output schema writes it, ending at that block (its
- *   `height`, `hash`, `from`, `to`, `next`, the blocks and the commas between them). So an answer passes `range.bytes`
+ *   `from`, `to`, `next`, the blocks and the commas between them). So an answer passes `range.bytes`
  *   by at most its last block, and it holds at least one block. A block is given with every state the bound allows or
  *   not at all: where the answer up to a state about to be written has reached `range.bytes`, a block after the
  *   answer's first is left out and the answer ends at the block given before it, so `next` leads to it. Only the
@@ -344,8 +345,6 @@ export async function selectBlocks(options: ChainRouteOptions, input: BlocksRequ
 
   /** The answer that ends at block `to`, its blocks left out: `[]` holds them, with a comma between two. */
   const answerEndingAt = (to: bigint, blocks: RangeBlock[]): BlocksResponse => ({
-    height: committed,
-    hash: context.hash,
     from,
     to,
     next: to === asked ? null : to + 1n,

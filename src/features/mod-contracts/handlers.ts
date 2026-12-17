@@ -1,6 +1,8 @@
 /**
- * What `mod-contracts`' routes answer (`./routes.ts`). Every answer gives the committed height and block hash it was
- * read at (`height`, `hash`), and reads nothing above that height.
+ * What `mod-contracts`' routes answer (`./routes.ts`). Every answer is one read at the committed height and reads
+ * nothing above it. The core gives that height and its block hash in the answer's `X-Umbra-Height` and `X-Umbra-Hash`
+ * headers. `getStates` and `getEvents`, whose callers continue from that height, also give them in the body (`height`,
+ * `hash`); `getState` and `getDeploy` do not repeat them.
  *
  * **`getState`** reads, at the asked height (the committed one without it):
  * 1. the asked block's hash and protocol version (`./sql.ts`), and those of the block the state was recorded at;
@@ -114,8 +116,6 @@ export async function selectState(states: StateSource, parametersAt: ParametersA
     throw error;
   }
   return {
-    height: context.height,
-    hash: context.hash,
     block: { height: at, hash: hex0x(block.hash), protocolVersion: block.specVersion },
     state: { height: ref.height, hash: hex0x(recorded.hash), protocolVersion: recorded.specVersion, bytes: hex0x(bytes) },
     parameters: hex0x(parameters.parameters),
@@ -127,8 +127,6 @@ export async function selectDeploy(input: DeployRequest, context: RouteContext):
   const deploy = await deployOf(context.read, bytesOf(input.address), context.height);
   if (deploy === undefined) throw contractNotFound("no applied deploy at or below the committed height created the contract");
   return {
-    height: context.height,
-    hash: context.hash,
     deploy: {
       height: deploy.height,
       blockHash: hex0x(deploy.blockHash),

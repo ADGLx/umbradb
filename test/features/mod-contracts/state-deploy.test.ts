@@ -175,14 +175,12 @@ describe.each(BACKENDS)("mod-contracts' getState and getDeploy on $name", (backe
     const source = sourceOf(reader);
     const { getState } = routesOf({ states: source, parametersAt });
     expect(await ask(getState, { address: hex(C1) })).toEqual({
-      height: "12",
-      hash: hex(blockHash(12n)),
       block: { height: "12", hash: hex(blockHash(12n)), protocolVersion: SPEC_UP },
       state: { height: "11", hash: hex(blockHash(11n)), protocolVersion: SPEC_UP, bytes: "0x6d0b" },
       parameters: "0x6d0c",
     });
     // A read at a lower committed height answers that height's.
-    expect(await ask(getState, { address: hex(C1) }, 9n)).toMatchObject({ height: "9", block: { height: "9" }, state: { height: "8" }, parameters: "0x6d09" });
+    expect(await ask(getState, { address: hex(C1) }, 9n)).toMatchObject({ block: { height: "9" }, state: { height: "8" }, parameters: "0x6d09" });
     expect(source.loads.map((ref) => [ref.height, ref.ledger, hex(ref.key)])).toEqual([
       [11n, "v9", hex(stateKey(C1, 11n))],
       [8n, "v9", hex(stateKey(C1, 8n))],
@@ -193,8 +191,6 @@ describe.each(BACKENDS)("mod-contracts' getState and getDeploy on $name", (backe
     const { getState } = routesOf({ states: sourceOf(reader), parametersAt });
     // At the deploy's height, the state recorded there.
     expect(await ask(getState, { address: hex(C1), height: "6" })).toEqual({
-      height: "12",
-      hash: hex(blockHash(12n)),
       block: { height: "6", hash: hex(blockHash(6n)), protocolVersion: SPEC_F },
       state: { height: "6", hash: hex(blockHash(6n)), protocolVersion: SPEC_F, bytes: "0x6d06" },
       parameters: "0x6d06",
@@ -250,8 +246,6 @@ describe.each(BACKENDS)("mod-contracts' getState and getDeploy on $name", (backe
   it("getDeploy gives the deploy's block, time, transaction, outcome and segment", async () => {
     const { getDeploy } = routesOf({ states: sourceOf(reader), parametersAt });
     expect(await ask(getDeploy, { address: hex(C1) })).toEqual({
-      height: "12",
-      hash: hex(blockHash(12n)),
       deploy: { height: "6", blockHash: hex(blockHash(6n)), blockTime: blockTimeText(timeMs(6n)), txIndex: 1, txHash: hex(txHash(6n, 1)), outcome: "success", segment: 0 },
     });
     // A deploy in a transaction whose other segment failed.

@@ -233,10 +233,10 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
   const planOf = async (db: Database, sql: string, params: unknown[]): Promise<PlanNode[]> =>
     planNodes((await db.read((read) => read.query(`EXPLAIN (FORMAT JSON) ${sql}`, params)))[0]);
 
-  it("FR-020, FR-022: covers from to to, every height once in order, with the height and hash read and next null at the request's to", async () => {
+  it("FR-020, FR-022: covers from to to, every height once in order, with next null at the request's to and without the read's height and hash", async () => {
     await withChain(async (db) => {
       const answer = await ask(db, { from: "100", to: "105" });
-      expect({ ...answer, blocks: undefined }).toEqual({ height: "105", hash: hex(blockHash(105n)), from: "100", to: "105", next: null, blocks: undefined });
+      expect({ ...answer, blocks: undefined }).toEqual({ from: "100", to: "105", next: null, blocks: undefined });
       expect(heightsOf(answer)).toEqual(["100", "101", "102", "103", "104", "105"]);
       // A block without transactions: its header and an empty list.
       expect(answer.blocks[2]).toEqual({
@@ -254,9 +254,9 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
 
   it("FR-021, FR-022: ends at the committed height without to, and gives next after it when to is above it", async () => {
     await withChain(async (db) => {
-      expect(await ask(db, { from: "103" }, 104n)).toMatchObject({ height: "104", from: "103", to: "104", next: null });
+      expect(await ask(db, { from: "103" }, 104n)).toMatchObject({ from: "103", to: "104", next: null });
       const above = await ask(db, { from: "103", to: "200" }, 104n);
-      expect(above).toMatchObject({ height: "104", to: "104", next: "105" });
+      expect(above).toMatchObject({ to: "104", next: "105" });
       expect(heightsOf(above)).toEqual(["103", "104"]);
       // Nothing above the read's height, even though block 105 is stored.
       expect(heightsOf(await ask(db, { from: "100" }, 101n))).toEqual(["100", "101"]);

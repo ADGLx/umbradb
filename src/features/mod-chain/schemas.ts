@@ -7,7 +7,8 @@
  * - **Heights** are a `bigint` to the handler and digits in a string to a client (`uintText`). A transaction's index,
  *   its size, a segment's number and a protocol version are JSON numbers.
  * - **A block's time** is RFC 3339 in UTC, with milliseconds when it has any.
- * - **Every answer** states the committed height and block hash it was read at (`height`, `hash`).
+ * - **The committed height and block hash an answer was read at** are in its `X-Umbra-Height` and `X-Umbra-Hash`
+ *   headers, which the core adds. Only `getHead`, whose answer they are, gives them in the body.
  */
 
 import { z } from "zod";
@@ -57,10 +58,8 @@ export const TransactionRecord = z.strictObject({
 });
 export type TransactionRecord = z.output<typeof TransactionRecord>;
 
-/** `getTransaction`'s output: the height and hash read at, and every stored transaction with the hash, by height. */
+/** `getTransaction`'s output: every stored transaction with the hash, by height. */
 export const TransactionResponse = z.strictObject({
-  height: height(),
-  hash: bytes32(),
   transactions: z.array(TransactionRecord),
 });
 export type TransactionResponse = z.output<typeof TransactionResponse>;
@@ -97,10 +96,8 @@ export const BlockRecord = z.strictObject({
 });
 export type BlockRecord = z.output<typeof BlockRecord>;
 
-/** `getBlock`'s output: the height and hash read at, and the block. */
+/** `getBlock`'s output: the block. */
 export const BlockResponse = z.strictObject({
-  height: height(),
-  hash: bytes32(),
   block: BlockRecord,
 });
 export type BlockResponse = z.output<typeof BlockResponse>;
@@ -262,13 +259,10 @@ export const RangeBlock = z.strictObject({
 export type RangeBlock = z.output<typeof RangeBlock>;
 
 /**
- * `getBlocks`' output: the height and hash read at, the range asked from, the last height given (`to`), the height to
- * ask from next (null when `to` is the request's `to`, or the committed height without one), and the blocks in height
- * order.
+ * `getBlocks`' output: the range asked from, the last height given (`to`), the height to ask from next (null when `to`
+ * is the request's `to`, or the committed height without one), and the blocks in height order.
  */
 export const BlocksResponse = z.strictObject({
-  height: height(),
-  hash: bytes32(),
   from: height(),
   to: height(),
   next: height().nullable().describe("the height after to; null when to is the request's to (the committed height without one)"),
