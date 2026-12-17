@@ -4,7 +4,10 @@
  * - `core_block_commit.blocks` and `core_block_commit.runtimes` (`blocks`): a block's hash and time, and the spec
  *   version in force at a height (the runtimes row at or below it);
  * - `core_ledger_state.contract_deploys` (`ledger-events`), by its unique `contract_address`, with its transaction's
- *   hash and outcome from `core_block_parsed.transactions` (`block-parsed`).
+ *   hash and outcome from `core_block_parsed.transactions` (`block-parsed`);
+ * - `contract_logs.logs` (`contract-logs`) by contract in position order, through the module's index on
+ *   `(contract_address, height, tx_index, log_index)`, each log with its transaction's hash, its block's hash and the
+ *   spec version at its height; and the count of `contract_logs.unresolved`'s sites between two positions.
  *
  * A contract's state is read by `core-contract-states`' reader (`ContractStateReader`), not here.
  */
@@ -77,4 +80,100 @@ export async function deployOf(read: Read, address: Uint8Array, at: bigint): Pro
     txHash: row.tx_hash as Uint8Array,
     outcome: row.outcome as Outcome,
   };
+}
+
+/** A position in a contract's events: the height, the transaction's index, the log's index in the block. */
+export type EventPosition = readonly [height: bigint, txIndex: number, logIndex: number];
+
+/** Before every position. */
+const BEFORE_EVENTS: EventPosition = [-1n, -1, -1];
+
+/** The highest log index a column of type `integer` holds. */
+const MAX_LOG_INDEX = 2_147_483_647;
+
+// $1: the address; $2..$4: the position to read after; $5, $6: the heights, inclusive; $7: the types, or null for
+// every type; $8: the page. The module's index `(contract_address, height, tx_index, log_index)` gives the rows in
+// order, so a page reads its rows and the one after, and a `types` filter reads the contract's rows until the page is
+// full.
+const EVENTS_SQL = `SELECT l.height::text AS height, l.tx_index, l.log_index, l.entry_point, l.logical_segment,
+    l.log_version::text AS log_version, l.event_type, l.data, t.tx_hash, b.hash AS block_hash,
+    (SELECT r.spec_version FROM core_block_commit.runtimes r WHERE r.height <= l.height ORDER BY r.height DESC LIMIT 1)
+      AS spec_version
+  FROM contract_logs.logs l
+  JOIN core_block_commit.blocks b ON b.height = l.height
+  JOIN core_block_parsed.transactions t ON t.height = l.height AND t.tx_index = l.tx_index
+  WHERE l.contract_address = $1
+    AND (l.height, l.tx_index, l.log_index) > ($2::bigint, $3::integer, $4::integer)
+    AND l.height >= $5::bigint AND l.height <= $6::bigint
+    AND ($7::text[] IS NULL OR l.event_type = ANY($7::text[]))
+  ORDER BY l.height, l.tx_index, l.log_index
+  LIMIT $8`;
+
+/** A row of `contract_logs.logs` as `getEvents` reads it, with its transaction's hash and its block's. */
+export interface EventRow {
+  readonly height: bigint;
+  readonly txIndex: number;
+  readonly logIndex: number;
+  readonly entryPoint: Uint8Array;
+  readonly segment: number;
+  readonly version: number;
+  readonly eventType: string;
+  readonly data: Uint8Array;
+  readonly txHash: Uint8Array;
+  readonly blockHash: Uint8Array;
+  readonly specVersion: number;
+}
+
+/**
+ * Up to `limit` logs of the contract at `address` with a height from `from` to `to` (both inclusive) and a type of
+ * `types` (every type when null), in `(height, tx_index, log_index)` order, after the position `after` (from the first
+ * without one).
+ */
+export async function eventsOf(
+  read: Read,
+  address: Uint8Array,
+  after: EventPosition | undefined,
+  from: bigint,
+  to: bigint,
+  types: readonly string[] | null,
+  limit: number,
+): Promise<EventRow[]> {
+  const [height, txIndex, logIndex] = after ?? BEFORE_EVENTS;
+  const rows = await read.query(EVENTS_SQL, [address, height, txIndex, logIndex, from, to, types, limit]);
+  return rows.map((row) => ({
+    height: BigInt(row.height as string),
+    txIndex: Number(row.tx_index),
+    logIndex: Number(row.log_index),
+    entryPoint: row.entry_point as Uint8Array,
+    segment: Number(row.logical_segment),
+    version: Number(row.log_version),
+    eventType: row.event_type as string,
+    data: row.data as Uint8Array,
+    txHash: row.tx_hash as Uint8Array,
+    blockHash: row.block_hash as Uint8Array,
+    specVersion: Number(row.spec_version),
+  }));
+}
+
+// $1: the address; $2, $3: the position after which to count; $4, $5: the last position counted.
+const UNRESOLVED_SQL = `SELECT count(*)::integer AS n FROM contract_logs.unresolved u
+  WHERE u.contract_address = $1
+    AND (u.height, u.log_index) > ($2::bigint, $3::integer) AND (u.height, u.log_index) <= ($4::bigint, $5::integer)`;
+
+/** A position in a block's log sites, logs and unresolved sites alike: the height and the log's index. */
+export type SitePosition = readonly [height: bigint, logIndex: number];
+
+/** The position before every site of `height`. */
+export const beforeHeight = (height: bigint): SitePosition => [height, -1];
+/** The position after every site of `height`. */
+export const throughHeight = (height: bigint): SitePosition => [height, MAX_LOG_INDEX];
+
+/**
+ * The number of the contract's unresolved log sites (`contract_logs.unresolved`, written only by
+ * `core-contract-logs-fast`) after the position `after` and at or before `through`. The table holds few rows, and none
+ * under `core-contract-logs-full`; it has no index by contract, so the count reads the sites of the positions between.
+ */
+export async function unresolvedSitesBetween(read: Read, address: Uint8Array, after: SitePosition, through: SitePosition): Promise<number> {
+  const [row] = await read.query(UNRESOLVED_SQL, [address, after[0], after[1], through[0], through[1]]);
+  return Number(row?.n ?? 0);
 }
