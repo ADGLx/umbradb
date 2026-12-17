@@ -7,18 +7,22 @@ import type { LogEventType } from "../../../src/ledger/types.js";
  * hand-built atoms with distinct non-zero bytes in every field, both `Either` branches, both states of each `Maybe`, a
  * `Uint<128>` with its top bit set, a value ending in a zero byte and an all-zero value; and a case of every
  * `fieldsError`. Each case gives the struct's bytes as Compact lays them out (full size), its log version, and the
- * fields expected. {@link dataOf} writes the bytes as a log's stored data: one cell of one atom in the ledger's normal
+ * fields and the logged bytes expected. {@link dataOf} writes the bytes as a log's stored data: one cell of one atom in the ledger's normal
  * form (trailing zero bytes dropped), serialized by the vendored v9 ledger package, as the ledger logs it.
  *
  * Kept apart from the tests so that a topic that decodes events (spec 00084) runs the same cases.
  */
 
-/** One case: the event's type, its log version, its stored data, and what the decoder gives. */
+/**
+ * One case: the event's type, its log version, its stored data, and what the decoder gives: the fields, and the logged
+ * value's bytes (`atom`: the struct's bytes in the ledger's normal form, null where the data holds no cell of one atom).
+ */
 export interface DecoderCase {
   readonly name: string;
   readonly eventType: LogEventType;
   readonly version: number;
   readonly data: Uint8Array;
+  readonly atom: Uint8Array | null;
   readonly expected: DecodedFields;
 }
 
@@ -32,7 +36,7 @@ function u128(value: bigint): Uint8Array {
   return out;
 }
 /** `bytes` in the ledger's normal form: no trailing zero byte. */
-function normal(bytes: Uint8Array): Uint8Array {
+export function normal(bytes: Uint8Array): Uint8Array {
   let end = bytes.length;
   while (end > 0 && bytes[end - 1] === 0) end--;
   return bytes.slice(0, end);
@@ -56,13 +60,16 @@ const ok = (name: string, eventType: LogEventType, bytes: Uint8Array, fields: Re
   eventType,
   version: 1,
   data: dataOf(bytes),
+  atom: normal(bytes),
   expected: { fields: fields as never },
 });
-const refused = (name: string, eventType: LogEventType, version: number, data: Uint8Array, fieldsError: string): DecoderCase => ({
+/** A case without fields: `stored` is the struct's bytes, written as a cell of one atom, or `{ data }`, stored data that holds no such cell. */
+const refused = (name: string, eventType: LogEventType, version: number, stored: Uint8Array | { readonly data: Uint8Array }, fieldsError: string): DecoderCase => ({
   name,
   eventType,
   version,
-  data,
+  data: stored instanceof Uint8Array ? dataOf(stored) : stored.data,
+  atom: stored instanceof Uint8Array ? normal(stored) : null,
   expected: { fields: null, fieldsError: fieldsError as never },
 });
 
@@ -148,38 +155,40 @@ export const DECODER_CASES: readonly DecoderCase[] = [
   ok("Misc all zero", "Misc", fill(288, 0), { name: hex(Z32), payload: hex(fill(256, 0)) }),
 
   ok("Paused", "Paused", fill(0, 0), {}),
-  { name: "Unpaused, whatever its data holds", eventType: "Unpaused", version: 1, data: Uint8Array.of(1, 2, 3), expected: { fields: {} } },
+  { name: "Unpaused, whatever its data holds", eventType: "Unpaused", version: 1, data: Uint8Array.of(1, 2, 3), atom: null, expected: { fields: {} } },
 
-  refused("unknown-version: Misc of version 0", "Misc", 0, dataOf(cat(D, distinct(256, 0x20))), "unknown-version"),
-  refused("unknown-version: Paused of version 2", "Paused", 2, dataOf(fill(0, 0)), "unknown-version"),
-  refused("unknown-version: ShieldedSpend of version 4294967295", "ShieldedSpend", 4_294_967_295, dataOf(N), "unknown-version"),
-  refused("unknown-serialization: bytes that are no tagged serialization", "ShieldedSpend", 1, Uint8Array.of(1, 2, 3), "unknown-serialization"),
+  refused("unknown-version: Misc of version 0", "Misc", 0, cat(D, distinct(256, 0x20)), "unknown-version"),
+  refused("unknown-version: Paused of version 2", "Paused", 2, fill(0, 0), "unknown-version"),
+  refused("unknown-version: ShieldedSpend of version 4294967295", "ShieldedSpend", 4_294_967_295, N, "unknown-version"),
+  refused("unknown-serialization: bytes that are no tagged serialization", "ShieldedSpend", 1, { data: Uint8Array.of(1, 2, 3) }, "unknown-serialization"),
   refused(
     "unknown-serialization: a tag this build does not know",
     "Misc",
     1,
-    Uint8Array.from(Buffer.from(Buffer.from(dataOf(D)).toString("latin1").replace(/impact-state-value\[v2\][^:]*/, "impact-state-value[v3]"), "latin1")),
+    { data: Uint8Array.from(Buffer.from(Buffer.from(dataOf(D)).toString("latin1").replace(/impact-state-value\[v2\][^:]*/, "impact-state-value[v3]"), "latin1")) },
     "unknown-serialization",
   ),
-  refused("not-a-cell: a null value", "ShieldedSpend", 1, v9.serializeStateValue(v9.StateValue.newNull()), "not-a-cell"),
+  refused("not-a-cell: a null value", "ShieldedSpend", 1, { data: v9.serializeStateValue(v9.StateValue.newNull()) }, "not-a-cell"),
   refused(
     "not-a-cell: a cell of two atoms",
     "UnshieldedMint",
     1,
-    v9.serializeStateValue(
-      v9.StateValue.newCell({
-        value: [D, T],
-        alignment: [
-          { tag: "atom", value: { tag: "bytes", length: 32 } },
-          { tag: "atom", value: { tag: "bytes", length: 32 } },
-        ],
-      }),
-    ),
+    {
+      data: v9.serializeStateValue(
+        v9.StateValue.newCell({
+          value: [D, T],
+          alignment: [
+            { tag: "atom", value: { tag: "bytes", length: 32 } },
+            { tag: "atom", value: { tag: "bytes", length: 32 } },
+          ],
+        }),
+      ),
+    },
     "not-a-cell",
   ),
-  refused("too-long: a ShieldedSpend atom of 33 bytes", "ShieldedSpend", 1, dataOf(distinct(33, 1)), "too-long"),
-  refused("too-long: a Misc atom of 289 bytes", "Misc", 1, dataOf(distinct(289, 1)), "too-long"),
-  refused("too-short: UnshieldedSpend of the layout before domainSep (113 bytes)", "UnshieldedSpend", 1, dataOf(cat(user(K), T, u128(TOP))), "too-short"),
-  refused("too-short: UnshieldedReceive of 128 bytes", "UnshieldedReceive", 1, dataOf(distinct(128, 3)), "too-short"),
-  refused("too-short: UnshieldedBurn of 96 bytes", "UnshieldedBurn", 1, dataOf(distinct(96, 3)), "too-short"),
+  refused("too-long: a ShieldedSpend atom of 33 bytes", "ShieldedSpend", 1, distinct(33, 1), "too-long"),
+  refused("too-long: a Misc atom of 289 bytes", "Misc", 1, distinct(289, 1), "too-long"),
+  refused("too-short: UnshieldedSpend of the layout before domainSep (113 bytes)", "UnshieldedSpend", 1, cat(user(K), T, u128(TOP)), "too-short"),
+  refused("too-short: UnshieldedReceive of 128 bytes", "UnshieldedReceive", 1, distinct(128, 3), "too-short"),
+  refused("too-short: UnshieldedBurn of 96 bytes", "UnshieldedBurn", 1, distinct(96, 3), "too-short"),
 ];

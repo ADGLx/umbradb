@@ -21,7 +21,7 @@
  * ({@link selectStates}): the heights at which its state was recorded, with each block's hash and the state's key.
  *
  * **`getEvents`** reads a contract's `contract_logs.logs` rows a page at a time ({@link selectEvents}), each with its
- * data decoded into its type's fields (`./decode.ts`).
+ * stored data read into its type's fields and the logged value's bytes (`./decode.ts`).
  */
 
 import type { ContractStateRef } from "../../backbone/core-contract-states/read.js";
@@ -30,7 +30,7 @@ import type { ReadHandle } from "../../db/api.js";
 import { pageCursor } from "../../helpers/page-cursor.js";
 import type { LogEventType } from "../../ledger/types.js";
 import { invalidRequest, type RouteContext, RouteError } from "../../modules/route.js";
-import { decodeEventFields } from "./decode.js";
+import { decodeEvent } from "./decode.js";
 import {
   DEFAULT_EVENTS_LIMIT,
   DEFAULT_STATES_LIMIT,
@@ -212,9 +212,9 @@ function entryPointJson(bytes: Uint8Array): { hex: string; utf8: string | null }
   return { hex: hex0x(bytes), utf8 };
 }
 
-/** A stored log as an answer gives it, its data decoded (`./decode.ts`). */
+/** A stored log as an answer gives it: its fields and the logged value's bytes, read from its stored data (`./decode.ts`). */
 export function eventJson(row: EventRow): Event {
-  const decoded = decodeEventFields(row.eventType as LogEventType, row.version, row.data);
+  const decoded = decodeEvent(row.eventType as LogEventType, row.version, row.data);
   return {
     height: row.height,
     txIndex: row.txIndex,
@@ -229,7 +229,7 @@ export function eventJson(row: EventRow): Event {
     eventType: row.eventType as LogEventType,
     fields: decoded.fields,
     ...(decoded.fields === null ? { fieldsError: decoded.fieldsError } : {}),
-    data: hex0x(row.data),
+    data: decoded.data === null ? null : hex0x(decoded.data),
   };
 }
 

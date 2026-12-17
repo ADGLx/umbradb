@@ -26,7 +26,7 @@ import { DECODER_CASES } from "./decoder-cases.js";
  * - Pages in `(height, txIndex, logIndex)` order, a cursor on every page but the last, each event once;
  * - `types`, `fromHeight` and `toHeight` select, and travel in the cursor;
  * - a pass shows no event above its first page's committed height while blocks commit;
- * - each event's fields decoded, and an event whose data does not decode keeps its place and its bytes;
+ * - each event's fields decoded and its logged bytes, and an event whose data does not decode keeps its place;
  * - `unresolvedSites` counts each of the contract's sites in the positions the pass covers once;
  * - the refusals: `empty-range`, `cursor-mismatch`, `invalid-cursor`, `height-ahead`, and the input schema's;
  * - the topic `mod-contracts.events`: its messages of each block, from the block items the rows were written from, equal
@@ -47,6 +47,8 @@ const SPEC_B = 2_001_200;
 
 /** The first recorded case with fields of each type: its stored data. */
 const DATA = new Map(DECODER_CASES.filter((c) => c.expected.fields !== null && c.version === 1).reverse().map((c) => [c.eventType, c.data]));
+/** The logged bytes of each recorded case's stored data: its atom. */
+const ATOM = new Map(DECODER_CASES.map((c) => [c.data, c.atom]));
 const TYPES = [...DATA.keys()].sort();
 
 interface Log {
@@ -229,13 +231,16 @@ describe.each(BACKENDS)("mod-contracts' getEvents on $name", (backend) => {
       version: 1,
       eventType: log.eventType,
       fields: z.encode(EventFields, decodeEventFields(log.eventType, 1, log.data).fields as never),
-      data: hex(log.data),
+      data: hex(ATOM.get(log.data) as Uint8Array),
     });
+    expect(first?.data).not.toEqual(hex(log.data));
     const all = (await pass({ address: hex(X), limit: 1000 })).flatMap((page) => page.events);
     expect(all.find((e) => e.height === "26")).toMatchObject({ protocolVersion: SPEC_B });
-    // An event whose data does not decode keeps its place and its bytes.
-    expect(all.find((e) => position(e) === "40/1/4")).toMatchObject({ version: 2, fields: null, fieldsError: "unknown-version" });
-    expect(all.find((e) => position(e) === "41/1/5")).toMatchObject({ eventType: "ShieldedSpend", fields: null, fieldsError: "unknown-serialization", data: "0x010203" });
+    // An event whose fields do not decode keeps its place, and its logged bytes when its data holds a cell of one atom.
+    const unknownVersion = all.find((e) => position(e) === "40/1/4");
+    expect(unknownVersion).toMatchObject({ version: 2, fields: null, fieldsError: "unknown-version" });
+    expect(unknownVersion?.data).toMatch(/^0x(?:[0-9a-f]{2})+$/);
+    expect(all.find((e) => position(e) === "41/1/5")).toMatchObject({ eventType: "ShieldedSpend", fields: null, fieldsError: "unknown-serialization", data: null });
     expect(all.filter((e) => e.fields !== null).every((e) => !("fieldsError" in e))).toBe(true);
     // Y's entry point is not UTF-8.
     expect((await ask({ address: hex(Y), limit: 1 })).events[0]?.entryPoint).toEqual({ hex: hex(NOT_UTF8), utf8: null });

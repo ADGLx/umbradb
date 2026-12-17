@@ -231,7 +231,9 @@ export const Event = z.strictObject({
   eventType: EventType,
   fields: EventFields.nullable(),
   fieldsError: z.enum(FIELDS_ERRORS).optional().describe("why fields is null; absent when it is not"),
-  data: hexBytes().describe("the logged value as stored: the ledger's tagged serialization"),
+  data: hexBytes()
+    .nullable()
+    .describe("the logged value's bytes: the one atom of its cell, trailing zero bytes dropped; null when it is not one cell of one atom"),
 });
 export type Event = z.output<typeof Event>;
 

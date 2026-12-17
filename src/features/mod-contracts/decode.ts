@@ -1,6 +1,7 @@
 /**
- * The decoder of MIP-0002 events: a contract log's stored `data` read into the fields of its event type, on the main
- * thread, without the ledger. One function, {@link decodeEventFields}, pure and total: it never throws on stored data.
+ * The decoder of MIP-0002 events: a contract log's stored `data` read into the logged value's bytes and the fields of
+ * its event type, on the main thread, without the ledger. Two functions, {@link decodeEvent} (the bytes and the
+ * fields) and {@link decodeEventFields} (the fields), pure and total: neither throws on stored data.
  *
  * **What `data` holds.** The ledger's tagged serialization of the logged value. Compact logs each event type's struct
  * as one cell holding one atom of the type's size (MIP-0002 Appendix A; `compact/compiler/midnight-events.ss`), its
@@ -25,7 +26,13 @@
  * - `not-a-cell`: a value that is not a cell of one atom;
  * - `too-long`: an atom longer than the type's size; `too-short`: one shorter than its shortest read.
  *
- * `Paused` and `Unpaused` of version 1 have no field: their `data` is not read, and they decode to `{}`.
+ * `Paused` and `Unpaused` of version 1 have no field: they decode to `{}` whatever their `data` holds.
+ *
+ * **The logged value's bytes** ({@link decodeEvent}'s `data`) are the cell's atom as the ledger stores it, its trailing
+ * zero bytes dropped: the struct as Compact lays it out, which a reader pads with zero bytes to the type's size. They
+ * are given for every type and log version, whether or not the fields decode, and are null when the stored data is
+ * not the tagged serialization of one cell of one atom (the `unknown-serialization` and `not-a-cell` cases above).
+ * The stored serialization itself is not served: only the ledger's own code reads it.
  */
 
 import type { LogEventType } from "../../ledger/types.js";
@@ -152,19 +159,41 @@ export function fieldsOfAtom(layout: EventLayout, atom: Uint8Array): DecodedFiel
   return { fields: Object.freeze(fields) };
 }
 
-/** An event's fields from its type, its log version and its stored data (see the module comment). Never throws. */
-export function decodeEventFields(eventType: LogEventType, version: number | bigint, data: Uint8Array): DecodedFields {
+/** The atom of a log's stored data, or why it has none. */
+type StoredAtom = { readonly atom: Uint8Array } | { readonly atom: null; readonly why: "unknown-serialization" | "not-a-cell" };
+
+function storedAtom(stored: Uint8Array): StoredAtom {
+  try {
+    const atom = cellAtom(stored);
+    return atom === null ? { atom: null, why: "not-a-cell" } : { atom };
+  } catch (error) {
+    if (error instanceof UnknownLogSerialization) return { atom: null, why: "unknown-serialization" };
+    throw error;
+  }
+}
+
+function fieldsOf(eventType: LogEventType, version: number | bigint, read: StoredAtom): DecodedFields {
   if (BigInt(version) !== BigInt(EVENT_LOG_VERSION)) return refused("unknown-version");
   if (eventType === "Paused" || eventType === "Unpaused") return NO_FIELDS;
   const layout = EVENT_LAYOUTS[eventType];
   if (layout === undefined) return refused("unknown-serialization");
-  let atom: Uint8Array | null;
-  try {
-    atom = cellAtom(data);
-  } catch (error) {
-    if (error instanceof UnknownLogSerialization) return refused("unknown-serialization");
-    throw error;
-  }
-  if (atom === null) return refused("not-a-cell");
-  return fieldsOfAtom(layout, atom);
+  if (read.atom === null) return refused(read.why);
+  return fieldsOfAtom(layout, read.atom);
+}
+
+/** What {@link decodeEvent} gives: the logged value's bytes (null without one cell of one atom), and its fields. */
+export type DecodedEvent = DecodedFields & { readonly data: Uint8Array | null };
+
+/**
+ * An event's logged bytes and its fields, from its type, its log version and its stored data (see the module comment).
+ * Never throws.
+ */
+export function decodeEvent(eventType: LogEventType, version: number | bigint, stored: Uint8Array): DecodedEvent {
+  const read = storedAtom(stored);
+  return { data: read.atom, ...fieldsOf(eventType, version, read) };
+}
+
+/** An event's fields from its type, its log version and its stored data (see the module comment). Never throws. */
+export function decodeEventFields(eventType: LogEventType, version: number | bigint, data: Uint8Array): DecodedFields {
+  return fieldsOf(eventType, version, storedAtom(data));
 }

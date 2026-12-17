@@ -178,6 +178,8 @@ describe("mod-contracts' topic events", () => {
   const D = hash(0x91);
   /** The first recorded case with fields of `type`: its stored data. */
   const dataOfType = (type: string): Uint8Array => (DECODER_CASES.find((c) => c.eventType === type && c.expected.fields !== null) as { data: Uint8Array }).data;
+  /** The logged bytes of that case: its atom. */
+  const atomOfType = (type: string): Uint8Array => (DECODER_CASES.find((c) => c.eventType === type && c.expected.fields !== null) as { atom: Uint8Array }).atom;
   /** `part`'s emits at `height` through a topic bus, which encodes each with its topic's schema as the process does. */
   const busEmits = async (height: bigint, body: (sink: TopicSink) => void) => {
     const part = MOD_CONTRACTS as ModuleDeclaration;
@@ -232,7 +234,7 @@ describe("mod-contracts' topic events", () => {
       version: 1,
       eventType: "UnshieldedReceive",
       fields: decodeEventFields("UnshieldedReceive", 1, dataOfType("UnshieldedReceive")).fields,
-      data: hex(dataOfType("UnshieldedReceive")),
+      data: hex(atomOfType("UnshieldedReceive")),
     });
     expect(emitted[3]?.[1]).toMatchObject({ entryPoint: { hex: "0xff", utf8: null }, eventType: "Paused", fields: {} });
     expect(emitted[1]?.[1]).toEqual(eventMessageOf(eventBlockOf(blockOf(9n, items)), logs[0] as never));
