@@ -3,6 +3,7 @@ import { transactionContractsOf } from "../../src/backbone/core-ledger-state/cor
 import { loadLedgerPackage } from "../../src/ledger/load.js";
 import type { ApplyInput, ChainOutcome, LedgerPackage, StoredNode } from "../../src/ledger/types.js";
 import { type AppliedState, type ApplyBlock, type BlockId, LedgerEngine, type LedgerLoader } from "../../src/ledger/worker/engine.js";
+import { endApply, startWorkerTrace, stopWorkerTrace, type WorkerTraceEntry } from "../../src/trace/worker-trace.js";
 import type * as v9 from "../../vendor/ledger/v9/pkg/midnight_ledger_wasm_v9_fs.js";
 import {
   block,
@@ -251,15 +252,24 @@ describe("a contract's state after each transaction, in the ledger adapter", () 
     expect(rowsOf(onlyT.transactionKeys).map(([address, i]) => [address, i])).toEqual([[hex(t.address), 1]]);
 
     const keys = vi.spyOn(raw, "contractStateKey");
+    // The worker trace names each phase that ran: the walk over a transaction's actions for its touches is `touched`.
+    const entries: WorkerTraceEntry[] = [];
+    startWorkerTrace((entry) => entries.push(entry));
     try {
       const none = applyBlank(adapter, block(transactions.map((bytes) => Uint8Array.from(bytes))));
+      endApply(1n, transactions.length);
       expect(none.transactionKeys).toEqual([]);
       expect(keys).not.toHaveBeenCalled();
       const listed = applyBlank(adapter, block(transactions, { transactionContracts: listsOf(adapter, transactions) }));
+      endApply(1n, transactions.length);
       // The output is the same with and without the lists: only the keys are added.
       expect(listed.output).toEqual(none.output);
       expect(keys).toHaveBeenCalledTimes(3);
+      // Both applies were traced (each has the state application's phase); only the one with lists walked for touches.
+      expect(entries.map((entry) => "stateApply" in entry)).toEqual([true, true]);
+      expect(entries.map((entry) => "touched" in entry)).toEqual([false, true]);
     } finally {
+      stopWorkerTrace();
       keys.mockRestore();
     }
     expect(() => adapter.apply(adapter.emptyState(), block(transactions, { transactionContracts: [[]] }))).toThrow(RangeError);
@@ -358,16 +368,23 @@ describe("a contract's state after each transaction, through the ledger worker's
     expect(await engine.apply(applyBlock(1n, transactions.length, { contracts: [g.address], transactionContracts: lists(parsed) }))).toBe(applied);
   });
 
-  it("FR-006: a last key that differs from the end-of-block key fails the block, naming the height, the contract and the transaction, and persists nothing", { timeout: LONG }, async () => {
+  it("FR-006: a last key that differs from the end-of-block key fails the block, naming the height, the contract and the transaction, persists nothing and disposes the refused state", { timeout: LONG }, async () => {
     let tamper = true;
+    const refused: unknown[] = [];
+    const disposed = new Set<unknown>();
     // The real adapter, whose keys are made to disagree: the last one is replaced by the one before it.
     const load: LedgerLoader = async (ledger, options) => {
       const real = await loadLedgerPackage(ledger, options);
       return {
         ...real,
+        dispose(state) {
+          disposed.add(state);
+          real.dispose(state);
+        },
         apply(state, input) {
           const applied = real.apply(state, input);
           if (!tamper || applied.transactionKeys.length < 2) return applied;
+          refused.push(applied.state);
           const keys = [...applied.transactionKeys];
           keys[keys.length - 1] = { ...keys[keys.length - 1]!, stateKey: keys[keys.length - 2]!.stateKey };
           return { ...applied, transactionKeys: keys };
@@ -382,6 +399,8 @@ describe("a contract's state after each transaction, through the ledger worker's
       new RegExp(`^block 1: the state of contract ${hex(g.address)} after transaction 3, its last touching transaction of the block`),
     );
     expect(engine.holds().pending).toBeNull();
+    expect(refused).toHaveLength(1);
+    expect(disposed.has(refused[0])).toBe(true);
 
     // Applied again untampered: one root count per persist of this apply alone (the refusal left none for this
     // flush), and every node of every key in the batch.

@@ -12,6 +12,7 @@ import type { BlockContext, ProcessContext } from "../../src/modules/declaration
 import { resolveGraph } from "../../src/modules/graph.js";
 import { validateDeclarations } from "../../src/modules/validation.js";
 import { cellValue } from "../ledger/adapter-fixtures.js";
+import { childRefKeys } from "../../src/ledger/node-refs.js";
 import { BACKENDS, type TestBackend } from "../db/backends.js";
 import { PROCESS_BACKENDS, type ProcessBackend, type ProcessDatabase } from "../runner/process-backends.js";
 import {
@@ -52,7 +53,7 @@ describe("core-contract-tx-states' declaration and points", () => {
     expect(ids.indexOf("core-contract-tx-states")).toBe(ids.indexOf(CORE_CONTRACT_STATES.id) + 1);
   });
 
-  it("FR-011: on-compute puts the ledger-state item's keys as frozen rows; on-db-write writes them in one statement, nothing for none", async () => {
+  it("FR-011, FR-013: on-compute puts the ledger-state item's keys as frozen rows; on-db-write writes them in one statement, nothing for none", async () => {
     const keys = [
       { address: bytes(1), txIndex: 0, stateKey: bytes(7) },
       { address: bytes(1), txIndex: 4, stateKey: bytes(8) },
@@ -61,7 +62,7 @@ describe("core-contract-tx-states' declaration and points", () => {
     const put = new Map<string, unknown>();
     const out = { put: (name: string, value: unknown) => put.set(name, value) };
     const points = CORE_CONTRACT_TX_STATES.points as Required<typeof CORE_CONTRACT_TX_STATES.points>;
-    // FR-013: the points read nothing of the process context, so they run alike whatever the engine is doing.
+    // The points read nothing of the process context, so they run alike whatever the engine is doing.
     const p = {} as ProcessContext;
     await points["on-compute"]!(p, blockWith(5n, keys), {} as never, out as never);
     const rows = put.get(CONTRACT_TX_STATES_ITEM) as readonly unknown[];
@@ -219,7 +220,7 @@ describe.each(PROCESS_BACKENDS)("core-contract-tx-states through the process on 
     expect(new Set(atTwo.map((row) => row.stateKey)).size).toBe(3);
   }, PATIENCE_MS * 3);
 
-  it("with the module off, no table of it and no key beyond the end-of-block ones: every other table holds what it holds with the module on, and the node store only lacks what the module's keys alone reach", async () => {
+  it("with the module off, no table of it and no key beyond the end-of-block ones: every other table holds what it holds with the module on, and the node store lacks exactly the nodes the module's keys alone reach", async () => {
     const expected = await scenario();
     const on = await backend.database();
     const off = await backend.database();
@@ -257,10 +258,33 @@ describe.each(PROCESS_BACKENDS)("core-contract-tx-states through the process on 
     const withModule = await counts(on);
     const lessModule = new Map([...withModule].map(([key, count]): [string, number] => [key, count - (named.get(key) ?? 0)]).filter(([, count]) => count > 0));
     expect(await counts(off)).toEqual(lessModule);
-    // Every node of the run without the module is in the run with it.
+    // Every node of the run without the module is in the run with it, and the run with it holds exactly one more
+    // set: the nodes its module keys reach and no other root does, by plain reachability over its stored nodes.
     const keys = async (db: ProcessDatabase) => (await db.query("SELECT encode(node_key, 'hex') AS k FROM core_ledger_state.nodes")).map((row) => row.k as string);
     const withNodes = new Set(await keys(on));
-    expect((await keys(off)).filter((key) => !withNodes.has(key))).toEqual([]);
+    const withoutNodes = new Set(await keys(off));
+    expect([...withoutNodes].filter((key) => !withNodes.has(key))).toEqual([]);
+    const children = new Map(
+      (await on.query("SELECT encode(node_key, 'hex') AS k, encode(children, 'hex') AS c FROM core_ledger_state.nodes")).map((row) => [
+        row.k as string,
+        childRefKeys(Buffer.from(row.c as string, "hex")).map((key) => Buffer.from(key).toString("hex")),
+      ]),
+    );
+    const closure = (starts: Iterable<string>): Set<string> => {
+      const seen = new Set<string>();
+      const stack = [...starts];
+      while (stack.length > 0) {
+        const key = stack.pop() as string;
+        if (seen.has(key) || !children.has(key)) continue;
+        seen.add(key);
+        stack.push(...(children.get(key) as string[]));
+      }
+      return seen;
+    };
+    const others = closure([...withModule].filter(([key, count]) => count > (named.get(key) ?? 0)).map(([key]) => key));
+    const exclusive = [...closure(named.keys())].filter((key) => !others.has(key)).sort();
+    expect(exclusive.length).toBeGreaterThan(0);
+    expect([...withNodes].filter((key) => !withoutNodes.has(key)).sort()).toEqual(exclusive);
   }, PATIENCE_MS * 4);
 
   it("US 5.1: started at h above 0, on providers active since 0, its rows start at h", async () => {
