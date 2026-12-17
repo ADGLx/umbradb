@@ -79,7 +79,7 @@ async function everyLiteral(b: BlockContext): Promise<ContractLog[]> {
     if (outcomes[transaction] === "failure") return;
     for (const site of list) {
       if (!("literal" in site.read) || site.read.literal === null) continue;
-      logs.push({ transaction, index: logs.length, address: site.address, entryPoint: site.entryPoint, logicalSegment: 0, ...site.read.literal });
+      logs.push({ transaction, index: logs.length, address: site.address, entryPoint: site.entryPoint, logicalSegment: 0, physicalSegment: site.segment, ...site.read.literal });
     }
   });
   return logs;
@@ -110,7 +110,7 @@ describe.each(PROCESS_BACKENDS)("the negative controls on $name", (backend: Proc
     const problems = await logProblems(db, ran.status, expected);
     expect(problems.length).toBeGreaterThan(0);
     expect(problems.every((problem) => problem.startsWith("extra log row 2 0 1"))).toBe(true);
-    expect((await logLines(db)).map((line) => line.split(" ")[8])).toContain(dataOf(cellValue(Uint8Array.of(8))));
+    expect((await logLines(db)).map((line) => line.split(" ")[9])).toContain(dataOf(cellValue(Uint8Array.of(8))));
   }, PATIENCE_MS * 2);
 
   it("control: a -fast that drops its unresolved sites stores no row for the state's log, which the -fast oracle names", async () => {

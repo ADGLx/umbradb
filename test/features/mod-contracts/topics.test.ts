@@ -233,6 +233,7 @@ for (const carrier of CARRIERS) {
           protocolVersion: 2_001_100,
           entryPoint: { hex: "0x7472616e73666572", utf8: "transfer" },
           segment: 0,
+          physicalSegment: 1,
           version: 1,
           eventType: "UnshieldedReceive",
           fields: z.encode(EventFields, decodeEventFields("UnshieldedReceive", 1, dataOfType("UnshieldedReceive")).fields as never),

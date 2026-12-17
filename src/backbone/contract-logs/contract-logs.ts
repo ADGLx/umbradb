@@ -53,8 +53,10 @@ export interface ContractLog {
   readonly address: Uint8Array;
   /** The entry point of the call that logged it, as bytes. */
   readonly entryPoint: Uint8Array;
-  /** The logical segment of the ledger's event source (`ledger/src/events.rs` `EventSource`). */
+  /** The logical segment of the ledger's event source (`ledger/src/events.rs` `EventSource`): 0 for every contract log. */
   readonly logicalSegment: number;
+  /** The physical segment of that source: the segment of the intent whose call logged it. */
+  readonly physicalSegment: number;
   /** The MIP-0002 version (a `u32`). */
   readonly version: number;
   readonly eventType: LogEventType;

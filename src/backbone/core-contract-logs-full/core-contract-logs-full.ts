@@ -10,8 +10,8 @@
  *
  * **At `on-compute`** (after `core-ledger-state`'s, whose `vm-logs` it requires) it puts `contract-logs`: each `VmLog`
  * of the block as a {@link ContractLog}, with its transaction, its number in the block, the contract, the entry point,
- * the logical segment, the version, the event type and the data, as the ledger gave them. The physical segment is not
- * part of the item or its table. The ledger gives every log, so the item has no unresolved sites, and the module never
+ * the logical and the physical segment, the version, the event type and the data, as the ledger gave them. The ledger
+ * gives every log, so the item has no unresolved sites, and the module never
  * writes `contract_logs.unresolved`; it declares the table, with the item's migrations, as `-fast` does.
  *
  * **At `on-db-write`** it writes them, one row each, in one statement.
@@ -58,6 +58,7 @@ export function fullLogsOf(b: BlockContext): readonly ContractLog[] {
     address: log.address,
     entryPoint: log.entryPoint,
     logicalSegment: log.logicalSegment,
+    physicalSegment: log.physicalSegment,
     version: log.version,
     eventType: log.eventType,
     data: log.data,

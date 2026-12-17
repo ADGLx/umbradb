@@ -6,6 +6,8 @@
  * `log_index` is the number of the log site in the block (`./contract-logs.ts`):
  * - `contract_logs.logs` (migration `001`): one row per log. Each row holds the contract's address, the entry point,
  *   the logical segment, the log's version and event type, and its data in the ledger's tagged serialization.
+ *   Migration `003` adds the physical segment, the segment of the intent whose call logged it: null on a row written
+ *   before the migration, which nothing stored gives it to.
  * - `contract_logs.unresolved` (migration `002`): one row per unresolved log site, which only `core-contract-logs-fast`
  *   writes. Each row holds the contract's address, the entry point, the reason, and where the site is in its
  *   transaction: its intent's segment, whether it is in the fallible section, the call's place among the intent's
@@ -69,7 +71,7 @@ const reasons = UNRESOLVED_REASONS.map((reason) => `'${reason}'`).join(", ");
 
 /**
  * The item's migrations, the same for both providers. They are recorded under the item's name, applied once and never
- * changed; `002` is applied at the next start of a database that has `001` only.
+ * changed; `002` and `003` are applied at the next start of a database that has the earlier ones only.
  */
 export const CONTRACT_LOGS_MIGRATIONS: readonly { readonly id: string; readonly sql: string }[] = Object.freeze([
   {
@@ -104,14 +106,21 @@ export const CONTRACT_LOGS_MIGRATIONS: readonly { readonly id: string; readonly 
   PRIMARY KEY (height, tx_index, log_index)
 );`,
   },
+  {
+    id: "003",
+    sql: `ALTER TABLE ${LOGS_TABLE}
+  ADD COLUMN physical_segment integer CHECK (physical_segment >= 0 AND physical_segment <= 65535);`,
+  },
 ]);
 
 const INSERT_SQL = `INSERT INTO ${LOGS_TABLE} (height, tx_index, log_index, contract_address, entry_point, logical_segment,
-  log_version, event_type, data)
+  log_version, event_type, data, physical_segment)
   SELECT $1::bigint, l.tx_index, l.log_index, l.contract_address, l.entry_point, l.logical_segment, l.log_version,
-    l.event_type, l.data
-  FROM unnest($2::integer[], $3::integer[], $4::bytea[], $5::bytea[], $6::integer[], $7::bigint[], $8::text[], $9::bytea[])
-    AS l (tx_index, log_index, contract_address, entry_point, logical_segment, log_version, event_type, data)`;
+    l.event_type, l.data, l.physical_segment
+  FROM unnest($2::integer[], $3::integer[], $4::bytea[], $5::bytea[], $6::integer[], $7::bigint[], $8::text[], $9::bytea[],
+    $10::integer[])
+    AS l (tx_index, log_index, contract_address, entry_point, logical_segment, log_version, event_type, data,
+      physical_segment)`;
 
 /** Inserts `logs`, block `height`'s, as rows of the logs table, in one statement. */
 export async function insertLogRows(
@@ -129,6 +138,7 @@ export async function insertLogRows(
     logs.map((log) => BigInt(log.version)),
     logs.map((log) => log.eventType),
     logs.map((log) => log.data),
+    logs.map((log) => log.physicalSegment),
   ]);
 }
 

@@ -46,9 +46,11 @@ const FINAL: Readonly<Record<string, Expected>> = {
       "log_version bigint NOT NULL",
       "event_type text NOT NULL",
       "data bytea NOT NULL",
+      "physical_segment integer",
     ],
     constraints: [
       "CHECK (((log_version >= 0) AND (log_version <= '4294967295'::bigint)))",
+      "CHECK (((physical_segment >= 0) AND (physical_segment <= 65535)))",
       "CHECK ((event_type = ANY (ARRAY['ShieldedSpend'::text, 'ShieldedReceive'::text, 'ShieldedMint'::text, 'ShieldedBurn'::text, 'UnshieldedSpend'::text, 'UnshieldedReceive'::text, 'UnshieldedMint'::text, 'UnshieldedBurn'::text, 'Paused'::text, 'Unpaused'::text, 'Misc'::text])))",
       "CHECK ((height >= 0))",
       "CHECK ((log_index >= 0))",

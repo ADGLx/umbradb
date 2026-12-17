@@ -26,7 +26,9 @@
  * `-full`'s numbers, and in a block with some, each log keeps the place its site gives it, whatever the unresolved sites
  * emitted.
  *
- * The logical segment of every contract log is 0 in the ledger ({@link LOGICAL_SEGMENT}).
+ * The logical segment of every contract log is 0 in the ledger ({@link LOGICAL_SEGMENT}). Its physical segment is the
+ * segment of the intent that holds the call, which the site carries: the ledger's event source has the intent's
+ * segment as `physical_segment` in the guaranteed section and in a fallible one alike.
  *
  * **At `on-db-write`** it writes the item's logs and its unresolved sites, one statement each (none for none).
  *
@@ -110,7 +112,7 @@ export function fastLogsFrom(
       } else if ("unsure" in site.read) {
         unresolved.push({ ...where, reason: site.read.unsure, ...position });
       } else if (literal !== undefined) {
-        logs.push({ ...where, logicalSegment: LOGICAL_SEGMENT, version: literal.version, eventType: literal.eventType, data: literal.data });
+        logs.push({ ...where, logicalSegment: LOGICAL_SEGMENT, physicalSegment: site.segment, version: literal.version, eventType: literal.eventType, data: literal.data });
       }
     }
   });

@@ -223,7 +223,10 @@ export const Event = z.strictObject({
   blockHash: bytes32(),
   protocolVersion: protocolVersion(),
   entryPoint: z.strictObject({ hex: hexBytes(), utf8: z.string().nullable() }).describe("the entry point of the call that logged it"),
-  segment: index().describe("the logical segment"),
+  segment: index().describe("the logical segment: 0 for every contract log"),
+  physicalSegment: index()
+    .nullable()
+    .describe("the physical segment: the segment of the intent whose call logged it; null for an event stored before the column"),
   version: z.int().min(0).max(4_294_967_295).describe("the MIP-0002 log version"),
   eventType: EventType,
   fields: EventFields.nullable(),

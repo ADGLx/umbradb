@@ -205,7 +205,7 @@ describe("mod-contracts' topic events", () => {
     const topics = { emit: (topic: unknown, value: Record<string, unknown>) => emitted.push([topic, value]) };
     const logs = [
       logOf(C, 0, 0, "Misc", dataOfType("Misc")),
-      logOf(D, 1, 1, "UnshieldedReceive", dataOfType("UnshieldedReceive"), { segment: 1 }),
+      logOf(D, 1, 1, "UnshieldedReceive", dataOfType("UnshieldedReceive"), { segment: 1, physicalSegment: 3 }),
       logOf(C, 1, 2, "Paused", new Uint8Array(0), { entryPoint: Uint8Array.of(0xff) }),
     ];
     const items = { "contract-states": [stateRow(C, hash(0x07))], ...eventItems(9n, logs, { specVersion: 2_001_200 }) };
@@ -228,6 +228,7 @@ describe("mod-contracts' topic events", () => {
       protocolVersion: 2_001_200,
       entryPoint: { hex: hex(TRANSFER), utf8: "transfer" },
       segment: 1,
+      physicalSegment: 3,
       version: 1,
       eventType: "UnshieldedReceive",
       fields: decodeEventFields("UnshieldedReceive", 1, dataOfType("UnshieldedReceive")).fields,
@@ -276,7 +277,7 @@ describe("mod-contracts' topic events", () => {
         fc.integer({ min: 0, max: 3 }),
         fc.integer({ min: 0, max: 2_000 }),
         async (type, version, bytes, asCell, entryPoint, transaction, index) => {
-          const log = logOf(D, transaction, index, type, asCell ? dataOf(bytes) : bytes, { version, entryPoint, segment: transaction });
+          const log = logOf(D, transaction, index, type, asCell ? dataOf(bytes) : bytes, { version, entryPoint, segment: transaction, physicalSegment: transaction + 1 });
           await busEmits(3n, (sink) => sink.emit(MOD_CONTRACTS_EVENTS, eventMessageOf(block, log)));
         },
       ),

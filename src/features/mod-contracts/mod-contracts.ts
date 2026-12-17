@@ -129,6 +129,7 @@ export function eventMessageOf(block: EventBlock, log: ContractLog): EventMessag
     logIndex: log.index,
     entryPoint: log.entryPoint,
     segment: log.logicalSegment,
+    physicalSegment: log.physicalSegment,
     version: log.version,
     eventType: log.eventType,
     data: log.data,

@@ -35,7 +35,8 @@ import { type LedgerScenario, ledgerScenario, type LedgerTx, RUNTIME_2_1 } from 
  * - Each value is decoded with the package's own `decodeLogItem`: a malformed wrapper gives a version-0 `Misc` log,
  *   an oversized one gives none.
  * - Logs are numbered in the block. Their logical segment is the ledger's, 0 for every contract log: the guaranteed
- *   section's source is segment 0, and the fallible section's is `logical_segment: GUARANTEED_SEGMENT`.
+ *   section's source is segment 0, and the fallible section's is `logical_segment: GUARANTEED_SEGMENT`. Their physical
+ *   segment is the segment of the call's intent, 1 for every call of a scenario (`callTransaction`).
  * - With `-fast` (`fastLogs`, `unresolved`), each `log` site of a v9 call that ran is, in the same order: a log, for a
  *   literal (none for an oversized one); an unresolved site `not-a-literal`, for a `log` of the tail (a value read from
  *   the contract's state); an unresolved site `partial-transaction`, for a literal of a partial success's fallible
@@ -108,7 +109,10 @@ export interface ContractScenarioOptions {
   readonly perTransaction?: boolean;
 }
 
-/** A row of `contract_logs.logs`, as text: `height tx log address entry segment version type data` (hex without `0x`). */
+/**
+ * A row of `contract_logs.logs`, as text: `height tx log address entry segment physical version type data` (hex
+ * without `0x`; `segment` is the logical segment, `physical` the physical one).
+ */
 export type LogLine = string;
 
 /**
@@ -270,7 +274,7 @@ export async function contractScenario(options: ContractScenarioOptions): Promis
       const contract = plain(tx.contract.address);
       const entry = plain(utf8(tx.entryPoint ?? "emit"));
       for (const item of decoded) {
-        logs.push([height, t, index++, contract, entry, 0, item.version, item.eventType, plain(item.data)].join(" "));
+        logs.push([height, t, index++, contract, entry, 0, 1, item.version, item.eventType, plain(item.data)].join(" "));
       }
       if (ledger !== "v9" || outcome === "failure") return;
       for (const site of sitesOf(tx)) {
@@ -280,7 +284,7 @@ export async function contractScenario(options: ContractScenarioOptions): Promis
           unresolvedRows.push([height, t, fastIndex++, contract, entry, reason, 1, site.fallible, 0, site.op].join(" "));
         if (item === undefined) unresolved("not-a-literal");
         else if (outcome === "partial" && site.fallible) unresolved("partial-transaction");
-        else fastLogs.push([height, t, fastIndex++, contract, entry, 0, item.version, item.eventType, plain(item.data)].join(" "));
+        else fastLogs.push([height, t, fastIndex++, contract, entry, 0, 1, item.version, item.eventType, plain(item.data)].join(" "));
       }
     });
     if (options.upgradeAt !== undefined && i + 1 === options.upgradeAt) for (const address of deployed) touched.add(address);
@@ -310,10 +314,11 @@ function sitesOf(call: CallTx): { value: v9.EncodedStateValue | undefined; falli
 export async function logLines(db: Pick<ProcessDatabase, "query">): Promise<LogLine[]> {
   const rows = await db.query(
     `SELECT height::text AS h, tx_index::text AS t, log_index::text AS i, encode(contract_address, 'hex') AS a,
-       encode(entry_point, 'hex') AS e, logical_segment::text AS s, log_version::text AS v, event_type AS y, encode(data, 'hex') AS d
+       encode(entry_point, 'hex') AS e, logical_segment::text AS s, physical_segment::text AS p, log_version::text AS v, event_type AS y,
+       encode(data, 'hex') AS d
      FROM contract_logs.logs ORDER BY height, tx_index, log_index`,
   );
-  return rows.map((row) => [row.h, row.t, row.i, row.a, row.e, row.s, row.v, row.y, row.d].join(" "));
+  return rows.map((row) => [row.h, row.t, row.i, row.a, row.e, row.s, row.p, row.v, row.y, row.d].join(" "));
 }
 
 /** The lines of `expected` at heights `from` to `to`. */

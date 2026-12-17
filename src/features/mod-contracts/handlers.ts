@@ -224,6 +224,7 @@ export function eventJson(row: EventRow): Event {
     protocolVersion: row.specVersion,
     entryPoint: entryPointJson(row.entryPoint),
     segment: row.segment,
+    physicalSegment: row.physicalSegment,
     version: row.version,
     eventType: row.eventType as LogEventType,
     fields: decoded.fields,

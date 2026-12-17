@@ -966,7 +966,8 @@ configSchema: z.object({
   `branch` or `jmp` may skip (`conditional`), and one in a fallible segment of a partially successful transaction,
   since the chain does not say which fallible segments failed (`partial-transaction`; the guaranteed section's logs are
   read as usual). Both fill `contract_logs.logs`: `height`, `tx_index`, `log_index`, `contract_address`, `entry_point`,
-  `logical_segment`, `log_version`, `event_type`, `data`. Only `-fast` writes `contract_logs.unresolved`: `height`,
+  `logical_segment`, `log_version`, `event_type`, `data`, `physical_segment` (null on a row from before the column).
+  Only `-fast` writes `contract_logs.unresolved`: `height`,
   `tx_index`, `log_index`, `contract_address`, `entry_point`, `reason`, `segment`, `fallible`, `call_index`,
   `op_index` (where the `log` op is in the transaction). `log_index` numbers the block's logs and unresolved sites
   together in emission order, so a block without unresolved sites has the same rows with either provider, and in a

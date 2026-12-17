@@ -46,9 +46,9 @@ export function logOf(
   index: number,
   eventType: LogEventType,
   data: Uint8Array,
-  options: { readonly version?: number; readonly entryPoint?: Uint8Array; readonly segment?: number } = {},
+  options: { readonly version?: number; readonly entryPoint?: Uint8Array; readonly segment?: number; readonly physicalSegment?: number } = {},
 ): ContractLog {
-  return { transaction, index, address, entryPoint: options.entryPoint ?? TRANSFER, logicalSegment: options.segment ?? 0, version: options.version ?? 1, eventType, data };
+  return { transaction, index, address, entryPoint: options.entryPoint ?? TRANSFER, logicalSegment: options.segment ?? 0, physicalSegment: options.physicalSegment ?? 1, version: options.version ?? 1, eventType, data };
 }
 
 /**

@@ -157,6 +157,7 @@ const log = (transaction: number, index: number) => ({
   address: BYTES32,
   entryPoint: Uint8Array.of(1),
   logicalSegment: 0,
+  physicalSegment: 1,
   version: 1,
   eventType: "Misc" as const,
   data: Uint8Array.of(2),
