@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { CORE_UNSHIELDED_ID, type UnshieldedBlockChange } from "../../../src/backbone/core-unshielded/index.js";
 import { UMBRADB_VERSION } from "../../../src/config/build.js";
+import { dustInitialNonce } from "../../../src/features/mod-unshielded/dust.js";
 import { addressPrefix, addressPrefixOf, changeMessages, MOD_UNSHIELDED, MOD_UNSHIELDED_CHANGES } from "../../../src/features/mod-unshielded/mod-unshielded.js";
 import { ChangesMessage, MAX_MESSAGE_CHANGES } from "../../../src/features/mod-unshielded/schemas.js";
 import { encodeUnshieldedAddress } from "../../../src/helpers/bech32m.js";
@@ -49,6 +50,7 @@ describe("mod-unshielded's declaration", () => {
     expect(MOD_UNSHIELDED).toMatchObject({
       id: "mod-unshielded",
       requires: ["unshielded-outputs", "unshielded-changes", "blocks", "config"],
+      mayUse: ["dust-generations", "ledger-version"],
       provides: [],
       migrations: [],
       startsMidChain: true,
@@ -108,7 +110,7 @@ describe("mod-unshielded's messages of a block", () => {
   it("one message per address the block touched, in the order it first touched them, each with its spent and created outputs in the block's order", () => {
     const changes = [change("spent", K, 1, 0, 9n), change("created", M, 2, 0), change("created", K, 3, 0, 4n), change("spent", M, 4, 2), change("created", K, 5, 3)];
     const messages = changeMessages(PREFIX, changes);
-    const row = (id: number, txIndex: number, value = 5n) => ({ intentHash: hex(hash(id)), outputNo: 0, tokenType: hex(new Uint8Array(32)), value, txIndex });
+    const row = (id: number, txIndex: number, value = 5n) => ({ intentHash: hex(hash(id)), outputNo: 0, tokenType: hex(new Uint8Array(32)), value, txIndex, registeredForDustGeneration: null });
     expect(messages).toEqual([
       { address: addr(K), spent: [row(1, 0, 9n)], created: [row(3, 0, 4n), row(5, 3)] },
       { address: addr(M), spent: [row(4, 2)], created: [row(2, 0)] },
@@ -119,6 +121,12 @@ describe("mod-unshielded's messages of a block", () => {
     // The same owner on Mainnet is another text, of the prefix mn_addr.
     expect(changeMessages("mn_addr", changes).map((message) => message.address)).toEqual([addr(K, "mn_addr"), addr(M, "mn_addr")]);
     expect(addr(K)).toMatch(/^mn_addr_preprod1/);
+    // With each change's Dust registration, each row carries its own.
+    const flagged = changeMessages(PREFIX, changes, [true, false, false, true, true]);
+    expect(flagged.map((message) => [...message.spent, ...message.created].map((r) => [r.intentHash, r.registeredForDustGeneration]))).toEqual([
+      [[hex(hash(1)), true], [hex(hash(3)), false], [hex(hash(5)), true]],
+      [[hex(hash(4)), true], [hex(hash(2)), false]],
+    ]);
   });
 
   it("an address with more than 256 changes in a block gets a message that says so and carries no row; 256 are carried", () => {
@@ -143,6 +151,48 @@ describe("mod-unshielded's messages of a block", () => {
     emitted.length = 0;
     await MOD_UNSHIELDED.points["on-db-write"]?.(p, dustBlock(6, undefined, "v9", { "unshielded-changes": [] }), {} as never, topics as never);
     expect(emitted).toEqual([]);
+  });
+
+  it("with dust-generations provided, flags a change registered by the block's own first coins or by a stored one of its era", async () => {
+    const emitted: ChangesMessage[] = [];
+    const topics = { emit: (_topic: unknown, value: unknown) => emitted.push(value as ChangesMessage) };
+    const stored = change("spent", K, 1, 0);
+    const own = change("created", K, 2, 0);
+    const other = change("created", K, 3, 1);
+    const nonce = (c: UnshieldedBlockChange) => dustInitialNonce(c.intentHash, c.outputNo);
+    // Blocks 1 to 9 stored, of ledger 8; block 10 is the first of ledger 9, which wipes the Dust state.
+    const eraStarts: unknown[] = [];
+    const w = {
+      query: async (sql: string, params: unknown[] = []) => {
+        if (sql.includes("first_coins")) {
+          eraStarts.push(params[1]);
+          return [{ initial_nonce: nonce(stored) }];
+        }
+        if (sql.includes("min(height)")) return [{ low: "1", high: "9" }];
+        return [{ height: "1", ledger_version: "v8" }];
+      },
+    };
+    const block = (height: number, ledger: string) =>
+      dustBlock(height, undefined, ledger, {
+        "unshielded-changes": [stored, own, other],
+        "dust-generations": { firstCoins: [{ initialNonce: nonce(own) }], updates: [] },
+      });
+    const p = { ...context("preprod"), provided: () => true };
+    await MOD_UNSHIELDED.points["on-db-write"]?.(p, block(10, "v9"), w as never, topics as never);
+    expect(emitted.flatMap((message) => [...message.spent, ...message.created].map((r) => r.registeredForDustGeneration))).toEqual([true, true, false]);
+    // The stored first coins are read from the block's own era, which starts at the block.
+    expect(eraStarts).toEqual([10n]);
+    // A block without changes is still observed, so the next block continues the held eras without a gap.
+    const next = (height: number, changes: UnshieldedBlockChange[]) => ({ ...block(height, "v9"), items: new Map([...block(height, "v9").items, ["unshielded-changes", changes]]), continues: true });
+    await MOD_UNSHIELDED.points["on-db-write"]?.(p, next(11, []), w as never, topics as never);
+    await MOD_UNSHIELDED.points["on-db-write"]?.(p, next(12, [stored]), w as never, topics as never);
+    expect(eraStarts).toEqual([10n, 10n]);
+    eraStarts.length = 0;
+    // Without the provider nothing is read and every flag is null.
+    emitted.length = 0;
+    await MOD_UNSHIELDED.points["on-db-write"]?.(context("preprod"), block(10, "v9"), w as never, topics as never);
+    expect(emitted.flatMap((message) => [...message.spent, ...message.created].map((r) => r.registeredForDustGeneration))).toEqual([null, null, null]);
+    expect(eraStarts).toEqual([]);
   });
 });
 

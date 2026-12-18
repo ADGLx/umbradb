@@ -1,6 +1,7 @@
 /**
- * The statements of `mod-unshielded`'s routes: reads of `core_unshielded.outputs` (`core-unshielded`'s table item
- * `unshielded-outputs`) by owner, each row with its block's time from `core_block_commit.blocks`.
+ * The statements of `mod-unshielded`: reads of `core_unshielded.outputs` (`core-unshielded`'s table item
+ * `unshielded-outputs`) by owner, each row with its block's time from `core_block_commit.blocks`; and of
+ * `core_dust_generations.first_coins` by initial nonce, for the Dust registration flag (`./dust.ts`).
  *
  * Every read takes the height it answers at. A row created above it is left out, and a spend made above it is not
  * shown, so every page of a pass shows the table as it was at that height while blocks keep committing: a row is
@@ -11,6 +12,7 @@
  * they were spent. No statement scans all the rows of an address.
  */
 
+import { FIRST_COINS_TABLE } from "../../backbone/core-dust-generations/sql.js";
 import type { ReadHandle } from "../../db/api.js";
 
 /** A row of `core_unshielded.outputs` as a route reads it, its spend as it was at the read's height. */
@@ -108,4 +110,12 @@ const HASH_SQL = "SELECT hash FROM core_block_commit.blocks WHERE height = $1::b
 export async function blockHashAt(read: Pick<ReadHandle, "query">, height: bigint): Promise<Uint8Array | undefined> {
   const [row] = await read.query(HASH_SQL, [height]);
   return row?.hash as Uint8Array | undefined;
+}
+
+// $1: the nonces; $2: the Dust era's first height. Read by the index mod-unshielded declares on initial_nonce.
+const FIRST_COIN_NONCES_SQL = `SELECT initial_nonce FROM ${FIRST_COINS_TABLE} WHERE initial_nonce = ANY($1::bytea[]) AND height >= $2::bigint`;
+
+/** Those of `nonces` that have a first coin stored at or above `eraStart`. */
+export async function firstCoinNonces(read: Pick<ReadHandle, "query">, nonces: readonly Uint8Array[], eraStart: bigint): Promise<Uint8Array[]> {
+  return (await read.query(FIRST_COIN_NONCES_SQL, [nonces, eraStart])).map((row) => row.initial_nonce as Uint8Array);
 }
