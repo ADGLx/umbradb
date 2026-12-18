@@ -127,6 +127,7 @@ const MAX_LOG_INDEX = 2_147_483_647;
 // order, so a page reads its rows and the one after, and a `types` filter reads the contract's rows until the page is
 // full.
 const EVENTS_SQL = `SELECT l.height::text AS height, l.tx_index, l.log_index, l.entry_point, l.logical_segment,
+    l.physical_segment,
     l.log_version::text AS log_version, l.event_type, l.data, t.tx_hash, b.hash AS block_hash,
     (SELECT r.spec_version FROM core_block_commit.runtimes r WHERE r.height <= l.height ORDER BY r.height DESC LIMIT 1)
       AS spec_version
@@ -146,7 +147,10 @@ export interface EventRow {
   readonly txIndex: number;
   readonly logIndex: number;
   readonly entryPoint: Uint8Array;
-  readonly segment: number;
+  /** The logical segment: 0 for every contract log. */
+  readonly logicalSegment: number;
+  /** The physical segment; null on a row written before the column (`contract-logs`' migration `003`). */
+  readonly physicalSegment: number | null;
   readonly version: number;
   readonly eventType: string;
   readonly data: Uint8Array;
@@ -176,7 +180,8 @@ export async function eventsOf(
     txIndex: Number(row.tx_index),
     logIndex: Number(row.log_index),
     entryPoint: row.entry_point as Uint8Array,
-    segment: Number(row.logical_segment),
+    logicalSegment: Number(row.logical_segment),
+    physicalSegment: row.physical_segment === null ? null : Number(row.physical_segment),
     version: Number(row.log_version),
     eventType: row.event_type as string,
     data: row.data as Uint8Array,

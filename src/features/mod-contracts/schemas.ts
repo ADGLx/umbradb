@@ -223,12 +223,17 @@ export const Event = z.strictObject({
   blockHash: bytes32(),
   protocolVersion: protocolVersion(),
   entryPoint: z.strictObject({ hex: hexBytes(), utf8: z.string().nullable() }).describe("the entry point of the call that logged it"),
-  segment: index().describe("the logical segment"),
+  logicalSegment: index().describe("the logical segment: 0 for every contract log"),
+  physicalSegment: index()
+    .nullable()
+    .describe("the physical segment: the segment of the intent whose call logged it; null for an event stored before the column"),
   version: z.int().min(0).max(4_294_967_295).describe("the MIP-0002 log version"),
   eventType: EventType,
   fields: EventFields.nullable(),
   fieldsError: z.enum(FIELDS_ERRORS).optional().describe("why fields is null; absent when it is not"),
-  data: hexBytes().describe("the logged value as stored: the ledger's tagged serialization"),
+  data: hexBytes()
+    .nullable()
+    .describe("the logged value's bytes: the one atom of its cell, trailing zero bytes dropped; null when it is not one cell of one atom"),
 });
 export type Event = z.output<typeof Event>;
 

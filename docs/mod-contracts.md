@@ -189,15 +189,15 @@ receives the events of its contracts, of its types when it names some.
      { "topic": "mod-contracts.events", "value": {
          "address": "0x5c1f…e2a0", "height": "3705918", "txIndex": 0, "logIndex": 2, "txHash": "0x41…9e",
          "blockHash": "0x0a…5f", "protocolVersion": 2001100,
-         "entryPoint": { "hex": "0x7472616e73666572", "utf8": "transfer" }, "segment": 0, "version": 1,
-         "eventType": "UnshieldedReceive",
+         "entryPoint": { "hex": "0x7472616e73666572", "utf8": "transfer" },
+         "logicalSegment": 0, "physicalSegment": 1, "version": 1, "eventType": "UnshieldedReceive",
          "fields": { "recipient": { "kind": "user", "value": "0x1f…a2" }, "domainSep": "0x00…00",
                      "tokenType": "0x2b…e4", "amount": "400000" },
-         "data": "0x6d69646e696768743a…" } } ] }
+         "data": "0x011f…a2…2b…e4801a06" } } ] }
 ```
 
 - Each field is as in [`getEvents`](#getevents), [Fields](#fields) included: an event whose data does not decode has
-  `"fields": null`, `fieldsError` and its `data`, and its block commits as any other.
+  `"fields": null`, `fieldsError` and its `data` as `getEvents` gives it, and its block commits as any other.
 - Only events of applied segments: a fallible segment that failed logged nothing. The module runs only where
   `core-ledger-state` does, so the core module `core-contract-logs` gives it the ledger's own logs there, and no log
   site is unresolved.
@@ -248,16 +248,16 @@ GET /mod-contracts/v1/events?address=0x5c1f…e2a0&cursor=<nextCursor>&limit=2
     { "height": "3650140", "txIndex": 0, "logIndex": 0, "txHash": "0x41…9e", "blockHash": "0x0b…d2",
       "protocolVersion": 2001100,
       "entryPoint": { "hex": "0x7075626c6973684d65746164617461", "utf8": "publishMetadata" },
-      "segment": 0, "version": 1, "eventType": "Misc",
+      "logicalSegment": 0, "physicalSegment": 1, "version": 1, "eventType": "Misc",
       "fields": { "name": "0x6d69702d30303138000000…00", "payload": "0x01…00" },
-      "data": "0x6d69646e696768743a…" },
+      "data": "0x6d69702d30303138…" },
     { "height": "3650201", "txIndex": 2, "logIndex": 3, "txHash": "0x88…10", "blockHash": "0x6f…3a",
       "protocolVersion": 2001100,
       "entryPoint": { "hex": "0x7472616e73666572", "utf8": "transfer" },
-      "segment": 0, "version": 1, "eventType": "UnshieldedReceive",
+      "logicalSegment": 0, "physicalSegment": 2, "version": 1, "eventType": "UnshieldedReceive",
       "fields": { "recipient": { "kind": "user", "value": "0x1f…a2" }, "domainSep": "0x00…00",
                   "tokenType": "0x2b…e4", "amount": "400000" },
-      "data": "0x6d69646e696768743a…" }
+      "data": "0x011f…a2…2b…e4801a06" }
   ],
   "nextCursor": "eyJhIjoiMHg1YzFm…",
   "unresolvedSites": 0
@@ -269,9 +269,16 @@ GET /mod-contracts/v1/events?address=0x5c1f…e2a0&cursor=<nextCursor>&limit=2
   them (exact below height 2^32, with fewer than 2^21 log sites in a block): the `id` a midnight-js provider gives.
 - `txHash`, `blockHash`: the event's transaction and block; `protocolVersion`: the spec version at its height.
 - `entryPoint`: the entry point of the call that logged it, as hex, and as text when the bytes are UTF-8 (else
-  `null`). `segment`: the logical segment. `version`: the MIP-0002 log version.
+  `null`). `version`: the MIP-0002 log version.
+- `logicalSegment`: the logical segment, 0 for every contract log. `physicalSegment`: the segment of the intent whose
+  call logged it, in its guaranteed or its fallible part alike; `null` for an event stored before `contract_logs.logs`
+  had the column, which a new sync fills.
 - `fields`: the event's fields by name, as the table below gives them; `null` when the data does not decode, with
-  `fieldsError` the reason. `data`: the logged value as stored, the ledger's tagged serialization.
+  `fieldsError` the reason.
+- `data`: the logged value's bytes, the struct as Compact lays it out with its trailing zero bytes dropped (see
+  [Fields](#fields)); pad them with zero bytes to the type's size to read them with the type's own reader. Given
+  whether or not `fields` decodes; `null` when the logged value is not one cell of one atom. The ledger's
+  serialization of the value, which only the ledger's own code reads, is not served.
 - `nextCursor`: send it as `cursor` for the next page; `null` on the last page.
 - `unresolvedSites`: the number of the contract's log sites that `core-contract-logs` could not read from the
   transcripts, in the positions this page covers (after the previous page's last event, through this page's last
@@ -312,7 +319,8 @@ bytes dropped by the ledger. The atom is padded with zero bytes to the size and 
 - `sender` and `recipient` are `{ "kind": "user", "value": <coin public key> }` or
   `{ "kind": "contract", "value": <contract address> }`.
 
-`fieldsError` gives why `fields` is `null`; the event keeps its place and its `data`:
+`fieldsError` gives why `fields` is `null`; the event keeps its place, and its `data` unless the reason is
+`unknown-serialization` or `not-a-cell`, where `data` is `null`:
 
 | `fieldsError` | When |
 |---|---|

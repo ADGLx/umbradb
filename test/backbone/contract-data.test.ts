@@ -125,7 +125,7 @@ describeBackends("contract data through the process on $name", (backend: Process
     const ran = await runRange(db, expected.scenario.records, expected.scenario.head, { core: FULL_CORE });
     expect(await logProblems(db, ran.status, expected)).toEqual([]);
     // The failed segment's log is in no row; the successful one's is.
-    const data = (await logLines(db)).map((line) => line.split(" ")[8]);
+    const data = (await logLines(db)).map((line) => line.split(" ")[9]);
     expect(data).not.toContain(dataOf(cellValue(Uint8Array.of(8))));
     expect(data).toContain(dataOf(wrapper(2, 0, cellValue(Uint8Array.of(1)))));
     expect(await logLines(db)).toHaveLength(3);
@@ -145,7 +145,7 @@ describeBackends("contract data through the process on $name", (backend: Process
     const full = await backend.database();
     const stored = await runRange(full, expected.scenario.records, expected.scenario.head, { core: FULL_CORE });
     expect(await logProblems(full, stored.status, expected)).toEqual([]);
-    expect(linesBetween(await logLines(full), 3n, 3n).map((line) => line.split(" ").slice(6, 9).join(" "))).toContain(
+    expect(linesBetween(await logLines(full), 3n, 3n).map((line) => line.split(" ").slice(7, 10).join(" "))).toContain(
       `0 Misc ${dataOf({ tag: "array", content: [] })}`,
     );
     expect(await unresolvedLines(full)).toEqual([]);
@@ -201,7 +201,7 @@ describeBackends("contract data through the process on $name", (backend: Process
     const expected = await mixedPartialScenario();
     // `log_index` and the data of each row at 2: A, B, D with core-ledger-state; A, D from the transcripts.
     const [a, b, d] = [0xa, 0xb, 0xd].map((byte) => dataOf(cellValue(Uint8Array.of(byte))));
-    const rows = (lines: readonly string[]) => linesBetween(lines, 2n, 2n).map((line) => { const f = line.split(" "); return `${f[1]}:${f[2]}:${f[8]}`; });
+    const rows = (lines: readonly string[]) => linesBetween(lines, 2n, 2n).map((line) => { const f = line.split(" "); return `${f[1]}:${f[2]}:${f[9]}`; });
     const ledger = [`0:0:${a}`, `0:1:${b}`, `1:2:${d}`];
     const transcript = [`0:0:${a}`, `1:1:${d}`];
     expect(rows(expected.logs)).toEqual(ledger);
@@ -223,7 +223,7 @@ describe("core-contract-logs stores identical contract_logs.logs with and withou
   it("a range of literal logs gives identical contract_logs.logs from vm-logs and from the transcripts, on PostgreSQL 18 and PGlite, each the range's expected rows [[contract-logs.transcripts-equal-ledger]]", async () => {
     const expected = await a110Range();
     // The range holds what the criterion names: malformed wrappers stored as version-0 Misc logs, oversized logs none.
-    expect(expected.logs.filter((line) => line.split(" ").slice(6, 8).join(" ") === "0 Misc").length).toBeGreaterThanOrEqual(4);
+    expect(expected.logs.filter((line) => line.split(" ").slice(7, 9).join(" ") === "0 Misc").length).toBeGreaterThanOrEqual(4);
     expect(decodedLog(bigCell(1, 1_100))).toBeNull();
     expect(decodedLog(wrapper(1, 4, bigCell(2, 2_000)))).toBeNull();
     const tables: string[][] = [];
@@ -336,7 +336,7 @@ describe("core-contract-states and core-contract-logs as declared", () => {
     ]);
     // The unresolved sites' table, which only the transcript reading writes.
     const item = { name: "contract-logs", lifetimes: ["block", "table"], table: { schema: "contract_logs", tables: ["logs", "unresolved"], kind: "append-only" } };
-    expect(CORE_CONTRACT_LOGS.migrations.map((migration) => migration.id)).toEqual(["001", "002"]);
+    expect(CORE_CONTRACT_LOGS.migrations.map((migration) => migration.id)).toEqual(["001", "002", "003"]);
     // Its ledger task gives its block item contract-log-sites ("in a ledger task").
     expect(CORE_CONTRACT_LOGS.provides).toEqual([item, { name: "contract-log-sites", lifetimes: ["block"] }]);
     expect(CORE_CONTRACT_LOGS.ledgerTasks?.map((task) => [task.name, task.needsState])).toEqual([["contract-log-sites", false]]);

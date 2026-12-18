@@ -990,8 +990,9 @@ configSchema: z.object({
   A partially successful transaction's fallible logs are taken as failed and give nothing, since the chain does not say
   which fallible segments failed; its guaranteed logs are read as usual. So the transcript reading is best effort: the
   logs of a fallible segment that applied are missing, with no mark. Both ways fill `contract_logs.logs`: `height`,
-  `tx_index`, `log_index`, `contract_address`, `entry_point`, `logical_segment`, `log_version`, `event_type`, `data`.
-  Only the transcript reading writes `contract_logs.unresolved`: `height`, `tx_index`, `log_index`,
+  `tx_index`, `log_index`, `contract_address`, `entry_point`, `logical_segment`, `log_version`, `event_type`, `data`,
+  `physical_segment` (null on a row from before the column). Only the transcript reading writes
+  `contract_logs.unresolved`: `height`, `tx_index`, `log_index`,
   `contract_address`, `entry_point`, `reason`, `segment`, `fallible`, `call_index`, `op_index` (where the `log` op is
   in the transaction). `log_index` numbers the block's logs and unresolved sites together in emission order, so each
   log keeps the number its site gives it. The numbers depend on the source where the two do not match site for site:

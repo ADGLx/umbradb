@@ -35,7 +35,8 @@ import { type LedgerScenario, ledgerScenario, type LedgerTx, RUNTIME_2_1 } from 
  * - Each value is decoded with the package's own `decodeLogItem`: a malformed wrapper gives a version-0 `Misc` log,
  *   an oversized one gives none.
  * - Logs are numbered in the block. Their logical segment is the ledger's, 0 for every contract log: the guaranteed
- *   section's source is segment 0, and the fallible section's is `logical_segment: GUARANTEED_SEGMENT`.
+ *   section's source is segment 0, and the fallible section's is `logical_segment: GUARANTEED_SEGMENT`. Their physical
+ *   segment is the segment of the call's intent: 1 for a call (`callTransaction`), or 2, 3, … for its further segments.
  * - Without `core-ledger-state` (`transcriptLogs`, `unresolved`), each `log` site of a v9 call that ran is, in the same
  *   order: a log, for a literal (none for an oversized one); an unresolved site `not-a-literal`, for a `log` of the tail
  *   (a value read from the contract's state); nothing, for a site of a partial success's fallible transcript, which is
@@ -121,7 +122,10 @@ export interface ContractScenarioOptions {
   readonly perTransaction?: boolean;
 }
 
-/** A row of `contract_logs.logs`, as text: `height tx log address entry segment version type data` (hex without `0x`). */
+/**
+ * A row of `contract_logs.logs`, as text: `height tx log address entry segment physical version type data` (hex
+ * without `0x`; `segment` is the logical segment, `physical` the physical one).
+ */
 export type LogLine = string;
 
 /**
@@ -304,22 +308,22 @@ export async function contractScenario(options: ContractScenarioOptions): Promis
       // The ledger's logs: the guaranteed section, then each fallible segment that applied, in segment order. With no
       // further segment, a partial success is the first fallible segment failing.
       const first = tx.nextSegments === undefined ? outcome !== "partial" : tx.fallibleFails !== true;
-      const applied: { value: v9.EncodedStateValue; contract: string }[] =
+      const applied: { value: v9.EncodedStateValue; contract: string; segment: number }[] =
         outcome === "failure"
           ? []
           : [
-              ...[...(tx.logs ?? []), ...(tx.tailLogs ?? [])].map((value) => ({ value, contract })),
-              ...(first ? (tx.fallibleLogs ?? []) : []).map((value) => ({ value, contract })),
-              ...(tx.nextSegments ?? []).flatMap((segment) =>
-                segment.fails === true ? [] : segment.fallibleLogs.map((value) => ({ value, contract: plain(segment.contract.address) })),
+              ...[...(tx.logs ?? []), ...(tx.tailLogs ?? [])].map((value) => ({ value, contract, segment: 1 })),
+              ...(first ? (tx.fallibleLogs ?? []) : []).map((value) => ({ value, contract, segment: 1 })),
+              ...(tx.nextSegments ?? []).flatMap((segment, n) =>
+                segment.fails === true ? [] : segment.fallibleLogs.map((value) => ({ value, contract: plain(segment.contract.address), segment: n + 2 })),
               ),
             ];
       // Ledger v8 has no MIP-0002 events: its logs are not counted, and the reference's ContractLog events are raw.
       const decoded =
         ledger === "v9"
-          ? applied.flatMap(({ value, contract: at }) => {
+          ? applied.flatMap(({ value, contract: at, segment }) => {
               const item = decodedLog(value);
-              return item === null ? [] : [{ ...item, contract: at }];
+              return item === null ? [] : [{ ...item, contract: at, segment }];
             })
           : [];
       const counted = (reference.events[t] ?? []).filter((name) => name === "ContractLog").length;
@@ -328,7 +332,7 @@ export async function contractScenario(options: ContractScenarioOptions): Promis
         throw new Error(`contractScenario: transaction ${t} at ${height} emitted ${counted} contract logs, not ${literalCount}: a fixture problem`);
       }
       for (const item of decoded) {
-        logs.push([height, t, index++, item.contract, entry, 0, item.version, item.eventType, plain(item.data)].join(" "));
+        logs.push([height, t, index++, item.contract, entry, 0, item.segment, item.version, item.eventType, plain(item.data)].join(" "));
       }
       if (ledger !== "v9" || outcome === "failure") return;
       for (const site of sitesOf(tx)) {
@@ -339,7 +343,7 @@ export async function contractScenario(options: ContractScenarioOptions): Promis
         const unresolved = (reason: string) =>
           unresolvedRows.push([height, t, transcriptIndex++, site.contract ?? contract, entry, reason, site.segment, site.fallible, 0, site.op].join(" "));
         if (item === undefined) unresolved("not-a-literal");
-        else transcriptLogs.push([height, t, transcriptIndex++, site.contract ?? contract, entry, 0, item.version, item.eventType, plain(item.data)].join(" "));
+        else transcriptLogs.push([height, t, transcriptIndex++, site.contract ?? contract, entry, 0, site.segment, item.version, item.eventType, plain(item.data)].join(" "));
       }
     });
     if (options.upgradeAt !== undefined && i + 1 === options.upgradeAt) for (const address of deployed) touched.add(address);
@@ -372,10 +376,11 @@ function sitesOf(call: CallTx): { value: v9.EncodedStateValue | undefined; falli
 export async function logLines(db: Pick<ProcessDatabase, "query">): Promise<LogLine[]> {
   const rows = await db.query(
     `SELECT height::text AS h, tx_index::text AS t, log_index::text AS i, encode(contract_address, 'hex') AS a,
-       encode(entry_point, 'hex') AS e, logical_segment::text AS s, log_version::text AS v, event_type AS y, encode(data, 'hex') AS d
+       encode(entry_point, 'hex') AS e, logical_segment::text AS s, physical_segment::text AS p, log_version::text AS v, event_type AS y,
+       encode(data, 'hex') AS d
      FROM contract_logs.logs ORDER BY height, tx_index, log_index`,
   );
-  return rows.map((row) => [row.h, row.t, row.i, row.a, row.e, row.s, row.v, row.y, row.d].join(" "));
+  return rows.map((row) => [row.h, row.t, row.i, row.a, row.e, row.s, row.p, row.v, row.y, row.d].join(" "));
 }
 
 /** The lines of `expected` at heights `from` to `to`. */

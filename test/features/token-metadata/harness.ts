@@ -117,6 +117,7 @@ export function log(
     address,
     entryPoint: new TextEncoder().encode("setMetadata"),
     logicalSegment: 1,
+    physicalSegment: 1,
     version: 1,
     eventType,
     data,

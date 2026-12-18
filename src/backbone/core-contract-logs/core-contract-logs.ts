@@ -20,8 +20,8 @@
  * **At `on-compute`** (after `core-ledger-state`'s when it runs, and after `core-block-parsed`'s) it puts
  * `contract-logs`:
  * - with `vm-logs` ({@link ledgerLogsOf}): each `VmLog` of the block as a {@link ContractLog}, with its transaction,
- *   its number in the block, the contract, the entry point, the logical segment, the version, the event type and the
- *   data, as the ledger gave them, and no unresolved site;
+ *   its number in the block, the contract, the entry point, the logical and the physical segment, the version, the
+ *   event type and the data, as the ledger gave them, and no unresolved site;
  * - without ({@link transcriptLogsOf}): the sites of each transaction, with its chain outcome from `block-parsed`
  *   (read from the event that placed it: `../core-block-parsed/outcomes.ts`), in the block's order
  *   ({@link transcriptLogsFrom}):
@@ -36,7 +36,9 @@
  *   every site that gives a log or is unresolved takes the next number. So a block without unresolved sites or
  *   partial successes has the ledger's numbers.
  *
- *   The logical segment of every contract log is 0 in the ledger ({@link LOGICAL_SEGMENT}).
+ *   The logical segment of every contract log is 0 in the ledger ({@link LOGICAL_SEGMENT}). Its physical segment is
+ *   the segment of the intent that holds the call, which the site carries: the ledger's event source has the intent's
+ *   segment as `physical_segment` in the guaranteed section and in a fallible one alike.
  *
  * **At `on-db-write`** it writes the item's logs and its unresolved sites, one statement each (none for none).
  *
@@ -84,6 +86,7 @@ export function ledgerLogsOf(logs: readonly VmLog[]): readonly ContractLog[] {
     address: log.address,
     entryPoint: log.entryPoint,
     logicalSegment: log.logicalSegment,
+    physicalSegment: log.physicalSegment,
     version: log.version,
     eventType: log.eventType,
     data: log.data,
@@ -142,7 +145,7 @@ export function transcriptLogsFrom(
       if ("unsure" in site.read) {
         unresolved.push({ ...where, reason: site.read.unsure, segment: site.segment, fallible: site.fallible, call: site.call, op: site.op });
       } else if (literal !== undefined) {
-        logs.push({ ...where, logicalSegment: LOGICAL_SEGMENT, version: literal.version, eventType: literal.eventType, data: literal.data });
+        logs.push({ ...where, logicalSegment: LOGICAL_SEGMENT, physicalSegment: site.segment, version: literal.version, eventType: literal.eventType, data: literal.data });
       }
     }
   });
