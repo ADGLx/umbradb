@@ -59,7 +59,7 @@ Entry g (bytes 32·g to 32·g + 31) is the root of full group g. The file holds 
 It grows by an entry when a group fills, and **any entry may change** at a block that spends a Night of that group. Its
 `etag` hashes the whole file at the height with the chain's genesis, the era, the module and the name.
 
-- **At a first sync** in an era, the whole file as of the wallet's height T, `GET /mod-dust/<T>/file/generation-paths`,
+- **At a first sync** in an era, the whole file as of the wallet's height T, `GET /dust/<T>/file/generation-paths`,
   or the latest with `If-Match` the manifest's `etag`: about 1.3 KB on Mainnet today.
 - **As of a height**, the file is served while its bytes are still that height's: once a block changed a root since,
   `410 file-changed`, whose body names the latest height, and the wallet reads every file as of a newer height
@@ -93,7 +93,7 @@ read shows the server", below.
 2. **The masks**: those of every block of `generation-paths` the route serves, blocks 0 to `cols` / `ring` − 1 of
    every table. A client's masks file for a table two blocks wide or more is the header, then every block's first
    mask, then every block's second mask ([../common/masks.md](../common/masks.md)).
-3. **The call**: the groups' rows in the sync's one padded call to `POST /mod-dust/<height>/query/generation-paths`
+3. **The call**: the groups' rows in the sync's one padded call to `POST /dust/<height>/query/generation-paths`
    ([../common/calls.md](../common/calls.md)), a full call; a wallet with no group to read sends a call of the same
    size. A short call shows how many groups the wallet reads, and a second call that it reads more groups in one table
    than a call holds ([../common/calls.md](../common/calls.md#full-or-short-what-the-server-learns)).

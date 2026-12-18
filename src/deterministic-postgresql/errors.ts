@@ -92,11 +92,16 @@ export const ERROR_CODES = [
    */
   "process-item-missing",
   /**
-   * Two modules, or one module twice, registered the same method and path, or the same subscription name, in
-   * `on-start-api` (`src/runner/module-api.ts`). Startup refuses before anything listens, naming the route and both
-   * modules.
+   * Two modules, or one module twice, registered the same method and path or the same route id in `on-start-api`, or
+   * declared the same topic id (`src/runner/module-api.ts`). Startup refuses before anything listens, naming the route
+   * or topic and both modules.
    */
   "duplicate-api-route",
+  /**
+   * Routes or topics give one area two different descriptions (`src/modules/area.ts`). Startup refuses before anything
+   * listens, naming the area.
+   */
+  "conflicting-api-area",
   /**
    * A module's callback failed: it threw, or misused a handle (`handle-closed` of a handle kept past its callback). At
    * startup (`on-start-db`, `on-start-api`) startup refuses; while processing, the process halts. Its reason names the

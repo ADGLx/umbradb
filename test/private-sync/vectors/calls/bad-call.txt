@@ -1,6 +1,6 @@
 # TEST PROFILE tiny: a body one byte short of a call to commitments at height 100 (400).
 REQUEST
-POST /mod-shielded/100/query/commitments?genesis=9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a HTTP/1.1
+POST /shielded/100/query/commitments?genesis=9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a HTTP/1.1
 Host: umbradb.example
 Content-Type: application/octet-stream
 Content-Length: 687
@@ -40,5 +40,5 @@ Connection: keep-alive
 Keep-Alive: timeout=5
 Transfer-Encoding: chunked
 
-BODY 323 text
-{"code":"bad-call","message":"the body is not a call of this name at this height: requests of 86 bytes, 8 to each of its 1 table in the full call (688 bytes), or in a short call as many as its counts name, from 0 to 8 a table and one at least; the latest height is 100","latest":100,"manifest":"/mod-shielded/100/manifest"}
+BODY 319 text
+{"code":"bad-call","message":"the body is not a call of this name at this height: requests of 86 bytes, 8 to each of its 1 table in the full call (688 bytes), or in a short call as many as its counts name, from 0 to 8 a table and one at least; the latest height is 100","latest":100,"manifest":"/shielded/100/manifest"}

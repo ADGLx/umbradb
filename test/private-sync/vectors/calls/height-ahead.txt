@@ -1,6 +1,6 @@
 # TEST PROFILE tiny: a full call at height 101, above the latest, 100 (409, Retry-After); UmbraDB received the whole body before the route refused the height.
 REQUEST
-POST /mod-shielded/101/query/commitments?genesis=9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a HTTP/1.1
+POST /shielded/101/query/commitments?genesis=9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a HTTP/1.1
 Host: umbradb.example
 Content-Type: application/octet-stream
 Content-Length: 688
@@ -41,5 +41,5 @@ Connection: keep-alive
 Keep-Alive: timeout=5
 Transfer-Encoding: chunked
 
-BODY 153 text
-{"code":"height-ahead","message":"the height is not served yet; the latest is 100: ask again later","latest":100,"manifest":"/mod-shielded/100/manifest"}
+BODY 149 text
+{"code":"height-ahead","message":"the height is not served yet; the latest is 100: ask again later","latest":100,"manifest":"/shielded/100/manifest"}

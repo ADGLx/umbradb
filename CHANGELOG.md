@@ -9,6 +9,18 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Breaking changes
 
+- The module API is named by area, not by module (#55): routes are served at `/<area>/…` with the id
+  `<area>.<name>`, and topics are `<area>.<name>`, so a route can move between modules without breaking its clients.
+  Paths lose their `/v1`. Routes and topics declare an `area` (`defineArea`, or a standard one such as `CHAIN_AREA`),
+  `defineTopic` takes it first, and a route's `http` is required. Startup refuses two routes or topics of one id
+  (`duplicate-api-route`) and an area given two descriptions (`conflicting-api-area`). Paths and topics moved:
+  - `/mod-chain/v1/…` → `/chain/…`, and `/core-ledger-parameters/v1/parameters` → `/chain/parameters`;
+  - `/mod-contracts/v1/…` → `/contracts/…`, `/mod-unshielded/v1/…` → `/unshielded/…`;
+  - `/mod-shielded/…` → `/shielded/…`, `/mod-dust/…` → `/dust/…`;
+  - `/token-metadata-api/v1/tokens` → `/token-metadata/tokens`;
+  - `/holdings-rest-api/v1/…` → `/holdings/…` (the holdings themselves at `POST /holdings`), and
+    `/holdings-evm-rpc/v1/…` → `/evm-rpc/…`;
+  - topics `contracts.states`, `contracts.events`, `unshielded.changes`, `shielded.generations`, `dust.generations`.
 - Module subscriptions are replaced by topics: modules declare `topics` and emit to them from `on-db-write`
   (`api.subscription` is removed), and subscribers get one frame per committed height. The WebSocket protocol changed
   to match (module guide §7, A.5).

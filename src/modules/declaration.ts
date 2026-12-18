@@ -260,7 +260,7 @@ export interface RequestHeaders {
 export interface ApiRegistry {
   /**
    * Registers a route (`./route.ts`): a named operation with an input and an output schema and no transport. The core
-   * serves it under `/<module-id>` over HTTP, and over any transport added later. The way to write an API.
+   * serves it under `/<area>` over HTTP, and over any transport added later. The way to write an API.
    */
   route<I extends z.ZodType, O extends z.ZodType>(route: Route<I, O>): void;
   /** Registers a binary route (`./route.ts`): a route that answers a file's bytes, whole or a byte range. */

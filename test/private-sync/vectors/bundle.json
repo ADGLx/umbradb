@@ -171,33 +171,33 @@
       "files": [
         {
           "path": "bad-call.txt",
-          "bytes": 2474,
-          "sha256": "aa24d9ab473a987d4d4fccc04021f8e2419f397b52c187bbcf8d9a4227009aec"
+          "bytes": 2466,
+          "sha256": "111d5552cb4599e28f37e59176a79c4ca9307dcc9817e4a07e669d4f2ff6ba35"
         },
         {
           "path": "call.txt",
-          "bytes": 3028,
-          "sha256": "b93578fe0aa7dcadcb6262ccca029276fe8d28751d677b7dc32ec92c907d4fde"
+          "bytes": 3024,
+          "sha256": "80c536709128e96a21527144b83ebbd4a761262750b0848dcb05db6f7bdf0769"
         },
         {
           "path": "chain-changed.txt",
-          "bytes": 863,
-          "sha256": "9c8696baf9ecdeab01b55e003a01ebfbe15a4befd0e4f3ed59c7b927ff80b3a6"
+          "bytes": 855,
+          "sha256": "59762ea06796c4f773e223af7c0c889914d84872d0243f0049bc59a14043c9d3"
         },
         {
           "path": "era-changed.txt",
-          "bytes": 919,
-          "sha256": "dc776eb78a1e3a7f4bd4de810a182833a83f95306e9c060ac3b6c10dfec7b194"
+          "bytes": 911,
+          "sha256": "e2dd350bf92ceff04b3c2148054229fd5f93727258f8c97ec2efed0a571efcf5"
         },
         {
           "path": "height-ahead.txt",
-          "bytes": 2388,
-          "sha256": "f38c647746bcbd049f585d5624f425c69523d38ebb75426a9d16782acbe6bdf1"
+          "bytes": 2380,
+          "sha256": "3facb7428b9c6fafb6f5bf3ba81543a21be8c66d443394cfe985b2708400e583"
         },
         {
           "path": "height-gone.txt",
-          "bytes": 874,
-          "sha256": "6b7843884110992650f8e42c9ecb8fcba7fb0f59992a11265cbf9b2f2e24409d"
+          "bytes": 866,
+          "sha256": "3a99f18da6e29b0580d0520614acf30594d26d7ab655607cb7143529fa772523"
         },
         {
           "path": "layouts.json",
@@ -206,8 +206,8 @@
         },
         {
           "path": "masks-range.txt",
-          "bytes": 762,
-          "sha256": "cedfb11ae25ee7d6ba655cb95833d39f36c611105144e1405b759802f09fdad8"
+          "bytes": 758,
+          "sha256": "4928a122f52c35dae0cd51ddeb6d143fe4ace4df4c2d35d3d73ef03ff62afdfe"
         },
         {
           "path": "masks.json",
@@ -216,18 +216,18 @@
         },
         {
           "path": "masks.txt",
-          "bytes": 769,
-          "sha256": "56c17ff9e5ebf999c91c4e48882d4173475f71012bb8a04f26955b870bb1e83a"
+          "bytes": 765,
+          "sha256": "14fa76b3cc3b7d3105ca65ddade0a7f9f2b4efa1e59a9c261133c67737cfd29f"
         },
         {
           "path": "not-found.txt",
-          "bytes": 877,
-          "sha256": "9063064bb5ca5d05a70e39922db5377563552cb3988508878c9ffdfd1f4724bb"
+          "bytes": 873,
+          "sha256": "4f118226502de47743f9f0327f1a73f25b073acc9ddbdaddd3a718047f61c4fb"
         },
         {
           "path": "not-ready.txt",
-          "bytes": 2413,
-          "sha256": "fc9549370f12da6948ecfc291248ef96222c46750516380a9f5f52c88b5b4d96"
+          "bytes": 2405,
+          "sha256": "5eb1102e4869ef5bf66d2784d7b6f0c6831d759034058991e2a395ce74dc3bff"
         },
         {
           "path": "plans.json",
@@ -236,18 +236,18 @@
         },
         {
           "path": "refusals.json",
-          "bytes": 14003,
-          "sha256": "6348356467b6054f2d4edf2df4636acfe124e6e0a729ffebe6167ed586d639de"
+          "bytes": 13883,
+          "sha256": "8af7561c3e56c0a6192394a941bef0cb66c2fa1393cfbe5c5cfbc3d607b05274"
         },
         {
           "path": "short-call-tables.txt",
-          "bytes": 1407,
-          "sha256": "dc31658fe2583b6c31eb896541c2ee60e14265e7ccd8ef3c97a5c71aa693609d"
+          "bytes": 1403,
+          "sha256": "9b701722ba1614d3e69a854f8ee56ff5fdfba8484dcc79d1044e265b022bc6c2"
         },
         {
           "path": "short-call.txt",
-          "bytes": 1093,
-          "sha256": "7a7a1d2c85e6329702d81af9f2fe2d8c47d6b1d1c7825fc158eb51428c34d50d"
+          "bytes": 1089,
+          "sha256": "8d93ca4b1a253ae4023875714ca9b16248e3fde3e8d75254429a4834e22b89c4"
         }
       ]
     },
@@ -575,13 +575,13 @@
       "files": [
         {
           "path": "absent.txt",
-          "bytes": 714,
-          "sha256": "4d96d9590d49262b55f35aa1d065fe7ff35977873024edd4460ca01a356c1850"
+          "bytes": 710,
+          "sha256": "14d5a11bd8b8d87b92cdd149e2ee11c7f92acd4b6ff51829715345298154ef73"
         },
         {
           "path": "changes-range.txt",
-          "bytes": 886,
-          "sha256": "3a30060ca75c12500dccb56cf080d769acb3e54a5da474b250f2230025478d1a"
+          "bytes": 882,
+          "sha256": "b2fcef429edc007c200e518247d7e20b1c7dc55e74eec6e2b83467c6b0263341"
         },
         {
           "path": "fixture-world.json",
@@ -590,13 +590,13 @@
         },
         {
           "path": "map-moved-on.txt",
-          "bytes": 900,
-          "sha256": "ac474a8d9467cf44d34b1c908e7916378dfe3a90744e8ebcb743ee391d6cfc0f"
+          "bytes": 896,
+          "sha256": "78133e1aad68c01e96f6f3cd3753f1f6c6c1d2a83f6ea6893b40c828c18407eb"
         },
         {
           "path": "map-range.txt",
-          "bytes": 856,
-          "sha256": "a8874f50bb4bdb1c149cbd62075850f178d5bebc97269a672cae7295d0cae134"
+          "bytes": 852,
+          "sha256": "d01005be08695d6ef853f14ab95b03ba5413526ddf8a2694d73b6ca7fc223946"
         },
         {
           "path": "records.json",
@@ -1009,8 +1009,8 @@
       "files": [
         {
           "path": "parameters.json",
-          "bytes": 11558,
-          "sha256": "5373f3a4aa95f8694aff6f34a6f0cffe09250d2a544443152309ed05d7699abb"
+          "bytes": 11538,
+          "sha256": "73390421742a7684e2781e6d29a43487fed8c44569a8f049f7481e2a4eb9f138"
         }
       ]
     },

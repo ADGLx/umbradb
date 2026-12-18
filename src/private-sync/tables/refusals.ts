@@ -2,7 +2,7 @@
  * The refusals of a sync module's query and masks routes, as plain data a transport writes its own way. Each is a
  * standard HTTP status whose JSON body says where the latest setup data is: `{ code, message, latest, manifest }`,
  * `latest` the newest height served (null before the first) and `manifest` the route of that height's manifest with
- * the module's prefix (the latest-manifest route before the first height). `kind` is what another transport writes:
+ * the area's prefix (the latest-manifest route before the first height). `kind` is what another transport writes:
  * the core's `RouteError` kinds.
  *
  * A height is checked against the module's state in this order, the first that holds answering:
@@ -20,7 +20,7 @@
  * `not-found` is answered in the core's own envelope `{ "error": { "code", "message" } }`, as for a path no route has,
  * so its refusal has no body. A message never repeats what the request sent.
  *
- * A height's file route (`GET /<module>/<height>/file/<name>`) refuses its height the same way, then a name it does not
+ * A height's file route (`GET /<area>/<height>/file/<name>`) refuses its height the same way, then a name it does not
  * serve (`404`), then {@link FILE_CHANGED}: `410 file-changed`, a file rewritten since that height (`spends`,
  * `generation-paths`), whose bytes of it are no longer kept.
  */
@@ -69,7 +69,7 @@ export interface RouteRefusalBody {
   readonly message: string;
   /** The newest height served; null before the first height is published. */
   readonly latest: number | null;
-  /** The route of the manifest to read, with the module's prefix. */
+  /** The route of the manifest to read, with the area's prefix. */
   readonly manifest: string;
 }
 
@@ -112,7 +112,7 @@ export interface ServedState {
   readonly eraFirstHeight?: number;
   /** The manifest of a height of the window; undefined for one outside it. */
   manifest(height: number): Manifest | undefined;
-  /** The route of a height's manifest with the module's prefix (`/mod-shielded/3605000/manifest`), or of the latest without one (`/mod-shielded/manifest`). */
+  /** The route of a height's manifest with the area's prefix (`/shielded/3605000/manifest`), or of the latest without one (`/shielded/manifest`). */
   manifestRoute(height?: number): string;
 }
 
@@ -263,7 +263,7 @@ export function resolveHeight(state: ServedState, asked: HeightAsked, retry: Ret
 export interface ServedWindow {
   readonly module: SyncModule;
   readonly genesis: string;
-  /** The route prefix of the module, `/mod-shielded`: its manifests are at `<prefix>/manifest` and `<prefix>/<height>/manifest`. */
+  /** The routes' prefix, the area's (`/shielded`): its manifests are at `<prefix>/manifest` and `<prefix>/<height>/manifest`. */
   readonly prefix: string;
   /** The manifests of the window, one a height; none before the first height is published. */
   readonly manifests: readonly Manifest[];

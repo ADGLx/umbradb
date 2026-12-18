@@ -74,6 +74,7 @@ export const REFUSAL_CODES: readonly ErrorCode[] = Object.freeze([
   "cannot-start-mid-chain",
   "process-item-missing",
   "duplicate-api-route",
+  "conflicting-api-area",
   "development-opt-in-required",
   "writer-lock-held",
   "durability-fsync-off",

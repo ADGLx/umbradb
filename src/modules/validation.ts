@@ -46,6 +46,7 @@ import {
   requirementsOf,
   TABLE_KINDS,
 } from "./declaration.js";
+import { areaNameOf } from "./area.js";
 import type { Topic } from "./topic.js";
 import { planTopicFilter, TopicFilterRefusal } from "./topic-filter.js";
 
@@ -105,7 +106,7 @@ const TABLE_PROPERTIES = ["schema", "tables", "kind", "deterministic", "contentD
 const CONTENT_PROPERTIES = ["tables", "content"];
 const MIGRATION_PROPERTIES = ["id", "sql"];
 const TASK_PROPERTIES = ["name", "needsState", "run"];
-const TOPIC_PROPERTIES = ["name", "schema", "description", "filter", "indexBy"];
+const TOPIC_PROPERTIES = ["area", "name", "schema", "description", "filter", "indexBy"];
 const TABLE_INDEX_PROPERTIES = ["item", "table", "columns", "where", "params"];
 /** A topic's name: lowerCamelCase, as a route's. */
 const TOPIC_NAME = /^[a-z][A-Za-z0-9]{0,63}$/;
@@ -385,25 +386,30 @@ function checkLedgerTasks(shape: Shape, value: Plain): void {
 }
 
 /**
- * Checks a declaration's `topics`: a list of `{ name, schema }`, names lowerCamelCase and unique, schemas JSON on the
+ * Checks a declaration's `topics`: a list of `{ area, name, schema }`, names lowerCamelCase and unique in their area, schemas JSON on the
  * wire; and a topic's filter against its schema (`./topic-filter.ts`).
  */
 function checkTopics(shape: Shape, value: Plain): void {
   const topics = value.topics;
   if (topics === undefined) return;
-  if (!Array.isArray(topics)) shape.wrong("topics", topics, "a list of topics, defineTopic(name, schema)");
+  if (!Array.isArray(topics)) shape.wrong("topics", topics, "a list of topics, defineTopic(area, name, schema)");
   const named = new Map<string, number>();
   topics.forEach((topic, position) => {
     const at = `topics[${position}]`;
-    if (!isObject(topic)) shape.wrong(at, topic, "a topic, defineTopic(name, schema)");
+    if (!isObject(topic)) shape.wrong(at, topic, "a topic, defineTopic(area, name, schema)");
     shape.onlyKnown(topic, at, TOPIC_PROPERTIES);
+    const area = areaNameOf(topic.area);
+    if (area === undefined) shape.wrong(`${at}.area`, topic.area, "an area: one of src/areas.ts, or defineArea({ name })");
+    const areaDescription = (topic.area as { description?: unknown }).description;
+    if (areaDescription !== undefined && typeof areaDescription !== "string") shape.wrong(`${at}.area.description`, areaDescription, "a string");
     const name = shape.string(topic, "name", `${at}.name`);
     if (!TOPIC_NAME.test(name)) shape.wrong(`${at}.name`, name, "a lowerCamelCase name: a letter, then up to 63 letters and digits");
-    const before = named.get(name);
+    const id = `${area}.${name}`;
+    const before = named.get(id);
     if (before !== undefined) {
-      shape.refuse(`${at}.name`, "a topic name used once", `${shape.who} declares the topic ${name} twice (topics[${before}] and ${at})`);
+      shape.refuse(`${at}.name`, "a topic name used once in its area", `${shape.who} declares the topic ${id} twice (topics[${before}] and ${at})`);
     }
-    named.set(name, position);
+    named.set(id, position);
     if (topic.description !== undefined && typeof topic.description !== "string") shape.wrong(`${at}.description`, topic.description, "a string");
     const schema = topic.schema;
     if (!isObject(schema) || typeof schema.safeParse !== "function" || !("_zod" in schema)) {

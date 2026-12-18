@@ -4,7 +4,7 @@
  *
  * - **Where:** `POST` and `GET` at `/api/:version/graphql`, raw HTTP handlers (`api.http`), so `/api/v4/graphql`, the
  *   path a wallet reports as `indexerUri`, and its alias `/api/v3/graphql` are both answered. They are not under
- *   `/mod-chain`: the path is the official indexer's.
+ *   `/chain`, the area of `mod-chain`'s routes: the path is the official indexer's.
  * - **What:** status 200, JSON, `{ "errors": [ { "message": <the core's text>, "extensions": { "code":
  *   "UMBRADB_GRAPHQL_NOT_IMPLEMENTED" } } ] }` and no `data`, whatever the request's query, variables, operation name
  *   or headers. The handler reads nothing. The status is 200 because Apollo's `RetryLink` sends a request that got 300

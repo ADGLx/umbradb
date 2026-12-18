@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { ReadHandle } from "../../src/db/api.js";
 import type { RequestHeaders } from "../../src/modules/declaration.js";
+import { defineArea } from "../../src/modules/area.js";
 import { type BinaryFile, binaryData, defineBinaryRoute } from "../../src/modules/route.js";
 import { listenModuleApi } from "../../src/runner/api-socket.js";
 import { type ApiResponse, ApiRoutes, ModuleApi } from "../../src/runner/module-api.js";
@@ -36,6 +37,8 @@ const HASH = new Uint8Array(32).fill(0xab);
 const SIZE = 100;
 const BYTES = Uint8Array.from({ length: SIZE }, (_, index) => index);
 const LIMIT = 40;
+/** Module `m`'s routes' area, named as the module. */
+const AREA = defineArea({ name: "m" });
 
 /** The module API serving {@link BYTES} at `/m/file`, `/m/limited` and `/m/untagged`; `reads` records each read. */
 function moduleApi(bytes: Uint8Array = BYTES, limits: { readonly limited?: number } = {}) {
@@ -50,16 +53,18 @@ function moduleApi(bytes: Uint8Array = BYTES, limits: { readonly limited?: numbe
   const routes = new ApiRoutes();
   const registration = routes.open("m");
   const { registry } = registration;
-  registry.binaryRoute(defineBinaryRoute({ name: "file", input: z.object({}), handle: async () => recorded("file", binaryData(bytes, "application/octet-stream", "v1")) }));
+  registry.binaryRoute(defineBinaryRoute({ area: AREA, name: "file", http: { method: "GET", path: "/file" }, input: z.object({}), handle: async () => recorded("file", binaryData(bytes, "application/octet-stream", "v1")) }));
   registry.binaryRoute(
     defineBinaryRoute({
+      area: AREA,
       name: "limited",
+      http: { method: "GET", path: "/limited" },
       input: z.object({}),
       maxAnswerBytes: limits.limited ?? LIMIT,
       handle: async () => recorded("limited", binaryData(bytes, "application/octet-stream", "v1")),
     }),
   );
-  registry.binaryRoute(defineBinaryRoute({ name: "untagged", input: z.object({}), handle: async () => recorded("untagged", binaryData(bytes, "application/octet-stream")) }));
+  registry.binaryRoute(defineBinaryRoute({ area: AREA, name: "untagged", http: { method: "GET", path: "/untagged" }, input: z.object({}), handle: async () => recorded("untagged", binaryData(bytes, "application/octet-stream")) }));
   registration.close();
   routes.check();
   const read: ReadHandle = Object.freeze({ height: 7n, query: async () => [{ hash: HASH }] });

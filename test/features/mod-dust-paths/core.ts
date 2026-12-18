@@ -81,6 +81,7 @@ export function dustPathsCore(setup: DustPathsCoreSetup): DustPathsCore {
   const logs: string[] = [];
   const core = new SyncModuleCore({
     module: "mod-dust",
+    prefix: "/dust",
     genesis: GENESIS,
     folder: setup.folder,
     folderOf: async (first: number) => join(setup.folder, `era-${first}`),

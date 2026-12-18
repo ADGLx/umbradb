@@ -163,7 +163,7 @@ describe("the first-coins vectors", () => {
     const world = new FirstCoinWorld();
     const { chain } = world;
     const request = (path: string, headers: readonly string[] = []): Side => ({
-      head: [`GET /mod-dust/${path} HTTP/1.1`, "Host: umbradb.example", ...headers],
+      head: [`GET /dust/${path} HTTP/1.1`, "Host: umbradb.example", ...headers],
       body: new Uint8Array(0),
     });
     const exchange = async (port: number, name: string, about: string, sent: Side): Promise<void> => {

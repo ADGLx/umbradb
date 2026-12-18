@@ -55,7 +55,7 @@ describe("file/commitments of a recorded tape (UMBRADB_TAPES)", () => {
         // The manifests seen while the module follows the tape, then the last one.
         const watching = (async () => {
           for (;;) {
-            const got = await run.get("/mod-shielded/manifest");
+            const got = await run.get("/shielded/manifest");
             if (got.status === 200) seen.set(got.json.height, { entries: got.json.commitments?.entries, etag: got.json.commitments?.etag, genesis: got.json.genesis });
             if (got.json?.height === to) return;
             await new Promise((resolve) => setTimeout(resolve, 50));
@@ -63,7 +63,7 @@ describe("file/commitments of a recorded tape (UMBRADB_TAPES)", () => {
         })();
         await manifestAt(run, to, REPLAY_MS);
         await watching;
-        const served = await run.get("/mod-shielded/file/commitments");
+        const served = await run.get("/shielded/file/commitments");
         expect(served.status).toBe(200);
         expect([served.bytes.length, sha256(served.bytes)]).toEqual([36 * VECTOR.zswapFirstFree, VECTOR.sha256]);
         expect(Buffer.from(served.bytes).equals(file)).toBe(true);

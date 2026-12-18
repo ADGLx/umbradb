@@ -49,6 +49,7 @@ function coreOf(
   const logs: string[] = [];
   const core = new SyncModuleCore({
     module: "mod-shielded",
+    prefix: "/shielded",
     genesis: model.genesis,
     folder: dir,
     engine: new StandInEngine({ profile: options.profile ?? TEST_PROFILE }),

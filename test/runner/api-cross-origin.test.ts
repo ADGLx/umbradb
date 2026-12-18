@@ -7,6 +7,7 @@ import { z } from "zod";
 import { UMBRADB_VERSION } from "../../src/config/build.js";
 import type { ReadHandle } from "../../src/db/api.js";
 import type { ApiRegistry } from "../../src/modules/declaration.js";
+import { defineArea } from "../../src/modules/area.js";
 import { binaryData, defineBinaryQueryRoute, defineBinaryRoute, RouteError } from "../../src/modules/route.js";
 import { listenModuleApi, type ModuleApiServer } from "../../src/runner/api-server.js";
 import { coreHeadersResponse } from "../../src/runner/api-socket.js";
@@ -43,6 +44,8 @@ const HASH = new Uint8Array(32).fill(0xab);
 const BYTES = Uint8Array.from({ length: 100 }, (_, index) => index);
 const CONFIG_HASH = `0x${"5e".repeat(32)}`;
 const WALLET = "http://wallet.example";
+/** Module `m`'s routes' area, named as the module. */
+const AREA = defineArea({ name: "m" });
 
 /** A database that answers every read at height 7. */
 const STAND_IN_DB = {
@@ -57,7 +60,7 @@ const STAND_IN_DB = {
  */
 function register(api: ApiRegistry): void {
   api.binaryRoute(
-    defineBinaryRoute({ name: "blob", input: z.object({}), handle: async () => binaryData(BYTES, "application/octet-stream", "v1") }),
+    defineBinaryRoute({ area: AREA, name: "blob", input: z.object({}), http: { method: "GET", path: "/blob" }, handle: async () => binaryData(BYTES, "application/octet-stream", "v1") }),
   );
   api.http("POST", "/q", async (req) => ({ status: 200, body: { got: req.body } }));
   api.http("GET", "/varied", async () => ({ status: 200, headers: { "Content-Type": "text/plain", Vary: "Accept-Encoding" }, body: "v" }));
@@ -86,8 +89,10 @@ function queryApi(): ModuleApi {
   const registration = routes.open("m");
   registration.registry.binaryQueryRoute(
     defineBinaryQueryRoute({
+      area: AREA,
       name: "query",
       input: z.object({}),
+      http: { method: "POST", path: "/query" },
       handle: async (_input, body) => {
         if (body.byteLength === 0) {
           throw new RouteError("unavailable", "not-ready", "nothing to answer yet", { http: { status: 503, headers: { "retry-after": "2" } } });

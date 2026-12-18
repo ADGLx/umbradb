@@ -7,7 +7,7 @@
       "window": null,
       "request": {
         "method": "POST",
-        "path": "/mod-shielded/3605000/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "path": "/shielded/3605000/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
         "bodyBytes": 1287296
       },
       "status": 503,
@@ -19,7 +19,7 @@
         "code": "not-ready",
         "message": "no height is published yet since the server started: ask again later",
         "latest": null,
-        "manifest": "/mod-shielded/manifest"
+        "manifest": "/shielded/manifest"
       }
     },
     {
@@ -28,7 +28,7 @@
       "window": null,
       "request": {
         "method": "GET",
-        "path": "/mod-shielded/3605000/masks/commitments/0/0?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "path": "/shielded/3605000/masks/commitments/0/0?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
         "bodyBytes": 0
       },
       "status": 503,
@@ -40,7 +40,7 @@
         "code": "not-ready",
         "message": "no height is published yet since the server started: ask again later",
         "latest": null,
-        "manifest": "/mod-shielded/manifest"
+        "manifest": "/shielded/manifest"
       }
     },
     {
@@ -52,7 +52,7 @@
       },
       "request": {
         "method": "POST",
-        "path": "/mod-shielded/3605000/query/commitments?genesis=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "path": "/shielded/3605000/query/commitments?genesis=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
         "bodyBytes": 1287296
       },
       "status": 410,
@@ -63,7 +63,7 @@
         "code": "chain-changed",
         "message": "this server serves another chain: drop every file and sync again from the manifest of height 3605000",
         "latest": 3605000,
-        "manifest": "/mod-shielded/3605000/manifest"
+        "manifest": "/shielded/3605000/manifest"
       }
     },
     {
@@ -75,7 +75,7 @@
       },
       "request": {
         "method": "POST",
-        "path": "/mod-shielded/3605000/query/commitments",
+        "path": "/shielded/3605000/query/commitments",
         "bodyBytes": 1287296
       },
       "status": 400,
@@ -99,7 +99,7 @@
       "eraFirstHeight": 3604995,
       "request": {
         "method": "GET",
-        "path": "/mod-dust/3604990/masks/first-coins/0/0?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "path": "/dust/3604990/masks/first-coins/0/0?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
         "bodyBytes": 0
       },
       "status": 410,
@@ -110,7 +110,7 @@
         "code": "era-changed",
         "message": "the height is before the ledger era this server serves, which starts at 3604995: drop the Dust files and sync again from the manifest of height 3605000",
         "latest": 3605000,
-        "manifest": "/mod-dust/3605000/manifest"
+        "manifest": "/dust/3605000/manifest"
       }
     },
     {
@@ -122,7 +122,7 @@
       },
       "request": {
         "method": "POST",
-        "path": "/mod-shielded/3604980/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "path": "/shielded/3604980/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
         "bodyBytes": 1287296
       },
       "status": 410,
@@ -133,7 +133,7 @@
         "code": "height-gone",
         "message": "the height has left this server's window, 3604981 to 3605000: read the manifest of height 3605000 and ask again",
         "latest": 3605000,
-        "manifest": "/mod-shielded/3605000/manifest"
+        "manifest": "/shielded/3605000/manifest"
       }
     },
     {
@@ -145,7 +145,7 @@
       },
       "request": {
         "method": "GET",
-        "path": "/mod-shielded/3604980/masks/paths/0/1?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "path": "/shielded/3604980/masks/paths/0/1?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
         "bodyBytes": 0
       },
       "status": 410,
@@ -156,7 +156,7 @@
         "code": "height-gone",
         "message": "the height has left this server's window, 3604981 to 3605000: read the manifest of height 3605000 and ask again",
         "latest": 3605000,
-        "manifest": "/mod-shielded/3605000/manifest"
+        "manifest": "/shielded/3605000/manifest"
       }
     },
     {
@@ -168,7 +168,7 @@
       },
       "request": {
         "method": "POST",
-        "path": "/mod-shielded/3605001/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "path": "/shielded/3605001/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
         "bodyBytes": 1287296
       },
       "status": 409,
@@ -180,7 +180,7 @@
         "code": "height-ahead",
         "message": "the height is not served yet; the latest is 3605000: ask again later",
         "latest": 3605000,
-        "manifest": "/mod-shielded/3605000/manifest"
+        "manifest": "/shielded/3605000/manifest"
       }
     },
     {
@@ -192,7 +192,7 @@
       },
       "request": {
         "method": "POST",
-        "path": "/mod-shielded/3605000/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "path": "/shielded/3605000/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
         "bodyBytes": 1287295
       },
       "status": 400,
@@ -203,7 +203,7 @@
         "code": "bad-call",
         "message": "the body is not a call of this name at this height: requests of 40228 bytes, 32 to each of its 1 table in the full call (1287296 bytes), or in a short call as many as its counts name, from 0 to 32 a table and one at least; the latest height is 3605000",
         "latest": 3605000,
-        "manifest": "/mod-shielded/3605000/manifest"
+        "manifest": "/shielded/3605000/manifest"
       }
     },
     {
@@ -215,7 +215,7 @@
       },
       "request": {
         "method": "POST",
-        "path": "/mod-shielded/3605000/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "path": "/shielded/3605000/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
         "bodyBytes": 1287297
       },
       "status": 400,
@@ -226,7 +226,7 @@
         "code": "bad-call",
         "message": "the body is not a call of this name at this height: requests of 40228 bytes, 32 to each of its 1 table in the full call (1287296 bytes), or in a short call as many as its counts name, from 0 to 32 a table and one at least; the latest height is 3605000",
         "latest": 3605000,
-        "manifest": "/mod-shielded/3605000/manifest"
+        "manifest": "/shielded/3605000/manifest"
       }
     },
     {
@@ -238,7 +238,7 @@
       },
       "request": {
         "method": "POST",
-        "path": "/mod-shielded/3605000/query/paths?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "path": "/shielded/3605000/query/paths?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
         "bodyBytes": 0
       },
       "status": 400,
@@ -249,7 +249,7 @@
         "code": "bad-call",
         "message": "the body is not a call of this name at this height: requests of 40228 bytes, 32 to each of its 1 table in the full call (1287296 bytes), or in a short call as many as its counts name, from 0 to 32 a table and one at least; the latest height is 3605000",
         "latest": 3605000,
-        "manifest": "/mod-shielded/3605000/manifest"
+        "manifest": "/shielded/3605000/manifest"
       }
     },
     {
@@ -261,7 +261,7 @@
       },
       "request": {
         "method": "POST",
-        "path": "/mod-shielded/3605000/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d&counts=1,0",
+        "path": "/shielded/3605000/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d&counts=1,0",
         "bodyBytes": 40228
       },
       "status": 400,
@@ -272,7 +272,7 @@
         "code": "bad-call",
         "message": "the body is not a call of this name at this height: requests of 40228 bytes, 32 to each of its 1 table in the full call (1287296 bytes), or in a short call as many as its counts name, from 0 to 32 a table and one at least; the latest height is 3605000",
         "latest": 3605000,
-        "manifest": "/mod-shielded/3605000/manifest"
+        "manifest": "/shielded/3605000/manifest"
       }
     },
     {
@@ -284,7 +284,7 @@
       },
       "request": {
         "method": "POST",
-        "path": "/mod-shielded/3605000/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d&counts=1",
+        "path": "/shielded/3605000/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d&counts=1",
         "bodyBytes": 80456
       },
       "status": 400,
@@ -295,7 +295,7 @@
         "code": "bad-call",
         "message": "the body is not a call of this name at this height: requests of 40228 bytes, 32 to each of its 1 table in the full call (1287296 bytes), or in a short call as many as its counts name, from 0 to 32 a table and one at least; the latest height is 3605000",
         "latest": 3605000,
-        "manifest": "/mod-shielded/3605000/manifest"
+        "manifest": "/shielded/3605000/manifest"
       }
     },
     {
@@ -307,7 +307,7 @@
       },
       "request": {
         "method": "POST",
-        "path": "/mod-shielded/3605000/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "path": "/shielded/3605000/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
         "bodyBytes": 1287296
       },
       "status": 400,
@@ -318,7 +318,7 @@
         "code": "bad-call",
         "message": "a request of the call is not one the scheme answers at this height; the latest height is 3605000",
         "latest": 3605000,
-        "manifest": "/mod-shielded/3605000/manifest"
+        "manifest": "/shielded/3605000/manifest"
       }
     },
     {
@@ -330,7 +330,7 @@
       },
       "request": {
         "method": "POST",
-        "path": "/mod-shielded/3605000/query/date-map?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "path": "/shielded/3605000/query/date-map?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
         "bodyBytes": 0
       },
       "status": 404,
@@ -353,7 +353,7 @@
       },
       "request": {
         "method": "GET",
-        "path": "/mod-shielded/3605000/masks/commitments/1/0?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "path": "/shielded/3605000/masks/commitments/1/0?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
         "bodyBytes": 0
       },
       "status": 404,
@@ -376,7 +376,7 @@
       },
       "request": {
         "method": "GET",
-        "path": "/mod-shielded/3605000/masks/paths/0/2?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "path": "/shielded/3605000/masks/paths/0/2?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
         "bodyBytes": 0
       },
       "status": 404,

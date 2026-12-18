@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { DUST_AREA } from "../../../src/areas.js";
 import type { ReadHandle } from "../../../src/db/api.js";
 import { RouteError } from "../../../src/modules/route.js";
 import { decodeSpendChunks, encodeSpendChunk, type RouteRefusal, SPEND_CHUNK_ENTRIES, type SpendFileEntry, spendIndexEntry, spendIndexStarts } from "../../../src/private-sync/tables/index.js";
@@ -75,7 +76,7 @@ describe("a Dust spend file longer than the file route's limit", () => {
     };
     const routes = new ApiRoutes();
     const registration = routes.open("mod-dust");
-    registration.registry.binaryRoute(fileRoute(source, toError));
+    registration.registry.binaryRoute({ ...fileRoute(source, toError), area: DUST_AREA });
     registration.close();
     routes.check();
     const read: ReadHandle = Object.freeze({ height: 9n, query: async () => [{ hash: new Uint8Array(32).fill(0xab) }] });
@@ -95,20 +96,20 @@ describe("a Dust spend file longer than the file route's limit", () => {
     expect(first.file.byteLength).toBeGreaterThan(FILE_READ_BYTES);
     const etag = etagOf("spends", first.file);
     for (const range of ["bytes=0-", `bytes=0-${first.file.byteLength - 1}`, `bytes=0-${FILE_READ_BYTES}`, `bytes=0-${FILE_READ_BYTES - 1}`]) {
-      const cut = await get("/mod-dust/file/spends", { range, "if-match": `"${etag}"` });
+      const cut = await get("/dust/file/spends", { range, "if-match": `"${etag}"` });
       expect([cut.status, cut.headers.get("content-range")], range).toEqual([206, `bytes 0-${FILE_READ_BYTES - 1}/${first.file.byteLength}`]);
       expect(Buffer.from(cut.bytes).equals(Buffer.from(first.file.subarray(0, FILE_READ_BYTES))), range).toBe(true);
     }
-    const whole = await get("/mod-dust/file/spends", { "if-match": `"${etag}"` });
+    const whole = await get("/dust/file/spends", { "if-match": `"${etag}"` });
     expect([whole.status, whole.headers.get("content-range")]).toEqual([429, null]);
     expect(JSON.parse(Buffer.from(whole.bytes).toString("utf8"))).toMatchObject({ error: { code: "answer-too-large" } });
   });
 
   it("reads whole in ranges of at most the limit with one If-Match, from the file's start and from a returning wallet's chunk", async () => {
     const etag = etagOf("spends", first.file);
-    const starts = spendIndexStarts((await get("/mod-dust/file/spends-chunks", {})).bytes);
+    const starts = spendIndexStarts((await get("/dust/file/spends-chunks", {})).bytes);
     // A first sync: from chunk 0, two ranges, the file's length from the first answer.
-    const all = await readToEnd(get, "/mod-dust/file/spends", 0, etag);
+    const all = await readToEnd(get, "/dust/file/spends", 0, etag);
     expect(all.ranges).toEqual([
       [0, FILE_READ_BYTES - 1],
       [FILE_READ_BYTES, first.file.byteLength - 1],
@@ -118,9 +119,9 @@ describe("a Dust spend file longer than the file route's limit", () => {
     expect(decodeSpendChunks(all.bytes, 0)).toHaveLength(starts.length);
     // A returning wallet: the index from the count of chunks it holds, then the file from its chunk's start.
     for (const k of [1, starts.length - 3]) {
-      const part = await get("/mod-dust/file/spends-chunks", { range: `bytes=${8 * k}-` });
+      const part = await get("/dust/file/spends-chunks", { range: `bytes=${8 * k}-` });
       expect(spendIndexStarts(part.bytes, k), `index from ${k}`).toEqual(starts.slice(k));
-      const from = await readToEnd(get, "/mod-dust/file/spends", starts[k]!, etag);
+      const from = await readToEnd(get, "/dust/file/spends", starts[k]!, etag);
       expect(from.ranges.length, `ranges from chunk ${k}`).toBe(first.file.byteLength - starts[k]! > FILE_READ_BYTES ? 2 : 1);
       expect(Buffer.from(from.bytes).equals(Buffer.from(first.file.subarray(starts[k]!))), `bytes from chunk ${k}`).toBe(true);
       expect(decodeSpendChunks(from.bytes, k)[0]!.first, `chunk ${k}`).toBe(k * SPEND_CHUNK_ENTRIES);
@@ -137,7 +138,7 @@ describe("a Dust spend file longer than the file route's limit", () => {
       return got;
     };
     try {
-      const stopped = await readToEnd(movesOn, "/mod-dust/file/spends", 0, etag).catch((error: unknown) => error);
+      const stopped = await readToEnd(movesOn, "/dust/file/spends", 0, etag).catch((error: unknown) => error);
       expect(stopped).toBeInstanceOf(RangedReadStopped);
       expect([(stopped as RangedReadStopped).status, (stopped as RangedReadStopped).at]).toEqual([412, FILE_READ_BYTES]);
       expect(asked).toEqual([`bytes=0-${FILE_READ_BYTES - 1}`, `bytes=${FILE_READ_BYTES}-${2 * FILE_READ_BYTES - 1}`]);

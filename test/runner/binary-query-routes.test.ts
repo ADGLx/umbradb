@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { defineArea } from "../../src/modules/area.js";
 import type { ReadHandle } from "../../src/db/api.js";
 import type { ApiRegistry } from "../../src/modules/declaration.js";
 import {
@@ -23,6 +24,9 @@ import { JSON_HEADERS } from "../../src/runner/route-http.js";
  *
  * Also `RouteError`'s HTTP hint, which lets any route answer a refusal with a chosen status, headers and JSON body.
  */
+
+/** Module `m`'s area, named as the module, so its paths and ids are as before areas. */
+const AREA = defineArea({ name: "m" });
 
 const HASH = new Uint8Array(32).fill(0xab);
 
@@ -64,7 +68,9 @@ const errorOf = (response: ApiResponse) => [response.status, json(response).erro
 function echo(options: Partial<BinaryQueryRoute> = {}) {
   const seen: { input: unknown; body: Uint8Array }[] = [];
   const route = defineBinaryQueryRoute({
+    area: AREA,
     name: "echo",
+    http: { method: "POST", path: "/echo" },
     input: z.object({}),
     maxAnswerBytes: 4_096,
     handle: async (input, body) => {
@@ -77,8 +83,9 @@ function echo(options: Partial<BinaryQueryRoute> = {}) {
 }
 
 describe("api.binaryQueryRoute: registration", () => {
-  it("serves a query route at POST /<module-id>/<name>, or its hint's path with parameters, and keeps it in the catalog", async () => {
+  it("serves a query route at its hint's path under /<area>, with parameters, and keeps it in the catalog", async () => {
     const paths = defineBinaryQueryRoute({
+      area: AREA,
       name: "paths",
       description: "A padded call to the paths table.",
       input: z.object({ height: z.int().min(0) }),
@@ -88,7 +95,7 @@ describe("api.binaryQueryRoute: registration", () => {
     });
     const { routes, api } = apiOf((registry) => {
       registry.binaryQueryRoute(paths);
-      registry.binaryQueryRoute(defineBinaryQueryRoute({ name: "plain", input: z.object({}), handle: async () => binaryData(new Uint8Array(0), "a/b") }));
+      registry.binaryQueryRoute(defineBinaryQueryRoute({ area: AREA, name: "plain", http: { method: "POST", path: "/plain" }, input: z.object({}), handle: async () => binaryData(new Uint8Array(0), "a/b") }));
     });
     expect(routes.http.map(({ method, path }) => [method, path])).toEqual([
       ["POST", "/m/:height/query/paths"],
@@ -96,6 +103,7 @@ describe("api.binaryQueryRoute: registration", () => {
     ]);
     expect(routes.routes[0]).toEqual({
       module: "m",
+      area: { name: "m" },
       name: "paths",
       id: "m.paths",
       description: "A padded call to the paths table.",
@@ -114,8 +122,10 @@ describe("api.binaryQueryRoute: registration", () => {
   });
 
   it("refuses a GET, a limit that is no positive safe integer, a handle that is no function and an input a path cannot carry", () => {
-    const ok = { name: "echo", input: z.object({}), handle: async () => binaryData(new Uint8Array(0), "a/b") };
+    const ok = { area: AREA, name: "echo", http: { method: "POST", path: "/echo" }, input: z.object({}), handle: async () => binaryData(new Uint8Array(0), "a/b") } as const;
     const refused = (route: unknown) => refusal((registry) => registry.binaryQueryRoute(route as BinaryQueryRoute));
+    expect(refused({ ...ok, http: undefined })).toMatch(/^m registered the route echo, whose http is not \{ method, path \}/);
+    expect(refused({ ...ok, area: undefined })).toMatch(/^m registered the route echo, whose area is not an area/);
     expect(refused({ ...ok, http: { method: "GET", path: "/echo" } })).toMatch(/^m registered the route echo, whose http method is GET: a binary query route is a POST/);
     for (const maxRequestBytes of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53, "1024"]) {
       expect(refused({ ...ok, maxRequestBytes })).toMatch(/^m registered the route echo, whose maxRequestBytes is not a positive safe integer$/);
@@ -129,12 +139,12 @@ describe("api.binaryQueryRoute: registration", () => {
     expect(refused({ ...ok, http: { method: "POST", path: "/:height/q" } })).toMatch(/whose path names the parameter height, which its input schema lacks/);
     // The route's name and the registry's duplicate check are a route's.
     expect(refused({ ...ok, name: "Echo" })).toMatch(/whose name is not lowerCamelCase/);
-    expect(refusal((registry) => (registry.binaryQueryRoute(ok), registry.binaryQueryRoute(ok)))).toMatch(/registered the route echo twice/);
+    expect(refusal((registry) => (registry.binaryQueryRoute(ok), registry.binaryQueryRoute(ok)))).toMatch(/registered the route m.echo twice/);
   });
 
   it("refuses maxRequestBytes on a JSON route and on a file route, naming the route and the property", () => {
-    const json = { name: "json", input: z.object({}), output: z.object({}), handle: async () => ({}) };
-    const file = { name: "file", input: z.object({}), handle: async () => binaryData(new Uint8Array(0), "a/b") };
+    const json = { area: AREA, name: "json", http: { method: "POST", path: "/json" }, input: z.object({}), output: z.object({}), handle: async () => ({}) } as const;
+    const file = { area: AREA, name: "file", http: { method: "GET", path: "/file" }, input: z.object({}), handle: async () => binaryData(new Uint8Array(0), "a/b") } as const;
     // Declared through a variable or from JavaScript, where TypeScript does not see it; any value but undefined.
     for (const maxRequestBytes of [5_000_000, 0, "1", null]) {
       expect(refusal((registry) => registry.route({ ...json, maxRequestBytes } as never))).toBe(
@@ -161,7 +171,7 @@ describe("api.binaryQueryRoute: registration", () => {
 
   it("refuses a maxRequestBytes above 16 MiB and a maxAnswerBytes above 64 MiB, naming the route, and takes each at its ceiling", async () => {
     expect([REQUEST_BYTES_CEILING, ANSWER_BYTES_CEILING]).toEqual([16_777_216, 67_108_864]);
-    const ok = { name: "echo", input: z.object({}), handle: async () => binaryData(new Uint8Array(0), "a/b") };
+    const ok = { area: AREA, name: "echo", http: { method: "POST", path: "/echo" }, input: z.object({}), handle: async () => binaryData(new Uint8Array(0), "a/b") } as const;
     const refused = (route: unknown) => refusal((registry) => registry.binaryQueryRoute(route as BinaryQueryRoute));
     for (const maxRequestBytes of [REQUEST_BYTES_CEILING + 1, 2 ** 32, Number.MAX_SAFE_INTEGER]) {
       expect(refused({ ...ok, maxRequestBytes })).toBe("m registered the route echo, whose maxRequestBytes is above 16777216, the most a binary query route may declare");
@@ -177,7 +187,9 @@ describe("api.binaryQueryRoute: registration", () => {
     const { routes, api } = apiOf((registry) =>
       registry.binaryQueryRoute(
         defineBinaryQueryRoute({
+          area: AREA,
           name: "top",
+          http: { method: "POST", path: "/top" },
           input: z.object({}),
           maxRequestBytes: REQUEST_BYTES_CEILING,
           maxAnswerBytes: ANSWER_BYTES_CEILING,
@@ -231,6 +243,7 @@ describe("api.binaryQueryRoute: bodies", () => {
     const { api } = apiOf((registry) =>
       registry.binaryQueryRoute(
         defineBinaryQueryRoute({
+          area: AREA,
           name: "query",
           input: z.strictObject({ height: z.int().min(0), table: z.string().optional() }),
           http: { method: "POST", path: "/:height/query" },
@@ -253,7 +266,9 @@ describe("api.binaryQueryRoute: answers", () => {
     const { api } = apiOf((registry) =>
       registry.binaryQueryRoute(
         defineBinaryQueryRoute({
+          area: AREA,
           name: "query",
+          http: { method: "POST", path: "/query" },
           input: z.object({}),
           handle: async () => ({ ...file, read: async (start: number, end: number) => (reads.push([start, end]), file.read(start, end)) }),
         }),
@@ -283,7 +298,9 @@ describe("api.binaryQueryRoute: answers", () => {
     const { api } = apiOf((registry) =>
       registry.binaryQueryRoute(
         defineBinaryQueryRoute({
+          area: AREA,
           name: "query",
+          http: { method: "POST", path: "/query" },
           input: z.object({}),
           maxAnswerBytes: 10,
           handle: async () => ({ ...big, read: async (start: number, end: number) => (reads.push([start, end]), big.read(start, end)) }),
@@ -296,9 +313,9 @@ describe("api.binaryQueryRoute: answers", () => {
 
   it("answers a GET on a query route and a POST on a file route 405 with Allow, as any wrong method", async () => {
     const { api, seen } = echo();
-    const file = defineBinaryRoute({ name: "file", input: z.object({}), handle: async () => binaryData(new Uint8Array(1), "a/b") });
+    const file = defineBinaryRoute({ area: AREA, name: "file", http: { method: "GET", path: "/file" }, input: z.object({}), handle: async () => binaryData(new Uint8Array(1), "a/b") });
     const both = apiOf((registry) => {
-      registry.binaryQueryRoute(defineBinaryQueryRoute({ name: "echo", input: z.object({}), handle: async () => binaryData(new Uint8Array(0), "a/b") }));
+      registry.binaryQueryRoute(defineBinaryQueryRoute({ area: AREA, name: "echo", http: { method: "POST", path: "/echo" }, input: z.object({}), handle: async () => binaryData(new Uint8Array(0), "a/b") }));
       registry.binaryRoute(file);
     }).api;
     const get = await api.answer({ method: "GET", path: "/m/echo" });
@@ -310,7 +327,9 @@ describe("api.binaryQueryRoute: answers", () => {
 
   it("answers a RouteError in the envelope, 503 before block S, and 500 for an answer that is no BinaryFile", async () => {
     const refusing = defineBinaryQueryRoute({
+      area: AREA,
       name: "echo",
+      http: { method: "POST", path: "/echo" },
       input: z.object({}),
       handle: async () => {
         throw new RouteError("not-found", "no-table", "no such table");
@@ -360,7 +379,7 @@ describe("api.binaryQueryRoute: a body given as text in-process", () => {
     expect(bytesOf(await api.answer(post("/m/echo", "é")))).toEqual([0xc3, 0xa9]);
     expect(seen[0]?.body).toEqual(Uint8Array.of(0xc3, 0xa9));
     const json = apiOf((registry) =>
-      registry.route(defineRoute({ name: "json", input: z.object({ a: z.string() }), output: z.object({ a: z.string() }), handle: async (input) => input })),
+      registry.route(defineRoute({ area: AREA, name: "json", http: { method: "POST", path: "/json" }, input: z.object({ a: z.string() }), output: z.object({ a: z.string() }), handle: async (input) => input })),
     ).api;
     const fine = await json.answer({ method: "POST", path: "/m/json", body: new TextEncoder().encode('{"a":"é"}') });
     expect([fine.status, fine.body]).toEqual([200, '{"a":"\\u00e9"}']);

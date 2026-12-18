@@ -63,7 +63,7 @@ describe.skipIf(addon === undefined)(`mod-shielded over the add-on${skip}`, () =
       }
       expect(latest - head).toBeLessThan(20);
       for (let height = head; height <= latest; height++) {
-        const text = await (await fetch(`${origin}/mod-shielded/${height}/manifest`)).text();
+        const text = await (await fetch(`${origin}/shielded/${height}/manifest`)).text();
         const manifest = parseManifest("mod-shielded", text);
         expect([manifest.height, manifest.oldestHeight]).toEqual([height, head]);
         const entry = manifest.names.commitments!;
@@ -71,7 +71,7 @@ describe.skipIf(addon === undefined)(`mod-shielded over the add-on${skip}`, () =
         // (the profile's magic and the setup identifier, which a table of the same rows gives) and the one block's.
         const blocks: Uint8Array[] = [];
         for (const part of masksToDownload(manifest, ["commitments"])) {
-          const response = await fetch(`${origin}/mod-shielded/${part.route}?genesis=${manifest.genesis}`);
+          const response = await fetch(`${origin}/shielded/${part.route}?genesis=${manifest.genesis}`);
           expect(response.status).toBe(200);
           blocks.push(new Uint8Array(await response.arrayBuffer()));
         }
@@ -87,7 +87,7 @@ describe.skipIf(addon === undefined)(`mod-shielded over the add-on${skip}`, () =
         const place = placeRecord(IPIR_SP_1, 98, layout, key);
         const [plan] = planCalls(manifest, "commitments", [{ table: place.table, row: place.row }], "full");
         const call = await assembleCall<IpirRequest>(plan!, { request: (_setup, r) => client.request(r) });
-        const response = await fetch(`${origin}/mod-shielded/${height}/query/commitments?genesis=${manifest.genesis}`, {
+        const response = await fetch(`${origin}/shielded/${height}/query/commitments?genesis=${manifest.genesis}`, {
           method: "POST",
           headers: { "content-type": "application/octet-stream" },
           body: call.body as Uint8Array<ArrayBuffer>,

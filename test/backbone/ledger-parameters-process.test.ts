@@ -202,13 +202,13 @@ function feePriceRows(blocks: readonly ChainBlock[]): string[] {
   return heights;
 }
 
-/** GETs `/v1/parameters` of `handle`'s module API for each query of `queries`, by name. */
+/** GETs `/chain/parameters` of `handle`'s module API for each query of `queries`, by name. */
 async function parametersAt(handle: ProcessHandle, queries: Readonly<Record<string, string>>): Promise<Record<string, { status: number; json: any }>> {
   const api = handle.listening().api;
   if (api === null) throw new Error("the module API does not listen");
   const answers: Record<string, { status: number; json: any }> = {};
   for (const [name, query] of Object.entries(queries)) {
-    answers[name] = await get(`http://${api.host}:${api.port}`, `/core-ledger-parameters/v1/parameters${query}`);
+    answers[name] = await get(`http://${api.host}:${api.port}`, `/chain/parameters${query}`);
   }
   return answers;
 }

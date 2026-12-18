@@ -29,7 +29,7 @@ import { DECODER_CASES } from "./decoder-cases.js";
  * - each event's fields decoded and its logged bytes, and an event whose data does not decode keeps its place;
  * - `unresolvedSites` counts each of the contract's sites in the positions the pass covers once;
  * - the refusals: `empty-range`, `cursor-mismatch`, `invalid-cursor`, `height-ahead`, and the input schema's;
- * - the topic `mod-contracts.events`: its messages of each block, from the block items the rows were written from, equal
+ * - the topic `contracts.events`: its messages of each block, from the block items the rows were written from, equal
  *   the route's events, field for field.
  */
 
@@ -285,7 +285,7 @@ describe.each(BACKENDS)("mod-contracts' getEvents on $name", (backend) => {
     expect(await refusal({ address: hex(X), cursor: nextCursor }, 49n)).toEqual({ kind: "out-of-range", code: "height-ahead" });
   });
 
-  it("FR-023: each mod-contracts.events message, without its address, equals the getEvents item at the same position, field for field", async () => {
+  it("FR-023: each contracts.events message, without its address, equals the getEvents item at the same position, field for field", async () => {
     // The module's messages of blocks 1 to 50, from the block items the stored rows were written from.
     const messages: Record<string, unknown>[] = [];
     for (let height = 1n; height <= HEAD; height++) {

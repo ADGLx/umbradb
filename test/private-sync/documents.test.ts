@@ -188,9 +188,10 @@ describe("one name for each thing", () => {
   });
 
   it("the topics are spelt as the code serves them", () => {
-    const wrong = ALL.flatMap((p) => phraseHits(page(p), "mod-shielded/generations").concat(phraseHits(page(p), "mod-dust/generations")).map((l) => `${p}:${l}`));
+    const old = ["mod-shielded/generations", "mod-dust/generations", "mod-shielded.generations", "mod-dust.generations"];
+    const wrong = ALL.flatMap((p) => old.flatMap((w) => phraseHits(page(p), w)).map((l) => `${p}:${l}`));
     expect(wrong).toEqual([]);
-    expect(page(doc("common/generations-topic.md"))).toContain("`mod-shielded.generations`");
+    expect(page(doc("common/generations-topic.md"))).toContain("`shielded.generations`");
   });
 
   it("every module id a page names is a module of the code", () => {

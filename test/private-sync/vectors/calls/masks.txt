@@ -1,6 +1,6 @@
 # TEST PROFILE tiny: one column block's masks (20 bytes under tiny; 14,848 under ipir-sp-1), whole (200), with no ETag.
 REQUEST
-GET /mod-shielded/100/masks/commitments/0/2?genesis=9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a HTTP/1.1
+GET /shielded/100/masks/commitments/0/2?genesis=9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a HTTP/1.1
 Host: umbradb.example
 
 BODY 0

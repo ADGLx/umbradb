@@ -1,6 +1,6 @@
 # Entries 1 to 3 of the first-coins map at the latest height: bytes 4 to 15, If-Match its etag, 206.
 REQUEST
-GET /mod-dust/file/first-coins HTTP/1.1
+GET /dust/file/first-coins HTTP/1.1
 Host: umbradb.example
 Range: bytes=4-15
 If-Match: "b8300821a8148ed231650b2131d85970b248c29a3634cc4901b9ee85982c4204"

@@ -10,7 +10,7 @@ import { TEST_API_ID, testApi } from "./test-api.js";
  * Routes (`src/modules/route.ts`, registered with `api.route`) through the real process and its HTTP listener
  * (`listen.api`), on PostgreSQL 18 and PGlite: the `test-api` module (`./test-api.ts`) on an in-memory chain of 12
  * blocks. What a client sees:
- * - each route under `/test-api` (one with no `http` hint at `POST /test-api/<name>`), its answer read at the
+ * - each route under `/test-api`, its answer read at the
  *   committed height with the chain-data headers and the listener's `X-Umbra-Version`, as ASCII JSON with the fixed
  *   headers;
  * - `GET` parameters (path and query) read as the numbers their schema asks for, and a `POST` body, checked against

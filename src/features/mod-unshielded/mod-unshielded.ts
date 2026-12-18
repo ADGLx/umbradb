@@ -3,12 +3,12 @@
  * address. A feature module, not one of the core's: a configuration enables it with
  * `MOD_UNSHIELDED.entry(...)`, beside `CORE_UNSHIELDED`'s entry. The documentation is `docs/mod-unshielded.md`.
  *
- * - **Two routes**, under the module's namespace, registered with the core, which checks their inputs and outputs
+ * - **Two routes**, in the area `unshielded`, registered with the core, which checks their inputs and outputs
  *   against their zod schemas (`./schemas.ts`):
- *   - `getOutputs`, `GET /mod-unshielded/v1/outputs`: every output of an address, spent or not, in creation order;
- *   - `getChanges`, `GET /mod-unshielded/v1/changes`: the address's outputs created above a height or spent above it
+ *   - `getOutputs`, `GET /unshielded/outputs`: every output of an address, spent or not, in creation order;
+ *   - `getChanges`, `GET /unshielded/changes`: the address's outputs created above a height or spent above it
  *     (one created and spent above it comes twice, the same row).
- * - **One topic**, `mod-unshielded.changes`: for each block, one message per address the block touched, with the
+ * - **One topic**, `unshielded.changes`: for each block, one message per address the block touched, with the
  *   address's spent and created outputs in the ledger's order ({@link changeMessages}). It declares a filter on the
  *   message's `address`, so a subscriber names its addresses and the core sends it only their messages
  *   (`../../modules/topic.ts`). The module emits every message and knows no subscriber.
@@ -28,6 +28,7 @@
  *   `./handlers.ts` what each route answers, and `./sql.ts` every statement it sends.
  */
 
+import { UNSHIELDED_AREA } from "../../areas.js";
 import { z } from "zod";
 import { DUST_GENERATIONS_ITEM, dustGenerationsItemOf } from "../../backbone/core-dust-generations/core-dust-generations.js";
 import { ledgerVersionOf } from "../../backbone/core-block-commit/core-block-commit.js";
@@ -49,7 +50,7 @@ import { type ChangeRow, ChangesMessage, MAX_FILTER_ADDRESSES, MAX_MESSAGE_CHANG
 /** The module's id. */
 export const MOD_UNSHIELDED_ID = "mod-unshielded";
 
-/** The topic's name: served as `mod-unshielded.changes`. */
+/** The topic's name: served as `unshielded.changes`. */
 export const CHANGES_TOPIC = "changes";
 
 /** The core's network setting for a network no build knows the identifier of. */
@@ -100,8 +101,8 @@ export function addressPrefixOf(p: ProcessContext): string {
   return prefix;
 }
 
-/** The topic `mod-unshielded.changes`: its message, and its filter on the message's `address`. */
-export const MOD_UNSHIELDED_CHANGES = defineTopic(CHANGES_TOPIC, ChangesMessage, {
+/** The topic `unshielded.changes`: its message, and its filter on the message's `address`. */
+export const MOD_UNSHIELDED_CHANGES = defineTopic(UNSHIELDED_AREA, CHANGES_TOPIC, ChangesMessage, {
   description: "One address's unshielded outputs spent and created by a block, for the addresses a subscription names.",
   filter: { address: { max: MAX_FILTER_ADDRESSES } },
   indexBy: "address",

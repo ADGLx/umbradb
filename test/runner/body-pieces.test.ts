@@ -4,6 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { ReadHandle } from "../../src/db/api.js";
+import { defineArea } from "../../src/modules/area.js";
 import { binaryData, defineBinaryQueryRoute } from "../../src/modules/route.js";
 import { joinBody } from "../../src/runner/api-session.js";
 import { coreHeadersResponse, listenModuleApi, type ModuleApiServer, moduleApiHandlers } from "../../src/runner/api-socket.js";
@@ -20,6 +21,9 @@ import { ApiRoutes, ModuleApi } from "../../src/runner/module-api.js";
  * The routes of the test module `m`: `POST /m/held` (limit 4,300,000 bytes) and `POST /m/small` (limit 16 bytes),
  * whose handler records the body's length and how many pieces the last join still holds.
  */
+
+/** Module `m`'s area, named as the module, so its paths and ids are as before areas. */
+const AREA = defineArea({ name: "m" });
 
 const LIMIT = 4_300_000;
 const SMALL = 16;
@@ -52,8 +56,8 @@ function moduleApi(): ModuleApi {
     handled.push({ size: body.byteLength, held: joins.calls.at(-1)?.pieces.length });
     return binaryData(Uint8Array.of(1), "application/octet-stream");
   };
-  registration.registry.binaryQueryRoute(defineBinaryQueryRoute({ name: "held", input: z.object({}), maxRequestBytes: LIMIT, handle }));
-  registration.registry.binaryQueryRoute(defineBinaryQueryRoute({ name: "small", input: z.object({}), maxRequestBytes: SMALL, handle }));
+  registration.registry.binaryQueryRoute(defineBinaryQueryRoute({ area: AREA, name: "held", http: { method: "POST", path: "/held" }, input: z.object({}), maxRequestBytes: LIMIT, handle }));
+  registration.registry.binaryQueryRoute(defineBinaryQueryRoute({ area: AREA, name: "small", http: { method: "POST", path: "/small" }, input: z.object({}), maxRequestBytes: SMALL, handle }));
   registration.close();
   routes.check();
   const read: ReadHandle = Object.freeze({ height: 7n, query: async () => [{ hash: new Uint8Array(32) }] });

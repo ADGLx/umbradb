@@ -1,6 +1,6 @@
 /**
  * A topic: a named stream a module publishes to from `on-db-write`. Declared up front in the module's `topics`, it is
- * served to subscribers as `<module-id>.<name>`, one frame per committed height (`../runner/topic-bus.ts`).
+ * served to subscribers as `<area>.<name>` (`./area.ts`), one frame per committed height (`../runner/topic-bus.ts`).
  *
  * A topic may declare a filter: the top-level fields of its message a subscriber may filter by. A subscription then
  * gives values for those fields, and the core sends it a message only when, for each field the subscription named, the
@@ -8,6 +8,7 @@
  */
 
 import type { z } from "zod";
+import type { Area } from "./area.js";
 
 /** What a topic declares for one field of its filter. */
 export interface TopicFilterField {
@@ -22,7 +23,8 @@ export type TopicFilter = Readonly<Record<string, TopicFilterField>>;
 
 /** A topic (see the module comment). Its schema follows a route output's rules: the wire side is JSON. */
 export interface Topic<S extends z.ZodType = z.ZodType> {
-  /** lowerCamelCase, unique within the module. */
+  readonly area: Area;
+  /** lowerCamelCase, unique within the area. */
   readonly name: string;
   readonly schema: S;
   /** One sentence a description of the API may show. */
@@ -47,12 +49,13 @@ export interface TopicOptions {
 }
 
 /**
- * {@link Topic}, typed by its schema: `defineTopic("blocks", Block, { description: "…" })`, or with a filter,
- * `defineTopic("changes", Changes, { filter: { address: { max: 256 } }, indexBy: "address" })`. The filter is checked
- * against the schema at startup.
+ * {@link Topic}, typed by its schema: `defineTopic(CHAIN, "blocks", Block, { description: "…" })`, or with a filter,
+ * `defineTopic(UNSHIELDED, "changes", Changes, { filter: { address: { max: 256 } }, indexBy: "address" })`. The
+ * filter is checked against the schema at startup.
  */
-export const defineTopic = <S extends z.ZodType>(name: string, schema: S, options: TopicOptions = {}): Topic<S> =>
+export const defineTopic = <S extends z.ZodType>(area: Area, name: string, schema: S, options: TopicOptions = {}): Topic<S> =>
   Object.freeze({
+    area,
     name,
     schema,
     ...(options.description === undefined ? {} : { description: options.description }),

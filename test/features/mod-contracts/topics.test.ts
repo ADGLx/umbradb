@@ -22,12 +22,12 @@ import { DECODER_CASES } from "./decoder-cases.js";
 /**
  * `mod-contracts`' topics in the subscription protocol, on the listener's WebSocket and on a host's channel: the real
  * module's `on-db-write` runs on block contexts holding the items it reads, on a topic bus that commits each height,
- * and a client sees the acknowledgements, frames and refusals of `mod-contracts.states` and `mod-contracts.events`, and
+ * and a client sees the acknowledgements, frames and refusals of `contracts.states` and `contracts.events`, and
  * the order of both in a frame. Also the topics' entries in `/asyncapi.json`.
  */
 
-const STATES = "mod-contracts.states";
-const EVENTS = "mod-contracts.events";
+const STATES = "contracts.states";
+const EVENTS = "contracts.events";
 const C = hash(0x5c);
 const D = hash(0x91);
 const OTHER = hash(0x22);

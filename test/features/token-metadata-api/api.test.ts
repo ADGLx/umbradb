@@ -8,7 +8,7 @@ import { PROCESS_BACKENDS, type ProcessBackend } from "../../runner/process-back
 import { blockLogs, contract, domain, eventData, get, getTokens, type Got, miscData, startRun, TOKENS_PATH } from "../token-metadata/harness.js";
 
 /**
- * `token-metadata-api`'s one route, `GET /token-metadata-api/v1/tokens`, on the module API listener, on PostgreSQL 18
+ * `token-metadata-api`'s one route, `GET /token-metadata/tokens`, on the module API listener, on PostgreSQL 18
  * and PGlite, over one chain with complete and partial tokens, a contract with a rejected event, a symbol group,
  * hostile text, an image and a withdrawn token.
  * Every answer is checked against the route's own output schema.
@@ -259,9 +259,10 @@ describe.each(PROCESS_BACKENDS)("token-metadata-api on $name", (backend: Process
     expect([posted.status, posted.headers.get("allow")]).toEqual([405, "GET"]);
   }, 60_000);
 
-  it("the module API's own answers: an unknown path 404, another method 405 with Allow; no route outside the namespace", async () => {
-    expect(await get(origin, "/v1/tokens")).toMatchObject({ status: 404, json: { error: { code: "not-found" } } });
-    expect(await get(origin, "/token-metadata-api/v1/nothing")).toMatchObject({ status: 404 });
+  it("the module API's own answers: an unknown path 404, another method 405 with Allow; no route outside its area", async () => {
+    expect(await get(origin, "/tokens")).toMatchObject({ status: 404, json: { error: { code: "not-found" } } });
+    expect(await get(origin, "/token-metadata-api/tokens")).toMatchObject({ status: 404 });
+    expect(await get(origin, "/token-metadata/nothing")).toMatchObject({ status: 404 });
     const got = await get(origin, TOKENS_PATH, "POST");
     expect(got).toMatchObject({ status: 405, json: { error: { code: "method-not-allowed" } } });
     expect(got.headers.allow).toBe("GET");

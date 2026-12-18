@@ -161,6 +161,7 @@ describe.skipIf(addon === undefined)(`mod-shielded-outputs over the add-on${skip
         const logs: string[] = [];
         const core = new SyncModuleCore({
           module: "mod-shielded",
+          prefix: "/shielded",
           genesis: model.genesis,
           folder: folder(),
           engine: addon!,

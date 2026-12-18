@@ -1,6 +1,6 @@
 # TEST PROFILE tiny, the stand-in scheme: a short call of one request, row 3, to commitments at height 100 (counts=1, 86 bytes) answered with its one answer of 48 bytes (200).
 REQUEST
-POST /mod-shielded/100/query/commitments?genesis=9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a&counts=1 HTTP/1.1
+POST /shielded/100/query/commitments?genesis=9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a&counts=1 HTTP/1.1
 Host: umbradb.example
 Content-Type: application/octet-stream
 Content-Length: 86

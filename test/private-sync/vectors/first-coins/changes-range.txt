@@ -1,6 +1,6 @@
 # Entries 2 to 4 of the change log at the latest height: bytes 16 to 39, If-Match its etag, 206.
 REQUEST
-GET /mod-dust/file/first-coins-changes HTTP/1.1
+GET /dust/file/first-coins-changes HTTP/1.1
 Host: umbradb.example
 Range: bytes=16-39
 If-Match: "beb1537422c6ff215b81730beb0d5247f0f4c35c605c5be57d3b6b5cd7318dfa"

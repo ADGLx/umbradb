@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { defineArea } from "../../src/modules/area.js";
 import type { ReadHandle } from "../../src/db/api.js";
 import { uintText } from "../../src/helpers/bigint-text.js";
 import type { ModuleDeclaration } from "../../src/modules/declaration.js";
@@ -23,17 +24,21 @@ const [A1, A2, A3, ELSE] = [address("1f"), address("77"), address("c0"), address
 const [NATIVE, TOKEN] = [address("00"), address("5c")];
 const Output = z.strictObject({ value: uintText(128) });
 
-const CHANGES = defineTopic("changes", z.strictObject({ address: bytes32Hex, spent: z.array(Output), created: z.array(Output) }), {
+// Areas named as the modules, so each topic id is `<module>.<name>`.
+const UNSHIELDED_AREA = defineArea({ name: "mod-unshielded" });
+const DUST_AREA = defineArea({ name: "mod-dust" });
+const EXAMPLE_AREA = defineArea({ name: "example-module" });
+const CHANGES = defineTopic(UNSHIELDED_AREA, "changes", z.strictObject({ address: bytes32Hex, spent: z.array(Output), created: z.array(Output) }), {
   filter: { address: { max: 256 } },
   indexBy: "address",
 });
-const GENERATIONS = defineTopic("generations", z.strictObject({ generation: z.int() }));
-const TYPED = defineTopic("changes", z.strictObject({ address: bytes32Hex, tokenTypes: z.array(bytes32Hex) }), {
+const GENERATIONS = defineTopic(DUST_AREA, "generations", z.strictObject({ generation: z.int() }));
+const TYPED = defineTopic(EXAMPLE_AREA, "changes", z.strictObject({ address: bytes32Hex, tokenTypes: z.array(bytes32Hex) }), {
   filter: { address: { max: 256 }, tokenTypes: { optional: true } },
   indexBy: "address",
 });
-const TRANSFERS = defineTopic("transfers", z.strictObject({ address: bytes32Hex, amount: uintText(128) }), { filter: { address: { optional: true } }, indexBy: "address" });
-const SUPPLY = defineTopic("supply", z.strictObject({ token: uintText(64), supply: uintText(128) }), { filter: { token: { max: 64 } }, indexBy: "token" });
+const TRANSFERS = defineTopic(EXAMPLE_AREA, "transfers", z.strictObject({ address: bytes32Hex, amount: uintText(128) }), { filter: { address: { optional: true } }, indexBy: "address" });
+const SUPPLY = defineTopic(EXAMPLE_AREA, "supply", z.strictObject({ token: uintText(64), supply: uintText(128) }), { filter: { token: { max: 64 } }, indexBy: "token" });
 
 const UNSHIELDED = { id: "mod-unshielded", topics: [CHANGES] } as unknown as ModuleDeclaration;
 const DUST = { id: "mod-dust", topics: [GENERATIONS] } as unknown as ModuleDeclaration;
@@ -114,7 +119,7 @@ const CARRIERS: readonly { readonly name: string; readonly open: (served: Served
   },
 ];
 
-const id = (part: ModuleDeclaration, topic: Topic) => `${part.id}.${topic.name}`;
+const id = (_part: ModuleDeclaration, topic: Topic) => `${topic.area.name}.${topic.name}`;
 const CHANGES_ID = id(UNSHIELDED, CHANGES);
 const GENERATIONS_ID = id(DUST, GENERATIONS);
 

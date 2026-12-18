@@ -4,11 +4,11 @@
  * (`mod-shielded-commitments`, `mod-shielded-outputs`, `mod-shielded-nullifiers`, `mod-shielded-paths`) each with an
  * entry of their own.
  *
- * - **What it serves**: a generation at every height once it has started: the manifest (`GET /mod-shielded/manifest`,
- *   `GET /mod-shielded/<height>/manifest`), each public file (`GET /mod-shielded/file/<name>`, and as of a height,
- *   `GET /mod-shielded/<height>/file/<name>`), the IPIR+SP calls and masks of each table
- *   (`POST /mod-shielded/<height>/query/<name>`, `GET /mod-shielded/<height>/masks/…`) at every height of its window
- *   (the last `windowHeights` published since its start), and the topic `mod-shielded.generations`. The client
+ * - **What it serves**: a generation at every height once it has started: the manifest (`GET /shielded/manifest`,
+ *   `GET /shielded/<height>/manifest`), each public file (`GET /shielded/file/<name>`, and as of a height,
+ *   `GET /shielded/<height>/file/<name>`), the IPIR+SP calls and masks of each table
+ *   (`POST /shielded/<height>/query/<name>`, `GET /shielded/<height>/masks/…`) at every height of its window
+ *   (the last `windowHeights` published since its start), and the topic `shielded.generations`. The client
  *   documents are `docs/private-sync/common/` and `docs/private-sync/shielded/`.
  * - **No submodule, no name.** The names come from its submodules, which require its `process` item
  *   `mod-shielded-registry` and register with it from their `on-start-api`. With none it publishes a manifest with no
@@ -31,6 +31,7 @@
  *   added to a database synced from 0, it reads what the core stored.
  */
 
+import { SHIELDED_AREA } from "../../areas.js";
 import { z } from "zod";
 import { LEDGER_PARAMETERS_ITEM, ledgerParameterReaderOf } from "../../backbone/core-ledger-parameters/core-ledger-parameters.js";
 import { UMBRADB_VERSION } from "../../config/build.js";
@@ -63,8 +64,8 @@ export const MOD_SHIELDED_ID = "mod-shielded";
 /** The `process` item its submodules require and register with: a `SubmoduleRegistry` of `mod-shielded`. */
 export const MOD_SHIELDED_REGISTRY_ITEM = "mod-shielded-registry";
 
-/** The topic `mod-shielded.generations`: one message per generation published. */
-export const MOD_SHIELDED_GENERATIONS = defineTopic(GENERATIONS_TOPIC, GENERATIONS_MESSAGE);
+/** The topic `shielded.generations`: one message per generation published. */
+export const MOD_SHIELDED_GENERATIONS = defineTopic(SHIELDED_AREA, GENERATIONS_TOPIC, GENERATIONS_MESSAGE);
 
 /** A count of 1 or more, operational. */
 const positive = z.int().min(1);
@@ -158,6 +159,7 @@ export function modShielded(engine: (options: EngineOptions) => TableEngine): De
         await logBackends(MOD_SHIELDED_ID, tables, log);
         const registry = new SubmoduleRegistry("mod-shielded");
         const core = new SyncModuleCore({
+          prefix: `/${SHIELDED_AREA.name}`,
           module: "mod-shielded",
           genesis: identity.genesis,
           folder: settings.folder,
@@ -181,12 +183,12 @@ export function modShielded(engine: (options: EngineOptions) => TableEngine): De
         // state they answer from is the module's, in memory. Each request still holds one of the read pool's sessions
         // for its whole time (10, with no setting today), so calls in progress are bounded by that pool. A larger pool,
         // or a route that declares it needs no read, would lift it; neither exists in the core yet.
-        api.binaryRoute(manifestRoute(core, toError));
-        api.binaryRoute(heightManifestRoute(core, toError));
-        api.binaryRoute(fileRoute(core, toError));
-        api.binaryRoute(heightFileRoute(core, toError));
-        api.binaryQueryRoute(queryRoute(core.served, core.answerer, toError));
-        api.binaryRoute(masksRoute(core.served, core.masks, toError));
+        api.binaryRoute({ ...manifestRoute(core, toError), area: SHIELDED_AREA });
+        api.binaryRoute({ ...heightManifestRoute(core, toError), area: SHIELDED_AREA });
+        api.binaryRoute({ ...fileRoute(core, toError), area: SHIELDED_AREA });
+        api.binaryRoute({ ...heightFileRoute(core, toError), area: SHIELDED_AREA });
+        api.binaryQueryRoute({ ...queryRoute(core.served, core.answerer, toError), area: SHIELDED_AREA });
+        api.binaryRoute({ ...masksRoute(core.served, core.masks, toError), area: SHIELDED_AREA });
       },
       async "on-finalized"(p, head, read) {
         coreOf(p).head(Number(head.height), read.height === null ? undefined : Number(read.height));

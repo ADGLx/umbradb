@@ -74,17 +74,17 @@ describe.each(PROCESS_BACKENDS)("mod-shielded-nullifiers in the process on $name
       const origin = `http://${api.host.includes(":") ? `[${api.host}]` : api.host}:${api.port}`;
       const manifest = await manifestReaches(origin, Number(head));
       expect(Object.keys(manifest).slice(8)).toEqual(["commitments", "nullifiers", "paths", "date-map"]);
-      file = new Uint8Array(await (await fetch(`${origin}/mod-shielded/file/nullifiers`)).arrayBuffer());
+      file = new Uint8Array(await (await fetch(`${origin}/shielded/file/nullifiers`)).arrayBuffer());
       expect(hex(file)).toBe(hex(expected));
       expect(manifest.nullifiers).toMatchObject({ fileBytes: 7, tableBytes: 33, entries: 3, tables: 1, etag: etagOf("mod-shielded", manifest, "nullifiers", file) });
       // One read through the table: a call of stand-in requests, and a block's masks.
       const genesis = manifest.genesis as string;
       const call = Buffer.concat(Array.from({ length: requestsPerTable(IPIR_SP_1, 1) }, () => standInRequest(IPIR_SP_1, manifest.nullifiers.rows as number, 0)));
-      const answer = await fetch(`${origin}/mod-shielded/${head}/query/nullifiers?genesis=${genesis}`, { method: "POST", body: call });
+      const answer = await fetch(`${origin}/shielded/${head}/query/nullifiers?genesis=${genesis}`, { method: "POST", body: call });
       expect(answer.status).toBe(200);
       expect((await answer.arrayBuffer()).byteLength).toBeGreaterThan(0);
-      expect((await fetch(`${origin}/mod-shielded/${head}/masks/nullifiers/0/0?genesis=${genesis}`)).status).toBe(200);
-      expect((await fetch(`${origin}/mod-shielded/file/date-map`)).status).toBe(200);
+      expect((await fetch(`${origin}/shielded/${head}/masks/nullifiers/0/0?genesis=${genesis}`)).status).toBe(200);
+      expect((await fetch(`${origin}/shielded/file/date-map`)).status).toBe(200);
     } finally {
       await run.close();
     }

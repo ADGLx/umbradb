@@ -186,7 +186,7 @@ function start(db: ProcessDatabase, path: string, served: Served): Run {
 async function manifestAt(run: Run, height: number): Promise<Record<string, any>> {
   const until = Date.now() + 60_000;
   for (;;) {
-    const got = await run.get("/mod-dust/manifest");
+    const got = await run.get("/dust/manifest");
     if (got.status === 200 && got.json?.height === height) return got.json as Record<string, any>;
     const ended = run.handle.status().ended;
     if (Date.now() > until || (ended !== null && ended !== undefined)) {
@@ -256,8 +256,8 @@ describe.each(PROCESS_BACKENDS)("mod-dust with its spend file and first coins on
         const want = filesAfter(world, h);
         // Each file's etag: of its bytes, the manifest's genesis and era, mod-dust and its name.
         const etag = (name: string, bytes: Uint8Array): string => etagOf("mod-dust", manifest, name, bytes);
-        const spends = await run.get("/mod-dust/file/spends");
-        const index = await run.get("/mod-dust/file/spends-chunks");
+        const spends = await run.get("/dust/file/spends");
+        const index = await run.get("/dust/file/spends-chunks");
         expect(hex(spends.bytes), `spends at ${h}`).toBe(hex(want.spends));
         expect(hex(index.bytes), `spends-chunks at ${h}`).toBe(hex(want.index));
         expect(manifest.spends).toEqual({ chunkEntries: 4096, entries: want.entries, etag: etag("spends", spends.bytes) });
@@ -266,7 +266,7 @@ describe.each(PROCESS_BACKENDS)("mod-dust with its spend file and first coins on
           ["first-coins", chain.mapAt(h)],
           ["first-coins-changes", chain.changesAt(h)],
         ] as const) {
-          const file = await run.get(`/mod-dust/file/${name}`);
+          const file = await run.get(`/dust/file/${name}`);
           expect(file.status, name).toBe(200);
           expect(hex(file.bytes), `${name} at ${h}`).toBe(hex(bytes));
           expect(manifest[name].etag, `${name} at ${h}`).toBe(etag(name, file.bytes));
@@ -275,7 +275,7 @@ describe.each(PROCESS_BACKENDS)("mod-dust with its spend file and first coins on
         expect(manifest["first-coins"].entries, `the first coins at ${h} are the world's generation tree`).toBe(world.countsAt(h)!.generationFirstFree);
         expect(manifest["first-coins"].entries, `the generation tree's size at ${h}`).toBe(generations.size(h));
         for (const name of ["first-coins", "paths", "generation-paths"]) {
-          const masks = await run.get(`/mod-dust/${h}/masks/${name}/0/0?genesis=${manifest.genesis}`);
+          const masks = await run.get(`/dust/${h}/masks/${name}/0/0?genesis=${manifest.genesis}`);
           expect(masks.status, `the masks of ${name} at ${h}`).toBe(200);
         }
 
@@ -287,12 +287,12 @@ describe.each(PROCESS_BACKENDS)("mod-dust with its spend file and first coins on
           ["paths", Math.floor(counts.commitmentFirstFree / GROUP_SIZE)],
           ["generation-paths", Math.floor(chain.count(h) / GROUP_SIZE)],
         ] as const) {
-          const file = await run.get(`/mod-dust/file/${name}`);
+          const file = await run.get(`/dust/file/${name}`);
           expect([file.status, file.bytes.length], `file/${name} at ${h}`).toEqual([200, entries * NODE_BYTES]);
           expect(manifest[name].etag).toBe(etag(name, file.bytes));
         }
 
-        const dateMap = await run.get("/mod-dust/file/date-map");
+        const dateMap = await run.get("/dust/file/date-map");
         expect(dateMap.status).toBe(200);
         const decoded = decodeDateMap(dateMap.bytes);
         const pointers = expectedPointers(chain, h);
@@ -332,8 +332,8 @@ describe.each(PROCESS_BACKENDS)("mod-dust with its spend file and first coins on
       for (let h = WORLD_FIRST; h <= WORLD_HEAD; h++) {
         if (h > WORLD_FIRST) run.source.finalize(BigInt(h));
         await manifestAt(run, h);
-        const spends = await run.get("/mod-dust/file/spends");
-        const changes = await run.get("/mod-dust/file/first-coins-changes");
+        const spends = await run.get("/dust/file/spends");
+        const changes = await run.get("/dust/file/first-coins-changes");
         expect([spends.status, changes.status], `the files at ${h}`).toEqual([200, 200]);
         file = new SpendFile(spends.bytes);
         for (const chain of spent.chains) {

@@ -34,8 +34,8 @@ export function asyncApiDocument(topics: readonly DeclaredTopic[], description?:
   const schemas: Json = {};
   const ids: string[] = [];
   const filters: Json = {};
-  for (const { module, topic } of topics) {
-    const id = topicId(module, topic.name);
+  for (const { topic } of topics) {
+    const id = topicId(topic);
     ids.push(id);
     // An emit is written with the schema, so the value is described as written.
     const written = z.toJSONSchema(topic.schema, { io: "input", override: writtenSide });

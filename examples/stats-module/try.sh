@@ -9,21 +9,21 @@ ADMIN="${STATS_ADMIN:-127.0.0.1:18081}"
 
 show() { echo; echo "\$ curl $*"; }
 status()  { show "http://$ADMIN/status"; curl -sS "http://$ADMIN/status"; echo; }
-latest()  { show -i "http://$API/stats-module/latest"; curl -sS -i "http://$API/stats-module/latest"; echo; }
-block()   { show "http://$API/stats-module/blocks/${1:-1}"; curl -sS "http://$API/stats-module/blocks/${1:-1}"; echo; }
-recent()  { show "http://$API/stats-module/recent?limit=2"; curl -sS "http://$API/stats-module/recent?limit=2"; echo; }
-bad()     { show "http://$API/stats-module/blocks/abc"; curl -sS "http://$API/stats-module/blocks/abc"; echo; }
-# Subscribes to the topic stats-module.blocks and prints the messages until three heights' frames arrived (with the
+latest()  { show -i "http://$API/stats/latest"; curl -sS -i "http://$API/stats/latest"; echo; }
+block()   { show "http://$API/stats/blocks/${1:-1}"; curl -sS "http://$API/stats/blocks/${1:-1}"; echo; }
+recent()  { show "http://$API/stats/recent?limit=2"; curl -sS "http://$API/stats/recent?limit=2"; echo; }
+bad()     { show "http://$API/stats/blocks/abc"; curl -sS "http://$API/stats/blocks/abc"; echo; }
+# Subscribes to the topic stats.blocks and prints the messages until three heights' frames arrived (with the
 # repository's ws). Frames that arrive while the connection closes are not printed.
 subscribe() {
-  echo; echo "WebSocket at $API: subscribe stats-module.blocks"
+  echo; echo "WebSocket at $API: subscribe stats.blocks"
   node --input-type=module -e '
     import { WebSocket } from "ws";
     const ws = new WebSocket(`ws://${process.argv[1]}`); // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket
     let rows = 0;
     let done = false;
     const end = () => { done = true; ws.close(); };
-    const subscribe = { type: "subscribe", topics: ["stats-module.blocks"] };
+    const subscribe = { type: "subscribe", topics: ["stats.blocks"] };
     ws.on("open", () => ws.send(JSON.stringify(subscribe)));
     ws.on("message", (message) => {
       if (done) return;

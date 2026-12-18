@@ -1,6 +1,6 @@
 # TEST PROFILE tiny: masks at height 80, which the window (81 to 100) has left (410).
 REQUEST
-GET /mod-shielded/80/masks/commitments/0/0?genesis=9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a HTTP/1.1
+GET /shielded/80/masks/commitments/0/0?genesis=9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a HTTP/1.1
 Host: umbradb.example
 
 BODY 0
@@ -18,5 +18,5 @@ Connection: keep-alive
 Keep-Alive: timeout=5
 Transfer-Encoding: chunked
 
-BODY 186 text
-{"code":"height-gone","message":"the height has left this server's window, 81 to 100: read the manifest of height 100 and ask again","latest":100,"manifest":"/mod-shielded/100/manifest"}
+BODY 182 text
+{"code":"height-gone","message":"the height has left this server's window, 81 to 100: read the manifest of height 100 and ask again","latest":100,"manifest":"/shielded/100/manifest"}

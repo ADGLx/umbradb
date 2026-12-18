@@ -19,16 +19,16 @@ a request whose connection closed before any answer came.
 
 | Route | Answers | Its page |
 |---|---|---|
-| `GET /mod-shielded/manifest`, `GET /mod-dust/manifest` | The latest manifest of each module | [common/generations.md](common/generations.md#the-routes) |
-| `GET /<module>/<height>/manifest` | The manifest of a height of the window | [common/window.md](common/window.md) |
-| `GET /<module>/<height>/file/<name>` | A public file as of a height of the window, whole or by `Range` (its tail with no `If-Match`), with that height's `ETag` | [common/public-files.md](common/public-files.md#every-file-at-one-height) |
-| `GET /<module>/file/<name>` | A public file at the latest height, whole or by `Range`, with its `ETag` | [common/public-files.md](common/public-files.md) |
-| `GET /<module>/<height>/masks/<name>/<table>/<block>?genesis=…` | One column block's masks | [common/masks.md](common/masks.md#the-route) |
-| `POST /<module>/<height>/query/<name>?genesis=…` | A call to a name's tables | [common/calls.md](common/calls.md#the-route) |
-| `mod-shielded.generations`, `mod-dust.generations` | The topic of each module, over the module API's WebSocket at the base URL with `wss://` in place of `https://` (`wss://<host>`, any path) | [common/generations-topic.md](common/generations-topic.md#subscribing) |
-| `GET /core-ledger-parameters/v1/parameters` | The ledger parameters, the fee prices among them | [common/parameters.md](common/parameters.md#the-route) |
+| `GET /shielded/manifest`, `GET /dust/manifest` | The latest manifest of each module | [common/generations.md](common/generations.md#the-routes) |
+| `GET /<area>/<height>/manifest` | The manifest of a height of the window | [common/window.md](common/window.md) |
+| `GET /<area>/<height>/file/<name>` | A public file as of a height of the window, whole or by `Range` (its tail with no `If-Match`), with that height's `ETag` | [common/public-files.md](common/public-files.md#every-file-at-one-height) |
+| `GET /<area>/file/<name>` | A public file at the latest height, whole or by `Range`, with its `ETag` | [common/public-files.md](common/public-files.md) |
+| `GET /<area>/<height>/masks/<name>/<table>/<block>?genesis=…` | One column block's masks | [common/masks.md](common/masks.md#the-route) |
+| `POST /<area>/<height>/query/<name>?genesis=…` | A call to a name's tables | [common/calls.md](common/calls.md#the-route) |
+| `shielded.generations`, `dust.generations` | The topic of each module, over the module API's WebSocket at the base URL with `wss://` in place of `https://` (`wss://<host>`, any path) | [common/generations-topic.md](common/generations-topic.md#subscribing) |
+| `GET /chain/parameters` | The ledger parameters, the fee prices among them | [common/parameters.md](common/parameters.md#the-route) |
 
-`<module>` is `mod-shielded` or `mod-dust`. A module the server does not run answers `404` on every route
+`<area>` is `shielded` (served by `mod-shielded`) or `dust` (by `mod-dust`). A module the server does not run answers `404` on every route
 ([common/refusals.md](common/refusals.md#umbradbs-own-errors-on-these-routes)).
 
 ## The headers every answer carries
@@ -90,23 +90,23 @@ networks, `src/ledger/networks.json`, holds the same hash.)
 A client's first requests to a server, with `$BASE` the base URL and `$GENESIS` the genesis it expects. Each states
 the answer a server gives; the test below runs the same sequence.
 
-1. `GET $BASE/mod-shielded/manifest`: `200`, `Content-Type: application/json`, an `ETag`. The manifest parses
+1. `GET $BASE/shielded/manifest`: `200`, `Content-Type: application/json`, an `ETag`. The manifest parses
    ([common/manifest.md](common/manifest.md#what-a-client-refuses)): `format` 1, `profile.name` `ipir-sp-1`, and
    `genesis` is `$GENESIS`. Its `height` is `H`.
-2. `GET $BASE/mod-dust/manifest`: the same, its `height` `D`; on Preprod its `eraFirstHeight` is 3,348,434.
-3. `GET $BASE/core-ledger-parameters/v1/parameters`: `200`, JSON with `height`, `globalTtl`, `shieldedRootTtl`, `dust`,
+2. `GET $BASE/dust/manifest`: the same, its `height` `D`; on Preprod its `eraFirstHeight` is 3,348,434.
+3. `GET $BASE/chain/parameters`: `200`, JSON with `height`, `globalTtl`, `shieldedRootTtl`, `dust`,
    `feePrices` and `parameters` ([common/parameters.md](common/parameters.md#the-route)).
-4. `GET $BASE/mod-shielded/H/manifest`: `200`, the manifest of `H`. `410 height-gone` when `H` left the window
+4. `GET $BASE/shielded/H/manifest`: `200`, the manifest of `H`. `410 height-gone` when `H` left the window
    meanwhile: start again at 1.
-5. `GET $BASE/mod-shielded/file/date-map` with `If-Match: "<date-map.etag>"` of the manifest of 1: `200`, the whole
+5. `GET $BASE/shielded/file/date-map` with `If-Match: "<date-map.etag>"` of the manifest of 1: `200`, the whole
    date map, its `ETag` that `etag`, which a client computes again over the bytes with the manifest's `genesis`, era 0,
    `mod-shielded` and `date-map` ([common/public-files.md](common/public-files.md#the-etag)), and whose days are
    `date-map.entries` ([common/date-map.md](common/date-map.md#format)). `412` when a block changed it since: start
    again at 1.
-6. `GET $BASE/mod-shielded/H/masks/<name>/0/0?genesis=$GENESIS`, `<name>` the first name a wallet queries at a sync
+6. `GET $BASE/shielded/H/masks/<name>/0/0?genesis=$GENESIS`, `<name>` the first name a wallet queries at a sync
    whose table holds records: `200`, 14,848 bytes, no `ETag` ([common/masks.md](common/masks.md#the-route)).
 7. The same with another genesis: `410`, the code `chain-changed`, and a body with `latest` and `manifest`.
-8. `POST $BASE/mod-shielded/H/query/<name>?genesis=<another genesis>` with an empty body: `410`, `chain-changed`; the
+8. `POST $BASE/shielded/H/query/<name>?genesis=<another genesis>` with an empty body: `410`, `chain-changed`; the
    height is checked before the body.
 9. The masks request of 6 without `genesis`: `400`, `invalid-request` in UmbraDB's envelope.
 10. Steps 4 to 9 for `mod-dust` at `D`, with its first name queried at a sync whose table holds records.

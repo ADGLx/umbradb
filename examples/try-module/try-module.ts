@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { z } from "zod";
 import {
   coreEntry,
+  defineArea,
   defineConfig,
   defineModule,
   defineRoute,
@@ -18,9 +19,12 @@ import {
   uintText,
 } from "umbradb";
 
-// The module's route: the latest row. It names no transport; `http` says where HTTP serves it, under
-// /block-runtimes. uintText(64) is a bigint here and digits in a string to a client.
+// The module's route: the latest row, served at /runtimes/latest and known as runtimes.getLatest (its area's name,
+// not the module's). uintText(64) is a bigint here and digits in a string to a client.
+const RUNTIMES_AREA = defineArea({ name: "runtimes" });
+
 const getLatest = defineRoute({
+  area: RUNTIMES_AREA,
   name: "getLatest",
   input: z.object({}),
   output: z.strictObject({ height: uintText(64), spec_version: z.int(), extrinsics: z.int() }),
@@ -111,7 +115,7 @@ test("block-runtimes stores every height and answers the latest", async () => {
 
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as AddressInfo;
-    const answer = await fetch(`http://127.0.0.1:${port}/block-runtimes/latest`);
+    const answer = await fetch(`http://127.0.0.1:${port}/runtimes/latest`);
     assert.equal(answer.status, 200);
     assert.equal(answer.headers.get("x-umbra-height"), "10");
     assert.deepEqual(await answer.json(), { height: "10", spec_version: 2_001_100, extrinsics: 0 });

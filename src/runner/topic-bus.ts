@@ -55,8 +55,8 @@ interface Held {
   whole: number;
 }
 
-/** A topic's id on the wire. */
-export const topicId = (module: string, topic: string): string => `${module}.${topic}`;
+/** A topic's id on the wire: `<area>.<name>`. */
+export const topicId = (topic: Pick<Topic, "area" | "name">): string => `${topic.area.name}.${topic.name}`;
 
 /** The topic bus (see the module comment). */
 export class TopicBus implements TransactionFollower {
@@ -71,10 +71,10 @@ export class TopicBus implements TransactionFollower {
   /** Over the topics of `parts` (those this process runs), with `committed` the cursor's height. */
   constructor(parts: readonly ModuleDeclaration[] = [], committed: bigint | null = null) {
     this.declared = Object.freeze(parts.flatMap((part) => (part.topics ?? []).map((topic) => Object.freeze({ module: part.id, topic }))));
-    this.#topics = new Set(this.declared.map(({ module, topic }) => topicId(module, topic.name)));
-    for (const { module, topic } of this.declared) {
+    this.#topics = new Set(this.declared.map(({ topic }) => topicId(topic)));
+    for (const { topic } of this.declared) {
       const plan = planTopicFilter(topic);
-      if (plan !== undefined) this.#filtered.set(topicId(module, topic.name), { plan, byValue: new Map(), unindexed: new Set() });
+      if (plan !== undefined) this.#filtered.set(topicId(topic), { plan, byValue: new Map(), unindexed: new Set() });
     }
     this.#height = committed;
   }
@@ -146,7 +146,7 @@ export class TopicBus implements TransactionFollower {
     if (!(part.topics ?? []).includes(topic)) {
       throw new Error(`${part.id} emitted to the topic ${name}, which it does not declare in topics, ${at}`);
     }
-    const id = topicId(part.id, topic.name);
+    const id = topicId(topic);
     let written: ReturnType<typeof z.safeEncode>;
     try {
       written = z.safeEncode(topic.schema, value as never);

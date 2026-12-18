@@ -95,17 +95,17 @@ describe.each(PROCESS_BACKENDS)("mod-dust-first-coins in the process on $name", 
           ["first-coins", chain.mapAt(height)],
           ["first-coins-changes", chain.changesAt(height)],
         ] as const) {
-          const file = await get(`${origin}/mod-dust/file/${name}`);
+          const file = await get(`${origin}/dust/file/${name}`);
           expect(file.status, name).toBe(200);
           expect(hex(file.bytes), `${name} at ${height}`).toBe(hex(want));
           const etag = etagOf("mod-dust", manifest, name, file.bytes);
           expect([names[name].etag, file.headers.get("etag")]).toEqual([etag, `"${etag}"`]);
         }
         const entry = names["first-coins"];
-        const masks = await get(`${origin}/mod-dust/${height}/masks/first-coins/0/0?genesis=${manifest.genesis}`);
+        const masks = await get(`${origin}/dust/${height}/masks/first-coins/0/0?genesis=${manifest.genesis}`);
         expect(masks.status).toBe(200);
         const call = Buffer.concat(Array.from({ length: requestsPerTable(IPIR_SP_1, entry.tables) }, () => standInRequest(IPIR_SP_1, entry.rows, 0)));
-        const answer = await get(`${origin}/mod-dust/${height}/query/first-coins?genesis=${manifest.genesis}`, {
+        const answer = await get(`${origin}/dust/${height}/query/first-coins?genesis=${manifest.genesis}`, {
           method: "POST",
           headers: { "content-type": "application/octet-stream" },
           body: call,

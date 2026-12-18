@@ -1,6 +1,6 @@
 # TEST PROFILE tiny: masks asked with the genesis of another chain (410).
 REQUEST
-GET /mod-shielded/100/masks/commitments/0/0?genesis=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff HTTP/1.1
+GET /shielded/100/masks/commitments/0/0?genesis=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff HTTP/1.1
 Host: umbradb.example
 
 BODY 0
@@ -18,5 +18,5 @@ Connection: keep-alive
 Keep-Alive: timeout=5
 Transfer-Encoding: chunked
 
-BODY 186 text
-{"code":"chain-changed","message":"this server serves another chain: drop every file and sync again from the manifest of height 100","latest":100,"manifest":"/mod-shielded/100/manifest"}
+BODY 182 text
+{"code":"chain-changed","message":"this server serves another chain: drop every file and sync again from the manifest of height 100","latest":100,"manifest":"/shielded/100/manifest"}

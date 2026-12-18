@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { uintText } from "../src/helpers/bigint-text.js";
 import type { ModuleDeclaration } from "../src/modules/declaration.js";
+import { defineArea } from "../src/modules/area.js";
 import { defineTopic, type Topic } from "../src/modules/topic.js";
 import { type HeldFilter, readFilter } from "../src/modules/topic-filter.js";
 import { TopicBus, type TopicSubscriber } from "../src/runner/topic-bus.js";
@@ -26,12 +27,13 @@ const bytes32Hex = z.string().regex(/^0x[0-9a-f]{64}$/);
 const address = (n: number): string => `0x${n.toString(16).padStart(64, "0")}`;
 const NATIVE = address(0);
 
-const ONE = defineTopic("one", z.strictObject({ address: bytes32Hex, amount: uintText(128) }), { filter: { address: {} }, indexBy: "address" });
-const TWO = defineTopic("two", z.strictObject({ address: bytes32Hex, tokenTypes: z.array(bytes32Hex), amount: uintText(128) }), {
+const BENCH = defineArea({ name: "bench" });
+const ONE = defineTopic(BENCH, "one", z.strictObject({ address: bytes32Hex, amount: uintText(128) }), { filter: { address: {} }, indexBy: "address" });
+const TWO = defineTopic(BENCH, "two", z.strictObject({ address: bytes32Hex, tokenTypes: z.array(bytes32Hex), amount: uintText(128) }), {
   filter: { address: {}, tokenTypes: { optional: true } },
   indexBy: "address",
 });
-const TOKENS = defineTopic("tokens", z.strictObject({ token: uintText(64) }), { filter: { token: {} }, indexBy: "token" });
+const TOKENS = defineTopic(BENCH, "tokens", z.strictObject({ token: uintText(64) }), { filter: { token: {} }, indexBy: "token" });
 const PART = { id: "bench", topics: [ONE, TWO, TOKENS] } as unknown as ModuleDeclaration;
 const HASH = Uint8Array.of(0xab);
 

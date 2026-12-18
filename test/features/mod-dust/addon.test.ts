@@ -68,13 +68,13 @@ describe.skipIf(addon === undefined)(`mod-dust over the add-on${skip}`, () => {
       }
       const spent: number[] = [];
       for (let height = head; height <= latest; height++) {
-        const text = await (await fetch(`${origin}/mod-dust/${height}/manifest`)).text();
+        const text = await (await fetch(`${origin}/dust/${height}/manifest`)).text();
         const manifest = parseManifest("mod-dust", text);
         expect([manifest.height, manifest.oldestHeight, manifest.eraFirstHeight]).toEqual([height, head, 2]);
         const entry = manifest.names["first-coins"]!;
         const blocks: Uint8Array[] = [];
         for (const part of masksToDownload(manifest, ["first-coins"])) {
-          const response = await fetch(`${origin}/mod-dust/${part.route}?genesis=${manifest.genesis}`);
+          const response = await fetch(`${origin}/dust/${part.route}?genesis=${manifest.genesis}`);
           expect(response.status).toBe(200);
           blocks.push(new Uint8Array(await response.arrayBuffer()));
         }
@@ -87,7 +87,7 @@ describe.skipIf(addon === undefined)(`mod-dust over the add-on${skip}`, () => {
         const place = placeRecord(IPIR_SP_1, RECORD_BYTES, layout, key);
         const [plan] = planCalls(manifest, "first-coins", [{ table: place.table, row: place.row }], "full");
         const call = await assembleCall<IpirRequest>(plan!, { request: (_setup, r) => client.request(r) });
-        const response = await fetch(`${origin}/mod-dust/${height}/query/first-coins?genesis=${manifest.genesis}`, {
+        const response = await fetch(`${origin}/dust/${height}/query/first-coins?genesis=${manifest.genesis}`, {
           method: "POST",
           headers: { "content-type": "application/octet-stream" },
           body: call.body as Uint8Array<ArrayBuffer>,

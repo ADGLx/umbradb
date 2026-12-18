@@ -168,12 +168,12 @@ describe.skipIf(addon === undefined)(`mod-shielded with its four submodules over
         const chainRows = await stored(db);
         const api = run.handle.listening().api!;
         const origin = `http://${api.host.includes(":") ? `[${api.host}]` : api.host}:${api.port}`;
-        const wallet = new PathWallet(`${origin}/mod-shielded`, IPIR_SP_1, ledgerHash);
+        const wallet = new PathWallet(`${origin}/shielded`, IPIR_SP_1, ledgerHash);
         const nullifiers = Buffer.concat(chain.spends.map((s) => fromHex(s.nullifier).subarray(0, 7)));
 
         // The files at the head: the commitments as stored, the nullifiers as the chain spent them.
-        expect(hex((await run.get("/mod-shielded/file/commitments")).bytes)).toBe(hex(chainRows.entries));
-        expect(hex((await run.get("/mod-shielded/file/nullifiers")).bytes)).toBe(hex(nullifiers));
+        expect(hex((await run.get("/shielded/file/commitments")).bytes)).toBe(hex(chainRows.entries));
+        expect(hex((await run.get("/shielded/file/nullifiers")).bytes)).toBe(hex(nullifiers));
         expect(chainRows.commitments.map(hex).sort()).toEqual([...chain.received.A, ...chain.received.B, ...chain.received.contract].sort());
 
         // Each wallet: its outputs' positions below a size, and its coins a spend can take at each height, unspent at the head.
@@ -194,7 +194,7 @@ describe.skipIf(addon === undefined)(`mod-shielded with its four submodules over
         let settled = 0;
         for (let h = START; h <= FIXTURE_HEAD; h++) {
           const manifest: Manifest = await wallet.manifest(h);
-          const named = Object.keys((await run.get(`/mod-shielded/${h}/manifest`)).json as object);
+          const named = Object.keys((await run.get(`/shielded/${h}/manifest`)).json as object);
           expect(named, `the names at ${h}`).toEqual(expect.arrayContaining(["commitments", "nullifiers", "paths", "date-map"]));
           const size = chainRows.sizes.get(h)!;
           expect(size, `the tree's size at ${h}`).toBeGreaterThan(0);

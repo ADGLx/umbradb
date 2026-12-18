@@ -43,7 +43,7 @@ failed, and a running total — and serves the rows over HTTP, and publishes eac
 
 ```ts
 import { z } from "zod";
-import { defineModule, defineRoute, defineTopic, hexBytes, type ParsedTransaction, RouteError, uintText } from "umbradb";
+import { defineArea, defineModule, defineRoute, defineTopic, hexBytes, type ParsedTransaction, RouteError, uintText } from "umbradb";
 import { insertRow, lastTotal, migrations, recentRows, rowAt } from "./sql.ts";
 
 type Outcome = "success" | "partial" | "failure";
@@ -70,7 +70,7 @@ export const statsModule = defineModule({
   configSchema: z.object({
     // Whether system transactions count too, not only regular ones.
     countSystem: z.boolean().default(true).meta({ kind: "data" }),
-    // How many rows /stats-module/recent returns when the request gives no ?limit= (1 to 100).
+    // How many rows /stats/recent returns when the request gives no ?limit= (1 to 100).
     recentLimit: z.number().int().min(1).max(100).default(10).meta({ kind: "operational" }),
   }),
   // SQL migrations: they create the module's table in its own schema, once each and in order (./sql.ts).
@@ -208,15 +208,19 @@ const blockOf = (row: Record<string, unknown>): z.output<typeof Block> => ({
   total_tx: row.total_tx as bigint,
 });
 
+// The area the routes and topics are served in: their paths start /stats and their ids stats.<name>, whichever
+// module serves them.
+const STATS_AREA = defineArea({ name: "stats", description: "Transaction counts by block." });
+
 // The topic: each new row, sent to subscribers once its height commits. block_time is left out: it lives in the core's
 // blocks table, and on-db-write emits what it already has rather than reading the row back.
-const blocksTopic = defineTopic("blocks", Block.omit({ block_time: true }));
+const blocksTopic = defineTopic(STATS_AREA, "blocks", Block.omit({ block_time: true }));
 
 // A topic with a filter: how many of a block's transactions had each outcome, one message per outcome. The filter names
 // a field of the message and takes its type, so a subscriber gives the outcomes it follows and gets only their
 // messages. indexBy is the field the core looks subscriptions up by.
 const OUTCOMES = ["success", "partial", "failure"] as const;
-const outcomesTopic = defineTopic("outcomes", z.strictObject({ height: uintText(64), outcome: z.enum(OUTCOMES), count: z.int() }), {
+const outcomesTopic = defineTopic(STATS_AREA, "outcomes", z.strictObject({ height: uintText(64), outcome: z.enum(OUTCOMES), count: z.int() }), {
   filter: { outcome: { optional: true } },
   indexBy: "outcome",
 });
@@ -224,6 +228,7 @@ const outcomesTopic = defineTopic("outcomes", z.strictObject({ height: uintText(
 const noRow = () => new RouteError("not-found", "no-row", "no row at that height");
 
 const getBlock = defineRoute({
+  area: STATS_AREA,
   name: "getBlock",
   description: "The row of one height.",
   input: z.object({ height: uintText(64) }), // the path's :height, read as a bigint
@@ -249,15 +254,16 @@ In `points`:
     },
 ```
 
-A route is an operation: a name, a schema of its input and of its output, and a handler. It names no transport;
-`http` only says where HTTP serves it, under `/stats-module`, so `getBlock` is `GET /stats-module/blocks/:height`
-(§7). UmbraDB checks the input before the handler runs and the output before it is sent, reads each answer at one
+A route is an operation: an area and a name, a schema of its input and of its output, and a handler. It names no
+transport; `http` only says where HTTP serves it, under its area's `/stats`, so `getBlock` is
+`GET /stats/blocks/:height`, known as `stats.getBlock` (§7). The area, not the module's id, names what clients see, so
+the route could move to another module without a client noticing. UmbraDB checks the input before the handler runs and the output before it is sent, reads each answer at one
 committed height, adds the headers `X-Umbra-View`, `X-Umbra-Height` and `X-Umbra-Hash` (what the read saw), and answers
 503 before the first height commits. Routes are registered in `on-start-api`, and only there. A topic is declared in
 `topics` and emitted to from `on-db-write` (§2.3); its schema writes each message as a route's output schema writes an
 answer (§7). `outcomesTopic` declares a filter, so a subscriber may give the outcomes it follows; its emit is the call
-any topic has (§7). The example file has two more routes: `getLatest` (`/stats-module/latest`), and `listRecent`
-(`/stats-module/recent`, which uses `recentLimit` and lists only blocks with transactions).
+any topic has (§7). The example file has two more routes: `getLatest` (`/stats/latest`), and `listRecent`
+(`/stats/recent`, which uses `recentLimit` and lists only blocks with transactions).
 
 ### 2.5 The configuration file
 
@@ -307,7 +313,7 @@ cd examples/stats-module
 ./run.sh check     # umbradb config check umbradb.config.ts: checks the file without starting anything
 ./run.sh           # umbradb run: syncs preview from genesis; Ctrl-C stops it
 # from a second terminal (./try.sh sends these and more):
-curl -i http://127.0.0.1:18080/stats-module/latest   # X-Umbra-Height and X-Umbra-Hash, then the row as JSON
+curl -i http://127.0.0.1:18080/stats/latest   # X-Umbra-Height and X-Umbra-Hash, then the row as JSON
 curl http://127.0.0.1:18081/status                   # state, cursor, node head, lag, modules
 ```
 
@@ -317,9 +323,9 @@ exchanges JSON messages (`./try.sh subscribe` does). The acknowledgement gives t
 the one after it, and every height after that gets a frame, empty or not:
 
 ```text
-→ {"type":"subscribe","topics":["stats-module.blocks"]}
-← {"type":"subscribed","topics":["stats-module.blocks"],"height":"1233"}
-← {"type":"height","height":"1234","hash":"0x…","messages":[{"topic":"stats-module.blocks","value":{"height":"1234","tx_count":2,…}}]}
+→ {"type":"subscribe","topics":["stats.blocks"]}
+← {"type":"subscribed","topics":["stats.blocks"],"height":"1233"}
+← {"type":"height","height":"1234","hash":"0x…","messages":[{"topic":"stats.blocks","value":{"height":"1234","tx_count":2,…}}]}
 ```
 
 For the topic with a filter, `topics` is an object from the topic's id to the filter. This subscriber follows the
@@ -327,9 +333,9 @@ failed transactions: a height with none sends it an empty frame, and the message
 the subscribers whose filter they pass.
 
 ```text
-→ {"type":"subscribe","topics":{"stats-module.outcomes":{"outcome":["failure"]}}}
-← {"type":"subscribed","topics":["stats-module.outcomes"],"height":"1233"}
-← {"type":"height","height":"1234","hash":"0x…","messages":[{"topic":"stats-module.outcomes","value":{"height":"1234","outcome":"failure","count":1}}]}
+→ {"type":"subscribe","topics":{"stats.outcomes":{"outcome":["failure"]}}}
+← {"type":"subscribed","topics":["stats.outcomes"],"height":"1233"}
+← {"type":"height","height":"1234","hash":"0x…","messages":[{"topic":"stats.outcomes","value":{"height":"1234","outcome":"failure","count":1}}]}
 ← {"type":"height","height":"1235","hash":"0x…","messages":[]}
 ```
 
@@ -580,20 +586,33 @@ counts and queue (after a restart, for one).
 
 ## 7. The module API
 
-- **Routes** (the way to write an API). A route is one operation: a name, a [zod](https://zod.dev) schema of its
-  input and one of its output, and a handler between them. It names no transport. Declare it with `defineRoute` and
-  register it from `on-start-api` with `api.route(route)`; UmbraDB serves it over HTTP under `/<your-module-id>`, and
-  over any transport it adds later without a change to your module.
+- **Areas.** What a consumer sees of the module API is named by area, never by module: a route is served at
+  `/<area><path>` and known as `<area>.<name>`, and a topic is known as `<area>.<name>`. Several modules may serve one
+  area, so a route can move from one module to another without a client noticing. The standard areas are exported by
+  `umbradb` and owned by no module: `CHAIN_AREA` (`chain`), `CONTRACTS_AREA`, `UNSHIELDED_AREA`, `SHIELDED_AREA`,
+  `DUST_AREA`, `TOKEN_METADATA_AREA` (`token-metadata`), `HOLDINGS_AREA` and `EVM_RPC_AREA` (`evm-rpc`), each with
+  its description (`src/areas.ts`). To add to one, import it; for a new part of the API, define your own with
+  `defineArea({ name, description? })`, a name of lowercase words joined by hyphens. The API's documentation groups
+  routes by area, with its description. Areas are matched by name: two descriptions of one name refuse startup with
+  `conflicting-api-area`, so a module that extends an area imports it, or leaves the description out. Paths carry no
+  version.
+- **Routes** (the way to write an API). A route is one operation: an area and a name, a [zod](https://zod.dev) schema
+  of its input and one of its output, an HTTP hint, and a handler between them. Declare it with `defineRoute` and
+  register it from `on-start-api` with `api.route(route)`; UmbraDB serves it over HTTP under `/<area>`, and over any
+  transport it adds later without a change to your module.
 
   ```ts
   import { z } from "zod";
-  import { defineRoute, RouteError } from "umbradb";
+  import { defineArea, defineRoute, RouteError } from "umbradb";
+
+  const COUNTS_AREA = defineArea({ name: "counts", description: "Row counts by height." });
 
   const getCount = defineRoute({
+    area: COUNTS_AREA,
     name: "getCount",
     input: z.object({ height: z.int().min(0) }),
     output: z.strictObject({ height: z.int(), rows: z.int() }),
-    http: { method: "GET", path: "/v1/counts/:height" }, // served as GET /my-module/v1/counts/:height
+    http: { method: "GET", path: "/:height" }, // served as GET /counts/:height
     async handle({ height }, { read }) {
       const [row] = await read.query("SELECT rows FROM my_module.counts WHERE height = $1", [BigInt(height)]);
       if (row === undefined) throw new RouteError("not-found", "no-row", "no row at that height");
@@ -603,7 +622,9 @@ counts and queue (after a restart, for one).
   // in points: async "on-start-api"(_processContext, api) { api.route(getCount); }
   ```
 
-  - **Name:** lowerCamelCase, unique in your module. `<module-id>.<name>` identifies the route on every transport.
+  - **Name:** lowerCamelCase, unique in its area. `<area>.<name>` identifies the route on every transport (the
+    OpenAPI `operationId`); your module's id is no part of it. Two modules that register one route id, or one method
+    and path, refuse startup with `duplicate-api-route`.
   - **Schemas:** write the types your handler works with (`z.int()`, `z.boolean()`), not how HTTP writes them. What
     travels must be JSON (what `z.toJSONSchema` can write), so a bare `z.bigint()` or `z.date()` is refused at startup.
   - **Integers beyond 2^53:** `bigintText()` (an integer of at most 78 digits: 10^78 is above 2^256) and
@@ -666,8 +687,7 @@ counts and queue (after a restart, for one).
     the hint's status. Every other transport still writes the kind. Keep the input out of the body, as out of a
     message.
 
-  - **`http`** (optional) says how HTTP serves the route: `GET` or `POST`, and a path under `/<your-module-id>`.
-    Without it the route is `POST /<your-module-id>/<name>`.
+  - **`http`** (required) says how HTTP serves the route: `GET` or `POST`, and a path under `/<area>`.
     - A `GET`'s input is its parameters, the query's and the path's (`:name`; the path's win). They arrive as text,
       and UmbraDB reads each as the type its schema asks for: `?limit=5` is the number 5 for `z.int()`, and stays
       `"5"` for `z.string()`. Where the schema takes text or a number (`"all"` or a count), the text wins if the
@@ -678,17 +698,20 @@ counts and queue (after a restart, for one).
     chain-data headers (`X-Umbra-View`, `X-Umbra-Height`, `X-Umbra-Hash`) and headers that keep a browser from running
     them. UmbraDB's own errors (404, 405, a body that is not JSON, 500, 504) carry neither.
 
-- **Binary routes**, for a file's bytes. `defineBinaryRoute({ name, input, http?, contentType?, maxAnswerBytes?, handle })` is a route whose handler
-  returns a `BinaryFile`, registered with `api.binaryRoute(route)`. It is always a `GET` (`GET /<your-module-id>/<name>`
-  without `http`), and its input, errors and height are a route's.
+- **Binary routes**, for a file's bytes. `defineBinaryRoute({ area, name, input, http, contentType?, maxAnswerBytes?, handle })` is a route whose handler
+  returns a `BinaryFile`, registered with `api.binaryRoute(route)`. It is always a `GET`, and its area, name, input,
+  errors and height are a route's.
 
   ```ts
-  import { binaryData, defineBinaryRoute, RouteError } from "umbradb";
+  import { binaryData, defineArea, defineBinaryRoute, RouteError } from "umbradb";
+
+  const BLOBS_AREA = defineArea({ name: "blobs" });
 
   const getBlob = defineBinaryRoute({
+    area: BLOBS_AREA,
     name: "getBlob",
     input: z.object({ id: z.string() }),
-    http: { method: "GET", path: "/v1/blobs/:id" },
+    http: { method: "GET", path: "/:id" }, // served as GET /blobs/:id
     async handle({ id }, { read }) {
       const [row] = await read.query("SELECT body, hash FROM my_module.blobs WHERE id = $1", [id]);
       if (row === undefined) throw new RouteError("not-found", "no-blob", "no blob with that id");
@@ -726,17 +749,17 @@ counts and queue (after a restart, for one).
   and its check (400 `invalid-request` for text that is not a value of `schema`). A cursor is a position, not a
   permission: it is not signed, so check what a request may read wherever its cursor points.
 - **Binary query routes**, for a query sent as bytes: a body too large or too binary for parameters (an encrypted
-  query of a few megabytes), answered with bytes. `defineBinaryQueryRoute({ name, input, http?, maxRequestBytes?,
-  maxAnswerBytes?, handle })`, registered with `api.binaryQueryRoute(route)`, is always a `POST`
-  (`POST /<your-module-id>/<name>` without `http`).
+  query of a few megabytes), answered with bytes. `defineBinaryQueryRoute({ area, name, input, http, maxRequestBytes?,
+  maxAnswerBytes?, handle })`, registered with `api.binaryQueryRoute(route)`, is always a `POST`.
 
   ```ts
   import { binaryData, defineBinaryQueryRoute, RouteError } from "umbradb";
 
   const query = defineBinaryQueryRoute({
+    area: BLOBS_AREA,
     name: "query",
     input: z.object({ height: z.int().min(0) }),
-    http: { method: "POST", path: "/:height/query" }, // served as POST /my-module/:height/query
+    http: { method: "POST", path: "/:height/query" }, // served as POST /blobs/:height/query
     maxRequestBytes: 4_500_000,
     maxAnswerBytes: 4_500_000,
     async handle({ height }, body, { read }) {
@@ -799,12 +822,13 @@ counts and queue (after a restart, for one).
 - **Stating the height you read.** `answerChainData(read, answer)` as in §2.4. For other shapes:
   `readChainDataView(read)` gives `{ view, height, hash }`, `chainDataHeaders(view)` the three headers, and
   `withViewExtensions(body, view)` puts them in a GraphQL response's `extensions`, its `data` unchanged.
-- **Topics**, for live updates. Declare each with `defineTopic(name, schema, { description?, filter?, indexBy? })` in the module's
-  `topics` (a name in lowerCamelCase; a schema under a route output's rules; one sentence the API's documentation
-  shows), and emit to it from `on-db-write` with
+- **Topics**, for live updates. Declare each with `defineTopic(area, name, schema, { description?, filter?, indexBy? })` in the module's
+  `topics` (an area, as a route's; a name in lowerCamelCase, unique in its area; a schema under a route output's
+  rules; one sentence the API's documentation shows), and emit to it from `on-db-write` with
   `topics.emit(topic, value)`. The value is checked and written by the schema at the call, so a value it refuses fails
   the height whether or not anyone subscribes. What a height emits is sent once it commits, and dropped if it does not.
-  Subscribers name a topic `<module-id>.<name>`, and get one frame per committed height, in order: every module's
+  Subscribers name a topic `<area>.<name>` (two modules that declare one topic id refuse startup with
+  `duplicate-api-route`), and get one frame per committed height, in order: every module's
   messages for the height, empty when there are none. A subscription with no topics follows the heights alone; an
   unsubscribe that leaves a connection no topic stops its frames. Nothing is kept for a subscriber that missed heights (one
   disconnected for being more than 1 MiB behind, or a client that reconnects): it reads your routes up to the height the
@@ -816,7 +840,7 @@ counts and queue (after a restart, for one).
   const addressText = z.string().regex(/^mn_addr(_[a-z0-9-]+)?1[a-z0-9]+$/); // an unshielded address, Bech32m
   const Changes = z.strictObject({ address: addressText, spent: z.array(Output), created: z.array(Output) });
 
-  const changes = defineTopic("changes", Changes, {
+  const changes = defineTopic(UNSHIELDED_AREA, "changes", Changes, {
     filter: { address: { max: 256 } },   // a field of Changes: required, 1 to 256 values, typed as the field is
     indexBy: "address",                  // the field the core looks subscriptions up by
   });
@@ -826,9 +850,9 @@ counts and queue (after a restart, for one).
   ```
 
   ```text
-  → {"type":"subscribe","topics":{"mod-unshielded.changes":{"address":["mn_addr_preprod1q…7k","mn_addr_preprod1w…3e"]}}}
-  ← {"type":"subscribed","topics":["mod-unshielded.changes"],"height":"3672992"}
-  ← {"type":"height","height":"3672993","hash":"0x…","messages":[{"topic":"mod-unshielded.changes","value":{"address":"mn_addr_preprod1q…7k","spent":[…],"created":[…]}}]}
+  → {"type":"subscribe","topics":{"unshielded.changes":{"address":["mn_addr_preprod1q…7k","mn_addr_preprod1w…3e"]}}}
+  ← {"type":"subscribed","topics":["unshielded.changes"],"height":"3672992"}
+  ← {"type":"height","height":"3672993","hash":"0x…","messages":[{"topic":"unshielded.changes","value":{"address":"mn_addr_preprod1q…7k","spent":[…],"created":[…]}}]}
   ← {"type":"height","height":"3672994","hash":"0x…","messages":[]}
   ```
 
@@ -986,7 +1010,7 @@ configSchema: z.object({
   with `ledgerParameterReaderOf(processContext)` (`LedgerParameterReader`), gives `governanceAt(height)` from the maps,
   null above the last height they cover (the block being computed included: read it from the block item), and
   `at(height, read)` for a committed height its revisions cover. Its route
-  `GET /core-ledger-parameters/v1/parameters` (`?height=`, the latest by default) is in [`private-sync/common/parameters.md`](private-sync/common/parameters.md). It fails a block
+  `GET /chain/parameters` (`?height=`, the latest by default) is in [`private-sync/common/parameters.md`](private-sync/common/parameters.md). It fails a block
   whose parameters the adapter did not read, naming why; a server without it applies such a block.
 - **Contract logs.** Require `contract-logs`, which `core-contract-logs` gives. It may use `vm-logs`: with
   `core-ledger-state` (from 0 or a restored backup) it stores the logs the ledger emitted while applying the block;
@@ -1185,6 +1209,7 @@ import { test } from "node:test";
 import { z } from "zod";
 import {
   coreEntry,
+  defineArea,
   defineConfig,
   defineModule,
   defineRoute,
@@ -1194,9 +1219,12 @@ import {
   uintText,
 } from "umbradb";
 
-// The module's route: the latest row. It names no transport; `http` says where HTTP serves it, under
-// /block-runtimes. uintText(64) is a bigint here and digits in a string to a client.
+// The module's route: the latest row, served at /runtimes/latest and known as runtimes.getLatest (its area's name,
+// not the module's). uintText(64) is a bigint here and digits in a string to a client.
+const RUNTIMES_AREA = defineArea({ name: "runtimes" });
+
 const getLatest = defineRoute({
+  area: RUNTIMES_AREA,
   name: "getLatest",
   input: z.object({}),
   output: z.strictObject({ height: uintText(64), spec_version: z.int(), extrinsics: z.int() }),
@@ -1287,7 +1315,7 @@ test("block-runtimes stores every height and answers the latest", async () => {
 
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as AddressInfo;
-    const answer = await fetch(`http://127.0.0.1:${port}/block-runtimes/latest`);
+    const answer = await fetch(`http://127.0.0.1:${port}/runtimes/latest`);
     assert.equal(answer.status, 200);
     assert.equal(answer.headers.get("x-umbra-height"), "10");
     assert.deepEqual(await answer.json(), { height: "10", spec_version: 2_001_100, extrinsics: 0 });
@@ -1418,7 +1446,7 @@ UmbraDB's package carries two modules that are not core modules, for the token m
   which it provides as one `table` item (§13), `token-metadata-state` (`src/features/token-metadata/`). It also
   publishes the process item `token-metadata-lookup`: a function giving ledger tokens' usable name, symbol and
   decimals, for modules that want the data and not the tables.
-- `token-metadata-api` requires `token-metadata-state` and serves its tables on one route, `GET /token-metadata-api/v1/tokens`
+- `token-metadata-api` requires `token-metadata-state` and serves its tables on one route, `GET /token-metadata/tokens`
   ([docs/token-metadata-api.md](token-metadata-api.md)), the route `getTokens`, registered with the core (§7), with zod schemas of its input and output (`src/features/token-metadata-api/`). It holds no state:
   no tables, no migrations, only `on-start-api`.
 
@@ -1479,10 +1507,10 @@ export default defineConfig({
 
 ### `mod-chain`: transactions, blocks and the head
 
-`mod-chain` (`src/features/mod-chain/`) serves core tables on four routes: `GET /mod-chain/v1/transaction?hash=`
-(every stored transaction with a hash, by height), `GET /mod-chain/v1/block?height=` or `?hash=` (a block's header
-and transactions), `GET /mod-chain/v1/blocks?from=&to=&include=` (a range of blocks with the parts a sync asks for,
-bounded by the core's `apiRangeHeights` and `apiRangeBytes`, §7) and `GET /mod-chain/v1/head`
+`mod-chain` (`src/features/mod-chain/`) serves core tables on four routes: `GET /chain/transaction?hash=`
+(every stored transaction with a hash, by height), `GET /chain/block?height=` or `?hash=` (a block's header
+and transactions), `GET /chain/blocks?from=&to=&include=` (a range of blocks with the parts a sync asks for,
+bounded by the core's `apiRangeHeights` and `apiRangeBytes`, §7) and `GET /chain/head`
 ([docs/mod-chain.md](mod-chain.md)). It requires `blocks`, `chain-identity`, `config`, `chain-events` and
 `block-parsed` (so `core-block-parsed` runs where it runs), and may use `segment-results`, `ledger-state` and
 `ledger-events` (`core-ledger-state`), `contract-states` (`core-contract-states`) and `unshielded-outputs`
@@ -1508,7 +1536,7 @@ its own, built around the module API rather than in it:
   starts mid-chain on a database synced from 0.
 - **Its work runs behind its callbacks.** `on-after-db-write` only tells it the committed height; it publishes every
   height in order afterwards, opening its own reads through the `db` item (§5), never inside a callback. `on-db-write`
-  emits to its topic `mod-shielded.generations` the messages of the generations published since (§7): a generation's
+  emits to its topic `shielded.generations` the messages of the generations published since (§7): a generation's
   message goes out in a later height's frame. `on-finalized` gives it the chain's head: it starts once the committed
   height is within `startWithin` of it, and every route answers `503 not-ready` until then.
 - **Its names come from submodules.** It provides the `process` item `mod-shielded-registry`; a submodule requires it
@@ -1670,15 +1698,15 @@ index `(contract_address, height) WHERE contract_address IS NOT NULL` on `ledger
 `maxInboxEntries`, past which an account is refused, as anyone can append an entry. Each account is its own contract, so
 its decoded state and opened entries live in the session's cache, which the hub bounds, not in a cache per contract.
 
-`holdings-rest-api` serves the hub: `GET /holdings-rest-api/v1/sources`, `POST …/v1/sessions/open`
-(`{ credentials: [{ source, credential }] }`, answering a token), `POST …/v1/holdings` (`{ token, source? }`) and
-`POST …/v1/sessions/close`. Tokens travel in bodies, never in paths. Credentials are secrets: in a TEE, expose it only
+`holdings-rest-api` serves the hub: `GET /holdings/sources`, `POST /holdings/sessions/open`
+(`{ credentials: [{ source, credential }] }`, answering a token), `POST /holdings` (`{ token, source? }`) and
+`POST /holdings/sessions/close`. Tokens travel in bodies, never in paths. Credentials are secrets: in a TEE, expose it only
 through an attested channel.
 
 `holdings-evm-rpc` shows a session's holdings in MetaMask as ERC-20 tokens on one custom network. `POST
-/holdings-evm-rpc/v1/bind` (`{ token, address }`) binds the session to the EVM address whose balances it shows and
-answers the network to add (`rpcUrl` or `rpcPath`, `chainId`, `chainName`, `nativeCurrency`); `POST …/v1/tokens`
-(`{ token }`) lists its tokens for `wallet_watchAsset`. MetaMask's JSON-RPC is `POST …/v1/rpc/:token`: a wallet takes
+/evm-rpc/bind` (`{ token, address }`) binds the session to the EVM address whose balances it shows and
+answers the network to add (`rpcUrl` or `rpcPath`, `chainId`, `chainName`, `nativeCurrency`); `POST /evm-rpc/tokens`
+(`{ token }`) lists its tokens for `wallet_watchAsset`. MetaMask's JSON-RPC is `POST /evm-rpc/rpc/:token`: a wallet takes
 only a URL, so this one token is in a path. Each asset is one token at the last 20 bytes of
 `SHA-256("umbradb:holdings-evm-rpc:token:v1" ‖ asset)`, its balance the session's amount of that asset, for the
 bound address only. Block numbers are heights, and `balanceOf` reads at the call's block. A token stays listed once
@@ -1698,7 +1726,8 @@ read-only. Settings (operational): `chainId`, `chainName`, `nativeCurrency` and 
   - Startup, the declaration: `invalid-declaration`, `unknown-point`, `field-no-kind`, `reserved-prefix`,
     `duplicate-id`.
   - Startup, requirements: `item-no-provider`, `item-not-available`, `graph-cycle`, `providers-overlap`,
-    `cannot-start-mid-chain`, `development-opt-in-required`, `process-item-missing`, `duplicate-api-route`.
+    `cannot-start-mid-chain`, `development-opt-in-required`, `process-item-missing`, `duplicate-api-route`,
+    `conflicting-api-area`.
   - Startup, migrations and tables: `migration-failed`, `migration-checksum-changed`, `migration-missing`,
     `requires-resync`, `no-primary-key`, `unsupported-column-type`, `unsupported-key-type`,
     `non-deterministic-column`, `non-deterministic-table`, `shared-item-migrations-differ`.

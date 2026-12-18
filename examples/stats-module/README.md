@@ -45,19 +45,19 @@ From a second terminal, while it runs:
 ```sh
 ./try.sh          # every request below
 ./try.sh latest   # just one of: status latest block recent bad subscribe
-curl -i http://127.0.0.1:18080/stats-module/latest
+curl -i http://127.0.0.1:18080/stats/latest
 curl http://127.0.0.1:18081/status
 ```
 
 The routes are:
-- `GET /stats-module/latest`;
-- `GET /stats-module/blocks/:height`;
-- `GET /stats-module/recent?limit=N`: the newest N blocks that have transactions (`tx_count > 0`); empty blocks are
+- `GET /stats/latest`;
+- `GET /stats/blocks/:height`;
+- `GET /stats/recent?limit=N`: the newest N blocks that have transactions (`tx_count > 0`); empty blocks are
   skipped, so its first height can be below `/latest`'s;
-- the topic `stats-module.blocks` over a WebSocket at the same address: send `{"type":"subscribe","topics":["stats-module.blocks"]}`,
+- the topic `stats.blocks` over a WebSocket at the same address: send `{"type":"subscribe","topics":["stats.blocks"]}`,
   then get one frame per committed height.
-- the topic `stats-module.outcomes`, which declares a filter by `outcome`: send
-  `{"type":"subscribe","topics":{"stats-module.outcomes":{"outcome":["failure"]}}}` to get, at each height, only the
+- the topic `stats.outcomes`, which declares a filter by `outcome`: send
+  `{"type":"subscribe","topics":{"stats.outcomes":{"outcome":["failure"]}}}` to get, at each height, only the
   message that counts its failed transactions (`{}` as the filter gives every outcome).
 
 Three environment variables change where it connects and listens. They apply to both scripts:

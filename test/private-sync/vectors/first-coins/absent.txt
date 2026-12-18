@@ -1,6 +1,6 @@
 # Without the first-coins submodule the name is not in the manifest: its file answers 404.
 REQUEST
-GET /mod-dust/file/first-coins HTTP/1.1
+GET /dust/file/first-coins HTTP/1.1
 Host: umbradb.example
 
 BODY 0

@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
+import { defineArea } from "../../src/modules/area.js";
 import { mountedAdminFetch } from "../../src/admin/mounted.js";
 import { UMBRADB_VERSION } from "../../src/config/build.js";
 import type { ReadHandle } from "../../src/db/api.js";
@@ -43,7 +44,7 @@ import { Client } from "../library/mounted-fixtures.js";
 const read: ReadHandle = Object.freeze({ height: 7n, query: async () => [] }) as unknown as ReadHandle;
 const db = { read: <T>(body: (r: ReadHandle) => Promise<T>) => body(read) };
 
-const FEED = defineTopic("feed", z.string());
+const FEED = defineTopic(defineArea({ name: "m" }), "feed", z.string());
 const M = { id: "m", topics: [FEED] } as unknown as ModuleDeclaration;
 const SUBSCRIBE = { type: "subscribe", topics: ["m.feed"] };
 

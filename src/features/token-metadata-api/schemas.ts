@@ -1,5 +1,5 @@
 /**
- * The shapes of `token-metadata-api`'s one route, `getTokens` (`GET /token-metadata-api/v1/tokens`), as zod schemas:
+ * The shapes of `token-metadata-api`'s one route, `getTokens` (`GET /token-metadata/tokens`), as zod schemas:
  * its input (the parameters of one of five selectors), its output, and the cursors of its pages. The core checks every input
  * against {@link TokensRequest} and writes every output with {@link TokensResponse}, and the TypeScript types come
  * from the same schemas, so the handler cannot return a shape the documentation does not describe.

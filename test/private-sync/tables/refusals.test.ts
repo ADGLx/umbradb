@@ -28,10 +28,10 @@ const OTHER_GENESIS = "f".repeat(64);
 
 /** A state of `module` serving [latest − size + 1, latest]. */
 const shieldedState = (size = 20, latest = LATEST): ServedState =>
-  servedState({ module: "mod-shielded", genesis: GENESIS, prefix: "/mod-shielded", manifests: windowOf(shieldedMainnet(), latest - size + 1, latest) });
+  servedState({ module: "mod-shielded", genesis: GENESIS, prefix: "/shielded", manifests: windowOf(shieldedMainnet(), latest - size + 1, latest) });
 const dustState = (eraFirstHeight?: number): ServedState =>
-  servedState({ module: "mod-dust", genesis: GENESIS, prefix: "/mod-dust", manifests: windowOf(dustMainnet(), LATEST - 19, LATEST), ...(eraFirstHeight === undefined ? {} : { eraFirstHeight }) });
-const startingState = (): ServedState => servedState({ module: "mod-shielded", genesis: GENESIS, prefix: "/mod-shielded", manifests: [] });
+  servedState({ module: "mod-dust", genesis: GENESIS, prefix: "/dust", manifests: windowOf(dustMainnet(), LATEST - 19, LATEST), ...(eraFirstHeight === undefined ? {} : { eraFirstHeight }) });
+const startingState = (): ServedState => servedState({ module: "mod-shielded", genesis: GENESIS, prefix: "/shielded", manifests: [] });
 
 /** The refusal `resolveHeight` throws, or the manifest's height when it answers. */
 function resolved(state: ServedState, height: number, genesis?: string): RouteRefusal | number {
@@ -62,7 +62,7 @@ describe("the refusals as data", () => {
 
 describe("one constructor per code", () => {
   const state = shieldedState();
-  const body = (c: string, message: string) => ({ code: c, message, latest: LATEST, manifest: "/mod-shielded/3605000/manifest" });
+  const body = (c: string, message: string) => ({ code: c, message, latest: LATEST, manifest: "/shielded/3605000/manifest" });
 
   it("not-ready: 503 with Retry-After, latest null and the latest-manifest route", () => {
     const r = notReady(startingState());
@@ -72,7 +72,7 @@ describe("one constructor per code", () => {
       kind: "unavailable",
       message: "no height is published yet since the server started: ask again later",
       headers: { "retry-after": "5" },
-      body: { code: "not-ready", message: "no height is published yet since the server started: ask again later", latest: null, manifest: "/mod-shielded/manifest" },
+      body: { code: "not-ready", message: "no height is published yet since the server started: ask again later", latest: null, manifest: "/shielded/manifest" },
     });
     expect(Object.keys(r.body!)).toEqual(["code", "message", "latest", "manifest"]);
     expect(notReady(startingState(), { notReady: 30 }).headers).toEqual({ "retry-after": "30" });
@@ -95,7 +95,7 @@ describe("one constructor per code", () => {
     expect(r.message).toBe(
       "the height is before the ledger era this server serves, which starts at 3346139: drop the Dust files and sync again from the manifest of height 3605000",
     );
-    expect(r.body).toEqual({ code: "era-changed", message: r.message, latest: LATEST, manifest: "/mod-dust/3605000/manifest" });
+    expect(r.body).toEqual({ code: "era-changed", message: r.message, latest: LATEST, manifest: "/dust/3605000/manifest" });
   });
 
   it("bad-call: the height's calls, full and short, when the body or its counts are not one, or the scheme's refusal", () => {
@@ -159,7 +159,7 @@ describe("resolveHeight", () => {
     const state = startingState();
     for (const [height, genesis] of [[0, undefined], [LATEST, undefined], [LATEST, OTHER_GENESIS], [Number.MAX_SAFE_INTEGER, GENESIS]] as const) {
       const r = resolved(state, height, genesis) as RouteRefusal;
-      expect([r.code, r.status, r.body?.latest, r.body?.manifest, r.headers]).toEqual(["not-ready", 503, null, "/mod-shielded/manifest", { "retry-after": "5" }]);
+      expect([r.code, r.status, r.body?.latest, r.body?.manifest, r.headers]).toEqual(["not-ready", 503, null, "/shielded/manifest", { "retry-after": "5" }]);
     }
     expect((resolved(state, 1) as RouteRefusal).headers).toEqual({ "retry-after": "5" });
     expect(() => resolveHeight(state, { height: 1 }, { notReady: 9 })).toThrow(RouteRefused);
@@ -233,7 +233,7 @@ describe("servedState", () => {
     expect([state.module, state.genesis, state.oldest, state.latest]).toEqual(["mod-shielded", GENESIS, LATEST - 2, LATEST]);
     expect(state.manifest(LATEST - 1)?.height).toBe(LATEST - 1);
     expect(state.manifest(LATEST - 3)).toBeUndefined();
-    expect([state.manifestRoute(), state.manifestRoute(LATEST)]).toEqual(["/mod-shielded/manifest", "/mod-shielded/3605000/manifest"]);
+    expect([state.manifestRoute(), state.manifestRoute(LATEST)]).toEqual(["/shielded/manifest", "/shielded/3605000/manifest"]);
     expect(Object.isFrozen(state)).toBe(true);
     const empty = startingState();
     expect([empty.latest, empty.oldest, "latest" in empty]).toEqual([undefined, undefined, false]);

@@ -1,16 +1,17 @@
 /**
  * The `holdings-rest-api` module: `confidential-holdings`' sessions and holdings over plain JSON routes.
  *
- * - `GET /holdings-rest-api/v1/sources`: the sources a session may name.
- * - `POST /holdings-rest-api/v1/sessions/open`: opens a session with `{ credentials: [{ source, credential }] }` and
+ * - `GET /holdings/sources`: the sources a session may name.
+ * - `POST /holdings/sessions/open`: opens a session with `{ credentials: [{ source, credential }] }` and
  *   answers its token, which stays valid until the session is closed. In a TEE, clients reach it only through the attested proxy, so credentials are readable only
  *   inside it.
- * - `POST /holdings-rest-api/v1/holdings`: the session's holdings at the committed height, of one source or all.
- * - `POST /holdings-rest-api/v1/sessions/close`: closes it.
+ * - `POST /holdings/holdings`: the session's holdings at the committed height, of one source or all.
+ * - `POST /holdings/sessions/close`: closes it.
  *
  * Tokens go in request bodies, never in a path, so no access log keeps them.
  */
 
+import { HOLDINGS_AREA } from "../../areas.js";
 import { z } from "zod";
 import { UMBRADB_VERSION } from "../../config/build.js";
 import { uintText } from "../../helpers/bigint-text.js";
@@ -48,37 +49,41 @@ const holdingOutput = z.strictObject({
 function routes(hub: HoldingsHub): AnyRoute[] {
   return [
     defineRoute({
+      area: HOLDINGS_AREA,
       name: "sources",
       description: "Lists the sources a session's credentials may name.",
       input: z.object({}),
       output: z.strictObject({ sources: z.array(z.string()) }),
-      http: { method: "GET", path: "/v1/sources" },
+      http: { method: "GET", path: "/sources" },
       handle: async () => ({ sources: hub.sources() }),
     }),
     defineRoute({
+      area: HOLDINGS_AREA,
       name: "openSession",
       description: "Opens a session with a credential for each source the holder holds with, and answers its token.",
       input: z.object({ credentials: z.array(z.object({ source: z.string(), credential: z.unknown() })).min(1).max(256) }),
       output: z.strictObject({ token: z.string() }),
-      http: { method: "POST", path: "/v1/sessions/open" },
+      http: { method: "POST", path: "/sessions/open" },
       handle: ({ credentials }, { read, height, queueWrite }) =>
         answering(async () => ({ token: (await hub.open(credentials, read, height, { queueWrite })).token })),
     }),
     defineRoute({
+      area: HOLDINGS_AREA,
       name: "holdings",
       description: "Answers a session's holdings at the committed height, of one source or of all.",
       input: z.object({ token, source: z.string().optional() }),
       output: z.strictObject({ height: uintText(64), hash: z.string(), holdings: z.array(holdingOutput) }),
-      http: { method: "POST", path: "/v1/holdings" },
+      http: { method: "POST", path: "/" },
       handle: ({ token, source }, { read, height, hash, queueWrite }) =>
         answering(async () => ({ height, hash, holdings: await hub.holdings(token, read, height, { queueWrite }, source) })),
     }),
     defineRoute({
+      area: HOLDINGS_AREA,
       name: "closeSession",
       description: "Closes a session.",
       input: z.object({ token }),
       output: z.strictObject({ closed: z.boolean() }),
-      http: { method: "POST", path: "/v1/sessions/close" },
+      http: { method: "POST", path: "/sessions/close" },
       handle: async ({ token }, { read, queueWrite }) => ({ closed: await hub.close(token, read, { queueWrite }) }),
     }),
   ];

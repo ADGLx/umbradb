@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { defineArea } from "../../src/modules/area.js";
 import { bigintText, uintText } from "../../src/helpers/bigint-text.js";
 import { defineTopic } from "../../src/modules/topic.js";
 import { asyncApiDocument } from "../../src/runner/asyncapi.js";
 
 /** The topics' AsyncAPI document (`src/runner/asyncapi.ts`). */
 
-const BLOCKS = defineTopic("blocks", z.object({ height: bigintText(), kind: z.union([z.literal(1), z.literal(2)]) }), { description: "Each new block." });
-const NAMES = defineTopic("names", z.array(z.string()));
+const BLOCKS = defineTopic(defineArea({ name: "m" }), "blocks", z.object({ height: bigintText(), kind: z.union([z.literal(1), z.literal(2)]) }), { description: "Each new block." });
+const NAMES = defineTopic(defineArea({ name: "n" }), "names", z.array(z.string()));
 
 // biome-ignore lint/suspicious/noExplicitAny: the document is read as plain JSON
 const documentOf = (...topics: { module: string; topic: typeof BLOCKS | typeof NAMES }[]): any => JSON.parse(JSON.stringify(asyncApiDocument(topics)));
@@ -24,6 +25,11 @@ describe("asyncApiDocument", () => {
     expect(doc.components.schemas["n.names"].description).toBeUndefined();
     const frame = doc.components.messages.height.payload;
     expect(frame.properties.messages.items.oneOf).toEqual([{ $ref: "#/components/schemas/m.blocks" }, { $ref: "#/components/schemas/n.names" }]);
+  });
+
+  it("names a topic by its area, whichever module declares it", () => {
+    const doc = documentOf({ module: "another-module", topic: BLOCKS });
+    expect(Object.keys(doc.components.schemas)).toEqual(["m.blocks"]);
   });
 
   it("lets subscribe and unsubscribe name the declared topics only", () => {
@@ -53,7 +59,7 @@ describe("asyncApiDocument", () => {
 // derived from its message's fields.
 describe("asyncApiDocument with a filtered topic", () => {
   const hex = z.string().regex(/^0x[0-9a-f]{64}$/);
-  const CHANGES = defineTopic("changes", z.strictObject({ address: hex, tokenTypes: z.array(hex), token: uintText(64), spent: z.array(z.string()) }), {
+  const CHANGES = defineTopic(defineArea({ name: "w" }), "changes", z.strictObject({ address: hex, tokenTypes: z.array(hex), token: uintText(64), spent: z.array(z.string()) }), {
     filter: { address: { max: 256 }, tokenTypes: { optional: true }, token: { optional: true, max: 2 } },
     indexBy: "address",
   });

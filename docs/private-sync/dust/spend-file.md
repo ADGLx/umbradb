@@ -1,9 +1,9 @@
 # The Dust spend file
 
-`GET /mod-dust/<height>/file/spends` (as of a height of the window) and `GET /mod-dust/file/spends` (the latest) serve
+`GET /dust/<height>/file/spends` (as of a height of the window) and `GET /dust/file/spends` (the latest) serve
 the public file a wallet walks to follow its Dust coins without telling the server which they are: every Dust spend of
 the ledger era ([era.md](era.md)) as an entry of about 9 bytes, in chain order, in compressed chunks of 4,096 entries.
-`GET /mod-dust/<height>/file/spends-chunks` and `GET /mod-dust/file/spends-chunks` serve its index: where each chunk
+`GET /dust/<height>/file/spends-chunks` and `GET /dust/file/spends-chunks` serve its index: where each chunk
 starts. Both are written by the submodule `mod-dust-spends` (`src/features/mod-dust-spends/`) from the stored spends
 ([events.md](events.md), "A spend") and published under the name `spends` of `mod-dust`'s manifest
 ([../common/manifest.md](../common/manifest.md)); the index has no manifest entry of its own.
@@ -95,7 +95,7 @@ position 20. Its 56 bytes (`worked` of [`chunks.json`](../../../test/private-syn
 
 **From entry e** (`spendEntry` of `src/private-sync/tables/derive.ts`): chunk k = ⌊e / 4,096⌋; bytes [8 k, 8 k + 8) of
 `file/spends-chunks` give its start s (`spendIndexStarts(bytes)` decodes the whole index, `spendIndexStarts(bytes, k)`
-the index's bytes read from entry k); the wallet asks `GET /mod-dust/file/spends` with `Range: bytes=s-` and no
+the index's bytes read from entry k); the wallet asks `GET /dust/file/spends` with `Range: bytes=s-` and no
 `If-Match`, reads to the file's end as below, decodes the bytes, in order, as
 chunks one after another (each gives its own length) with `decodeSpendChunks(bytes, k)`, and skips the first
 e − 4,096 k entries. Each chunk's first entry continues the one before, and every chunk but the last holds 4,096
@@ -116,7 +116,7 @@ refuses them.
 - **`412`**, on a range after the first of one read: the file moved on between two answers (a block added spends, which
   rewrites the last chunk's bytes). The full chunks it read stay valid: they never change. It reads the index's entries
   it lacks and reads again from the start of the first chunk it does not hold in full, as below.
-- **Kept current**: a connected wallet gets each block's spends in the `spends` entry of its `mod-dust.generations`
+- **Kept current**: a connected wallet gets each block's spends in the `spends` entry of its `dust.generations`
   message ([generations-topic.md](generations-topic.md)): one chunk in this format holding the block's entries alone,
   its first entry's number the first spend's place in the file and its first height the block's (several chunks one
   after another for a block of more than 4,096 spends, each but the last of 4,096), empty for a block without a spend.
@@ -124,7 +124,7 @@ refuses them.
   multiples of 4,096): the wallet keeps the entries in its own form, and follows its chains with them as it does with
   the file. A wallet that missed a message reads the file from what it holds.
 - **Absent**: when `mod-dust` does not publish `spends` (`mod-dust-spends` not configured, or dropped after a failure),
-  the manifest has no `spends` and no `date-map`, and `GET /mod-dust/file/spends` and `GET /mod-dust/file/spends-chunks`
+  the manifest has no `spends` and no `date-map`, and `GET /dust/file/spends` and `GET /dust/file/spends-chunks`
   answer `404`.
 
 ### In answers of at most 8 MiB

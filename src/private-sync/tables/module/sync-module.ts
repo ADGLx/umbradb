@@ -128,8 +128,8 @@ export interface SyncModuleOptions {
   /** Reads opened behind the callbacks: the core's `db` item. */
   readonly reads: ReadSource;
   readonly chain: ChainFacts;
-  /** The routes' prefix, `/<module>` by default: the refusals' bodies name the manifest's route with it. */
-  readonly prefix?: string;
+  /** The routes' prefix, `/<area>`: the refusals' bodies name the manifest's route with it. */
+  readonly prefix: string;
   /** How many heights behind the last head told the module starts: {@link DEFAULT_START_WITHIN} by default. */
   readonly startWithin?: number;
   /** Per name, the chunk its tables are built with: the named table's default otherwise. */
@@ -332,7 +332,7 @@ export class SyncModuleCore {
     this.genesis = options.genesis;
     this.folder = options.folder;
     this.profile = options.profile ?? IPIR_SP_1;
-    this.prefix = options.prefix ?? `/${options.module}`;
+    this.prefix = options.prefix;
     this.#options = options;
     this.#folder = options.folder;
     this.#startWithin = whole(options.startWithin ?? DEFAULT_START_WITHIN, "the distance from the head a module starts within", 0);

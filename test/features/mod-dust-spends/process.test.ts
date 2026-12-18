@@ -75,7 +75,7 @@ function start(db: ProcessDatabase, path: string, sub: DustSubmodule, head: numb
 async function manifestAt(run: Run, height: number): Promise<Record<string, any>> {
   const until = Date.now() + 60_000;
   for (;;) {
-    const got = await run.get("/mod-dust/manifest");
+    const got = await run.get("/dust/manifest");
     if (got.status === 200 && got.json?.height === height) return got.json as Record<string, any>;
     const ended = run.handle.status().ended;
     if (Date.now() > until || (ended !== null && ended !== undefined)) {
@@ -106,8 +106,8 @@ describe.each(PROCESS_BACKENDS)("mod-dust-spends in the process on $name", (back
           "date-map",
         ]);
         const want = filesAfter(world, h);
-        const spends = await run.get("/mod-dust/file/spends");
-        const index = await run.get("/mod-dust/file/spends-chunks");
+        const spends = await run.get("/dust/file/spends");
+        const index = await run.get("/dust/file/spends-chunks");
         expect(hex(spends.bytes), `spends at ${h}`).toBe(hex(want.spends));
         expect(hex(index.bytes), `spends-chunks at ${h}`).toBe(hex(want.index));
         // No manifest field holds the index's tag; its answer carries its etag, of its bytes and its own name.
@@ -118,13 +118,13 @@ describe.each(PROCESS_BACKENDS)("mod-dust-spends in the process on $name", (back
         // From each chunk's start in the index, the file read as a wallet reads it: ranges within the route's limit.
         const walletGet: WalletGet = (path, headers) => run.get(path, { headers });
         for (const [k, s] of spendIndexStarts(index.bytes).entries()) {
-          const ranged = await readToEnd(walletGet, "/mod-dust/file/spends", s, manifest.spends.etag);
+          const ranged = await readToEnd(walletGet, "/dust/file/spends", s, manifest.spends.etag);
           expect(Buffer.from(ranged.bytes).equals(Buffer.from(want.spends.subarray(s))), `spends from chunk ${k} at ${h}`).toBe(true);
           expect(decodeSpendChunks(ranged.bytes, k)[0]!.first).toBe(k * 4096);
         }
       }
       // A wallet's walk over the file as served: each chain's coins, every false match dropped.
-      const file = new SpendFile((await run.get("/mod-dust/file/spends")).bytes);
+      const file = new SpendFile((await run.get("/dust/file/spends")).bytes);
       const walked = world.chains.map((chain) => walkChain(world, file, chain, worldCheck(world)));
       expect(walked.map((w) => [w.steps.map((s) => s.entry), w.dropped])).toEqual([
         [[2, 6], [0, 9]],

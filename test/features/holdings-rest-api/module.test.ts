@@ -7,7 +7,7 @@ import {
   CONFIDENTIAL_HOLDINGS_ITEM,
   holdingsHubOf,
 } from "../../../src/features/confidential-holdings/confidential-holdings.js";
-import { HOLDINGS_REST_API, HOLDINGS_REST_API_ID } from "../../../src/features/holdings-rest-api/holdings-rest-api.js";
+import { HOLDINGS_REST_API } from "../../../src/features/holdings-rest-api/holdings-rest-api.js";
 import { startUmbraDB, type UmbraDBHandle } from "../../../src/library/start-umbradb.js";
 import { defineModule, type ModuleDeclaration } from "../../../src/modules/declaration.js";
 import { InMemoryBlockSource } from "../../../src/runner/in-memory-source.js";
@@ -70,7 +70,7 @@ async function run(): Promise<Running> {
   await handle.ended;
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
-    base: `http://127.0.0.1:${(server.address() as AddressInfo).port}/${HOLDINGS_REST_API_ID}/v1`,
+    base: `http://127.0.0.1:${(server.address() as AddressInfo).port}/holdings`,
     async stop() {
       server.close();
       await handle.stop();
@@ -100,7 +100,7 @@ describe("holdings-rest-api served by UmbraDB", () => {
     expect(opened.status).toBe(200);
     const { token } = (await opened.json()) as { token: string };
 
-    const holdings = await post(`${running.base}/holdings`, { token });
+    const holdings = await post(running.base, { token });
     expect(holdings.status).toBe(200);
     const body = (await holdings.json()) as { height: string; hash: string; holdings: unknown[] };
     expect(body.height).toBe(String(HEAD));
@@ -108,10 +108,10 @@ describe("holdings-rest-api served by UmbraDB", () => {
     expect(body.holdings).toEqual([
       { source: "fake", asset: "fake:a", contract: "0x00", kind: "confidential", amount: "6", confidence: "exact", parts: {}, metadata: null },
     ]);
-    expect(((await (await post(`${running.base}/holdings`, { token, source: "elsewhere" })).json()) as { holdings: unknown[] }).holdings).toEqual([]);
+    expect(((await (await post(running.base, { token, source: "elsewhere" })).json()) as { holdings: unknown[] }).holdings).toEqual([]);
 
     expect(await (await post(`${running.base}/sessions/close`, { token })).json()).toEqual({ closed: true });
-    const closed = await post(`${running.base}/holdings`, { token });
+    const closed = await post(running.base, { token });
     expect(closed.status).toBe(404);
     expect(((await closed.json()) as { error: { code: string } }).error.code).toBe("unknown-session");
   });

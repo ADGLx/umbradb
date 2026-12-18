@@ -1,3 +1,5 @@
+import { DUST_AREA, SHIELDED_AREA } from "../../../src/areas.js";
+import type { Area } from "../../../src/modules/area.js";
 import { type Manifest, servedState, type ServedState, type SyncModule } from "../../../src/private-sync/tables/index.js";
 import { patched } from "./manifests.js";
 
@@ -14,6 +16,9 @@ export function windowOf(manifest: Manifest, from: number, to: number): Manifest
   });
 }
 
-/** The state of `module` serving `manifests`, its routes under `/<module>`. */
+/** The area a sync module serves its routes in, as the real modules do. */
+export const areaOf = (module: SyncModule): Area => (module === "mod-dust" ? DUST_AREA : SHIELDED_AREA);
+
+/** The state of `module` serving `manifests`, its routes under its area. */
 export const stateOf = (module: SyncModule, genesis: string, manifests: readonly Manifest[], eraFirstHeight?: number): ServedState =>
-  servedState({ module, genesis, prefix: `/${module}`, manifests, ...(eraFirstHeight === undefined ? {} : { eraFirstHeight }) });
+  servedState({ module, genesis, prefix: `/${areaOf(module).name}`, manifests, ...(eraFirstHeight === undefined ? {} : { eraFirstHeight }) });

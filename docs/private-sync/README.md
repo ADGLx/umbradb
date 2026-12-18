@@ -121,7 +121,7 @@ As task 2 from the first pointer: every file from entry 0, Dust from the era's f
 
 ### 6. Real time
 
-1. Subscribe to `mod-shielded.generations` and `mod-dust.generations`
+1. Subscribe to `shielded.generations` and `dust.generations`
    ([common/generations-topic.md](common/generations-topic.md#subscribing)).
 2. Apply each message: the names it carries are [shielded/generations-topic.md](shielded/generations-topic.md) and
    [dust/generations-topic.md](dust/generations-topic.md); after a gap, catch up through the routes
@@ -192,6 +192,6 @@ documents.
 | era | `eraFirstHeight` | The heights since the chain's Dust state last started from empty | "fork height" |
 | date map | `file/date-map`; `dateStart`, `DateMapWriter` | A start time and one pair of counts a day | "date marks", "date index" |
 | pointer | `dateMapPointer` | The two counts before a day's first block: where a wallet starts | "bookmark", "day index" |
-| topic | `mod-shielded.generations`, `mod-dust.generations` | A module's WebSocket messages, one per generation published | "subscription", "channel", "feed" |
+| topic | `shielded.generations`, `dust.generations` | A module's WebSocket messages, one per generation published | "subscription", "channel", "feed" |
 | candidate | `nullifierMatches`, `firstCoinMatches`, `findSpendPrefix` | An entry whose part of a value matches the wallet's, before it is settled | "hit" |
 | the bundle's list | `test/private-sync/vectors/bundle.json` | The list of every vector folder and file, with lengths and digests | "vectors manifest", "bundle manifest" |

@@ -42,7 +42,7 @@ export function togetherWith(module: SyncModule, name: string): readonly string[
 /**
  * Files served beside a name's own, with no entry in the manifest: per module, each such file and the name it comes
  * with. The submodule that gives the name's file gives them from the same start and writes them at the same heights;
- * they are served while the name is present (`GET /<module>/file/<file>`), their snapshots taken at the same
+ * they are served while the name is present (`GET /<area>/file/<file>`), their snapshots taken at the same
  * publication as the name's file, and a wallet checks their length against the name's entry. `spends-chunks` is the
  * Dust spend file's index: 8 bytes a chunk of `spends`.
  */

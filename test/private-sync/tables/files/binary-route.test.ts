@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { ReadHandle } from "../../../../src/db/api.js";
+import { defineArea } from "../../../../src/modules/area.js";
 import { type BinaryFile, defineBinaryRoute } from "../../../../src/modules/route.js";
 import { type ApiRequest, type ApiResponse, ApiRoutes, ModuleApi } from "../../../../src/runner/module-api.js";
 import {
@@ -36,7 +37,7 @@ afterEach(async () => {
 function serve(answer: () => BinaryFile) {
   const routes = new ApiRoutes();
   const registration = routes.open("m");
-  registration.registry.binaryRoute(defineBinaryRoute({ name: "file", input: z.object({}), handle: async () => answer() }));
+  registration.registry.binaryRoute(defineBinaryRoute({ area: defineArea({ name: "m" }), name: "file", input: z.object({}), http: { method: "GET", path: "/file" }, handle: async () => answer() }));
   registration.close();
   routes.check();
   const read: ReadHandle = Object.freeze({ height: 7n, query: async () => [{ hash: new Uint8Array(32).fill(0xab) }] });

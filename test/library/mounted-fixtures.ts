@@ -6,6 +6,7 @@ import { z } from "zod";
 import { WebSocket } from "ws";
 import { bigintText } from "../../src/helpers/bigint-text.js";
 import type { ModuleDeclaration } from "../../src/modules/declaration.js";
+import { defineArea } from "../../src/modules/area.js";
 import { defineTopic } from "../../src/modules/topic.js";
 import type { NodeHttpHandler, NodeUpgradeHandler } from "../../src/runner/api-answers.js";
 import { readChainDataView } from "../../src/runner/envelope.js";
@@ -219,7 +220,7 @@ export interface MapiHooks {
 }
 
 /** `mapi`'s topic, served as `mapi.feed`. */
-export const MAPI_FEED = defineTopic("feed", z.object({ height: bigintText(), pad: z.string().optional() }));
+export const MAPI_FEED = defineTopic(defineArea({ name: "mapi" }), "feed", z.object({ height: bigintText(), pad: z.string().optional() }));
 
 /**
  * The user module `mapi` (see {@link MapiHooks}): it stores each height in `mapi.rows` and emits it to its topic

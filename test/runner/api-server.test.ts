@@ -11,6 +11,7 @@ import { createServer, type Server, Socket } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { z } from "zod";
+import { defineArea } from "../../src/modules/area.js";
 import { bigintText } from "../../src/helpers/bigint-text.js";
 import { defineTopic } from "../../src/modules/topic.js";
 import { TopicBus } from "../../src/runner/topic-bus.js";
@@ -227,7 +228,7 @@ const RAW = Object.freeze({
 /** The headers HTTP itself writes (Node.js's server), beside a module's. */
 const TRANSPORT_HEADERS = new Set(["date", "connection", "keep-alive", "content-length", "transfer-encoding"]);
 
-const HEIGHTS = defineTopic("heights", z.object({ height: bigintText(), rows: bigintText() }));
+const HEIGHTS = defineTopic(defineArea({ name: "chain-api" }), "heights", z.object({ height: bigintText(), rows: bigintText() }));
 
 /**
  * The module `chain-api`:
@@ -846,7 +847,7 @@ const FAKE_DB = {
   },
 };
 
-const S = defineTopic("s", z.unknown());
+const S = defineTopic(defineArea({ name: "m" }), "s", z.unknown());
 const SERVED = { id: "m", topics: [S] } as unknown as ModuleDeclaration;
 const SUBSCRIBE_S = { type: "subscribe", topics: ["m.s"] };
 

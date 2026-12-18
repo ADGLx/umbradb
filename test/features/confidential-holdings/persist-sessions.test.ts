@@ -14,8 +14,8 @@ import { fakeSource } from "./fake-source.js";
 
 const HEAD = 2n;
 const HOLDER = `0x${"ab".repeat(20)}`;
-const REST = "/holdings-rest-api/v1";
-const EVM = "/holdings-evm-rpc/v1";
+const REST = "/holdings";
+const EVM = "/evm-rpc";
 
 const FAKE_SOURCE_MODULE = defineModule({
   id: "holdings-fake",
@@ -83,14 +83,14 @@ describe.each(PROCESS_BACKENDS)("confidential-holdings' stored sessions on $name
       expect(BigInt(balance.json.result) > 0n).toBe(true);
       expect((await post(`${REST}/sessions/close`, { token })).json).toEqual({ closed: true });
     });
-    await running(db, true, async (post) => expect((await post(`${REST}/holdings`, { token })).status).toBe(404));
+    await running(db, true, async (post) => expect((await post(REST, { token })).status).toBe(404));
   }, 240_000);
 
   it("deletes the stored sessions at a start without persistSessions", async () => {
     const db = await backend.database();
     const token = await running(db, true, open);
-    await running(db, false, async (post) => expect((await post(`${REST}/holdings`, { token })).status).toBe(404));
-    await running(db, true, async (post) => expect((await post(`${REST}/holdings`, { token })).status).toBe(404));
+    await running(db, false, async (post) => expect((await post(REST, { token })).status).toBe(404));
+    await running(db, true, async (post) => expect((await post(REST, { token })).status).toBe(404));
   }, 240_000);
 
   it("keeps the later of two saves that commit out of order, and a closed session closed", async () => {

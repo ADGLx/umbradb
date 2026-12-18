@@ -63,7 +63,7 @@ function callOf(manifest: Record<string, any>, name: string) {
 async function expectFiles(origin: string, model: DustModel, era: number, height: number, manifest: Record<string, any>): Promise<Record<string, Uint8Array>> {
   const served: Record<string, Uint8Array> = {};
   for (const name of FILES) {
-    const file = await get(`${origin}/mod-dust/file/${name}`);
+    const file = await get(`${origin}/dust/file/${name}`);
     expect(file.status, name).toBe(200);
     expect(hex(file.bytes), `${name} at ${height}`).toBe(hex(model.fileBytes(name, era, height)));
     // Every file's ETag is its etag, of its bytes, the manifest's genesis and era, the module and its name; no manifest
@@ -73,11 +73,11 @@ async function expectFiles(origin: string, model: DustModel, era: number, height
     if (name !== "spends-chunks") expect(manifest[name].etag, name).toBe(etag);
     else expect(manifest[name], name).toBeUndefined();
     // The same file as of the manifest's height, by the module's own route.
-    const atHeight = await get(`${origin}/mod-dust/${manifest.height}/file/${name}`);
+    const atHeight = await get(`${origin}/dust/${manifest.height}/file/${name}`);
     expect([atHeight.status, hex(atHeight.bytes), atHeight.headers.get("etag")], `${name} as of ${manifest.height}`).toEqual([200, hex(file.bytes), `"${etag}"`]);
     served[name] = file.bytes;
   }
-  const dateMap = await get(`${origin}/mod-dust/file/date-map`);
+  const dateMap = await get(`${origin}/dust/file/date-map`);
   expect(hex(dateMap.bytes), `the date map at ${height}`).toBe(hex(expectedDateMap(model, era, height)));
   served["date-map"] = dateMap.bytes;
   return served;
@@ -109,9 +109,9 @@ describe.each(PROCESS_BACKENDS)("mod-dust on $name", (backend) => {
       await cursorReaches(run.handle, BigInt(FORK - 1));
       await new Promise((resolve) => setTimeout(resolve, 200));
       // Ledger 8: not ready on every route, no builder called, no file in the folder.
-      expect((await get(`${origin}/mod-dust/manifest`)).json).toMatchObject({ code: "not-ready", latest: null });
-      expect((await get(`${origin}/mod-dust/${FORK - 1}/manifest`)).status).toBe(503);
-      expect((await get(`${origin}/mod-dust/file/spends`)).status).toBe(503);
+      expect((await get(`${origin}/dust/manifest`)).json).toMatchObject({ code: "not-ready", latest: null });
+      expect((await get(`${origin}/dust/${FORK - 1}/manifest`)).status).toBe(503);
+      expect((await get(`${origin}/dust/file/spends`)).status).toBe(503);
       expect(sub.starts).toEqual([]);
       expect(existsSync(path) ? readdirSync(path) : []).toEqual([]);
 
@@ -131,7 +131,7 @@ describe.each(PROCESS_BACKENDS)("mod-dust on $name", (backend) => {
       expect(sub.starts.map(({ height, first: f }) => [height, f])).toEqual([[FORK, FORK]]);
       expect(readdirSync(path)).toEqual([`era-${FORK}`]);
       await expectFiles(origin, model, FORK, FORK, first);
-      const map = decodeDateMap((await get(`${origin}/mod-dust/file/date-map`)).bytes);
+      const map = decodeDateMap((await get(`${origin}/dust/file/date-map`)).bytes);
       expect([map.t0, map.pointers[0]]).toEqual([blockSeconds(FORK), [0, 0]]);
 
       // Later heights: the files from the era's first block on; the window the last 3 heights.
@@ -140,29 +140,29 @@ describe.each(PROCESS_BACKENDS)("mod-dust on $name", (backend) => {
         run.source.finalize(BigInt(h));
         await manifestReaches(origin, h);
       }
-      const latest = await get(`${origin}/mod-dust/manifest`);
+      const latest = await get(`${origin}/dust/manifest`);
       const manifest = latest.json as Record<string, any>;
       expect([manifest.height, manifest.eraFirstHeight, manifest.oldestHeight]).toEqual([last, FORK, last - 2]);
       expect(latest.headers.get("etag")).toBe(`"${sha256(latest.bytes)}"`);
       Object.assign(served, await expectFiles(origin, model, FORK, last, manifest), { manifest: latest.bytes });
       const genesis = manifest.genesis as string;
-      const answer = await get(`${origin}/mod-dust/${last}/query/first-coins?genesis=${genesis}`, { method: "POST", body: callOf(manifest, "first-coins") });
+      const answer = await get(`${origin}/dust/${last}/query/first-coins?genesis=${genesis}`, { method: "POST", body: callOf(manifest, "first-coins") });
       expect(answer.status).toBe(200);
       expect(answer.bytes.byteLength).toBeGreaterThan(0);
-      expect((await get(`${origin}/mod-dust/${last}/masks/generation-paths/0/0?genesis=${genesis}`)).status).toBe(200);
-      expect((await get(`${origin}/mod-dust/${last - 2}/masks/paths/0/0?genesis=${genesis}`)).status).toBe(200);
+      expect((await get(`${origin}/dust/${last}/masks/generation-paths/0/0?genesis=${genesis}`)).status).toBe(200);
+      expect((await get(`${origin}/dust/${last - 2}/masks/paths/0/0?genesis=${genesis}`)).status).toBe(200);
       // Below the era: era-changed, naming the latest; inside the era but out of the window: height-gone.
       for (const asked of [
-        get(`${origin}/mod-dust/${FORK - 1}/manifest`),
-        get(`${origin}/mod-dust/${FORK - 1}/query/first-coins?genesis=${genesis}`, { method: "POST", body: callOf(manifest, "first-coins") }),
-        get(`${origin}/mod-dust/${FORK - 1}/masks/paths/0/0?genesis=${genesis}`),
+        get(`${origin}/dust/${FORK - 1}/manifest`),
+        get(`${origin}/dust/${FORK - 1}/query/first-coins?genesis=${genesis}`, { method: "POST", body: callOf(manifest, "first-coins") }),
+        get(`${origin}/dust/${FORK - 1}/masks/paths/0/0?genesis=${genesis}`),
       ]) {
         const refused = await asked;
-        expect([refused.status, refused.json]).toEqual([410, { code: "era-changed", message: expect.any(String), latest: last, manifest: `/mod-dust/${last}/manifest` }]);
+        expect([refused.status, refused.json]).toEqual([410, { code: "era-changed", message: expect.any(String), latest: last, manifest: `/dust/${last}/manifest` }]);
       }
-      expect((await get(`${origin}/mod-dust/${FORK}/manifest`)).json).toMatchObject({ code: "height-gone", latest: last });
+      expect((await get(`${origin}/dust/${FORK}/manifest`)).json).toMatchObject({ code: "height-gone", latest: last });
       // mod-dust alone: mod-shielded's routes are the core's 404.
-      expect((await get(`${origin}/mod-shielded/manifest`)).status).toBe(404);
+      expect((await get(`${origin}/shielded/manifest`)).status).toBe(404);
     } finally {
       await run.handle.stop();
     }
@@ -187,7 +187,7 @@ describe.each(PROCESS_BACKENDS)("mod-dust on $name", (backend) => {
       const origin = noCoins.origin!;
       const manifest = await manifestReaches(origin, 8);
       expect(Object.keys(manifest).slice(10)).toEqual(["spends", "paths"]);
-      for (const name of ["spends", "spends-chunks", "paths"]) expect((await get(`${origin}/mod-dust/file/${name}`)).status, name).toBe(200);
+      for (const name of ["spends", "spends-chunks", "paths"]) expect((await get(`${origin}/dust/file/${name}`)).status, name).toBe(200);
       for (const [route, method] of [
         ["/file/first-coins", "GET"],
         ["/file/first-coins-changes", "GET"],
@@ -196,7 +196,7 @@ describe.each(PROCESS_BACKENDS)("mod-dust on $name", (backend) => {
         [`/8/query/first-coins?genesis=${manifest.genesis}`, "POST"],
         [`/8/masks/generation-paths/0/0?genesis=${manifest.genesis}`, "GET"],
       ] as const) {
-        const got = await get(`${origin}/mod-dust${route}`, { method, ...(method === "POST" ? { body: new Uint8Array(8) } : {}) });
+        const got = await get(`${origin}/dust${route}`, { method, ...(method === "POST" ? { body: new Uint8Array(8) } : {}) });
         expect(got.status, route).toBe(404);
         expect(got.json, route).toMatchObject({ error: { code: "not-found" } });
       }
@@ -219,14 +219,14 @@ describe.each(PROCESS_BACKENDS)("mod-dust on $name", (backend) => {
       const origin = noSpends.origin!;
       const manifest = await manifestReaches(origin, 8);
       expect(Object.keys(manifest).slice(10)).toEqual(["paths", "first-coins", "first-coins-changes", "generation-paths"]);
-      for (const name of ["spends", "spends-chunks", "date-map"]) expect((await get(`${origin}/mod-dust/file/${name}`)).status, name).toBe(404);
-      for (const name of ["paths", "first-coins", "first-coins-changes", "generation-paths"]) expect((await get(`${origin}/mod-dust/file/${name}`)).status, name).toBe(200);
+      for (const name of ["spends", "spends-chunks", "date-map"]) expect((await get(`${origin}/dust/file/${name}`)).status, name).toBe(404);
+      for (const name of ["paths", "first-coins", "first-coins-changes", "generation-paths"]) expect((await get(`${origin}/dust/file/${name}`)).status, name).toBe(200);
     } finally {
       await noSpends.handle.stop();
     }
   }, 180_000);
 
-  it("sends each generation's message on mod-dust.generations: the block's spends, first coins and changes", async () => {
+  it("sends each generation's message on dust.generations: the block's spends, first coins and changes", async () => {
     const model = new DustModel("module topic", { eras: [2] });
     const db = await backend.database();
     const run = await startRun(db, {
@@ -250,7 +250,7 @@ describe.each(PROCESS_BACKENDS)("mod-dust on $name", (backend) => {
           socket.once("error", reject);
         });
         socket.on("message", (data) => frames[i]!.push(String(data)));
-        socket.send(JSON.stringify({ type: "subscribe", topics: ["mod-dust.generations"] }));
+        socket.send(JSON.stringify({ type: "subscribe", topics: ["dust.generations"] }));
       }
       while (frames.some((f) => f.length === 0)) await new Promise((resolve) => setTimeout(resolve, 10));
       for (let h = 11; h <= 18; h++) {
@@ -319,7 +319,7 @@ describe.each(PROCESS_BACKENDS)("mod-dust on $name", (backend) => {
       const until = Date.now() + 10_000;
       while (!warned.some((line) => line.includes("the stored blocks begin at 5")) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 20));
       expect(warned.filter((line) => line.includes("the stored blocks begin at 5, and the ledger era may begin before them"))).toHaveLength(1);
-      expect((await get(`${run.origin!}/mod-dust/manifest`)).json).toMatchObject({ code: "not-ready" });
+      expect((await get(`${run.origin!}/dust/manifest`)).json).toMatchObject({ code: "not-ready" });
       expect(sub.starts).toEqual([]);
     } finally {
       await run.handle.stop();
@@ -353,7 +353,7 @@ describe.each(PROCESS_BACKENDS)("mod-dust on $name", (backend) => {
       const until = Date.now() + 30_000;
       while (!warned.some((line) => line.includes(refusal)) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 20));
       expect(warned.find((line) => line.includes(refusal))).toContain("(a folder per ledger era, era-<first block>): notes.txt");
-      expect((await get(`${origin}/mod-dust/manifest`)).json).toMatchObject({ code: "not-ready" });
+      expect((await get(`${origin}/dust/manifest`)).json).toMatchObject({ code: "not-ready" });
       expect(sub.starts).toEqual([]);
       expect(readdirSync(path).sort()).toEqual(["era-3", "notes.txt"]);
 
@@ -441,7 +441,7 @@ describe.each(PROCESS_BACKENDS)("mod-dust on $name", (backend) => {
       // The earlier era's folder is removed; a height of it is era-changed.
       expect(readdirSync(path)).toEqual([`era-${second}`]);
       expect(readdirSync(join(path, `era-${second}`))).toEqual(expect.arrayContaining(["date-map", "module.json", "test-dust-all"]));
-      expect((await get(`${origin}/mod-dust/${second - 1}/manifest`)).json).toMatchObject({ code: "era-changed", latest: second });
+      expect((await get(`${origin}/dust/${second - 1}/manifest`)).json).toMatchObject({ code: "era-changed", latest: second });
       run.source.finalize(BigInt(second + 2));
       const later = await manifestReaches(origin, second + 2);
       await expectFiles(origin, model, second, second + 2, later);

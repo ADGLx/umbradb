@@ -2,8 +2,8 @@
 
 The JSON API of the `token-metadata-api` module over `token-metadata`'s tables: MIP-0018 token metadata, one route.
 
-- **Route:** `token-metadata-api.getTokens`, a route registered with the core (module guide §7), which serves it over
-  HTTP at `GET /token-metadata-api/v1/tokens`, under the module's own namespace, on the module API (`listen.api`, or
+- **Route:** `token-metadata.getTokens`, a route registered with the core (module guide §7), which serves it over
+  HTTP at `GET /token-metadata/tokens`, in the area `token-metadata`, on the module API (`listen.api`, or
   the page's worker in the browser build). Implementation: `src/features/token-metadata-api/`.
 - **Schemas:** the input and the output are zod schemas (`schemas.ts`), which the core keeps as JSON Schema. Every
   input is checked against its schema before the handler runs, and every output is written with its schema before it
@@ -30,10 +30,10 @@ digits. A request has no body.
 | One token | `contract=<address>&domainSep=<hex>&kind=<1, 2 or 3>` | that token, or none |
 
 ```
-GET /token-metadata-api/v1/tokens
-GET /token-metadata-api/v1/tokens?contract=0x3c9f…6a61
-GET /token-metadata-api/v1/tokens?contract=0x3c9f…6a61&domainSep=0x6d69…0000&kind=3
-GET /token-metadata-api/v1/tokens?colors=0x5ff3…,0x827c…
+GET /token-metadata/tokens
+GET /token-metadata/tokens?contract=0x3c9f…6a61
+GET /token-metadata/tokens?contract=0x3c9f…6a61&domainSep=0x6d69…0000&kind=3
+GET /token-metadata/tokens?colors=0x5ff3…,0x827c…
 ```
 
 Any other parameter, a missing one, a value outside its rule, or a mix of selectors (`colors` with `contract`, `domainSep` without
