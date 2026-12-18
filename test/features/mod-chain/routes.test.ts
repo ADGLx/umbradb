@@ -214,14 +214,14 @@ describe.each(BACKENDS)("mod-chain's routes on $name", (backend) => {
   });
 
   it("getTransaction refuses neither or both of hash and identifier, and an identifier where no part provides tx-identifiers", async () => {
-    await withChain(false, async (db) => {
+    await withChain(true, async (db) => {
       const { getTransaction } = routesOf(OPTIONS);
       expect(await refusal(db, getTransaction, {})).toMatchObject({ kind: "invalid-argument", code: "invalid-request" });
       expect(await refusal(db, getTransaction, { hash: hex(A), identifier: hex(ID_A) })).toMatchObject({ kind: "invalid-argument", code: "invalid-request" });
       const without = routesOf({ ...OPTIONS, provided: (item) => item !== TX_IDENTIFIERS_ITEM });
       expect(await refusal(db, without.getTransaction, { identifier: hex(ID_A) })).toMatchObject({ kind: "failed-precondition", code: "identifiers-unavailable" });
       // By hash it still answers, with null identifiers.
-      expect((await ask(db, without.getTransaction, { hash: hex(A) })).transactions).toEqual([located(101n, txOf(101n, 0), false, false)]);
+      expect((await ask(db, without.getTransaction, { hash: hex(A) })).transactions).toEqual([located(101n, txOf(101n, 0), true, false)]);
     });
   });
 
