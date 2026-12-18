@@ -31,7 +31,7 @@ stored, then reads its block, outcome and segment results. A sync reads a range 
   | `unshielded-outputs`, if a part provides it | `core-unshielded` (off by default) | `getBlocks`' part `unshielded` |
   | `contract-states`, if a part provides it | `core-contract-states` (off by default) | `getBlocks`' part `contracts` |
   | `contract-tx-states`, if a part provides it | `core-contract-tx-states` (off by default) | `getBlocks`' part `contracts`: the states after each transaction |
-  | `tx-identifiers`, if a part provides it | `core-tx-identifiers` (off by default) | `core_tx_identifiers.identifiers`: `getTransaction` by identifier, and each transaction's `identifiers` |
+  | `tx-identifiers`, if a part provides it | `core-tx-identifiers` (off by default) | `core_tx_identifiers.identifiers`: `getTransaction` by identifier, and each transaction's `identifiers` in every route |
 
   Without `core-ledger-state`, every `segments` is `null`; the outcome is still given. Without `core-tx-identifiers`,
   every `identifiers` is `null` and a lookup by identifier is refused.
@@ -132,7 +132,8 @@ without the block's own fields. By height and by its hash, the answer is the sam
     "protocolVersion": 2001100,
     "transactions": [
       { "hash": "0x5b1e…09c4", "txIndex": 0, "kind": "regular", "size": 2201, "outcome": "success",
-        "segments": [{ "segment": 0, "success": true }, { "segment": 1, "success": true }] }
+        "segments": [{ "segment": 0, "success": true }, { "segment": 1, "success": true }],
+        "identifiers": ["0x00d41f…a7"] }
     ]
   }
 }
@@ -142,6 +143,8 @@ without the block's own fields. By height and by its hash, the answer is the sam
   (`core_chain.identity.start_parent_hash`).
 - `transactions`: a list, empty for a block without a transaction, or `null` for a block below `mod-chain`'s own first
   height with no transaction row: not parsed, or empty.
+- `identifiers`: as in `getTransaction`, so a client following blocks can match a pending transaction without a
+  lookup per transaction.
 
 ## `getBlocks`
 
@@ -159,7 +162,8 @@ range at a time and continues from `next`.
       "protocolVersion": 2001100,
       "transactions": [
         { "hash": "0x5b1e…09c4", "txIndex": 0, "kind": "regular", "size": 2201, "outcome": "success",
-          "segments": [{ "segment": 0, "success": true }, { "segment": 1, "success": true }] } ] }
+          "segments": [{ "segment": 0, "success": true }, { "segment": 1, "success": true }],
+          "identifiers": ["0x00d41f…a7"] } ] }
   ]
 }
 ```
@@ -323,6 +327,6 @@ read past `apiReadTimeoutMs`, 500 `internal-error` for anything else.
 
 ## Not served
 
-- Per-intent transaction identifiers, raw transaction bytes, fees and block authors.
+- Raw transaction bytes, fees and block authors.
 - A topic of transactions by hash or of ranges, and the transactions of a contract. A client follows the head with
   `getHead`.
