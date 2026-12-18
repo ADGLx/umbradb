@@ -178,6 +178,8 @@ describe("mod-contracts' topic events", () => {
   const D = hash(0x91);
   /** The first recorded case with fields of `type`: its stored data. */
   const dataOfType = (type: string): Uint8Array => (DECODER_CASES.find((c) => c.eventType === type && c.expected.fields !== null) as { data: Uint8Array }).data;
+  /** The logged bytes of that case: its atom. */
+  const atomOfType = (type: string): Uint8Array => (DECODER_CASES.find((c) => c.eventType === type && c.expected.fields !== null) as { atom: Uint8Array }).atom;
   /** `part`'s emits at `height` through a topic bus, which encodes each with its topic's schema as the process does. */
   const busEmits = async (height: bigint, body: (sink: TopicSink) => void) => {
     const part = MOD_CONTRACTS as ModuleDeclaration;
@@ -205,7 +207,7 @@ describe("mod-contracts' topic events", () => {
     const topics = { emit: (topic: unknown, value: Record<string, unknown>) => emitted.push([topic, value]) };
     const logs = [
       logOf(C, 0, 0, "Misc", dataOfType("Misc")),
-      logOf(D, 1, 1, "UnshieldedReceive", dataOfType("UnshieldedReceive"), { segment: 1 }),
+      logOf(D, 1, 1, "UnshieldedReceive", dataOfType("UnshieldedReceive"), { logicalSegment: 1, physicalSegment: 3 }),
       logOf(C, 1, 2, "Paused", new Uint8Array(0), { entryPoint: Uint8Array.of(0xff) }),
     ];
     const items = { "contract-states": [stateRow(C, hash(0x07))], ...eventItems(9n, logs, { specVersion: 2_001_200 }) };
@@ -227,11 +229,12 @@ describe("mod-contracts' topic events", () => {
       blockHash: hex(blockHashAt(9n)),
       protocolVersion: 2_001_200,
       entryPoint: { hex: hex(TRANSFER), utf8: "transfer" },
-      segment: 1,
+      logicalSegment: 1,
+      physicalSegment: 3,
       version: 1,
       eventType: "UnshieldedReceive",
       fields: decodeEventFields("UnshieldedReceive", 1, dataOfType("UnshieldedReceive")).fields,
-      data: hex(dataOfType("UnshieldedReceive")),
+      data: hex(atomOfType("UnshieldedReceive")),
     });
     expect(emitted[3]?.[1]).toMatchObject({ entryPoint: { hex: "0xff", utf8: null }, eventType: "Paused", fields: {} });
     expect(emitted[1]?.[1]).toEqual(eventMessageOf(eventBlockOf(blockOf(9n, items)), logs[0] as never));
@@ -276,7 +279,7 @@ describe("mod-contracts' topic events", () => {
         fc.integer({ min: 0, max: 3 }),
         fc.integer({ min: 0, max: 2_000 }),
         async (type, version, bytes, asCell, entryPoint, transaction, index) => {
-          const log = logOf(D, transaction, index, type, asCell ? dataOf(bytes) : bytes, { version, entryPoint, segment: transaction });
+          const log = logOf(D, transaction, index, type, asCell ? dataOf(bytes) : bytes, { version, entryPoint, logicalSegment: transaction, physicalSegment: transaction + 1 });
           await busEmits(3n, (sink) => sink.emit(MOD_CONTRACTS_EVENTS, eventMessageOf(block, log)));
         },
       ),

@@ -36,9 +36,12 @@ const SWEEP_NAMES: readonly string[] = [
  */
 const WITHOUT_MIGRATIONS: readonly string[] = ["core-block-fetch", "core-config", "core-health", "core-status", "core-tx-results"];
 
-/** The parts with migrations after `001`, and theirs: `contract-logs`' `002`, the unresolved log sites' table. */
+/**
+ * The parts with migrations after `001`, and theirs: `contract-logs`' `002`, the unresolved log sites' table, and its
+ * `003`, a log's physical segment.
+ */
 const LATER_MIGRATIONS: Readonly<Record<string, readonly string[]>> = {
-  "core-contract-logs": ["001", "002"],
+  "core-contract-logs": ["001", "002", "003"],
 };
 
 /** The files under `src/`, relative to the repository, with `/` separators. */

@@ -44,6 +44,8 @@ const context: ProcessContext = {
 
 /** The first recorded case with fields of `type`: its stored data. */
 const dataOfType = (type: string): Uint8Array => (DECODER_CASES.find((c) => c.eventType === type && c.expected.fields !== null) as { data: Uint8Array }).data;
+/** The logged bytes of that case: its atom. */
+const atomOfType = (type: string): Uint8Array => (DECODER_CASES.find((c) => c.eventType === type && c.expected.fields !== null) as { atom: Uint8Array }).atom;
 
 /** The block items of one height, as `mod-contracts` reads them. */
 type Items = Readonly<Record<string, unknown>>;
@@ -232,14 +234,15 @@ for (const carrier of CARRIERS) {
           blockHash: hex(blockHashAt(1n)),
           protocolVersion: 2_001_100,
           entryPoint: { hex: "0x7472616e73666572", utf8: "transfer" },
-          segment: 0,
+          logicalSegment: 0,
+          physicalSegment: 1,
           version: 1,
           eventType: "UnshieldedReceive",
           fields: z.encode(EventFields, decodeEventFields("UnshieldedReceive", 1, dataOfType("UnshieldedReceive")).fields as never),
-          data: hex(dataOfType("UnshieldedReceive")),
+          data: hex(atomOfType("UnshieldedReceive")),
         });
         expect((sent.messages[0]?.value.fields as Record<string, unknown>).amount).toMatch(/^[0-9]+$/);
-        expect(sent.messages[1]?.value).toMatchObject({ address: hex(D), eventType: "Misc", fields: null, fieldsError: "unknown-serialization", data: "0x010203" });
+        expect(sent.messages[1]?.value).toMatchObject({ address: hex(D), eventType: "Misc", fields: null, fieldsError: "unknown-serialization", data: null });
       }));
 
     it("order in a frame: the block's states messages, in address order, then its events messages, in emission order", () =>

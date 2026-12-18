@@ -26,7 +26,7 @@ import { DECODER_CASES } from "./decoder-cases.js";
  * - Pages in `(height, txIndex, logIndex)` order, a cursor on every page but the last, each event once;
  * - `types`, `fromHeight` and `toHeight` select, and travel in the cursor;
  * - a pass shows no event above its first page's committed height while blocks commit;
- * - each event's fields decoded, and an event whose data does not decode keeps its place and its bytes;
+ * - each event's fields decoded and its logged bytes, and an event whose data does not decode keeps its place;
  * - `unresolvedSites` counts each of the contract's sites in the positions the pass covers once;
  * - the refusals: `empty-range`, `cursor-mismatch`, `invalid-cursor`, `height-ahead`, and the input schema's;
  * - the topic `mod-contracts.events`: its messages of each block, from the block items the rows were written from, equal
@@ -47,6 +47,8 @@ const SPEC_B = 2_001_200;
 
 /** The first recorded case with fields of each type: its stored data. */
 const DATA = new Map(DECODER_CASES.filter((c) => c.expected.fields !== null && c.version === 1).reverse().map((c) => [c.eventType, c.data]));
+/** The logged bytes of each recorded case's stored data: its atom. */
+const ATOM = new Map(DECODER_CASES.map((c) => [c.data, c.atom]));
 const TYPES = [...DATA.keys()].sort();
 
 interface Log {
@@ -91,6 +93,7 @@ ${sql(CORE_BLOCK_PARSED_MIGRATIONS)}
 CREATE SCHEMA contract_logs;
 ${sql(CONTRACT_LOGS_MIGRATIONS)}
 ${sql(CONTRACT_LOGS_MIGRATIONS, 1)}
+${sql(CONTRACT_LOGS_MIGRATIONS, 2)}
 CREATE INDEX ON contract_logs.logs (contract_address, height, tx_index, log_index);`;
 
 /** Writes blocks `from` to `to` with their transactions, logs and unresolved sites. */
@@ -110,9 +113,9 @@ async function writeBlocks(db: Database, from: bigint, to: bigint): Promise<void
       if (height === 0n) continue;
       for (const log of logsOf(height)) {
         await tx.execute(
-          `INSERT INTO contract_logs.logs (height, tx_index, log_index, contract_address, entry_point, logical_segment, log_version, event_type, data)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-          [height, log.txIndex, log.logIndex, log.contract, log.contract === X ? TRANSFER : NOT_UTF8, log.txIndex, log.version, log.eventType, log.data],
+          `INSERT INTO contract_logs.logs (height, tx_index, log_index, contract_address, entry_point, logical_segment, log_version, event_type, data, physical_segment)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          [height, log.txIndex, log.logIndex, log.contract, log.contract === X ? TRANSFER : NOT_UTF8, log.txIndex, log.version, log.eventType, log.data, log.txIndex + 1],
         );
       }
       for (const [at, contract] of UNRESOLVED) {
@@ -212,7 +215,7 @@ describe.each(BACKENDS)("mod-contracts' getEvents on $name", (backend) => {
     expect(await ask({ address: hex(hash(0x77)) })).toEqual({ height: "50", hash: hex(blockHash(50n)), events: [], nextCursor: null, unresolvedSites: 0 });
   });
 
-  it("gives each event's place, block, transaction, protocol version, entry point, segment, version, type, fields and data", async () => {
+  it("gives each event's place, block, transaction, protocol version, entry point, segments, version, type, fields and data", async () => {
     const [first] = (await ask({ address: hex(X), limit: 1 })).events;
     const log = expectedOf()[0] as Log;
     expect(first).toEqual({
@@ -223,17 +226,21 @@ describe.each(BACKENDS)("mod-contracts' getEvents on $name", (backend) => {
       blockHash: hex(blockHash(1n)),
       protocolVersion: SPEC_A,
       entryPoint: { hex: hex(TRANSFER), utf8: "transfer" },
-      segment: 0,
+      logicalSegment: 0,
+      physicalSegment: 1,
       version: 1,
       eventType: log.eventType,
       fields: z.encode(EventFields, decodeEventFields(log.eventType, 1, log.data).fields as never),
-      data: hex(log.data),
+      data: hex(ATOM.get(log.data) as Uint8Array),
     });
+    expect(first?.data).not.toEqual(hex(log.data));
     const all = (await pass({ address: hex(X), limit: 1000 })).flatMap((page) => page.events);
     expect(all.find((e) => e.height === "26")).toMatchObject({ protocolVersion: SPEC_B });
-    // An event whose data does not decode keeps its place and its bytes.
-    expect(all.find((e) => position(e) === "40/1/4")).toMatchObject({ version: 2, fields: null, fieldsError: "unknown-version" });
-    expect(all.find((e) => position(e) === "41/1/5")).toMatchObject({ eventType: "ShieldedSpend", fields: null, fieldsError: "unknown-serialization", data: "0x010203" });
+    // An event whose fields do not decode keeps its place, and its logged bytes when its data holds a cell of one atom.
+    const unknownVersion = all.find((e) => position(e) === "40/1/4");
+    expect(unknownVersion).toMatchObject({ version: 2, fields: null, fieldsError: "unknown-version" });
+    expect(unknownVersion?.data).toMatch(/^0x(?:[0-9a-f]{2})+$/);
+    expect(all.find((e) => position(e) === "41/1/5")).toMatchObject({ eventType: "ShieldedSpend", fields: null, fieldsError: "unknown-serialization", data: null });
     expect(all.filter((e) => e.fields !== null).every((e) => !("fieldsError" in e))).toBe(true);
     // Y's entry point is not UTF-8.
     expect((await ask({ address: hex(Y), limit: 1 })).events[0]?.entryPoint).toEqual({ hex: hex(NOT_UTF8), utf8: null });
@@ -288,6 +295,7 @@ describe.each(BACKENDS)("mod-contracts' getEvents on $name", (backend) => {
         address: log.contract,
         entryPoint: log.contract === X ? TRANSFER : NOT_UTF8,
         logicalSegment: log.txIndex,
+        physicalSegment: log.txIndex + 1,
         version: log.version,
         eventType: log.eventType,
         data: log.data,
@@ -318,6 +326,20 @@ describe.each(BACKENDS)("mod-contracts' getEvents on $name", (backend) => {
     }
     // The undecodable ones too.
     expect(messages.find((message) => position(message) === "41/1/5")).toMatchObject({ fields: null, fieldsError: "unknown-serialization" });
+  });
+
+  it("gives a null physicalSegment for a row stored before the column", async () => {
+    const earlier = hash(0xcc);
+    await db.transaction(async (tx) => {
+      await tx.execute(
+        `INSERT INTO contract_logs.logs (height, tx_index, log_index, contract_address, entry_point, logical_segment, log_version, event_type, data)
+         VALUES (3, 0, 90, $1, $2, 0, 1, 'Misc', $3)`,
+        [earlier, TRANSFER, DATA.get("Misc")],
+      );
+    });
+    const { events } = await ask({ address: hex(earlier) });
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ height: "3", logIndex: 90, logicalSegment: 0, physicalSegment: null });
   });
 });
 

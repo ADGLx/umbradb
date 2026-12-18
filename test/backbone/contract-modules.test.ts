@@ -214,8 +214,7 @@ function parsedOf(adapter: LedgerPackage, bytes: Uint8Array, index: number, even
 }
 
 /** The ledger's own logs as `contract-logs` rows. */
-const asRows = (logs: readonly VmLog[]): ContractLog[] =>
-  logs.map(({ physicalSegment: _physical, ...log }) => ({ ...log }));
+const asRows = (logs: readonly VmLog[]): ContractLog[] => logs.map((log) => ({ ...log }));
 
 describe("core-contract-logs's transcript reading of a transaction's transcripts", () => {
   it("reads every call's transcripts in the ledger's emission order — the guaranteed ones of each intent by segment, then the fallible ones — and its rows are the v9 package's own logs", async () => {
@@ -362,12 +361,12 @@ describe("core-contract-logs's transcript rows and unresolved sites per outcome"
     ];
     const outcomes: ChainOutcome[] = ["success", "failure", "success"];
     const { logs: rows, unresolved } = transcriptLogsFrom(5n, [tx(0), tx(1), tx(2)], outcomes, sites);
-    expect(rows.map((row) => [row.transaction, row.index, row.logicalSegment, row.data[0]])).toEqual([
-      [0, 0, 0, 1],
-      [0, 1, 0, 2],
-      [2, 2, 0, 4],
+    expect(rows.map((row) => [row.transaction, row.index, row.logicalSegment, row.physicalSegment, row.data[0]])).toEqual([
+      [0, 0, 0, 1, 1],
+      [0, 1, 0, 2, 2],
+      [2, 2, 0, 1, 4],
     ]);
-    expect(rows[0]).toEqual({ transaction: 0, index: 0, address: ADDRESS, entryPoint: utf8("emit"), logicalSegment: 0, ...item(1) });
+    expect(rows[0]).toEqual({ transaction: 0, index: 0, address: ADDRESS, entryPoint: utf8("emit"), logicalSegment: 0, physicalSegment: 1, ...item(1) });
     // The failed transaction's unsure site is no unresolved site: the ledger never ran it.
     expect(unresolved).toEqual([]);
   });
@@ -479,9 +478,9 @@ describe("core-contract-logs's transcript reading of a block", () => {
 });
 
 describe("core-contract-logs's rows with core-ledger-state", () => {
-  it("are the block's vm-logs as the ledger gave them, without the physical segment, and no unresolved site; without vm-logs it reads the transcripts", async () => {
+  it("are the block's vm-logs as the ledger gave them, with both segments, and no unresolved site; without vm-logs it reads the transcripts", async () => {
     const log: VmLog = { transaction: 1, index: 0, address: ADDRESS, entryPoint: utf8("emit"), logicalSegment: 0, physicalSegment: 2, ...item(9) };
-    const row = { transaction: 1, index: 0, address: ADDRESS, entryPoint: utf8("emit"), logicalSegment: 0, ...item(9) };
+    const row = { transaction: 1, index: 0, address: ADDRESS, entryPoint: utf8("emit"), logicalSegment: 0, physicalSegment: 2, ...item(9) };
     expect(ledgerLogsOf([log])).toEqual([row]);
     // The transcripts are not read when vm-logs is there: a reader that throws is never called.
     const reader = { async read(): Promise<never> { throw new Error("read"); } };
@@ -516,10 +515,10 @@ describe("core-contract-states' rows", () => {
     await writeLogRows(w, 4n, []);
     expect(statements).toEqual([]);
     await writeStateRows(w, 4n, [{ address: ADDRESS, stateKey: ADDRESS, zswapStateKey: ADDRESS }]);
-    await writeLogRows(w, 4n, [{ transaction: 2, index: 0, address: ADDRESS, entryPoint: utf8("emit"), logicalSegment: 0, ...item(1) }]);
+    await writeLogRows(w, 4n, [{ transaction: 2, index: 0, address: ADDRESS, entryPoint: utf8("emit"), logicalSegment: 0, physicalSegment: 3, ...item(1) }]);
     expect(statements).toHaveLength(2);
     expect(statements[0]![1]).toEqual([4n, [ADDRESS], [ADDRESS], [ADDRESS]]);
-    expect(statements[1]![1]).toEqual([4n, [2], [0], [ADDRESS], [utf8("emit")], [0], [1n], ["Misc"], [Uint8Array.of(1)]]);
+    expect(statements[1]![1]).toEqual([4n, [2], [0], [ADDRESS], [utf8("emit")], [0], [1n], ["Misc"], [Uint8Array.of(1)], [3]]);
     await writeUnresolvedRows(w, 4n, []);
     expect(statements).toHaveLength(2);
     await writeUnresolvedRows(w, 4n, [
@@ -533,7 +532,7 @@ describe("core-contract-states' rows", () => {
 
 describe("the contract-logs block item", () => {
   const at = (item: unknown) => ({ height: 3n, items: new Map([["contract-logs", item]]) }) as unknown as BlockContext;
-  const log: ContractLog = { transaction: 0, index: 1, address: ADDRESS, entryPoint: utf8("emit"), logicalSegment: 0, ...item(5) };
+  const log: ContractLog = { transaction: 0, index: 1, address: ADDRESS, entryPoint: utf8("emit"), logicalSegment: 0, physicalSegment: 1, ...item(5) };
   const unresolvedSite = { transaction: 0, index: 0, address: ADDRESS, entryPoint: utf8("emit"), reason: "not-a-literal" as const, segment: 1, fallible: false, call: 0, op: 3 };
 
   it("holds a block's logs and its unresolved sites, frozen through; the vm-logs branch gives no unresolved site", () => {
@@ -557,7 +556,9 @@ describe("the contract tables", () => {
     (/\(\n([\s\S]*?)\n\)/.exec(sql)?.[1] as string).split("\n").map((l) => /^\s*([a-z_]+) [a-z]/.exec(l)?.[1]).filter((c): c is string => c !== undefined && c !== "primary");
 
   it("contract_logs.logs, contract_logs.unresolved and core_contract_states.states have exactly their columns; the event types are the eleven, the reasons the two", () => {
-    expect(CONTRACT_LOGS_MIGRATIONS.map((migration) => migration.id)).toEqual(["001", "002"]);
+    expect(CONTRACT_LOGS_MIGRATIONS.map((migration) => migration.id)).toEqual(["001", "002", "003"]);
+    // `003` adds the physical segment to the logs table, nullable: a row from before it has none.
+    expect(CONTRACT_LOGS_MIGRATIONS[2]!.sql).toMatch(/^ALTER TABLE contract_logs\.logs\s+ADD COLUMN physical_segment integer CHECK \(physical_segment >= 0 AND physical_segment <= 65535\);$/);
     expect(created(CONTRACT_LOGS_MIGRATIONS[0]!.sql)).toEqual([
       "height", "tx_index", "log_index", "contract_address", "entry_point", "logical_segment", "log_version", "event_type", "data",
     ]);
