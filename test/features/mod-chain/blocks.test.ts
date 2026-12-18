@@ -216,7 +216,7 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
   const ask = (db: Database, input: Record<string, unknown>, at = 105n, range: RangeBounds = DEFAULT_RANGE_BOUNDS, options = OPTIONS): Promise<any> =>
     db.read(async (read) => {
       const route = options === OPTIONS ? getBlocks : routesOf(options).getBlocks;
-      const answer = await route.handle(route.input.parse(input), { read, height: at, hash: hex(blockHash(at)), range });
+      const answer = await route.handle(route.input.parse(input), { read, height: at, hash: hex(blockHash(at)), range, queueWrite: () => { throw new Error("the route wrote"); } });
       return z.encode(route.output, answer);
     });
   const refusal = async (db: Database, input: Record<string, unknown>, at = 105n, options = OPTIONS): Promise<RouteError> => {
@@ -310,7 +310,7 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
       const answer = await ask(db, { from: "100", to: "105" });
       for (const block of answer.blocks) {
         const single = await db.read(async (read) =>
-          z.encode(getBlock.output, await getBlock.handle(getBlock.input.parse({ height: block.height }), { read, height: 105n, hash: hex(blockHash(105n)), range: DEFAULT_RANGE_BOUNDS })),
+          z.encode(getBlock.output, await getBlock.handle(getBlock.input.parse({ height: block.height }), { read, height: 105n, hash: hex(blockHash(105n)), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => { throw new Error("the route wrote"); } })),
         );
         expect(block).toEqual(single.block);
       }
@@ -362,7 +362,7 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
 
   it("FR-025: refuses part-unavailable for mints, naming the part, before anything is read", async () => {
     const read = new Proxy({}, { get: () => { throw new Error("the refusal read"); } }) as ReadHandle;
-    const context = { read, height: 105n, hash: hex(blockHash(105n)), range: DEFAULT_RANGE_BOUNDS };
+    const context = { read, height: 105n, hash: hex(blockHash(105n)), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => { throw new Error("the route wrote"); } };
     for (const include of ["mints", "zswap,mints", "contracts,mints"]) {
       const error = await getBlocks.handle(getBlocks.input.parse({ from: "100", include }), context).catch((thrown: unknown) => thrown);
       expect(error).toBeInstanceOf(RouteError);

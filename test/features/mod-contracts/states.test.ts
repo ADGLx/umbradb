@@ -111,7 +111,7 @@ describe.each(BACKENDS)("mod-contracts' getStates on $name", (backend) => {
   /** The answer to `input` read at committed height `at`, as the output schema writes it. */
   const ask = (input: Record<string, unknown>, at = HEAD) =>
     db.read(async (read) => {
-      const answer = await getStates.handle(getStates.input.parse(input), { read, height: at, hash: hex(blockHash(at)), range: DEFAULT_RANGE_BOUNDS });
+      const answer = await getStates.handle(getStates.input.parse(input), { read, height: at, hash: hex(blockHash(at)), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => { throw new Error("the route wrote"); } });
       return z.encode(getStates.output, answer) as unknown as Answer;
     });
   /** Every page of a pass from `input`, following the cursors; `at` gives each page's committed height. */
