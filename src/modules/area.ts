@@ -3,7 +3,7 @@
  * at `/<area><path>` and known as `<area>.<name>`; a topic is known as `<area>.<name>`. Several modules may serve one
  * area, so a route can move between modules without its consumers noticing.
  *
- * The standard areas are in `../areas.ts`; a module that extends one imports it, and a module may define its own.
+ * The standard areas are in `./areas.ts`; a module that extends one imports it, and a module may define its own.
  * Areas are matched by name: one name given two different descriptions refuses startup (`conflicting-api-area`).
  */
 

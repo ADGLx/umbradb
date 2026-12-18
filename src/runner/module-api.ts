@@ -413,7 +413,7 @@ export class ApiRoutes {
     if (conflict !== undefined) {
       throw new UmbraError(
         "conflicting-api-area",
-        `the area ${conflict[0].name} is given two descriptions: define it once (../areas.ts) and import it where it is extended`,
+        `the area ${conflict[0].name} is given two descriptions: define it once (src/modules/areas.ts) and import it where it is extended`,
         { area: conflict[0].name, descriptions: conflict.map((area) => area.description) },
       );
     }

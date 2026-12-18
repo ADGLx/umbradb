@@ -75,7 +75,7 @@ export const statsModule = defineModule({
   }),
   // SQL migrations: they create the module's table in its own schema, once each and in order (./sql.ts).
   migrations,
-  // The topics it publishes to from on-db-write; subscribers name them `stats-module.<name>`.
+  // The topics it publishes to from on-db-write; subscribers name them `stats.<name>`.
   topics: [blocksTopic, outcomesTopic],
   // The points: where the module's code runs. The runner calls each callback at its point, at startup or for every
   // block: on-db-write inside the block's transaction, on-start-api to register routes.
@@ -591,7 +591,7 @@ counts and queue (after a restart, for one).
   area, so a route can move from one module to another without a client noticing. The standard areas are exported by
   `umbradb` and owned by no module: `CHAIN_AREA` (`chain`), `CONTRACTS_AREA`, `UNSHIELDED_AREA`, `SHIELDED_AREA`,
   `DUST_AREA`, `TOKEN_METADATA_AREA` (`token-metadata`), `HOLDINGS_AREA` and `EVM_RPC_AREA` (`evm-rpc`), each with
-  its description (`src/areas.ts`). To add to one, import it; for a new part of the API, define your own with
+  its description (`src/modules/areas.ts`). To add to one, import it; for a new part of the API, define your own with
   `defineArea({ name, description? })`, a name of lowercase words joined by hyphens. The API's documentation groups
   routes by area, with its description. Areas are matched by name: two descriptions of one name refuse startup with
   `conflicting-api-area`, so a module that extends an area imports it, or leaves the description out. Paths carry no

@@ -4,7 +4,7 @@
  * core from `on-start-api` (`api.route`); `http` only says where HTTP serves each, under `/token-metadata`.
  */
 
-import { TOKEN_METADATA_AREA } from "../../areas.js";
+import { TOKEN_METADATA_AREA } from "../../modules/areas.js";
 import { defineRoute } from "../../modules/route.js";
 import { selectTokens } from "./handlers.js";
 import { TokensRequest, TokensResponse } from "./schemas.js";

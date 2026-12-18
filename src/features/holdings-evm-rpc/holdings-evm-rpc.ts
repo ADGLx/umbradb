@@ -12,7 +12,7 @@
  * Block numbers are Midnight heights. What the module keeps for a session goes when the session closes.
  */
 
-import { EVM_RPC_AREA } from "../../areas.js";
+import { EVM_RPC_AREA } from "../../modules/areas.js";
 import { z } from "zod";
 import { UMBRADB_VERSION } from "../../config/build.js";
 import type { ReadHandle, RequestWrites } from "../../db/api.js";

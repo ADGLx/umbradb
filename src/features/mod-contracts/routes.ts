@@ -7,7 +7,7 @@
  * builds from its process context and its setting `maxStateBytes`.
  */
 
-import { CONTRACTS_AREA } from "../../areas.js";
+import { CONTRACTS_AREA } from "../../modules/areas.js";
 import { defineRoute } from "../../modules/route.js";
 import { type ParametersAt, selectDeploy, selectEvents, selectState, selectStates, type StateSource } from "./handlers.js";
 import { DeployRequest, DeployResponse, EventsRequest, EventsResponse, StateRequest, StateResponse, StatesRequest, StatesResponse } from "./schemas.js";

@@ -536,7 +536,7 @@ The blocks table (`core_block_commit.blocks`) and the digests are always there. 
 
 `stats-module` stores one row per height (the block's hash, how many transactions it carried, how many failed, and a
 running total) and serves the rows over HTTP, and publishes each new row to a topic. Its code is in
-[`examples/stats/`](examples/stats/), with `stats-module.ts`, `umbradb.config.ts`, `run.sh` and `try.sh`;
+[`examples/stats-module/`](examples/stats-module/), with `stats-module.ts`, `umbradb.config.ts`, `run.sh` and `try.sh`;
 the [module guide](docs/module-guide.md) walks through it. It imports from `"umbradb"`:
 
 ```ts

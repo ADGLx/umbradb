@@ -7,7 +7,7 @@
  * `getBlocks` reads, the first height of the module's own entry, and the prefix of unshielded addresses.
  */
 
-import { CHAIN_AREA } from "../../areas.js";
+import { CHAIN_AREA } from "../../modules/areas.js";
 import { defineRoute } from "../../modules/route.js";
 import { selectBlocks } from "./blocks.js";
 import { type ChainRouteOptions, selectBlock, selectHead, selectTransaction } from "./handlers.js";

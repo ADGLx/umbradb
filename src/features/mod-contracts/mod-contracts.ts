@@ -43,7 +43,7 @@
  *   event's fields, and this file the declaration, its topics and what it emits.
  */
 
-import { CONTRACTS_AREA } from "../../areas.js";
+import { CONTRACTS_AREA } from "../../modules/areas.js";
 import { z } from "zod";
 import { CONTRACT_LOGS_ITEM, type ContractLog, contractLogsItemOf } from "../../backbone/contract-logs/contract-logs.js";
 import { LOG_EVENT_TYPES } from "../../backbone/contract-logs/sql.js";

@@ -1,9 +1,9 @@
 /**
- * The standard areas of the module API (`./modules/area.ts`). No module owns them: a module that serves part of one
+ * The standard areas of the module API (`./area.ts`). No module owns them: a module that serves part of one
  * imports it from here.
  */
 
-import { defineArea } from "./modules/area.js";
+import { defineArea } from "./area.js";
 
 export const CHAIN_AREA = defineArea({ name: "chain", description: "Blocks, transactions, the chain's head and the ledger's parameters." });
 

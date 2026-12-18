@@ -186,7 +186,7 @@ export {
   SHIELDED_AREA,
   TOKEN_METADATA_AREA,
   UNSHIELDED_AREA,
-} from "./areas.js";
+} from "./modules/areas.js";
 export type { BlockRef } from "./runner/block-source.js";
 export { answerChainData, chainDataHeaders, readChainDataView, withViewExtensions } from "./runner/envelope.js";
 export { InMemoryBlockSource } from "./runner/in-memory-source.js";

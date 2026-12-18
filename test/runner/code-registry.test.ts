@@ -19,7 +19,7 @@ describe("the refusal and halt registry", () => {
 
   it("the lists hold no states or points, and their UmbraError codes are exactly the runner's", () => {
     const { refusal, backup, halt } = REFUSALS_AND_HALTS;
-    expect(refusal).toHaveLength(47);
+    expect(refusal).toHaveLength(48);
     // The backup and restore codes.
     expect(backup).toHaveLength(8);
     expect(halt).toHaveLength(19);

@@ -272,7 +272,7 @@ export function bindInput(
   }
   const refuse = (why: string) => new TypeError(`${module} registered the route ${name}, ${why}`);
   const areaName = areaNameOf(area);
-  if (areaName === undefined) throw refuse("whose area is not an area: give one of ../areas.ts, or defineArea({ name })");
+  if (areaName === undefined) throw refuse("whose area is not an area: give one of src/modules/areas.ts, or defineArea({ name })");
   if (area.description !== undefined && typeof area.description !== "string") throw refuse(`whose area ${areaName}'s description is not a string`);
   if (typeof handle !== "function") throw refuse("whose handle is not a function");
   if (description !== undefined && typeof description !== "string") throw refuse("whose description is not a string");

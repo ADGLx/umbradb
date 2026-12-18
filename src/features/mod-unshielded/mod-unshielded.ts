@@ -28,7 +28,7 @@
  *   `./handlers.ts` what each route answers, and `./sql.ts` every statement it sends.
  */
 
-import { UNSHIELDED_AREA } from "../../areas.js";
+import { UNSHIELDED_AREA } from "../../modules/areas.js";
 import { z } from "zod";
 import { DUST_GENERATIONS_ITEM, dustGenerationsItemOf } from "../../backbone/core-dust-generations/core-dust-generations.js";
 import { ledgerVersionOf } from "../../backbone/core-block-commit/core-block-commit.js";

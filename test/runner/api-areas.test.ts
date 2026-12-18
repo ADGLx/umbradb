@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { CHAIN_AREA } from "../../src/areas.js";
+import { CHAIN_AREA } from "../../src/modules/areas.js";
 import { UmbraError } from "../../src/db/errors.js";
 import { defineArea, mergeAreas } from "../../src/modules/area.js";
 import { defineRoute, type Route } from "../../src/modules/route.js";

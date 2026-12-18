@@ -11,7 +11,7 @@
  * Tokens go in request bodies, never in a path, so no access log keeps them.
  */
 
-import { HOLDINGS_AREA } from "../../areas.js";
+import { HOLDINGS_AREA } from "../../modules/areas.js";
 import { z } from "zod";
 import { UMBRADB_VERSION } from "../../config/build.js";
 import { uintText } from "../../helpers/bigint-text.js";

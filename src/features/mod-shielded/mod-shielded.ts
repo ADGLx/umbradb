@@ -31,7 +31,7 @@
  *   added to a database synced from 0, it reads what the core stored.
  */
 
-import { SHIELDED_AREA } from "../../areas.js";
+import { SHIELDED_AREA } from "../../modules/areas.js";
 import { z } from "zod";
 import { LEDGER_PARAMETERS_ITEM, ledgerParameterReaderOf } from "../../backbone/core-ledger-parameters/core-ledger-parameters.js";
 import { UMBRADB_VERSION } from "../../config/build.js";

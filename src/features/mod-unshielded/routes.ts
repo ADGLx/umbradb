@@ -8,7 +8,7 @@
  * `core-dust-generations` runs, without which each row's `registeredForDustGeneration` is null.
  */
 
-import { UNSHIELDED_AREA } from "../../areas.js";
+import { UNSHIELDED_AREA } from "../../modules/areas.js";
 import { defineRoute } from "../../modules/route.js";
 import { selectChanges, selectOutputs } from "./handlers.js";
 import { changesRequest, OutputsResponse, outputsRequest } from "./schemas.js";

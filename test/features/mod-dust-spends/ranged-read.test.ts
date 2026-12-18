@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { DUST_AREA } from "../../../src/areas.js";
+import { DUST_AREA } from "../../../src/modules/areas.js";
 import type { ReadHandle } from "../../../src/db/api.js";
 import { RouteError } from "../../../src/modules/route.js";
 import { decodeSpendChunks, encodeSpendChunk, type RouteRefusal, SPEND_CHUNK_ENTRIES, type SpendFileEntry, spendIndexEntry, spendIndexStarts } from "../../../src/private-sync/tables/index.js";

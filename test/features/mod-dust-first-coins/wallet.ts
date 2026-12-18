@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { DUST_AREA } from "../../../src/areas.js";
+import { DUST_AREA } from "../../../src/modules/areas.js";
 import type { ReadHandle } from "../../../src/db/api.js";
 import { RouteError } from "../../../src/modules/route.js";
 import { listenModuleApi, type ModuleApiServer } from "../../../src/runner/api-socket.js";

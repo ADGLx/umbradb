@@ -399,7 +399,7 @@ function checkTopics(shape: Shape, value: Plain): void {
     if (!isObject(topic)) shape.wrong(at, topic, "a topic, defineTopic(area, name, schema)");
     shape.onlyKnown(topic, at, TOPIC_PROPERTIES);
     const area = areaNameOf(topic.area);
-    if (area === undefined) shape.wrong(`${at}.area`, topic.area, "an area: one of src/areas.ts, or defineArea({ name })");
+    if (area === undefined) shape.wrong(`${at}.area`, topic.area, "an area: one of src/modules/areas.ts, or defineArea({ name })");
     const areaDescription = (topic.area as { description?: unknown }).description;
     if (areaDescription !== undefined && typeof areaDescription !== "string") shape.wrong(`${at}.area.description`, areaDescription, "a string");
     const name = shape.string(topic, "name", `${at}.name`);

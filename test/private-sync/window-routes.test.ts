@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { SHIELDED_AREA } from "../../src/areas.js";
+import { SHIELDED_AREA } from "../../src/modules/areas.js";
 import type { ReadHandle } from "../../src/db/api.js";
 import { RouteError } from "../../src/modules/route.js";
 import { listenModuleApi, type ModuleApiServer } from "../../src/runner/api-socket.js";

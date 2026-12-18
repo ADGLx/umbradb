@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { SHIELDED_AREA } from "../../src/areas.js";
+import { SHIELDED_AREA } from "../../src/modules/areas.js";
 import type { ReadHandle } from "../../src/db/api.js";
 import { type AnyBinaryQueryRoute, type AnyBinaryRoute, type BinaryQueryRoute, type BinaryRoute, RouteError } from "../../src/modules/route.js";
 import { listenModuleApi, type ModuleApiServer } from "../../src/runner/api-socket.js";

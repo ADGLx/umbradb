@@ -40,7 +40,7 @@ export const REFUSALS_AND_HALTS: RefusalsAndHalts = Object.freeze({
     "unsupported-key-type", "unsupported-column-type", "shared-item-migrations-differ", "unknown-point",
     "reserved-prefix", "bad-id", "schema-collision", "duplicate-id", "item-no-lifetime", "table-item-no-kind",
     "field-no-kind", "invalid-declaration", "item-no-provider", "providers-overlap", "graph-cycle",
-    "item-not-available", "no-requirement", "cannot-start-mid-chain", "process-item-missing", "duplicate-api-route",
+    "item-not-available", "no-requirement", "cannot-start-mid-chain", "process-item-missing", "duplicate-api-route", "conflicting-api-area",
     "development-opt-in-required", "package-hash-mismatch", "writer-lock-held", "durability-fsync-off",
     "durability-pooler", "durability-full-page-writes-off", "library-setting-refused", "modules-given-twice",
     "ledger-tasks-need-modules-from", "source-refused", "network-address-conflict", "callback-error", "listen-failed",
@@ -283,6 +283,12 @@ export const REGISTRY: Readonly<Record<string, readonly CodeTest[]>> = Object.fr
     {
       file: `${RUNNER}/module-api.test.ts`,
       test: "refuses two modules registering the same method and path with duplicate-api-route, naming both",
+    },
+  ],
+  "refusal:conflicting-api-area": [
+    {
+      file: `${RUNNER}/api-areas.test.ts`,
+      test: "matches areas by name: a description given once is kept, two different ones refuse with conflicting-api-area",
     },
   ],
   "refusal:development-opt-in-required": [

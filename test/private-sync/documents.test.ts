@@ -225,7 +225,7 @@ describe("one name for each thing", () => {
   });
 
   it("no page uses the earlier route forms", () => {
-    const old = ALL.flatMap((p) => ["/query/read", "/dust/", "file/nullifiers-next"].flatMap((f) => phraseHits(page(p), f).map((l) => `${p}:${l}: ${f}`)));
+    const old = ALL.flatMap((p) => ["/query/read", "/mod-dust/", "/mod-shielded/", "file/nullifiers-next"].flatMap((f) => phraseHits(page(p), f).map((l) => `${p}:${l}: ${f}`)));
     expect(old).toEqual([]);
   });
 

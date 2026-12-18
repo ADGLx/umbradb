@@ -1,4 +1,4 @@
-import { DUST_AREA, SHIELDED_AREA } from "../../../src/areas.js";
+import { DUST_AREA, SHIELDED_AREA } from "../../../src/modules/areas.js";
 import type { Area } from "../../../src/modules/area.js";
 import { type Manifest, servedState, type ServedState, type SyncModule } from "../../../src/private-sync/tables/index.js";
 import { patched } from "./manifests.js";

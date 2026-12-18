@@ -14,7 +14,7 @@
  * input schema.
  */
 
-import { CHAIN_AREA } from "../../areas.js";
+import { CHAIN_AREA } from "../../modules/areas.js";
 import { z } from "zod";
 import { hexBytes } from "../../config/core-settings.js";
 import type { ReadHandle } from "../../db/api.js";
