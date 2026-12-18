@@ -17,6 +17,7 @@
 import { decodeUnshieldedAddress } from "../../helpers/bech32m.js";
 import { pageCursor } from "../../helpers/page-cursor.js";
 import { invalidRequest, type RouteContext, RouteError } from "../../modules/route.js";
+import { dustEraStart, dustRegistrations } from "./dust.js";
 import { ChangesCursor, type ChangesRequest, DEFAULT_LIMIT, type Output, OutputsCursor, type OutputsRequest, type OutputsResponse } from "./schemas.js";
 import { blockHashAt, type CreatedKey, type OutputRow, outputsCreated, outputsSpentSince, type SpentKey } from "./sql.js";
 
@@ -37,7 +38,7 @@ export function blockTimeText(ms: bigint): string {
 }
 
 /** A stored row as an answer gives it. */
-export const outputJson = (row: OutputRow): Output => ({
+export const outputJson = (row: OutputRow, registeredForDustGeneration: boolean | null): Output => ({
   intentHash: hex0x(row.intentHash),
   outputNo: row.outputNo,
   tokenType: hex0x(row.tokenType),
@@ -47,7 +48,17 @@ export const outputJson = (row: OutputRow): Output => ({
   blockTime: blockTimeText(row.blockTimeMs),
   spentHeight: row.spentHeight,
   spentTxIndex: row.spentTxIndex,
+  registeredForDustGeneration,
 });
+
+/**
+ * `rows`, read at `at`, as an answer gives them, each with its Dust registration in the era of `at` where `dust`
+ * (`core-dust-generations` runs), else null.
+ */
+async function outputsJson(read: RouteContext["read"], dust: boolean, at: bigint, rows: readonly OutputRow[]): Promise<Output[]> {
+  const registered = dust && rows.length > 0 ? await dustRegistrations(read, rows, await dustEraStart(read, at)) : undefined;
+  return rows.map((row, i) => outputJson(row, registered?.[i] ?? null));
+}
 
 const outputsCursors = pageCursor(OutputsCursor);
 const changesCursors = pageCursor(ChangesCursor);
@@ -70,7 +81,7 @@ async function readAt(pass: bigint | undefined, { read, height, hash }: RouteCon
 }
 
 /** The handler of `getOutputs`: every output of the address, spent or not, in creation order, a page at a time. */
-export async function selectOutputs(prefix: string, input: OutputsRequest, context: RouteContext): Promise<OutputsResponse> {
+export async function selectOutputs(prefix: string, dust: boolean, input: OutputsRequest, context: RouteContext): Promise<OutputsResponse> {
   const limit = input.limit ?? DEFAULT_LIMIT;
   const cursor = input.cursor === undefined ? undefined : outputsCursors.decode(input.cursor);
   if (cursor !== undefined && cursor.a !== input.address) throw invalidRequest("cursor: not a cursor this route issued for this address");
@@ -81,7 +92,7 @@ export async function selectOutputs(prefix: string, input: OutputsRequest, conte
   return {
     height: at,
     hash,
-    outputs: page.map(outputJson),
+    outputs: await outputsJson(context.read, dust, at, page),
     nextCursor: rows.length > limit && last !== undefined ? encodeOutputsCursor({ a: input.address, h: at, k: [...createdKey(last)] }) : null,
   };
 }
@@ -96,7 +107,7 @@ export async function selectOutputs(prefix: string, input: OutputsRequest, conte
  * own index, with none to skip. A client keeps one row per `intentHash` and `outputNo`, so the second copy replaces
  * the first with the same values; a client that counts or lists an answer's rows drops the repeats first.
  */
-export async function selectChanges(prefix: string, input: ChangesRequest, context: RouteContext): Promise<OutputsResponse> {
+export async function selectChanges(prefix: string, dust: boolean, input: ChangesRequest, context: RouteContext): Promise<OutputsResponse> {
   const limit = input.limit ?? DEFAULT_LIMIT;
   const cursor = input.cursor === undefined ? undefined : changesCursors.decode(input.cursor);
   if (cursor !== undefined && (cursor.a !== input.address || cursor.s !== input.since)) {
@@ -113,7 +124,7 @@ export async function selectChanges(prefix: string, input: ChangesRequest, conte
     if (created.length > limit) {
       const rows = created.slice(0, limit);
       const last = rows.at(-1) as OutputRow;
-      return { height: at, hash, outputs: rows.map(outputJson), nextCursor: encodeChangesCursor({ ...bound, p: "created", k: [...createdKey(last)] }) };
+      return { height: at, hash, outputs: await outputsJson(context.read, dust, at, rows), nextCursor: encodeChangesCursor({ ...bound, p: "created", k: [...createdKey(last)] }) };
     }
     page.push(...created);
   }
@@ -126,7 +137,7 @@ export async function selectChanges(prefix: string, input: ChangesRequest, conte
   return {
     height: at,
     hash,
-    outputs: page.map(outputJson),
+    outputs: await outputsJson(context.read, dust, at, page),
     nextCursor: spent.length > room ? encodeChangesCursor({ ...bound, p: "spent", k: lastSpent === undefined ? null : [...spentKey(lastSpent)] }) : null,
   };
 }

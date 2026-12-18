@@ -4,7 +4,8 @@
  * core from `on-start-api` (`api.route`); `http` only says where HTTP serves each, under `/mod-unshielded`.
  *
  * They are made for one network: {@link routesOf} takes the prefix of its unshielded addresses (`mn_addr`,
- * `mn_addr_preprod`, …), which each route's input schema checks its `address` against.
+ * `mn_addr_preprod`, …), which each route's input schema checks its `address` against, and whether
+ * `core-dust-generations` runs, without which each row's `registeredForDustGeneration` is null.
  */
 
 import { defineRoute } from "../../modules/route.js";
@@ -12,7 +13,7 @@ import { selectChanges, selectOutputs } from "./handlers.js";
 import { changesRequest, OutputsResponse, outputsRequest } from "./schemas.js";
 
 /** The module's routes on the network whose unshielded addresses have `prefix`. */
-export function routesOf(prefix: string) {
+export function routesOf(prefix: string, dust = false) {
   /** `mod-unshielded.getOutputs`, over HTTP `GET /mod-unshielded/v1/outputs`, its input in the query. */
   const getOutputs = defineRoute({
     name: "getOutputs",
@@ -20,7 +21,7 @@ export function routesOf(prefix: string) {
     input: outputsRequest(prefix),
     output: OutputsResponse,
     http: { method: "GET", path: "/v1/outputs" },
-    handle: (input, context) => selectOutputs(prefix, input, context),
+    handle: (input, context) => selectOutputs(prefix, dust, input, context),
   });
 
   /** `mod-unshielded.getChanges`, over HTTP `GET /mod-unshielded/v1/changes`, its input in the query. */
@@ -31,7 +32,7 @@ export function routesOf(prefix: string) {
     input: changesRequest(prefix),
     output: OutputsResponse,
     http: { method: "GET", path: "/v1/changes" },
-    handle: (input, context) => selectChanges(prefix, input, context),
+    handle: (input, context) => selectChanges(prefix, dust, input, context),
   });
 
   return { getOutputs, getChanges } as const;

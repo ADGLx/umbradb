@@ -95,10 +95,10 @@ Both routes answer the same shape.
   "outputs": [
     { "intentHash": "0x…", "outputNo": 0, "tokenType": "0x00…00", "value": "1000000",
       "height": "3650112", "txIndex": 1, "blockTime": "2026-11-28T09:12:36Z",
-      "spentHeight": "3672993", "spentTxIndex": 0 },
+      "spentHeight": "3672993", "spentTxIndex": 0, "registeredForDustGeneration": true },
     { "intentHash": "0x…", "outputNo": 1, "tokenType": "0x00…00", "value": "400000",
       "height": "3672993", "txIndex": 0, "blockTime": "2026-12-02T14:03:12Z",
-      "spentHeight": null, "spentTxIndex": null }
+      "spentHeight": null, "spentTxIndex": null, "registeredForDustGeneration": false }
   ],
   "nextCursor": null
 }
@@ -112,6 +112,12 @@ Both routes answer the same shape.
   time, RFC 3339 in UTC, with milliseconds when it has any.
 - `spentHeight`, `spentTxIndex`: the block and the transaction that spent it; both `null` while it is unspent at the
   answer's `height`.
+- `registeredForDustGeneration`: whether the output generates Dust: `true` when the ledger 9 Dust state holds a
+  generation record for it (`core-dust-generations` stored a first coin whose initial nonce is the output's,
+  `dustInitialNonce(outputNo, intentHash)`). Only a NIGHT output can be `true`, and an output created under ledger 8 is
+  `false`, as on midnight-indexer. A fork that wipes the Dust state stops every earlier record generating: after it,
+  an output created before it is `false`, as it is on midnight-indexer. It is `null` on a server that does not run `core-dust-generations`. With that
+  module, `mod-unshielded` adds an index on `core_dust_generations.first_coins (initial_nonce)`.
 - `nextCursor`: opaque text to send as `cursor` for the next page; `null` on the last page. An address with no row
   answers an empty `outputs`.
 
@@ -140,14 +146,16 @@ another form is accepted and matches no message.
 ← { "type": "height", "height": "3672993", "hash": "0x…", "messages": [
     { "topic": "mod-unshielded.changes", "value": {
         "address": "mn_addr_preprod1q…7k",
-        "spent":   [{ "intentHash": "0x…", "outputNo": 0, "tokenType": "0x00…00", "value": "1000000", "txIndex": 0 }],
-        "created": [{ "intentHash": "0x…", "outputNo": 1, "tokenType": "0x00…00", "value": "400000", "txIndex": 0 }] } } ] }
+        "spent":   [{ "intentHash": "0x…", "outputNo": 0, "tokenType": "0x00…00", "value": "1000000", "txIndex": 0,
+                     "registeredForDustGeneration": true }],
+        "created": [{ "intentHash": "0x…", "outputNo": 1, "tokenType": "0x00…00", "value": "400000", "txIndex": 0,
+                     "registeredForDustGeneration": false }] } } ] }
 ```
 
 - `spent`: the address's outputs the block spent; `created`: those it created. Each list is in the block's order:
   by transaction, and within one as the ledger applied it. An output created and spent in one block is in both.
   `txIndex` is the transaction that created the row (in `created`) or spent it (in `spent`); the frame's `height` is
-  the block.
+  the block. `registeredForDustGeneration` is as in the routes' answer.
 - A block with no change of a subscription's addresses gives it a frame with no message.
 - `incompleteResponse`: a message carries at most 256 changes. For an address with more in one block, the message
   has `"incompleteResponse": true` and both lists are empty: read `getChanges` with `since` set to the height before
@@ -178,5 +186,4 @@ other than `GET`, 503 `no-committed-height` before the first block commits, 504 
 
 - Balances by token: a wallet sums its unspent rows.
 - Transaction identifiers, paid fees and a transaction's outcome.
-- Whether an output's NIGHT is registered for Dust generation.
 - Private reads by address.

@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { DUST_GENERATIONS_MIGRATIONS } from "../../../src/backbone/core-dust-generations/sql.js";
 import { UNSHIELDED_MIGRATIONS, type UnshieldedBlockChange, writeUnshieldedBlock } from "../../../src/backbone/core-unshielded/index.js";
 import type { Database } from "../../../src/db/api.js";
+import { dustInitialNonce } from "../../../src/features/mod-unshielded/dust.js";
 import { blockTimeText } from "../../../src/features/mod-unshielded/handlers.js";
 import { routesOf } from "../../../src/features/mod-unshielded/routes.js";
 import { DEFAULT_LIMIT, MAX_LIMIT, type Output } from "../../../src/features/mod-unshielded/schemas.js";
@@ -18,6 +20,8 @@ import { BACKENDS } from "../../db/backends.js";
  * - `getChanges`: the outputs created above `since`, then those spent above it, across pages; an output in both is
  *   given twice, the same row;
  * - a pass reads at its first page's height while blocks commit;
+ * - each row's Dust registration: null without `core-dust-generations`, else whether a first coin of the read's Dust
+ *   era has its nonce;
  * - what each input schema and each cursor refuses.
  *
  * The routes are Preprod's: an address is `mn_addr_preprod1…` text over the owner's 32 bytes.
@@ -25,6 +29,7 @@ import { BACKENDS } from "../../db/backends.js";
 
 const PREFIX = "mn_addr_preprod";
 const { getOutputs, getChanges } = routesOf(PREFIX);
+const withDust = routesOf(PREFIX, true);
 /** The owner bytes as a request gives them: the unshielded address text of Preprod. */
 const addr = (owner: Uint8Array): string => encodeUnshieldedAddress(PREFIX, owner);
 
@@ -66,7 +71,10 @@ const timeMs = (height: bigint): bigint => 1_750_000_000_000n + height * 6_000n 
 const SCHEMA = `CREATE SCHEMA core_unshielded;
 ${(UNSHIELDED_MIGRATIONS[0] as { sql: string }).sql}
 CREATE SCHEMA core_block_commit;
-CREATE TABLE core_block_commit.blocks (height bigint PRIMARY KEY, hash bytea NOT NULL, block_time timestamptz NOT NULL);`;
+CREATE TABLE core_block_commit.blocks (height bigint PRIMARY KEY, hash bytea NOT NULL, block_time timestamptz NOT NULL);
+CREATE TABLE core_block_commit.runtimes (height bigint PRIMARY KEY, ledger_version text NOT NULL);
+CREATE SCHEMA core_dust_generations;
+${(DUST_GENERATIONS_MIGRATIONS[0] as { sql: string }).sql}`;
 
 describe("a block's time in an answer", () => {
   it("is RFC 3339 in UTC, with milliseconds only when it has any", () => {
@@ -111,7 +119,7 @@ describe.each(BACKENDS)("mod-unshielded's routes on $name", (backend) => {
       const answer = await route.handle(route.input.parse(input) as never, { read, height: at, hash: blockHash(at), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => {} });
       return z.encode(route.output, answer) as { height: string; hash: string; outputs: Record<string, unknown>[]; nextCursor: string | null };
     });
-  const row = (output: UnshieldedBlockChange, height: bigint, spent: [string, number] | null = null) => ({
+  const row = (output: UnshieldedBlockChange, height: bigint, spent: [string, number] | null = null, dust: boolean | null = null) => ({
     intentHash: hex(output.intentHash),
     outputNo: output.outputNo,
     tokenType: hex(output.tokenType),
@@ -121,6 +129,7 @@ describe.each(BACKENDS)("mod-unshielded's routes on $name", (backend) => {
     blockTime: blockTimeText(timeMs(height)),
     spentHeight: spent === null ? null : spent[0],
     spentTxIndex: spent === null ? null : spent[1],
+    registeredForDustGeneration: dust,
   });
   /** Every page of a pass, by following the cursors. */
   async function pages(db: Database, route: Route, input: Record<string, unknown>, at = 120n) {
@@ -247,6 +256,49 @@ describe.each(BACKENDS)("mod-unshielded's routes on $name", (backend) => {
     });
   });
 
+  /** Stores the ledger version of each run of the chain, and first coins for o1 (created at 90, spent at 120) and o5 (at 120). */
+  async function dustChain(db: Database, runs: readonly (readonly [bigint, string])[]): Promise<void> {
+    await db.transaction(async (tx) => {
+      for (const [height, ledger] of runs) await tx.execute("INSERT INTO core_block_commit.runtimes (height, ledger_version) VALUES ($1, $2)", [height, ledger]);
+      for (const [index, [output, height]] of ([[o1, 90n], [o5, 120n]] as const).entries()) {
+        await tx.execute(
+          `INSERT INTO core_dust_generations.first_coins (height, tx_index, event_index, logical_segment, physical_segment, initial_value, owner,
+             nonce, initial_nonce, creation_time, commitment_index, commitment, generation_index, night_value, generation_leaf)
+           VALUES ($1, $2, 0, 0, 0, 0, $3, $3, $4, 0, $5, $3, $5, $6, $3)`,
+          [height, output.txIndex, hash(0x99), dustInitialNonce(output.intentHash, output.outputNo), BigInt(index), output.value],
+        );
+      }
+    });
+  }
+
+  it("with core-dust-generations, flags each row whose Dust initial nonce has a first coin, and no other", async () => {
+    await withChain(120n, async (db) => {
+      await dustChain(db, [[90n, "v9"]]);
+      expect((await ask(db, withDust.getOutputs, { address: addr(K) })).outputs).toEqual([
+        row(o1, 90n, ["120", 0], true), row(o2, 90n, ["95", 0], false), row(o3, 95n, null, false), row(o4, 110n, null, false),
+        row(o6, 115n, ["120", 4], false), row(o5, 120n, null, true),
+      ]);
+      // Both parts of getChanges carry it: o5 created above since, o1 spent above it.
+      expect((await ask(db, withDust.getChanges, { address: addr(K), since: "115" })).outputs).toEqual([
+        row(o5, 120n, null, true), row(o1, 90n, ["120", 0], true), row(o6, 115n, ["120", 4], false),
+      ]);
+      // The routes made without the module give null, whatever is stored.
+      expect((await ask(db, getOutputs, { address: addr(K) })).outputs.map((output) => output.registeredForDustGeneration)).toEqual(Array(6).fill(null));
+    });
+  });
+
+  it("counts only first coins of the read's Dust era: one stored before a fork that wipes the Dust state flags nothing after it", async () => {
+    await withChain(120n, async (db) => {
+      // Ledger 8 to 9 wipes the Dust state: the era read at 120 starts at 110, and o1's first coin is at 90.
+      await dustChain(db, [[90n, "v8"], [110n, "v9"]]);
+      const flags = async (at: bigint) =>
+        (await ask(db, withDust.getOutputs, { address: addr(K) }, at)).outputs.map((output) => [output.intentHash, output.registeredForDustGeneration]);
+      expect(await flags(120n)).toEqual([[hex(o1.intentHash), false], [hex(o2.intentHash), false], [hex(o3.intentHash), false], [hex(o4.intentHash), false], [hex(o6.intentHash), false], [hex(o5.intentHash), true]]);
+      // Read in its own era, before the fork, it counts.
+      expect((await flags(95n))[0]).toEqual([hex(o1.intentHash), true]);
+    });
+  });
+
   it("refuses a since above the committed height, and a cursor of another address, another since, the other route or a height not committed", async () => {
     await withChain(120n, async (db) => {
       const refused = async (route: Route, input: Record<string, unknown>, at = 120n): Promise<RouteError> => {
@@ -306,7 +358,7 @@ describe("mod-unshielded's input schemas", () => {
   it("write an answer's value and heights as digits in a string, and refuse a row of another shape", () => {
     const output: Output = {
       intentHash: hex(hash(1)), outputNo: 0, tokenType: hex(NIGHT), value: 340282366920938463463374607431768211455n, height: 3_650_112n, txIndex: 1,
-      blockTime: "2026-11-28T09:12:36Z", spentHeight: null, spentTxIndex: null,
+      blockTime: "2026-11-28T09:12:36Z", spentHeight: null, spentTxIndex: null, registeredForDustGeneration: true,
     };
     const answer = { height: 3_705_915n, hash: hex(hash(2)), outputs: [output], nextCursor: null };
     expect(z.encode(getOutputs.output, answer)).toEqual({

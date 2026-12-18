@@ -88,6 +88,8 @@ export const Output = z.strictObject({
   blockTime: z.string(),
   spentHeight: height().nullable(),
   spentTxIndex: count().nullable(),
+  /** Whether it is registered for Dust generation; null where `core-dust-generations` does not run. */
+  registeredForDustGeneration: z.boolean().nullable(),
 });
 export type Output = z.output<typeof Output>;
 
@@ -134,6 +136,8 @@ export const ChangeRow = z.strictObject({
   tokenType: bytes32(),
   value: value(),
   txIndex: count(),
+  /** Whether it is registered for Dust generation; null where `core-dust-generations` does not run. */
+  registeredForDustGeneration: z.boolean().nullable(),
 });
 export type ChangeRow = z.output<typeof ChangeRow>;
 
