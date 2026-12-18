@@ -6,6 +6,10 @@
  *
  * - **A transaction by hash** is every stored transaction with that hash, by height then index: a hash may name two
  *   (Preprod holds one 86-byte transaction at heights 232,486 and 232,495), and none is an empty list.
+ * - **A transaction by identifier** is every stored transaction with that identifier, by height then index, through
+ *   `core-tx-identifiers`' table: a transaction merged with another keeps its identifiers but not its hash. Where no
+ *   part provides `tx-identifiers` the lookup is refused, and below that module's start nothing is found. Each
+ *   transaction answered gives its identifiers, null at a height the module did not run at.
  * - **A block** by height or by hash: its header (the parent hash is the hash at the height below, block S's the one
  *   `core_chain.identity` holds) and its transactions by index.
  * - **The head** is the read's committed block: its height, hash, time and protocol version.
@@ -20,17 +24,22 @@
 
 import { parentHashAt } from "../../backbone/core-block-commit/sql.js";
 import type { ContractStateReader } from "../../backbone/core-contract-states/read.js";
+import { CORE_TX_IDENTIFIERS_ID, TX_IDENTIFIERS_ITEM } from "../../backbone/core-tx-identifiers/core-tx-identifiers.js";
 import { invalidRequest, type RouteContext, RouteError } from "../../modules/route.js";
 import type { BlockRecord, BlockRequest, BlockResponse, BlockTransaction, HeadResponse, SegmentResult, TransactionRequest, TransactionResponse } from "./schemas.js";
+import { activeHeights } from "./parts.js";
 import {
   type BlockRow,
   blockAt,
   blockByHash,
+  identifiersOf,
+  type LocatedTransactionRow,
   type SegmentRow,
   segmentsAt,
-  segmentsByHash,
+  segmentsOf,
   transactionsAt,
   transactionsByHash,
+  transactionsByIdentifier,
 } from "./sql.js";
 
 /** What the routes are made for, from the module's process context. */
@@ -86,24 +95,59 @@ function segmentsByTransaction(rows: readonly SegmentRow[]): Map<string, Segment
   return out;
 }
 
-/** The handler of `getTransaction`: every stored transaction with the hash, at or below the read's height. */
+/** The refusal of an identifier lookup on an instance that stores no identifiers. */
+const noIdentifiers = (): RouteError =>
+  new RouteError("failed-precondition", "identifiers-unavailable", `identifier: needs the core module ${CORE_TX_IDENTIFIERS_ID}, which this instance does not run`);
+
+/**
+ * The handler of `getTransaction`: every stored transaction with the hash or the identifier, exactly one of them, at
+ * or below the read's height. An identifier is refused `identifiers-unavailable` where no part provides
+ * `tx-identifiers`.
+ */
 export async function selectTransaction(options: ChainRouteOptions, input: TransactionRequest, { read, height }: RouteContext): Promise<TransactionResponse> {
-  const txHash = bytesOf(input.hash);
-  const rows = await transactionsByHash(read, txHash, height);
-  const segments = options.segments && rows.length > 0 ? segmentsByTransaction(await segmentsByHash(read, txHash, height)) : undefined;
+  if ((input.hash === undefined) === (input.identifier === undefined)) throw invalidRequest("give exactly one of hash and identifier");
+  const withIdentifiers = options.provided(TX_IDENTIFIERS_ITEM);
+  if (input.identifier !== undefined && !withIdentifiers) throw noIdentifiers();
+  const rows =
+    input.hash !== undefined
+      ? await transactionsByHash(read, bytesOf(input.hash), height)
+      : await transactionsByIdentifier(read, bytesOf(input.identifier as string), height);
+  const segments = options.segments && rows.length > 0 ? segmentsByTransaction(await segmentsOf(read, rows)) : undefined;
+  const identifiers = withIdentifiers && rows.length > 0 ? await identifiersByTransaction(read, rows) : undefined;
   return {
-    transactions: rows.map((row) => ({
-      height: row.height,
-      txIndex: row.txIndex,
-      blockHash: hex0x(row.blockHash),
-      blockTime: blockTimeText(row.blockTimeMs),
-      protocolVersion: protocolVersionOf({ height: row.height, specVersion: row.specVersion }),
-      kind: row.kind,
-      size: row.size,
-      outcome: row.outcome,
-      segments: segments === undefined ? null : (segments.get(`${row.height}:${row.txIndex}`) ?? []),
-    })),
+    transactions: rows.map((row) => {
+      const key = `${row.height}:${row.txIndex}`;
+      return {
+        hash: hex0x(row.txHash),
+        height: row.height,
+        txIndex: row.txIndex,
+        blockHash: hex0x(row.blockHash),
+        blockTime: blockTimeText(row.blockTimeMs),
+        protocolVersion: protocolVersionOf({ height: row.height, specVersion: row.specVersion }),
+        kind: row.kind,
+        size: row.size,
+        outcome: row.outcome,
+        segments: segments === undefined ? null : (segments.get(key) ?? []),
+        identifiers: identifiers === undefined || !identifiers.active(row.height) ? null : (identifiers.byKey.get(key) ?? []),
+      };
+    }),
   };
+}
+
+/**
+ * The identifiers of `rows`, `<height>:<index>` → hex in the ledger's order, and the heights at which
+ * `core-tx-identifiers` ran: a transaction at another height has none stored, which is not none at all.
+ */
+async function identifiersByTransaction(read: RouteContext["read"], rows: readonly LocatedTransactionRow[]) {
+  const active = await activeHeights(read, TX_IDENTIFIERS_ITEM);
+  const byKey = new Map<string, string[]>();
+  for (const row of await identifiersOf(read, rows)) {
+    const key = `${row.height}:${row.txIndex}`;
+    let list = byKey.get(key);
+    if (list === undefined) byKey.set(key, (list = []));
+    list.push(hex0x(row.identifier));
+  }
+  return { active, byKey };
 }
 
 /** The whole answer for a stored block: its parent hash, its transactions and their segments. */

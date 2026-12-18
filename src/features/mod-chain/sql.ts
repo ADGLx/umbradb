@@ -1,7 +1,8 @@
 /**
  * The statements of `mod-chain`'s routes: reads of `core_block_parsed.transactions` (`core-block-parsed`'s table item
  * `block-parsed`), `core_block_commit.blocks` and `runtimes` (`core-block-commit`'s `blocks`), and, where a part
- * provides it, `core_ledger_state.segment_results` (`core-ledger-state`'s `segment-results`).
+ * provides it, `core_ledger_state.segment_results` (`core-ledger-state`'s `segment-results`) and
+ * `core_tx_identifiers.identifiers` (`core-tx-identifiers`' `tx-identifiers`).
  *
  * `getBlocks` reads a span of heights with one statement per table, on each table's primary key or an index the module
  * declares, and the configuration history (`core_chain.config`) for the heights at which the core modules of the parts
@@ -82,6 +83,44 @@ export async function transactionsByHash(read: Read, hash: Uint8Array, at: bigin
   }));
 }
 
+/** The lookup by identifier, through `core_tx_identifiers.identifiers (identifier)`. $1: the identifier; $2: the read's height. */
+export const TRANSACTIONS_BY_IDENTIFIER_SQL = `SELECT t.height::text AS height, t.tx_index, t.tx_hash, t.kind, t.size, t.outcome, b.hash AS block_hash,
+       ${BLOCK_TIME_MS}, ${specVersionAt("t")}
+  FROM core_block_parsed.transactions t JOIN core_block_commit.blocks b ON b.height = t.height
+ WHERE (t.height, t.tx_index) IN (SELECT i.height, i.tx_index FROM core_tx_identifiers.identifiers i
+                                   WHERE i.identifier = $1 AND i.height <= $2::bigint)
+ ORDER BY t.height, t.tx_index`;
+
+/** Every stored transaction with the identifier `identifier`, at or below `at`, by height then index. Needs `tx-identifiers`. */
+export async function transactionsByIdentifier(read: Read, identifier: Uint8Array, at: bigint): Promise<LocatedTransactionRow[]> {
+  return (await read.query(TRANSACTIONS_BY_IDENTIFIER_SQL, [identifier, at])).map((row) => ({
+    ...transactionOf(row),
+    blockHash: row.block_hash as Uint8Array,
+    blockTimeMs: BigInt(row.block_time_ms as string),
+    specVersion: specVersionOf(row.spec_version),
+  }));
+}
+
+/** One identifier of a stored transaction. */
+export interface IdentifierRow {
+  readonly height: bigint;
+  readonly txIndex: number;
+  readonly identifier: Uint8Array;
+}
+
+// $1: the heights; $2: the indexes, pairwise.
+const IDENTIFIERS_OF_SQL = `SELECT i.height::text AS height, i.tx_index, i.identifier
+  FROM core_tx_identifiers.identifiers i
+  JOIN unnest($1::bigint[], $2::integer[]) AS k (height, tx_index) ON i.height = k.height AND i.tx_index = k.tx_index
+ ORDER BY i.height, i.tx_index, i.seq`;
+
+/** The identifiers of the transactions at `keys`, in the ledger's order. Needs `tx-identifiers`. */
+export async function identifiersOf(read: Read, keys: readonly { readonly height: bigint; readonly txIndex: number }[]): Promise<IdentifierRow[]> {
+  if (keys.length === 0) return [];
+  const rows = await read.query(IDENTIFIERS_OF_SQL, [keys.map((key) => key.height), keys.map((key) => key.txIndex)]);
+  return rows.map((row) => ({ height: BigInt(row.height as string), txIndex: Number(row.tx_index), identifier: row.identifier as Uint8Array }));
+}
+
 const segmentOf = (row: Record<string, unknown>): SegmentRow => ({
   height: BigInt(row.height as string),
   txIndex: Number(row.tx_index),
@@ -89,16 +128,16 @@ const segmentOf = (row: Record<string, unknown>): SegmentRow => ({
   success: row.success === true,
 });
 
-// $1: the hash; $2: the read's height.
-const SEGMENTS_BY_HASH_SQL = `SELECT s.height::text AS height, s.tx_index, s.segment, s.success
-  FROM core_block_parsed.transactions t
-  JOIN core_ledger_state.segment_results s ON s.height = t.height AND s.tx_index = t.tx_index
- WHERE t.tx_hash = $1 AND t.height <= $2::bigint
+// $1: the heights; $2: the indexes, pairwise.
+const SEGMENTS_OF_SQL = `SELECT s.height::text AS height, s.tx_index, s.segment, s.success
+  FROM core_ledger_state.segment_results s
+  JOIN unnest($1::bigint[], $2::integer[]) AS k (height, tx_index) ON s.height = k.height AND s.tx_index = k.tx_index
  ORDER BY s.height, s.tx_index, s.segment`;
 
-/** The segment results of every transaction whose hash is `hash`, at or below `at`. Needs `segment-results`. */
-export async function segmentsByHash(read: Read, hash: Uint8Array, at: bigint): Promise<SegmentRow[]> {
-  return (await read.query(SEGMENTS_BY_HASH_SQL, [hash, at])).map(segmentOf);
+/** The segment results of the transactions at `keys`. Needs `segment-results`. */
+export async function segmentsOf(read: Read, keys: readonly { readonly height: bigint; readonly txIndex: number }[]): Promise<SegmentRow[]> {
+  if (keys.length === 0) return [];
+  return (await read.query(SEGMENTS_OF_SQL, [keys.map((key) => key.height), keys.map((key) => key.txIndex)])).map(segmentOf);
 }
 
 const blockOf = (row: Record<string, unknown>): BlockRow => ({

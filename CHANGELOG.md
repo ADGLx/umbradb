@@ -35,6 +35,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 - The four vendored ledger packages are rebuilt with one more patch each, which gives a claim's output hash
   (`claimIntentHash`; it reads and changes nothing), so their identities change again. `ParsedTransaction` has a new
   required field, `unshielded`.
+- `ParsedTransaction` has a new required field, `identifiers`: the transaction's `Transaction.identifiers()` as bytes,
+  `[]` for a system transaction, or `{ unread }` with why they were not read.
 - `core-contract-logs-full` and `core-contract-logs-fast` are one module, `core-contract-logs` (`CORE_CONTRACT_LOGS`,
   in place of `CORE_CONTRACT_LOGS_FULL` and `CORE_CONTRACT_LOGS_FAST`), which may use `vm-logs`: with
   `core-ledger-state` it stores the ledger's logs, and without it reads them from the transcripts and starts at any
@@ -96,6 +98,13 @@ adheres to [Semantic Versioning](https://semver.org/).
   operations before each `log`.
 
 ### Added
+- Transaction lookup by identifier. The core module `core-tx-identifiers` (`CORE_TX_IDENTIFIERS`, off by default, may
+  start at any height) stores each transaction's identifiers (`Transaction.identifiers()`, read by the ledger adapter
+  into `ParsedTransaction.identifiers`) in `core_tx_identifiers.identifiers`, indexed by identifier.
+  `mod-chain`'s `getTransaction` takes `?identifier=` as well as `?hash=`, exactly one, and finds a transaction merged
+  with another, whose hash changed; without the module that lookup is refused `identifiers-unavailable`. Each
+  transaction it answers gains `hash` and `identifiers` (null where the module did not run at its height)
+  ([docs/mod-chain.md](docs/mod-chain.md)).
 - `mod-chain` (`MOD_CHAIN`, a feature module without state): `GET /mod-chain/v1/transaction?hash=` (every stored
   transaction with a hash, by height, with its block, protocol version, kind, size, outcome and segment results),
   `GET /mod-chain/v1/block?height=` or `?hash=` (a block's header and transactions) and `GET /mod-chain/v1/head`

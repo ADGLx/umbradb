@@ -38,8 +38,8 @@ const logsProvider = (id: string, migrations: Migrations) =>
     migrations: migrations.map(({ id: migration, sql }) => ({ id: migration, sql })),
   });
 
-/** The item's migrations as the earlier modules' builds had them. */
-const EARLIER_MIGRATIONS: Migrations = CONTRACT_LOGS_MIGRATIONS.map(({ id, sql }) => ({
+/** The item's migrations as the earlier modules' builds had them: `001` and `002`, before `003` existed. */
+const EARLIER_MIGRATIONS: Migrations = CONTRACT_LOGS_MIGRATIONS.filter(({ id }) => id === "001" || id === "002").map(({ id, sql }) => ({
   id,
   sql: sql.replace("'not-a-literal', 'conditional')", "'not-a-literal', 'conditional', 'partial-transaction')"),
 }));

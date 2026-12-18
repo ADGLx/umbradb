@@ -535,6 +535,7 @@ counts and queue (after a restart, for one).
 | `chain-events` | `core-chain-events` | both | `on-fetch` | `System::Events`; the `core_chain_events` tables (below) |
 | `block-parsed` | `core-block-parsed` | both | `on-parse` | transactions, outcomes; `core_block_parsed.transactions` |
 | `tx-results` | `core-tx-results` | block | `on-parse` | one outcome each, `block-parsed`'s; no table of its own |
+| `tx-identifiers` | `core-tx-identifiers` | table | any read | `core_tx_identifiers.identifiers`: each transaction's identifiers |
 | `digest-tables` | `core-digest` | table | any read | each table's digest per height; `core_digest.tables` |
 
 - **Enabling the core modules.** `core-block-fetch`, `core-block-commit` and `core-digest` always run. The others run
@@ -564,8 +565,13 @@ counts and queue (after a restart, for one).
   other with `chain-event-shape` (its details: `height`, `eventIndex` and `event` as `Pallet::Name`).
 - **`block-parsed`** is `{ ledger, transactions }`, in the order the ledger applied them; each transaction (the
   package's `ParsedTransaction` type) has `index`, `hash`, `kind` (`regular` or `system`), `size`, `bytes`,
-  `segments` (each one's calls and deploys) and `unshielded` (its unshielded changes, §9), where the chain put it
+  `segments` (each one's calls and deploys), `unshielded` (its unshielded changes, §9) and `identifiers` (the
+  ledger's `Transaction.identifiers()` as bytes, `[]` for a system transaction, or `{ unread }`), where the chain put it
   (`phase`, `phaseIndex`, `eventIndex`: null at block 0) and its `outcome`. Use these; do not parse the bytes again.
+- **`tx-identifiers`**: `core-tx-identifiers` (needs `core-block-parsed`; any start height) stores one row of
+  `core_tx_identifiers.identifiers` per identifier: `height`, `tx_index`, `seq` (its place in the ledger's list) and
+  `identifier`, indexed by `identifier` (not unique: a transaction merged with another keeps its identifiers). It
+  refuses a block whose identifiers the adapter did not read.
 - **`tx-results`** is `success`, `partial` or `failure` per transaction, `block-parsed`'s outcomes in its order; which
   segment failed is in `segment-results` (§9). A block whose events do not account for its transactions halts
   processing.

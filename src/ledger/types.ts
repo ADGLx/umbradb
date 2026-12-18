@@ -478,6 +478,14 @@ export interface UnreadUnshieldedChanges {
   readonly unread: string;
 }
 
+/**
+ * A transaction's identifiers the adapter did not read, and why. Parsing the block does not fail on it; a module that
+ * stores the identifiers refuses the block with the reason.
+ */
+export interface UnreadIdentifiers {
+  readonly unread: string;
+}
+
 /** What modules on the main thread receive as `block-parsed`: plain, structured-cloneable data. */
 export interface ParsedTransaction {
   /** Application order. */
@@ -500,6 +508,11 @@ export interface ParsedTransaction {
    * none. When a field is not in the form the adapter reads, {@link UnreadUnshieldedChanges} with the reason.
    */
   unshielded: readonly UnshieldedChange[] | UnreadUnshieldedChanges;
+  /**
+   * Its identifiers, in the package's order (`Transaction.identifiers()`): one per offer's binding commitment, kept
+   * when the transaction is merged with another, unlike its hash. A system transaction has none.
+   */
+  identifiers: readonly Uint8Array[] | UnreadIdentifiers;
 }
 
 /**

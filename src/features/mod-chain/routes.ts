@@ -23,11 +23,11 @@ import {
 
 /** The module's routes for `options`. */
 export function routesOf(options: ChainRouteOptions) {
-  /** `mod-chain.getTransaction`, over HTTP `GET /mod-chain/v1/transaction?hash=`. */
+  /** `mod-chain.getTransaction`, over HTTP `GET /mod-chain/v1/transaction?hash=` or `?identifier=`. */
   const getTransaction = defineRoute({
     name: "getTransaction",
     description:
-      "Every stored transaction with a hash, by height then index, each with its block, protocol version, kind, size, outcome and segment results; an empty list when none is stored.",
+      "Every stored transaction with a hash or an identifier (exactly one), by height then index, each with its hash, block, protocol version, kind, size, outcome, segment results and identifiers; an empty list when none is stored. A lookup by identifier needs core-tx-identifiers.",
     input: TransactionRequest,
     output: TransactionResponse,
     http: { method: "GET", path: "/v1/transaction" },

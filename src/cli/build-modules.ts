@@ -19,7 +19,7 @@
  * - The core modules, each off unless a configuration enables it, in the fixed order of the core modules:
  *   `core-chain-events`, `core-block-parsed`, `core-tx-results`, `core-ledger-state`, `core-contract-states`,
  *   `core-contract-tx-states`, `core-contract-logs`, `core-dust-generations`,
- *   `core-dust-spends`, `core-ledger-parameters` and `core-unshielded`.
+ *   `core-dust-spends`, `core-ledger-parameters`, `core-unshielded` and `core-tx-identifiers`.
  */
 
 import { CORE_BLOCK_COMMIT } from "../backbone/core-block-commit/core-block-commit.js";
@@ -38,6 +38,7 @@ import { CORE_HEALTH } from "../backbone/core-health/core-health.js";
 import { CORE_LEDGER_PARAMETERS } from "../backbone/core-ledger-parameters/core-ledger-parameters.js";
 import { CORE_LEDGER_STATE } from "../backbone/core-ledger-state/core-ledger-state.js";
 import { CORE_STATUS } from "../backbone/core-status/core-status.js";
+import { CORE_TX_IDENTIFIERS } from "../backbone/core-tx-identifiers/core-tx-identifiers.js";
 import { CORE_TX_RESULTS } from "../backbone/core-tx-results/core-tx-results.js";
 import { CORE_UNSHIELDED } from "../backbone/core-unshielded/core-unshielded.js";
 import type { ModuleDeclaration } from "../modules/declaration.js";
@@ -67,6 +68,7 @@ export const CORE_MODULES: readonly ModuleDeclaration[] = Object.freeze([
   CORE_DUST_SPENDS,
   CORE_LEDGER_PARAMETERS,
   CORE_UNSHIELDED,
+  CORE_TX_IDENTIFIERS,
 ]);
 
 /**

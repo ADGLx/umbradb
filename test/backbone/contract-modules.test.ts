@@ -102,7 +102,7 @@ describe("core-contract-logs's transcript literal rule (a literal pushed by the 
     expect(logReadsOf([op("branch", {}), push(1), "log"])).toEqual([{ op: 2, read: literalAt([op("branch", {}), push(1), "log"], 2) }]);
   });
 
-  it("takes time linear in the program's length (FR-008): 10,000 logs in at most 15 times the time of 1,000", () => {
+  it("takes time linear in the program's length (FR-008): 100,000 logs in at most 15 times the time of 10,000", () => {
     const program = (logs: number) => [op("branch", { skip: 0 }), ...Array.from({ length: logs }, () => [push(1), "log"]).flat()];
     const fastest = (p: unknown[]) => {
       let best = Infinity;
@@ -113,8 +113,9 @@ describe("core-contract-logs's transcript literal rule (a literal pushed by the 
       }
       return best;
     };
-    const small = program(1_000);
-    const large = program(10_000);
+    // Large enough that each run takes milliseconds, so runner noise does not swing the ratio.
+    const small = program(10_000);
+    const large = program(100_000);
     fastest(large); // warm-up
     expect(fastest(large) / fastest(small)).toBeLessThanOrEqual(15);
     // Control: literalAt at each log (the scan before FR-008) grows with the square of the length and fails the bound.
@@ -341,6 +342,7 @@ const tx = (index: number): BlockTransaction => ({
   bytes: Uint8Array.of(index),
   segments: [],
   unshielded: [],
+  identifiers: [],
   phase: "apply-extrinsic",
   phaseIndex: index + 1,
   eventIndex: index,

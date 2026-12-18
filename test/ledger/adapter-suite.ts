@@ -190,7 +190,9 @@ export function describeLedgerPackage(subject: AdapterSubject): void {
         bytes: contract.deploy,
         segments: [{ segment: 1, calls: [], deploys: [{ address: contract.address }], maintains: [] }],
         unshielded: [],
+        identifiers: native.identifiers().map(fromHex),
       });
+      expect((parsed.identifiers as Uint8Array[]).length).toBeGreaterThan(0);
       expect(hex(parsed.hash)).toBe(hex(sha256(contract.deploy)));
       expect(plainEverywhere(parsed)).toBe(true);
       expect(structuredClone(parsed)).toEqual(parsed);
@@ -212,6 +214,12 @@ export function describeLedgerPackage(subject: AdapterSubject): void {
       ]);
       expect(parsed[1]!.segments).toEqual([]);
       expect(parsed[2]!.segments).toEqual([]);
+      // Each regular one's are the package's own, in its order; a system transaction has none.
+      for (const [at, bytes] of [[0, call], [1, zswap]] as const) {
+        const native = adapter.nativeTransaction(bytes) as { identifiers(): string[] };
+        expect(parsed[at]!.identifiers).toEqual(native.identifiers().map(fromHex));
+      }
+      expect(parsed[2]!.identifiers).toEqual([]);
       for (const tx of parsed) {
         expect(plainEverywhere(tx)).toBe(true);
         expect(structuredClone(tx)).toEqual(tx);

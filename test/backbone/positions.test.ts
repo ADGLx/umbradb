@@ -15,6 +15,7 @@ import {
   insertZswapInputs,
   insertZswapOutputs,
 } from "../../src/backbone/core-ledger-state/sql.js";
+import { insertIdentifierRows, TX_IDENTIFIERS_MIGRATIONS } from "../../src/backbone/core-tx-identifiers/index.js";
 import { UNSHIELDED_MIGRATIONS, type UnshieldedBlockChange, writeUnshieldedBlock } from "../../src/backbone/core-unshielded/index.js";
 import { checkedPosition, checkedPositions, MAX_POSITION } from "../../src/backbone/positions.js";
 import type { ChainEvent } from "../../src/backbone/core-chain-events/events.js";
@@ -56,6 +57,7 @@ const SETUP = (
     ["contract_logs", CONTRACT_LOGS_MIGRATIONS],
     ["core_contract_tx_states", CONTRACT_TX_STATES_MIGRATIONS],
     ["core_unshielded", UNSHIELDED_MIGRATIONS],
+    ["core_tx_identifiers", TX_IDENTIFIERS_MIGRATIONS],
   ] as const
 )
   .map(([schema, migrations]) => [`CREATE SCHEMA ${schema};`, ...migrations.map((m) => m.sql)].join("\n"))
@@ -239,6 +241,8 @@ const CASES: readonly PositionCase[] = [
     column: "core_contract_tx_states.states.tx_index",
     write: (tx, h, p) => insertTxStateRows(tx, h, [{ address: BYTES32, txIndex: p, stateKey: BYTES32 }]),
   },
+  { column: "core_tx_identifiers.identifiers.tx_index", write: (tx, h, p) => insertIdentifierRows(tx, h, [{ txIndex: p, seq: 0, identifier: BYTES32 }]) },
+  { column: "core_tx_identifiers.identifiers.seq", write: (tx, h, p) => insertIdentifierRows(tx, h, [{ txIndex: 0, seq: p, identifier: BYTES32 }]) },
   { column: "core_unshielded.outputs.tx_index", write: (tx, h, p) => writeUnshieldedBlock(tx, h, [unshieldedOutput(h, p)]) },
   {
     column: "core_unshielded.outputs.spent_tx_index",

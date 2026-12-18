@@ -40,7 +40,7 @@ describe("mod-chain's declaration", () => {
     expect(MOD_CHAIN).toMatchObject({
       id: "mod-chain",
       requires: ["blocks", "chain-identity", "block-parsed", "chain-events", "config"],
-      mayUse: ["segment-results", "ledger-state", "ledger-events", "contract-states", "contract-tx-states", "unshielded-outputs"],
+      mayUse: ["segment-results", "ledger-state", "ledger-events", "contract-states", "contract-tx-states", "unshielded-outputs", "tx-identifiers"],
       provides: [],
       migrations: [],
       startsMidChain: true,
@@ -189,6 +189,8 @@ describe.each(PROCESS_BACKENDS)("mod-chain in the process on $name", (backend) =
       expect(await refused(`/mod-chain/v1/transaction?hash=${hashOf(22n).slice(2)}`)).toEqual([400, "invalid-request"]);
       expect(await refused(`/mod-chain/v1/transaction?hash=${hashOf(22n).toUpperCase()}`)).toEqual([400, "invalid-request"]);
       expect(await refused("/mod-chain/v1/transaction")).toEqual([400, "invalid-request"]);
+      // This process does not run core-tx-identifiers.
+      expect(await refused(`/mod-chain/v1/transaction?identifier=0x00${hashOf(22n).slice(2)}`)).toEqual([400, "identifiers-unavailable"]);
       expect(await refused("/mod-chain/v1/block")).toEqual([400, "invalid-request"]);
       expect(await refused(`/mod-chain/v1/block?height=22&hash=${hashOf(22n)}`)).toEqual([400, "invalid-request"]);
       expect(await refused("/mod-chain/v1/block?height=25")).toEqual([400, "height-ahead"]);
