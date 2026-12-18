@@ -44,7 +44,7 @@ import { type ContractStateRef, sharedContractStateReader } from "../../backbone
 import { CONTRACT_TX_STATES_ITEM } from "../../backbone/core-contract-tx-states/core-contract-tx-states.js";
 import type { LedgerName } from "../../ledger/types.js";
 import { invalidRequest, type RouteContext, RouteError } from "../../modules/route.js";
-import { blockTimeText, type ChainRouteOptions, hex0x } from "./handlers.js";
+import { blockTimeText, type ChainRouteOptions, hex0x, identifierLookup } from "./handlers.js";
 import { encodeUnshieldedAddress } from "../../helpers/bech32m.js";
 import { activeHeights, coveredEnd, PART_NEEDS, type PartNeed, unservedPart } from "./parts.js";
 import {
@@ -69,6 +69,7 @@ import {
   contractStatesIn,
   type ContractTxStateRow,
   contractTxStatesIn,
+  identifiersIn,
   segmentsIn,
   type TransactionRow,
   transactionsIn,
@@ -332,6 +333,7 @@ export async function selectBlocks(options: ChainRouteOptions, input: BlocksRequ
   if (parentOfFirst === null) throw new Error(`mod-chain: block ${from} has no parent hash stored`);
   const transactions = byHeight(await transactionsIn(read, from, end));
   const segments = options.segments ? byHeight(await segmentsIn(read, from, end)) : undefined;
+  const identifiers = await identifierLookup(options, read, () => identifiersIn(read, from, end));
   const contracts = parts.includes("contracts")
     ? await contractsSpan(options, read, from, end, filter?.map((address) => Uint8Array.from(Buffer.from(address.slice(2), "hex"))))
     : undefined;
@@ -381,6 +383,7 @@ export async function selectBlocks(options: ChainRouteOptions, input: BlocksRequ
         size: row.size,
         outcome: row.outcome,
         segments: segments === undefined ? null : (results.get(row.txIndex) ?? []),
+        identifiers: identifiers(row.height, row.txIndex),
       })),
       ...(part === undefined ? {} : { contracts: part }),
       ...(zswap === undefined ? {} : { zswap: zswap.at(block.height) }),

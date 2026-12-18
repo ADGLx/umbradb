@@ -44,6 +44,10 @@ const identifier = () =>
     .min(4, { error: "expected at least one byte" })
     .describe("a transaction identifier, as the ledger's Transaction.identifiers() gives it: 0x and lowercase hex");
 
+/** A transaction's identifiers; null where `core-tx-identifiers` did not run at its height. */
+const identifiers = () =>
+  z.array(identifier()).nullable().describe("its identifiers, in the ledger's order; null where core-tx-identifiers did not run at its height");
+
 /** `getTransaction`'s input: exactly one of the transaction's hash and one of its identifiers (the handler refuses neither and both). */
 export const TransactionRequest = z.strictObject({
   hash: bytes32().optional().describe("the transaction's hash, 0x and 64 lowercase hex digits; give this or identifier"),
@@ -63,10 +67,7 @@ export const TransactionRecord = z.strictObject({
   size: count(),
   outcome: TransactionOutcome,
   segments: segments(),
-  identifiers: z
-    .array(identifier())
-    .nullable()
-    .describe("its identifiers, in the ledger's order; null where core-tx-identifiers did not run at its height"),
+  identifiers: identifiers(),
 });
 export type TransactionRecord = z.output<typeof TransactionRecord>;
 
@@ -91,6 +92,7 @@ export const BlockTransaction = z.strictObject({
   size: count(),
   outcome: TransactionOutcome,
   segments: segments(),
+  identifiers: identifiers(),
 });
 export type BlockTransaction = z.output<typeof BlockTransaction>;
 

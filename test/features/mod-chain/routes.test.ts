@@ -247,7 +247,7 @@ describe.each(BACKENDS)("mod-chain's routes on $name", (backend) => {
           protocolVersion: SPEC_BEFORE,
           transactions: [0, 1].map((i) => {
             const t = txOf(101n, i);
-            return { hash: hex(t.hash), txIndex: t.index, kind: t.kind, size: t.size, outcome: t.outcome, segments: segmentsOf(t) };
+            return { hash: hex(t.hash), txIndex: t.index, kind: t.kind, size: t.size, outcome: t.outcome, segments: segmentsOf(t), identifiers: t.ids.map(hex) };
           }),
         },
       });
@@ -261,6 +261,16 @@ describe.each(BACKENDS)("mod-chain's routes on $name", (backend) => {
       expect((await ask(db, getBlock, { height: "103" })).block).toMatchObject({ protocolVersion: SPEC_AFTER, parentHash: hex(blockHash(102n)) });
       // The head itself, by height.
       expect((await ask(db, getBlock, { height: "104" })).block).toMatchObject({ height: "104", hash: hex(blockHash(104n)) });
+    });
+  });
+
+  it("getBlock gives each transaction's identifiers, null below core-tx-identifiers' first height and where no part provides tx-identifiers", async () => {
+    await withChain(true, async (db) => {
+      const identifiersAt = async (routes: Routes, height: string) =>
+        (await ask(db, routes.getBlock, { height })).block.transactions.map((t: { identifiers: unknown }) => t.identifiers);
+      expect(await identifiersAt(routesOf(OPTIONS), "100")).toEqual([null]);
+      expect(await identifiersAt(routesOf(OPTIONS), "104")).toEqual([[hex(ID_B), hex(ID_SHARED)]]);
+      expect(await identifiersAt(routesOf({ ...OPTIONS, provided: (item) => item !== TX_IDENTIFIERS_ITEM }), "101")).toEqual([null, null]);
     });
   });
 

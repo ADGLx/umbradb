@@ -11,7 +11,7 @@
  *   part provides `tx-identifiers` the lookup is refused, and below that module's start nothing is found. Each
  *   transaction answered gives its identifiers, null at a height the module did not run at.
  * - **A block** by height or by hash: its header (the parent hash is the hash at the height below, block S's the one
- *   `core_chain.identity` holds) and its transactions by index.
+ *   `core_chain.identity` holds) and its transactions by index, each with its identifiers as `getTransaction` gives them.
  * - **The head** is the read's committed block: its height, hash, time and protocol version.
  *
  * **Segments** are listed where a part provides `segment-results` (`core-ledger-state`), and null otherwise
@@ -32,8 +32,9 @@ import {
   type BlockRow,
   blockAt,
   blockByHash,
+  type IdentifierRow,
+  identifiersIn,
   identifiersOf,
-  type LocatedTransactionRow,
   type SegmentRow,
   segmentsAt,
   segmentsOf,
@@ -113,7 +114,7 @@ export async function selectTransaction(options: ChainRouteOptions, input: Trans
       ? await transactionsByHash(read, bytesOf(input.hash), height)
       : await transactionsByIdentifier(read, bytesOf(input.identifier as string), height);
   const segments = options.segments && rows.length > 0 ? segmentsByTransaction(await segmentsOf(read, rows)) : undefined;
-  const identifiers = withIdentifiers && rows.length > 0 ? await identifiersByTransaction(read, rows) : undefined;
+  const identifiers = await identifierLookup(options, read, rows.length > 0 ? () => identifiersOf(read, rows) : undefined);
   return {
     transactions: rows.map((row) => {
       const key = `${row.height}:${row.txIndex}`;
@@ -128,26 +129,34 @@ export async function selectTransaction(options: ChainRouteOptions, input: Trans
         size: row.size,
         outcome: row.outcome,
         segments: segments === undefined ? null : (segments.get(key) ?? []),
-        identifiers: identifiers === undefined || !identifiers.active(row.height) ? null : (identifiers.byKey.get(key) ?? []),
+        identifiers: identifiers(row.height, row.txIndex),
       };
     }),
   };
 }
 
+/** A transaction's `identifiers` by its height and index. */
+export type IdentifierLookup = (height: bigint, txIndex: number) => string[] | null;
+
 /**
- * The identifiers of `rows`, `<height>:<index>` → hex in the ledger's order, and the heights at which
- * `core-tx-identifiers` ran: a transaction at another height has none stored, which is not none at all.
+ * The `identifiers` of the transactions `load` reads the rows of: null at a height `core-tx-identifiers` did not run at
+ * (none stored there is not none at all), and everywhere when no part provides `tx-identifiers` or there is no `load`.
  */
-async function identifiersByTransaction(read: RouteContext["read"], rows: readonly LocatedTransactionRow[]) {
+export async function identifierLookup(
+  options: Pick<ChainRouteOptions, "provided">,
+  read: RouteContext["read"],
+  load: (() => Promise<readonly IdentifierRow[]>) | undefined,
+): Promise<IdentifierLookup> {
+  if (load === undefined || !options.provided(TX_IDENTIFIERS_ITEM)) return () => null;
   const active = await activeHeights(read, TX_IDENTIFIERS_ITEM);
   const byKey = new Map<string, string[]>();
-  for (const row of await identifiersOf(read, rows)) {
+  for (const row of await load()) {
     const key = `${row.height}:${row.txIndex}`;
     let list = byKey.get(key);
     if (list === undefined) byKey.set(key, (list = []));
     list.push(hex0x(row.identifier));
   }
-  return { active, byKey };
+  return (height, txIndex) => (active(height) ? (byKey.get(`${height}:${txIndex}`) ?? []) : null);
 }
 
 /** The whole answer for a stored block: its parent hash, its transactions and their segments. */
@@ -160,6 +169,7 @@ async function blockRecord(options: ChainRouteOptions, block: BlockRow, { read }
     transactions = null;
   } else {
     const segments = options.segments && rows.length > 0 ? segmentsByTransaction(await segmentsAt(read, block.height)) : undefined;
+    const identifiers = await identifierLookup(options, read, rows.length > 0 ? () => identifiersIn(read, block.height, block.height) : undefined);
     transactions = rows.map((row) => ({
       hash: hex0x(row.txHash),
       txIndex: row.txIndex,
@@ -167,6 +177,7 @@ async function blockRecord(options: ChainRouteOptions, block: BlockRow, { read }
       size: row.size,
       outcome: row.outcome,
       segments: segments === undefined ? null : (segments.get(`${row.height}:${row.txIndex}`) ?? []),
+      identifiers: identifiers(row.height, row.txIndex),
     }));
   }
   return {

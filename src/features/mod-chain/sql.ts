@@ -117,9 +117,14 @@ const IDENTIFIERS_OF_SQL = `SELECT i.height::text AS height, i.tx_index, i.ident
 /** The identifiers of the transactions at `keys`, in the ledger's order. Needs `tx-identifiers`. */
 export async function identifiersOf(read: Read, keys: readonly { readonly height: bigint; readonly txIndex: number }[]): Promise<IdentifierRow[]> {
   if (keys.length === 0) return [];
-  const rows = await read.query(IDENTIFIERS_OF_SQL, [keys.map((key) => key.height), keys.map((key) => key.txIndex)]);
-  return rows.map((row) => ({ height: BigInt(row.height as string), txIndex: Number(row.tx_index), identifier: row.identifier as Uint8Array }));
+  return (await read.query(IDENTIFIERS_OF_SQL, [keys.map((key) => key.height), keys.map((key) => key.txIndex)])).map(identifierOf);
 }
+
+const identifierOf = (row: Record<string, unknown>): IdentifierRow => ({
+  height: BigInt(row.height as string),
+  txIndex: Number(row.tx_index),
+  identifier: row.identifier as Uint8Array,
+});
 
 const segmentOf = (row: Record<string, unknown>): SegmentRow => ({
   height: BigInt(row.height as string),
@@ -209,6 +214,16 @@ const SEGMENTS_IN_SQL = `SELECT s.height::text AS height, s.tx_index, s.segment,
 /** The segment results stored from `from` to `to`: one statement, on the primary key. Needs `segment-results`. */
 export async function segmentsIn(read: Read, from: bigint, to: bigint): Promise<SegmentRow[]> {
   return (await read.query(SEGMENTS_IN_SQL, [from, to])).map(segmentOf);
+}
+
+// $1: the first height; $2: the last height.
+const IDENTIFIERS_IN_SQL = `SELECT i.height::text AS height, i.tx_index, i.identifier
+  FROM core_tx_identifiers.identifiers i WHERE i.height >= $1::bigint AND i.height <= $2::bigint
+ ORDER BY i.height, i.tx_index, i.seq`;
+
+/** The identifiers stored from `from` to `to`, in the ledger's order: one statement, on the primary key. Needs `tx-identifiers`. */
+export async function identifiersIn(read: Read, from: bigint, to: bigint): Promise<IdentifierRow[]> {
+  return (await read.query(IDENTIFIERS_IN_SQL, [from, to])).map(identifierOf);
 }
 
 /** A revision of a configuration entry, as `core_chain.config` records it: its entry, start, own stop and items. */

@@ -103,8 +103,8 @@ adheres to [Semantic Versioning](https://semver.org/).
   into `ParsedTransaction.identifiers`) in `core_tx_identifiers.identifiers`, indexed by identifier.
   `mod-chain`'s `getTransaction` takes `?identifier=` as well as `?hash=`, exactly one, and finds a transaction merged
   with another, whose hash changed; without the module that lookup is refused `identifiers-unavailable`. Each
-  transaction it answers gains `hash` and `identifiers` (null where the module did not run at its height)
-  ([docs/mod-chain.md](docs/mod-chain.md)).
+  transaction it answers gains `hash` and `identifiers` (null where the module did not run at its height), and so
+  does each transaction of `getBlock` and `getBlocks` ([docs/mod-chain.md](docs/mod-chain.md)).
 - `mod-chain` (`MOD_CHAIN`, a feature module without state): `GET /mod-chain/v1/transaction?hash=` (every stored
   transaction with a hash, by height, with its block, protocol version, kind, size, outcome and segment results),
   `GET /mod-chain/v1/block?height=` or `?hash=` (a block's header and transactions) and `GET /mod-chain/v1/head`

@@ -9,6 +9,8 @@ import { CORE_CHAIN_EVENTS } from "../../../src/backbone/core-chain-events/core-
 import { CORE_CONTRACT_STATES } from "../../../src/backbone/core-contract-states/core-contract-states.js";
 import { CORE_CONTRACT_TX_STATES } from "../../../src/backbone/core-contract-tx-states/core-contract-tx-states.js";
 import { CORE_LEDGER_STATE } from "../../../src/backbone/core-ledger-state/core-ledger-state.js";
+import { CORE_TX_IDENTIFIERS, TX_IDENTIFIERS_ITEM } from "../../../src/backbone/core-tx-identifiers/core-tx-identifiers.js";
+import { insertIdentifierRows } from "../../../src/backbone/core-tx-identifiers/sql.js";
 import { CORE_UNSHIELDED } from "../../../src/backbone/core-unshielded/core-unshielded.js";
 import type { Database, ReadHandle } from "../../../src/db/api.js";
 import { type MigrationPart, startDatabase } from "../../../src/db/migrate.js";
@@ -57,22 +59,25 @@ const START_PARENT = bytes(0xee);
 const timeMs = (height: bigint): bigint => 1_764_680_000_000n + height * 6_000n;
 const SPEC = 2_001_100;
 
-type Tx = { index: number; hash: Uint8Array; kind: "regular" | "system"; size: number; outcome: "success" | "partial" | "failure"; segments: boolean[] };
+const id = (byte: number): Uint8Array => new Uint8Array(40).fill(byte);
+type Tx = { index: number; hash: Uint8Array; kind: "regular" | "system"; size: number; outcome: "success" | "partial" | "failure"; segments: boolean[]; ids: Uint8Array[] };
 /** The chain: each block's transactions. Blocks 102 and 104 have none. */
 const CHAIN: readonly (readonly [bigint, readonly Tx[]])[] = [
-  [100n, [{ index: 0, hash: bytes(0x50), kind: "system", size: 40, outcome: "success", segments: [] }]],
+  [100n, [{ index: 0, hash: bytes(0x50), kind: "system", size: 40, outcome: "success", segments: [], ids: [] }]],
   [101n, [
-    { index: 0, hash: bytes(0xa1), kind: "regular", size: 2201, outcome: "success", segments: [true, true] },
-    { index: 1, hash: bytes(0xd2), kind: "regular", size: 86, outcome: "partial", segments: [true, false] },
+    { index: 0, hash: bytes(0xa1), kind: "regular", size: 2201, outcome: "success", segments: [true, true], ids: [id(0x1a)] },
+    { index: 1, hash: bytes(0xd2), kind: "regular", size: 86, outcome: "partial", segments: [true, false], ids: [id(0x2a), id(0x2b)] },
   ]],
   [102n, []],
-  [103n, [{ index: 0, hash: bytes(0xb3), kind: "regular", size: 300, outcome: "success", segments: [true] }]],
+  [103n, [{ index: 0, hash: bytes(0xb3), kind: "regular", size: 300, outcome: "success", segments: [true], ids: [id(0x3a)] }]],
   [104n, []],
-  [105n, [{ index: 0, hash: bytes(0xc4), kind: "regular", size: 300, outcome: "success", segments: [true] }]],
+  [105n, [{ index: 0, hash: bytes(0xc4), kind: "regular", size: 300, outcome: "success", segments: [true], ids: [id(0x5a)] }]],
 ];
+/** The first height `core-tx-identifiers` ran at: 101, above S. */
+const IDENTIFIERS_FROM = 101n;
 
 type TestPart = MigrationPart & SchemaModule;
-const CORE = [CORE_BLOCK_COMMIT, CORE_CHAIN_EVENTS, CORE_BLOCK_PARSED, CORE_LEDGER_STATE, CORE_CONTRACT_STATES, CORE_CONTRACT_TX_STATES, CORE_UNSHIELDED] as ModuleDeclaration[];
+const CORE = [CORE_BLOCK_COMMIT, CORE_CHAIN_EVENTS, CORE_BLOCK_PARSED, CORE_LEDGER_STATE, CORE_CONTRACT_STATES, CORE_CONTRACT_TX_STATES, CORE_UNSHIELDED, CORE_TX_IDENTIFIERS] as ModuleDeclaration[];
 const partOf = (module: ModuleDeclaration, tableIndexes?: MigrationPart["tableIndexes"]): TestPart => ({
   id: module.id,
   version: module.version,
@@ -90,6 +95,7 @@ const BASE_HISTORY: History = [
   ["core-ledger-state", S, null, ["ledger-state", "ledger-events", "segment-results"]],
   ["core-unshielded", S, null, ["unshielded-outputs"]],
   ["core-contract-states", S, null, ["contract-states"]],
+  ["core-tx-identifiers", IDENTIFIERS_FROM, null, ["tx-identifiers"]],
 ];
 
 const CONTRACT = bytes(0x3f);
@@ -174,6 +180,10 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
               height,
               transactions.map((t, i) => ({ index: t.index, size: t.size, eventIndex: i, phaseIndex: t.kind === "system" ? null : i, hash: t.hash, kind: t.kind, outcome: t.outcome })),
             );
+          }
+          if (height >= IDENTIFIERS_FROM) {
+            const rows = transactions.flatMap((t) => t.ids.map((identifier, seq) => ({ txIndex: t.index, seq, identifier })));
+            if (rows.length > 0) await insertIdentifierRows(tx, height, rows);
           }
           for (const t of transactions) {
             for (const [segment, success] of t.segments.entries()) {
@@ -314,6 +324,18 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
         );
         expect(block).toEqual(single.block);
       }
+    });
+  });
+
+  it("gives each transaction's identifiers, null below core-tx-identifiers' first height and where no part provides tx-identifiers", async () => {
+    await withChain(async (db) => {
+      const answer = await ask(db, { from: "100", to: "105" });
+      const identifiersOf = (blocks: { transactions: { identifiers: unknown }[] }[]) => blocks.map((block) => block.transactions.map((t) => t.identifiers));
+      expect(identifiersOf(answer.blocks)).toEqual(
+        CHAIN.map(([height, transactions]) => transactions.map((t) => (height >= IDENTIFIERS_FROM ? t.ids.map(hex) : null))),
+      );
+      const without = await ask(db, { from: "100", to: "105" }, 105n, DEFAULT_RANGE_BOUNDS, { ...OPTIONS, provided: (item) => item !== TX_IDENTIFIERS_ITEM });
+      expect(identifiersOf(without.blocks)).toEqual(CHAIN.map(([, transactions]) => transactions.map(() => null)));
     });
   });
 
