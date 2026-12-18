@@ -734,6 +734,24 @@ const FINAL: Readonly<Record<string, Expected>> = {
     ],
     indexes: [],
   },
+  "core_tx_identifiers.identifiers": {
+    columns: [
+      "height bigint NOT NULL",
+      "tx_index integer NOT NULL",
+      "seq integer NOT NULL",
+      "identifier bytea NOT NULL",
+    ],
+    constraints: [
+      "CHECK ((height >= 0))",
+      "CHECK ((octet_length(identifier) > 0))",
+      "CHECK ((seq >= 0))",
+      "CHECK ((tx_index >= 0))",
+      "PRIMARY KEY (height, tx_index, seq)",
+    ],
+    indexes: [
+      "CREATE INDEX identifiers_identifier ON core_tx_identifiers.identifiers USING btree (identifier)",
+    ],
+  },
 };
 
 const EXPECTED: Readonly<Record<string, Expected>> = FINAL;

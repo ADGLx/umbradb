@@ -73,6 +73,7 @@ export {
   ledgerParametersItemOf,
 } from "./backbone/core-ledger-parameters/core-ledger-parameters.js";
 export { CORE_LEDGER_STATE, retainedStatesOf } from "./backbone/core-ledger-state/core-ledger-state.js";
+export { CORE_TX_IDENTIFIERS } from "./backbone/core-tx-identifiers/core-tx-identifiers.js";
 export { CORE_TX_RESULTS } from "./backbone/core-tx-results/core-tx-results.js";
 export { CORE_UNSHIELDED, type UnshieldedBlockChange, unshieldedChangesItemOf } from "./backbone/core-unshielded/core-unshielded.js";
 export type { CoreVersion } from "./config/build.js";
@@ -118,6 +119,7 @@ export type {
   LedgerTask,
   ParsedTransaction,
   UnreadDustFields,
+  UnreadIdentifiers,
   UnreadUnshieldedChanges,
   UnshieldedChange,
   ZswapEvidence,

@@ -38,14 +38,22 @@ export type SegmentResult = z.output<typeof SegmentResult>;
 const segments = () =>
   z.array(SegmentResult).nullable().describe("the segment results, segment 0 first; null on an instance that does not run core-ledger-state");
 
-/** `getTransaction`'s input: the transaction's hash. */
+/** A transaction identifier: its serialization as the ledger gives it, as `0x` hex. */
+const identifier = () =>
+  hexBytes()
+    .min(4, { error: "expected at least one byte" })
+    .describe("a transaction identifier, as the ledger's Transaction.identifiers() gives it: 0x and lowercase hex");
+
+/** `getTransaction`'s input: exactly one of the transaction's hash and one of its identifiers (the handler refuses neither and both). */
 export const TransactionRequest = z.strictObject({
-  hash: bytes32().describe("the transaction's hash, 0x and 64 lowercase hex digits"),
+  hash: bytes32().optional().describe("the transaction's hash, 0x and 64 lowercase hex digits; give this or identifier"),
+  identifier: identifier().optional().describe("one of the transaction's identifiers; give this or hash. Needs core-tx-identifiers"),
 });
 export type TransactionRequest = z.output<typeof TransactionRequest>;
 
-/** One stored transaction with the hash asked: where it is, its protocol version, kind, size, outcome and segments. */
+/** One stored transaction asked for: its hash, where it is, its protocol version, kind, size, outcome, segments and identifiers. */
 export const TransactionRecord = z.strictObject({
+  hash: bytes32(),
   height: height(),
   txIndex: count(),
   blockHash: bytes32(),
@@ -55,10 +63,14 @@ export const TransactionRecord = z.strictObject({
   size: count(),
   outcome: TransactionOutcome,
   segments: segments(),
+  identifiers: z
+    .array(identifier())
+    .nullable()
+    .describe("its identifiers, in the ledger's order; null where core-tx-identifiers did not run at its height"),
 });
 export type TransactionRecord = z.output<typeof TransactionRecord>;
 
-/** `getTransaction`'s output: every stored transaction with the hash, by height. */
+/** `getTransaction`'s output: every stored transaction with the hash or the identifier, by height then index. */
 export const TransactionResponse = z.strictObject({
   transactions: z.array(TransactionRecord),
 });

@@ -96,6 +96,7 @@ import type {
   StateSummary,
   TransactionContractKey,
   TransactionResult,
+  UnreadIdentifiers,
   UnreadParameterValues,
   UnreadUnshieldedChanges,
   UnshieldedChange,
@@ -181,6 +182,8 @@ export interface RawTransaction {
   readonly fallibleOffer: Map<number, unknown> | undefined;
   /** The claim a claim transaction is, a new object each read, freed by the reader; undefined for any other. */
   readonly rewards: RawClaim | undefined;
+  /** Each identifier's serialization as hex, without `0x`. */
+  identifiers(): string[];
 }
 
 export interface RawSystemTransaction {
@@ -1025,6 +1028,19 @@ function unreadUnshielded(error: unknown): UnreadUnshieldedChanges {
   return { unread: error instanceof Error ? error.message : String(error) };
 }
 
+/** `transaction`'s identifiers as bytes, or why they were not read; a trap of the package is passed on. */
+export function identifiersOf(transaction: Pick<RawTransaction, "identifiers">): Uint8Array[] | UnreadIdentifiers {
+  try {
+    return transaction.identifiers().map((id) => {
+      if (typeof id !== "string" || !/^(?:[0-9a-f]{2})+$/.test(id)) throw new Error(`an identifier is not hex: ${JSON.stringify(id)}`);
+      return bytesOf(id);
+    });
+  } catch (error) {
+    if (error instanceof WebAssembly.RuntimeError) throw error;
+    return { unread: error instanceof Error ? error.message : String(error) };
+  }
+}
+
 const asRaw = (state: StateHandle): RawState => state as unknown as RawState;
 const asHandle = (state: RawState): StateHandle => state as unknown as StateHandle;
 
@@ -1332,7 +1348,9 @@ export function createLedgerAdapter(spec: AdapterSpec): LedgerPackage {
         kind: native.kind,
         size: bytes.length,
         bytes,
-        ...(native.kind === "system" ? { segments: [], unshielded: [] } : walk(native.transaction)),
+        ...(native.kind === "system"
+          ? { segments: [], unshielded: [], identifiers: [] }
+          : { ...walk(native.transaction), identifiers: identifiersOf(native.transaction) }),
       };
     },
     nativeTransaction: (bytes) => nativeOf(bytes).transaction,

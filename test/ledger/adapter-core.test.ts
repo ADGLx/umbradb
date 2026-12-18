@@ -215,6 +215,7 @@ describe("apply: a transaction whose cost the package cannot compute", () => {
             intents: transaction.intents,
             fallibleOffer: transaction.fallibleOffer,
             rewards: transaction.rewards,
+            identifiers: () => transaction.identifiers(),
           };
           return wrapped;
         },
@@ -349,6 +350,7 @@ function fakePackage(
           intents: keys(spec.intents ?? [1]),
           fallibleOffer: keys(spec.fallibleOffer),
           rewards: undefined,
+          identifiers: () => [],
         };
       },
     },

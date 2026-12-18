@@ -140,6 +140,7 @@ export const CORE_MODULE_EXPORTS: Readonly<Record<string, string>> = Object.free
   CORE_DUST_SPENDS: "core-dust-spends",
   CORE_LEDGER_PARAMETERS: "core-ledger-parameters",
   CORE_UNSHIELDED: "core-unshielded",
+  CORE_TX_IDENTIFIERS: "core-tx-identifiers",
 });
 
 /**

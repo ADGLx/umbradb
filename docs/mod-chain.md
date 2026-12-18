@@ -1,6 +1,6 @@
 # `mod-chain`
 
-The API of the `mod-chain` module over core tables: a transaction by its hash, a block by its height or its hash, a
+The API of the `mod-chain` module over core tables: a transaction by its hash or an identifier, a block by its height or its hash, a
 range of blocks, and the head. A page that submitted a transaction polls the transaction route until the transaction is
 stored, then reads its block, outcome and segment results. A sync reads a range of blocks in one request.
 
@@ -9,7 +9,7 @@ stored, then reads its block, outcome and segment results. A sync reads a range 
 
   | Route | HTTP |
   |---|---|
-  | `getTransaction` | `GET /mod-chain/v1/transaction?hash=<0x…>` |
+  | `getTransaction` | `GET /mod-chain/v1/transaction?hash=<0x…>` or `GET /mod-chain/v1/transaction?identifier=<0x…>` |
   | `getBlock` | `GET /mod-chain/v1/block?height=<digits>` or `GET /mod-chain/v1/block?hash=<0x…>` |
   | `getBlocks` | `GET /mod-chain/v1/blocks?from=<digits>&to=<digits>&include=<parts>&contract=<0x…,…>&skip=empty` |
   | `getHead` | `GET /mod-chain/v1/head` |
@@ -31,8 +31,10 @@ stored, then reads its block, outcome and segment results. A sync reads a range 
   | `unshielded-outputs`, if a part provides it | `core-unshielded` (off by default) | `getBlocks`' part `unshielded` |
   | `contract-states`, if a part provides it | `core-contract-states` (off by default) | `getBlocks`' part `contracts` |
   | `contract-tx-states`, if a part provides it | `core-contract-tx-states` (off by default) | `getBlocks`' part `contracts`: the states after each transaction |
+  | `tx-identifiers`, if a part provides it | `core-tx-identifiers` (off by default) | `core_tx_identifiers.identifiers`: `getTransaction` by identifier, and each transaction's `identifiers` |
 
-  Without `core-ledger-state`, every `segments` is `null`; the outcome is still given.
+  Without `core-ledger-state`, every `segments` is `null`; the outcome is still given. Without `core-tx-identifiers`,
+  every `identifiers` is `null` and a lookup by identifier is refused.
 - **One setting**, `networkId` (operational): the network identifier of the unshielded addresses `getBlocks` writes
   (`mn_addr_<networkId>1…`), required on a `custom` network that runs `core-unshielded` and refused on a known network,
   whose addresses carry its own identifier (`mn_addr1…` on Mainnet, `mn_addr_preprod1…` on Preprod).
@@ -55,6 +57,7 @@ stored, then reads its block, outcome and segment results. A sync reads a range 
   CORE_CHAIN_EVENTS.entry({ start, config: {} }),
   CORE_BLOCK_PARSED.entry({ start, config: {} }),
   CORE_LEDGER_STATE.entry({ start, config: {} }), // for segment results; from S only
+  CORE_TX_IDENTIFIERS.entry({ start, config: {} }), // for lookups by identifier; any height
   MOD_CHAIN.entry({ start, config: {} }),
   ```
 
@@ -72,8 +75,9 @@ stored, then reads its block, outcome and segment results. A sync reads a range 
 
 ## `getTransaction`
 
-Every stored transaction with a hash, by height, then index. A hash with no stored transaction gives an empty list,
-status 200, so a client that polls after a submission gets the height read, in `X-Umbra-Height`, either way.
+Every stored transaction with a hash, or with an identifier, by height, then index: exactly one of `hash` and
+`identifier`. Nothing found gives an empty list, status 200, so a client that polls after a submission gets the height
+read, in `X-Umbra-Height`, either way.
 
 ```jsonc
 // GET /mod-chain/v1/transaction?hash=0x5b1e…09c4, before the block that holds it commits
@@ -84,15 +88,17 @@ status 200, so a client that polls after a submission gets the height read, in `
 // X-Umbra-Height: 3672993
 {
   "transactions": [
-    { "height": "3672993", "txIndex": 0, "blockHash": "0x2c4b…7e", "blockTime": "2026-12-02T14:03:12Z",
-      "protocolVersion": 2001100, "kind": "regular", "size": 2201, "outcome": "success",
-      "segments": [{ "segment": 0, "success": true }, { "segment": 1, "success": true }] }
+    { "hash": "0x5b1e…09c4", "height": "3672993", "txIndex": 0, "blockHash": "0x2c4b…7e",
+      "blockTime": "2026-12-02T14:03:12Z", "protocolVersion": 2001100, "kind": "regular", "size": 2201,
+      "outcome": "success", "segments": [{ "segment": 0, "success": true }, { "segment": 1, "success": true }],
+      "identifiers": ["0x00d41f…a7"] }
   ]
 }
 ```
 
 | Field | Meaning |
 |---|---|
+| `hash` | its hash: by identifier, not always the one the client submitted |
 | `height`, `txIndex` | the block that holds it and its index there |
 | `blockHash`, `blockTime` | that block's hash and time |
 | `protocolVersion` | the spec version in force at that height |
@@ -100,11 +106,17 @@ status 200, so a client that polls after a submission gets the height read, in `
 | `size` | its size in bytes |
 | `outcome` | `success` (every segment applied), `partial` (segment 0 and some fallible segments) or `failure`; a failed transaction was included in its block and is answered like any other |
 | `segments` | each segment's result, segment 0 (the guaranteed one) first; `[]` for a system transaction; `null` on an instance without `core-ledger-state` |
+| `identifiers` | its identifiers, as `0x` hex, in the ledger's order (`Transaction.identifiers()`); `[]` for a system transaction; `null` at a height `core-tx-identifiers` did not run at |
 
 - **A hash can name two transactions.** Preprod holds one 86-byte transaction at heights 232,486 and 232,495: its hash
   gives two rows, lower height first. A client that submitted takes the first row above the height it read before
   submitting.
 - **An empty list proves nothing below `mod-chain`'s first height**, where a block may not have been parsed.
+- **By identifier.** A wallet watches its pending transaction by an identifier (`Transaction.identifiers()` of what it
+  submitted, with `0x` added), not by its hash: a transaction merged with another party's keeps its identifiers and
+  gets a new hash. Every stored transaction holding the identifier is answered, each with its own hash. The lookup
+  needs `core-tx-identifiers`, refused `identifiers-unavailable` without it; that module may start at any height, and a
+  transaction stored below its first height has no identifier stored, so it is not found by one.
 
 ## `getBlock`
 
@@ -296,7 +308,8 @@ echoes the input.
 
 | Status | Code | When |
 |---|---|---|
-| 400 | `invalid-request` | a hash that is not `0x` and 64 lowercase hex digits, a malformed height, `getBlock` with neither or both of `height` and `hash`, a parameter the route does not declare |
+| 400 | `invalid-request` | a hash that is not `0x` and 64 lowercase hex digits, an identifier that is not `0x` and whole bytes of lowercase hex, a malformed height, `getTransaction` with neither or both of `hash` and `identifier`, `getBlock` with neither or both of `height` and `hash`, a parameter the route does not declare |
+| 400 | `identifiers-unavailable` | `getTransaction` with an `identifier` on an instance that does not run `core-tx-identifiers` |
 | 400 | `height-ahead` | `getBlock` with a height above the committed height; `getBlocks` with a `from` above it |
 | 400 | `before-start` | `getBlocks` with a `from` below `mod-chain`'s own first height, where a block may not have been parsed |
 | 400 | `not-recorded` | `getBlocks` with a `from` at which a requested part's core module was not active |

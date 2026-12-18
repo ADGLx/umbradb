@@ -341,6 +341,7 @@ const tx = (index: number): BlockTransaction => ({
   bytes: Uint8Array.of(index),
   segments: [],
   unshielded: [],
+  identifiers: [],
   phase: "apply-extrinsic",
   phaseIndex: index + 1,
   eventIndex: index,

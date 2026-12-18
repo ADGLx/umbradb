@@ -5,7 +5,8 @@
  *
  * - **Four routes**, under the module's namespace, registered with the core, which checks their inputs and outputs
  *   against their zod schemas (`./schemas.ts`):
- *   - `getTransaction`, `GET /mod-chain/v1/transaction?hash=`: every stored transaction with that hash, by height;
+ *   - `getTransaction`, `GET /mod-chain/v1/transaction?hash=` or `?identifier=`: every stored transaction with that
+ *     hash or identifier, by height;
  *   - `getBlock`, `GET /mod-chain/v1/block?height=` or `?hash=`: a block's header and its transactions;
  *   - `getHead`, `GET /mod-chain/v1/head`: the committed height read at, its hash, time and protocol version;
  *   - `getBlocks`, `GET /mod-chain/v1/blocks?from=&to=&include=&contract=&skip=`: a range of blocks, each with its
@@ -15,8 +16,9 @@
  *   hash), `config` (the network, for unshielded addresses), `core-chain-events`' `chain-events` and
  *   `core-block-parsed`'s table item `block-parsed` (`core_block_parsed.transactions`, with each outcome). **May use**
  *   `core-ledger-state`'s `segment-results` (without it every `segments` is null), `ledger-state` and `ledger-events`,
- *   `core-contract-states`' `contract-states`, `core-contract-tx-states`' `contract-tx-states` and `core-unshielded`'s
- *   `unshielded-outputs`: `getBlocks` serves the part of each only where a part of the process provides it, and gives
+ *   `core-contract-states`' `contract-states`, `core-contract-tx-states`' `contract-tx-states`, `core-unshielded`'s
+ *   `unshielded-outputs` and `core-tx-identifiers`' `tx-identifiers` (without it a lookup by identifier is refused and
+ *   every `identifiers` is null): `getBlocks` serves the part of each only where a part of the process provides it, and gives
  *   the contract states after each transaction only where `contract-tx-states` is provided.
  * - **The GraphQL path**, `POST` and `GET /api/:version/graphql` (raw HTTP handlers, `./graphql.ts`): every request
  *   is answered with one GraphQL error naming what to use instead, so a client built for the official indexer's
@@ -39,6 +41,7 @@ import { BLOCK_PARSED_ITEM } from "../../backbone/core-block-parsed/core-block-p
 import { CHAIN_EVENTS_ITEM } from "../../backbone/core-chain-events/core-chain-events.js";
 import { CONTRACT_STATES_ITEM } from "../../backbone/core-contract-states/core-contract-states.js";
 import { CONTRACT_TX_STATES_ITEM } from "../../backbone/core-contract-tx-states/core-contract-tx-states.js";
+import { TX_IDENTIFIERS_ITEM } from "../../backbone/core-tx-identifiers/core-tx-identifiers.js";
 import { LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM, SEGMENT_RESULTS_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
 import { UNSHIELDED_OUTPUTS_ITEM } from "../../backbone/core-unshielded/core-unshielded.js";
 import { UMBRADB_VERSION } from "../../config/build.js";
@@ -114,7 +117,15 @@ export const MOD_CHAIN = defineModule({
   id: MOD_CHAIN_ID,
   version: UMBRADB_VERSION,
   requires: ["blocks", "chain-identity", BLOCK_PARSED_ITEM, CHAIN_EVENTS_ITEM, "config"],
-  mayUse: [SEGMENT_RESULTS_ITEM, LEDGER_STATE_ITEM, LEDGER_EVENTS_ITEM, CONTRACT_STATES_ITEM, CONTRACT_TX_STATES_ITEM, UNSHIELDED_OUTPUTS_ITEM],
+  mayUse: [
+    SEGMENT_RESULTS_ITEM,
+    LEDGER_STATE_ITEM,
+    LEDGER_EVENTS_ITEM,
+    CONTRACT_STATES_ITEM,
+    CONTRACT_TX_STATES_ITEM,
+    UNSHIELDED_OUTPUTS_ITEM,
+    TX_IDENTIFIERS_ITEM,
+  ],
   provides: [],
   startsMidChain: true,
   configSchema: settingsSchema,
