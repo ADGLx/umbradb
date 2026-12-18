@@ -8,7 +8,7 @@ of the parameters).
 
 ## The route
 
-`GET /core-ledger-parameters/v1/parameters?height=<height>`: the parameters in force after the block at `height`; with
+`GET /chain/parameters?height=<height>`: the parameters in force after the block at `height`; with
 no `height`, after the latest committed block. For example, Mainnet after block 3,617,806:
 
 ```json

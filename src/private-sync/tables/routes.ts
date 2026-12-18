@@ -2,19 +2,19 @@
  * A sync module's query and masks routes, declared once for both sync modules. The table layer imports nothing of
  * UmbraDB's core, so it returns route objects that fit the core's types structurally (`BinaryQueryRoute`,
  * `BinaryRoute`), and takes from the caller the one function that turns a {@link RouteRefusal} into the error the core
- * answers with. In a sync module:
+ * answers with. In a sync module, which adds its area:
  *
  *     const toError = (r: RouteRefusal) => new RouteError(r.kind, r.code, r.message, { http: { status: r.status, headers: r.headers, body: r.body } });
- *     api.binaryQueryRoute(queryRoute(served, answerer, toError));
- *     api.binaryRoute(masksRoute(served, masks, toError));
+ *     api.binaryQueryRoute({ ...queryRoute(served, answerer, toError), area: SHIELDED_AREA });
+ *     api.binaryRoute({ ...masksRoute(served, masks, toError), area: SHIELDED_AREA });
  *
- * - `POST /<module>/<height>/query/<name>`: the body is one call (`./call.ts`), the full call, or a short call whose
+ * - `POST /<area>/<height>/query/<name>`: the body is one call (`./call.ts`), the full call, or a short call whose
  *   `counts` parameter names its requests to each table (`2,0,1`); the answer is the call's answers,
  *   `application/octet-stream`, with no `ETag`. The handler takes the module's state once, resolves the height
  *   (`resolveHeight`), answers 404 for a name with no table in that height's manifest, checks the counts and the body's
  *   length against that height's layout (`bad-call` otherwise), gives each table its requests, asks only the tables the
  *   call names, and joins the answers in table order.
- * - `GET /<module>/<height>/masks/<name>/<table>/<block>`: one column block's masks at that height, 14,848 bytes under
+ * - `GET /<area>/<height>/masks/<name>/<table>/<block>`: one column block's masks at that height, 14,848 bytes under
  *   `ipir-sp-1`, served whole or by `Range` as any file of the core; 404 for a name with no table, a table at or
  *   above `tables`, or a block at or above `cols` / `ring`. The masks of `nullifiers` are served as any other name's:
  *   a sync does not download them, a wallet reading where a coin was spent does.

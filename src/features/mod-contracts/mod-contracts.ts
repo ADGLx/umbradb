@@ -3,22 +3,22 @@
  * from core tables. A feature module, not one of the core's: a configuration enables it with
  * `MOD_CONTRACTS.entry(...)`, beside the core modules it needs. The documentation is `docs/mod-contracts.md`.
  *
- * - **Routes**, under the module's namespace, registered with the core, which checks their inputs and outputs against
+ * - **Routes**, in the area `contracts`, registered with the core, which checks their inputs and outputs against
  *   their zod schemas (`./schemas.ts`):
- *   - `getState`, `GET /mod-contracts/v1/state`: a contract's state at a height, with the block it was recorded at,
+ *   - `getState`, `GET /contracts/state`: a contract's state at a height, with the block it was recorded at,
  *     the asked block's hash and protocol version, and the ledger parameters in force after it;
- *   - `getDeploy`, `GET /mod-contracts/v1/deploy`: where a contract was deployed;
- *   - `getStates`, `GET /mod-contracts/v1/states`: the heights above a given one at which a contract's state was
+ *   - `getDeploy`, `GET /contracts/deploy`: where a contract was deployed;
+ *   - `getStates`, `GET /contracts/states`: the heights above a given one at which a contract's state was
  *     recorded, with each block's hash and the state's key, for a subscriber that reconnects;
- *   - `getEvents`, `GET /mod-contracts/v1/events`: a contract's MIP-0002 events a page at a time, each with its data
+ *   - `getEvents`, `GET /contracts/events`: a contract's MIP-0002 events a page at a time, each with its data
  *     decoded into its type's fields (`./decode.ts`).
- * - **A topic**, `mod-contracts.states` ({@link MOD_CONTRACTS_STATES}): at `on-db-write` of each block, one message per
+ * - **A topic**, `contracts.states` ({@link MOD_CONTRACTS_STATES}): at `on-db-write` of each block, one message per
  *   row of the block's `contract-states` item, in the item's order (the addresses' byte order): the contract's address
  *   and its state's key ({@link stateMessages}). Read from the block item alone: no table is read and no state is
  *   loaded to emit. The topic declares a filter on the message's `address`, which a subscription must give, so the
  *   core sends each subscriber the messages of its contracts only (`../../modules/topic.ts`). The module emits at every
  *   block it writes, knows no subscriber, and leaves delivery to the core.
- * - **A topic**, `mod-contracts.events` ({@link MOD_CONTRACTS_EVENTS}): at `on-db-write` of each block, after its
+ * - **A topic**, `contracts.events` ({@link MOD_CONTRACTS_EVENTS}): at `on-db-write` of each block, after its
  *   `states` messages, one message per log of the block's `contract-logs` item, in emission order: the event as
  *   `getEvents` gives it at the same position, with the contract's `address` ({@link eventMessageOf}). The transaction's
  *   hash comes from `block-parsed`, the protocol version from `block-header` (the spec version `core-block-commit`
@@ -43,6 +43,7 @@
  *   event's fields, and this file the declaration, its topics and what it emits.
  */
 
+import { CONTRACTS_AREA } from "../../modules/areas.js";
 import { z } from "zod";
 import { CONTRACT_LOGS_ITEM, type ContractLog, contractLogsItemOf } from "../../backbone/contract-logs/contract-logs.js";
 import { LOG_EVENT_TYPES } from "../../backbone/contract-logs/sql.js";
@@ -80,8 +81,8 @@ export function settingsOf(p: ProcessContext): ModContractsSettings {
 /** The index `getEvents` reads a contract's logs in order with: `contract_logs.logs (contract_address, height, tx_index, log_index)`. */
 export const EVENTS_INDEX = Object.freeze({ item: CONTRACT_LOGS_ITEM, table: "logs", columns: ["contract_address", "height", "tx_index", "log_index"] });
 
-/** The topic `mod-contracts.states`: its message, and its filter on the message's `address`, which a subscription must give. */
-export const MOD_CONTRACTS_STATES = defineTopic("states", StateMessage, {
+/** The topic `contracts.states`: its message, and its filter on the message's `address`, which a subscription must give. */
+export const MOD_CONTRACTS_STATES = defineTopic(CONTRACTS_AREA, "states", StateMessage, {
   description:
     "A contract whose state the block recorded, with the state's key, for the contracts a subscription names. To catch up from S, the last height applied, read getStates with since=S, keep the rows at or below H, the height of the subscribed answer, and apply frames from H + 1 only.",
   filter: { address: { max: MAX_FILTER_ADDRESSES } },
@@ -93,8 +94,8 @@ export function stateMessages(rows: readonly ContractStateRow[]): StateMessage[]
   return rows.map((row) => ({ address: hex0x(row.address), stateKey: hex0x(row.stateKey) }));
 }
 
-/** The topic `mod-contracts.events`: its message, and its filter on `address`, required, and on `eventType`, optional. */
-export const MOD_CONTRACTS_EVENTS = defineTopic("events", EventMessage, {
+/** The topic `contracts.events`: its message, and its filter on `address`, required, and on `eventType`, optional. */
+export const MOD_CONTRACTS_EVENTS = defineTopic(CONTRACTS_AREA, "events", EventMessage, {
   description:
     "A MIP-0002 event a contract logged, as getEvents gives it with the contract's address, for the contracts (and optionally the event types) a subscription names. To catch up from S, the last height applied, read getEvents with fromHeight=S+1 and toHeight=H, the height of the subscribed answer, and apply frames from H + 1 only.",
   filter: { address: { max: MAX_FILTER_ADDRESSES }, eventType: { optional: true, max: LOG_EVENT_TYPES.length } },

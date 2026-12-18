@@ -171,7 +171,7 @@ const requestedIfMatch = (parameter: string | undefined, header: string | undefi
  * that cannot be served.
  */
 export function bindBinaryRoute(module: string, route: AnyBinaryRoute, range: RangeBounds = DEFAULT_RANGE_BOUNDS): BoundRoute {
-  const bound = bindInput(module, route, "GET");
+  const bound = bindInput(module, route);
   const { id, inputOf } = bound;
   const { handle } = route;
   if (bound.http.method !== "GET") throw bound.refuse("whose http method is POST: a binary route is a GET, as a byte range is (RFC 9110 §14.2)");
@@ -189,6 +189,7 @@ export function bindBinaryRoute(module: string, route: AnyBinaryRoute, range: Ra
   }
   const entry: RouteEntry = Object.freeze({
     module,
+    area: bound.area,
     name: bound.name,
     id,
     ...(bound.description === undefined ? {} : { description: bound.description }),
@@ -247,7 +248,7 @@ export function bindBinaryRoute(module: string, route: AnyBinaryRoute, range: Ra
  * `TypeError` for a route that cannot be served.
  */
 export function bindBinaryQueryRoute(module: string, route: AnyBinaryQueryRoute, range: RangeBounds = DEFAULT_RANGE_BOUNDS): BoundRoute {
-  const bound = bindInput(module, route, "POST", "parameters");
+  const bound = bindInput(module, route, "parameters");
   const { id, inputOf } = bound;
   const { handle } = route;
   if (bound.http.method !== "POST") throw bound.refuse("whose http method is GET: a binary query route is a POST, whose body is its query");
@@ -255,6 +256,7 @@ export function bindBinaryQueryRoute(module: string, route: AnyBinaryQueryRoute,
   const max = positiveLimit(bound, "maxAnswerBytes", route.maxAnswerBytes, DEFAULT_MAX_ANSWER_BYTES, ANSWER_BYTES_CEILING);
   const entry: RouteEntry = Object.freeze({
     module,
+    area: bound.area,
     name: bound.name,
     id,
     ...(bound.description === undefined ? {} : { description: bound.description }),

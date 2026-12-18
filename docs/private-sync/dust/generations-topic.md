@@ -1,4 +1,4 @@
-# `mod-dust.generations`
+# `dust.generations`
 
 The names `mod-dust`'s messages on its `generations` topic carry ([../common/generations-topic.md](../common/generations-topic.md)
 has how to subscribe and the message's form). Each is present in a height's message when it is in that height's

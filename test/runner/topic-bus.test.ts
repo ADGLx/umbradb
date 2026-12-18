@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { defineArea } from "../../src/modules/area.js";
 import { bigintText } from "../../src/helpers/bigint-text.js";
 import type { ModuleDeclaration } from "../../src/modules/declaration.js";
 import { defineTopic, type TopicSink } from "../../src/modules/topic.js";
@@ -8,10 +9,12 @@ import { TopicBus, type TopicSubscriber } from "../../src/runner/topic-bus.js";
 // The topic bus on its own: emits held per height until its commit, dropped on its rollback; one frame per committed
 // height to each subscriber until it detaches, in order, empty ones too, never a height twice; emits refused at the call.
 
-const ROWS = defineTopic("rows", z.object({ height: bigintText() }));
-const NOTES = defineTopic("notes", z.string());
+// Areas named as the modules, so each topic id is `<module>.<name>`.
+const [AREA_A, AREA_B] = [defineArea({ name: "a" }), defineArea({ name: "b" })];
+const ROWS = defineTopic(AREA_A, "rows", z.object({ height: bigintText() }));
+const NOTES = defineTopic(AREA_A, "notes", z.string());
 const A = { id: "a", topics: [ROWS, NOTES] } as unknown as ModuleDeclaration;
-const B = { id: "b", topics: [defineTopic("rows", z.int())] } as unknown as ModuleDeclaration;
+const B = { id: "b", topics: [defineTopic(AREA_B, "rows", z.int())] } as unknown as ModuleDeclaration;
 const HASH = Uint8Array.of(0xab);
 
 /** A subscriber that keeps each frame, parsed. */

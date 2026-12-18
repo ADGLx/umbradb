@@ -16,12 +16,12 @@ one generation, never from parts of two. A file read with the `etag` of a manife
 
 | Route | Answers |
 |---|---|
-| `GET /<module>/manifest` | The latest manifest, its canonical bytes as `application/json`, with their SHA-256 as `ETag` |
-| `GET /<module>/<height>/manifest` | The manifest of a height of the window, its bytes as they were published |
-| `GET /<module>/file/<name>` | A file of the latest manifest, whole or by `Range`, at most 8 MiB an answer, its `ETag` the manifest's `etag` ([public-files.md](public-files.md#the-etag)); for `mod-dust` also `spends-chunks`, the spend file's index, served with `spends`: no manifest names its tag, its `ETag` is its own `etag`, and it is read with no `If-Match` |
-| `GET /<module>/<height>/file/<name>` | A file as it was published at a height of the window, whole or by `Range`, at most 8 MiB an answer, with that height's size and `ETag`; `spends` and `generation-paths` only while their bytes are still that height's, `410 file-changed` after ([public-files.md](public-files.md#every-file-at-one-height)) |
-| `POST /<module>/<height>/query/<name>` | A call to a name's tables ([calls.md](calls.md)) |
-| `GET /<module>/<height>/masks/<name>/<table>/<block>` | A column block's masks ([masks.md](masks.md)) |
+| `GET /<area>/manifest` | The latest manifest, its canonical bytes as `application/json`, with their SHA-256 as `ETag` |
+| `GET /<area>/<height>/manifest` | The manifest of a height of the window, its bytes as they were published |
+| `GET /<area>/file/<name>` | A file of the latest manifest, whole or by `Range`, at most 8 MiB an answer, its `ETag` the manifest's `etag` ([public-files.md](public-files.md#the-etag)); for `mod-dust` also `spends-chunks`, the spend file's index, served with `spends`: no manifest names its tag, its `ETag` is its own `etag`, and it is read with no `If-Match` |
+| `GET /<area>/<height>/file/<name>` | A file as it was published at a height of the window, whole or by `Range`, at most 8 MiB an answer, with that height's size and `ETag`; `spends` and `generation-paths` only while their bytes are still that height's, `410 file-changed` after ([public-files.md](public-files.md#every-file-at-one-height)) |
+| `POST /<area>/<height>/query/<name>` | A call to a name's tables ([calls.md](calls.md)) |
+| `GET /<area>/<height>/masks/<name>/<table>/<block>` | A column block's masks ([masks.md](masks.md)) |
 
 - **Before the module has started** every route answers `503 not-ready` ([refusals.md](refusals.md)). A module
   starts once the indexer is within a distance of the chain's head (100 heights by default): a server that is still
@@ -58,7 +58,7 @@ heights published since the server started, up to the last 20: the latest and th
 A manifest's bytes are fixed when it is published: the manifest of an earlier height of the window keeps the
 `oldestHeight` it was published with.
 
-- **Every height of the window is served as it was**: its manifest at `GET /<module>/<height>/manifest`, and a call or
+- **Every height of the window is served as it was**: its manifest at `GET /<area>/<height>/manifest`, and a call or
   a block's masks at that height answered by the tables as they were then, with that height's `tables`, `rows` and
   `cols`. A wallet builds each call from the manifest of the height it names: across a rebuild or a split two heights'
   calls can have one length, and the server cannot tell them apart ([window.md](window.md)). The files are served at

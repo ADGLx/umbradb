@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { UMBRADB_VERSION } from "../../src/config/build.js";
 import type { ReadHandle } from "../../src/db/api.js";
+import { defineArea } from "../../src/modules/area.js";
 import { binaryData, defineBinaryQueryRoute, defineBinaryRoute, RouteError } from "../../src/modules/route.js";
 import type { CorsOrigins } from "../../src/runner/api-cross-origin.js";
 import { listenModuleApi, type ModuleApiServer } from "../../src/runner/api-server.js";
@@ -20,6 +21,8 @@ import { type ChromeBrowser, type ChromeTab, chromeVersion, launchChrome } from 
  */
 
 const BYTES = Uint8Array.from({ length: 100 }, (_, index) => index);
+/** Module `m`'s routes' area, named as the module. */
+const AREA = defineArea({ name: "m" });
 
 /**
  * Module `m`'s module API: `GET /m/blob` (the file `BYTES`, its ETag `v1`), `POST /q` (its JSON body back) and the
@@ -30,13 +33,15 @@ function moduleApi(): ModuleApi {
   const routes = new ApiRoutes();
   const registration = routes.open("m");
   registration.registry.binaryRoute(
-    defineBinaryRoute({ name: "blob", input: z.object({}), handle: async () => binaryData(BYTES, "application/octet-stream", "v1") }),
+    defineBinaryRoute({ area: AREA, name: "blob", input: z.object({}), http: { method: "GET", path: "/blob" }, handle: async () => binaryData(BYTES, "application/octet-stream", "v1") }),
   );
   registration.registry.http("POST", "/q", async (req) => ({ status: 200, body: { got: req.body } }));
   registration.registry.binaryQueryRoute(
     defineBinaryQueryRoute({
+      area: AREA,
       name: "query",
       input: z.object({}),
+      http: { method: "POST", path: "/query" },
       handle: async (_input, body) => {
         if (body.byteLength === 0) {
           throw new RouteError("unavailable", "not-ready", "nothing to answer yet", { http: { status: 503, headers: { "retry-after": "2" } } });

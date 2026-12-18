@@ -3,11 +3,15 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { ReadHandle } from "../../src/db/api.js";
 import type { ApiRegistry } from "../../src/modules/declaration.js";
+import { defineArea } from "../../src/modules/area.js";
 import { binaryData, defineBinaryQueryRoute, defineBinaryRoute, defineRoute } from "../../src/modules/route.js";
 import type { ApiDocs } from "../../src/runner/api-docs.js";
 import { ApiRoutes, ModuleApi } from "../../src/runner/module-api.js";
 
 /** The documentation (`src/runner/api-docs.ts`, `src/runner/openapi.ts`) as the module API serves it, over a stand-in database. */
+
+/** Module `m`'s area, named as the module, so its paths and ids are as before areas. */
+const AREA = defineArea({ name: "m" });
 
 const HASH = new Uint8Array(32).fill(0xab);
 
@@ -36,6 +40,7 @@ async function documentOf(api: ModuleApi): Promise<any> {
 const routesOf = (registry: ApiRegistry) => {
   registry.route(
     defineRoute({
+      area: AREA,
       name: "tree",
       description: "A tree at a depth.",
       input: z.object({ depth: z.int(), label: z.string().describe("a label").optional() }),
@@ -44,8 +49,8 @@ const routesOf = (registry: ApiRegistry) => {
       handle: async () => TREE,
     }),
   );
-  registry.route(defineRoute({ name: "echo", input: z.object({ text: z.string() }), output: z.object({ text: z.string() }), handle: async (input) => input }));
-  registry.binaryRoute(defineBinaryRoute({ name: "blob", input: z.object({}), handle: async () => binaryData(new Uint8Array(4), "application/octet-stream") }));
+  registry.route(defineRoute({ area: AREA, name: "echo", http: { method: "POST", path: "/echo" }, input: z.object({ text: z.string() }), output: z.object({ text: z.string() }), handle: async (input) => input }));
+  registry.binaryRoute(defineBinaryRoute({ area: AREA, name: "blob", http: { method: "GET", path: "/blob" }, input: z.object({}), handle: async () => binaryData(new Uint8Array(4), "application/octet-stream") }));
   registry.http("GET", "/m/raw", async () => ({ status: 200, body: null }));
 };
 
@@ -56,6 +61,19 @@ describe("GET /openapi.json", () => {
     const tree = doc.paths["/m/v1/tree/{depth}"].get;
     expect([tree.operationId, tree.tags, tree.summary]).toEqual(["m.tree", ["m"], "A tree at a depth."]);
     expect(doc.paths["/m/echo"].post.operationId).toBe("m.echo");
+  });
+
+  it("tags each operation with its area, not its module, and lists each area once with its description", async () => {
+    const ledger = defineArea({ name: "ledger", description: "The ledger's state." });
+    const head = defineRoute({ area: ledger, name: "head", http: { method: "GET", path: "/head" }, input: z.object({}), output: z.null(), handle: async () => null });
+    const doc = await documentOf(
+      apiOf((registry) => {
+        registry.route(head);
+        routesOf(registry);
+      }),
+    );
+    expect(doc.paths["/ledger/head"].get).toMatchObject({ operationId: "ledger.head", tags: ["ledger"] });
+    expect(doc.tags).toEqual([{ name: "ledger", description: "The ledger's state." }, { name: "m" }]);
   });
 
   it("gives a GET's input as path and query parameters, and a POST's as its body", async () => {
@@ -84,6 +102,7 @@ describe("GET /openapi.json", () => {
       apiOf((registry) =>
         registry.route(
           defineRoute({
+            area: AREA,
             name: "pick",
             input: z.object({ kind: z.union([z.literal(1), z.literal(2)]).describe("which"), mixed: z.union([z.literal("a"), z.literal(2)]), either: z.union([z.string(), z.int()]) }),
             output: z.null(),
@@ -116,7 +135,7 @@ describe("GET /openapi.json", () => {
 
   it("gives a binary route's declared contentType as its answers' media type", async () => {
     const api = apiOf((registry) =>
-      registry.binaryRoute(defineBinaryRoute({ name: "png", input: z.object({}), contentType: "image/png", handle: async () => binaryData(new Uint8Array(1), "image/png") })),
+      registry.binaryRoute(defineBinaryRoute({ area: AREA, name: "png", http: { method: "GET", path: "/png" }, input: z.object({}), contentType: "image/png", handle: async () => binaryData(new Uint8Array(1), "image/png") })),
     );
     const png = (await documentOf(api)).paths["/m/png"].get;
     expect([Object.keys(png.responses["200"].content), Object.keys(png.responses["206"].content)]).toEqual([["image/png"], ["image/png"]]);
@@ -126,6 +145,7 @@ describe("GET /openapi.json", () => {
     const api = apiOf((registry) =>
       registry.binaryQueryRoute(
         defineBinaryQueryRoute({
+          area: AREA,
           name: "ask",
           input: z.object({ height: z.coerce.number().int(), table: z.string() }),
           http: { method: "POST", path: "/:height/ask" },

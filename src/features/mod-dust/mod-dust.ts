@@ -5,11 +5,11 @@
  * an entry of their own. It imports nothing of `mod-shielded`, and runs without it.
  *
  * - **What it serves**: the current ledger era only (`./era.ts`). A generation at every height once it has started: the
- *   manifest (`GET /mod-dust/manifest`, `GET /mod-dust/<height>/manifest`), with the era's first height
- *   (`eraFirstHeight`), the Dust parameters and `globalTtl` in force; each public file (`GET /mod-dust/file/<name>`,
- *   `spends-chunks` with `spends`), and as of each height of its window (`GET /mod-dust/<height>/file/<name>`); the
- *   IPIR+SP calls and masks of each table (`POST /mod-dust/<height>/query/<name>`, `GET /mod-dust/<height>/masks/…`) at
- *   every height of its window; and the topic `mod-dust.generations`. A height below the era is `410 era-changed`. The
+ *   manifest (`GET /dust/manifest`, `GET /dust/<height>/manifest`), with the era's first height
+ *   (`eraFirstHeight`), the Dust parameters and `globalTtl` in force; each public file (`GET /dust/file/<name>`,
+ *   `spends-chunks` with `spends`), and as of each height of its window (`GET /dust/<height>/file/<name>`); the
+ *   IPIR+SP calls and masks of each table (`POST /dust/<height>/query/<name>`, `GET /dust/<height>/masks/…`) at
+ *   every height of its window; and the topic `dust.generations`. A height below the era is `410 era-changed`. The
  *   client documents are `docs/private-sync/common/` and `docs/private-sync/dust/`.
  * - **Before ledger 9** it serves nothing: every route answers `503 not-ready`, no file is written and no submodule's
  *   builder is called. Its first generation is the era's first block, or the height it starts at.
@@ -35,6 +35,7 @@
  *   starts mid-chain: added to a database synced from 0, it reads what the core stored.
  */
 
+import { DUST_AREA } from "../../modules/areas.js";
 import { z } from "zod";
 import { LEDGER_PARAMETERS_ITEM, ledgerParameterReaderOf } from "../../backbone/core-ledger-parameters/core-ledger-parameters.js";
 import { UMBRADB_VERSION } from "../../config/build.js";
@@ -68,8 +69,8 @@ export const MOD_DUST_ID = "mod-dust";
 /** The `process` item its submodules require and register with: a `SubmoduleRegistry` of `mod-dust`. */
 export const MOD_DUST_REGISTRY_ITEM = "mod-dust-registry";
 
-/** The topic `mod-dust.generations`: one message per generation published. */
-export const MOD_DUST_GENERATIONS = defineTopic(GENERATIONS_TOPIC, GENERATIONS_MESSAGE);
+/** The topic `dust.generations`: one message per generation published. */
+export const MOD_DUST_GENERATIONS = defineTopic(DUST_AREA, GENERATIONS_TOPIC, GENERATIONS_MESSAGE);
 
 /** A count of 1 or more, operational. */
 const positive = z.int().min(1);
@@ -168,6 +169,7 @@ export function modDust(engine: (options: EngineOptions) => TableEngine, options
         const registry = new SubmoduleRegistry(MOD_DUST_ID);
         const eras = options.eras?.() ?? new HeldEras();
         const core = new SyncModuleCore({
+          prefix: `/${DUST_AREA.name}`,
           module: MOD_DUST_ID,
           genesis,
           folder: settings.folder,
@@ -193,12 +195,12 @@ export function modDust(engine: (options: EngineOptions) => TableEngine, options
         // state they answer from is the module's, in memory. Each request still holds one of the read pool's sessions
         // for its whole time (10, with no setting today), so calls in progress are bounded by that pool. A larger pool,
         // or a route that declares it needs no read, would lift it; neither exists in the core yet.
-        api.binaryRoute(manifestRoute(core, toError));
-        api.binaryRoute(heightManifestRoute(core, toError));
-        api.binaryRoute(fileRoute(core, toError));
-        api.binaryRoute(heightFileRoute(core, toError));
-        api.binaryQueryRoute(queryRoute(core.served, core.answerer, toError));
-        api.binaryRoute(masksRoute(core.served, core.masks, toError));
+        api.binaryRoute({ ...manifestRoute(core, toError), area: DUST_AREA });
+        api.binaryRoute({ ...heightManifestRoute(core, toError), area: DUST_AREA });
+        api.binaryRoute({ ...fileRoute(core, toError), area: DUST_AREA });
+        api.binaryRoute({ ...heightFileRoute(core, toError), area: DUST_AREA });
+        api.binaryQueryRoute({ ...queryRoute(core.served, core.answerer, toError), area: DUST_AREA });
+        api.binaryRoute({ ...masksRoute(core.served, core.masks, toError), area: DUST_AREA });
       },
       async "on-finalized"(p, head, read) {
         heldOf(p).core.head(Number(head.height), read.height === null ? undefined : Number(read.height));

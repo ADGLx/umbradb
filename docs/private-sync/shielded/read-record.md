@@ -78,7 +78,7 @@ wallet decodes the answer with the masks of that height. In order, at one height
    short call when it needs one record. A wallet with more candidates than a call carries in one table sends more
    calls (at one table, more than 32 rows); a second call shows the server that it reads more rows of one table than a
    call holds.
-5. Send each call to `POST /mod-shielded/<h>/query/commitments?genesis=<hex>` (and `&counts=` for a short call), decode
+5. Send each call to `POST /shielded/<h>/query/commitments?genesis=<hex>` (and `&counts=` for a short call), decode
    each of its own rows with its request's secret, and cut each candidate's record from its row's columns
    (`recordOfRow`).
 6. Settle each candidate, below.

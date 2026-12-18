@@ -3,10 +3,10 @@
 The API of the `mod-unshielded` module over `core-unshielded`'s table: an address's unshielded outputs, for a wallet
 that syncs by address. Two routes and one topic.
 
-- **Routes:** `mod-unshielded.getOutputs` and `mod-unshielded.getChanges`, registered with the core (module guide §7),
-  which serves them over HTTP at `GET /mod-unshielded/v1/outputs` and `GET /mod-unshielded/v1/changes` on the module
+- **Routes:** `unshielded.getOutputs` and `unshielded.getChanges`, registered with the core (module guide §7),
+  which serves them over HTTP at `GET /unshielded/outputs` and `GET /unshielded/changes` on the module
   API (`listen.api`). Implementation: `src/features/mod-unshielded/`.
-- **Topic:** `mod-unshielded.changes`, on the module API's WebSocket: each block's changes of the addresses a
+- **Topic:** `unshielded.changes`, on the module API's WebSocket: each block's changes of the addresses a
   subscription names (module guide §7, topic filters).
 - **A feature module:** it owns no table. It needs the core module `core-unshielded`, which stores the
   outputs (module guide §9); a configuration enables both, with `core-ledger-state` and what it needs:
@@ -37,7 +37,7 @@ that syncs by address. Two routes and one topic.
 2. **Then only what changed.** Read `getChanges` with `since` set to the synced height, again to the last page, and
    replace the copy of each returned row, by `intentHash` and `outputNo`. A row may be returned twice (see
    `getChanges`): replacing by that key drops the repeat. The answer's `height` is the new synced height.
-3. **Live.** Subscribe to `mod-unshielded.changes` with the address. The acknowledgement gives a committed height H:
+3. **Live.** Subscribe to `unshielded.changes` with the address. The acknowledgement gives a committed height H:
    read `getChanges` once more, up to H, then apply each frame from H + 1 on. A frame's height is then the synced
    height.
 
@@ -48,8 +48,8 @@ The balance of a token is the sum of the unspent rows (`spentHeight` null) of it
 Every output of an address, spent or not, in creation order.
 
 ```
-GET /mod-unshielded/v1/outputs?address=mn_addr_preprod1q…7k
-GET /mod-unshielded/v1/outputs?address=mn_addr_preprod1q…7k&limit=500&cursor=<nextCursor>
+GET /unshielded/outputs?address=mn_addr_preprod1q…7k
+GET /unshielded/outputs?address=mn_addr_preprod1q…7k&limit=500&cursor=<nextCursor>
 ```
 
 | Parameter | Value |
@@ -64,7 +64,7 @@ The outputs of an address created above `since` or spent above it. An output cre
 not returned: the wallet already holds it as spent.
 
 ```
-GET /mod-unshielded/v1/changes?address=mn_addr_preprod1q…7k&since=3672000
+GET /unshielded/changes?address=mn_addr_preprod1q…7k&since=3672000
 ```
 
 | Parameter | Value |
@@ -132,7 +132,7 @@ Both routes answer the same shape.
 | Repeats in `getChanges` | A pass of `getChanges` returns an output created and spent above `since` twice, the same row both times. A client drops repeats by `intentHash` and `outputNo`. |
 | Bounded cost | Each page reads its rows from one index of the table in its order (a `getChanges` page that crosses from the first part to the second, from each of the two), `limit` rows and one or two more; no request reads all the rows of an address and none skips rows. |
 
-## The topic `mod-unshielded.changes`
+## The topic `unshielded.changes`
 
 For each block, one message per address the block touched. The topic declares a filter on the message's `address`:
 a subscription names 1 to 256 addresses and receives only their messages. `address` is required, so the list form of
@@ -141,10 +141,10 @@ a subscription names 1 to 256 addresses and receives only their messages. `addre
 another form is accepted and matches no message.
 
 ```jsonc
-→ { "type": "subscribe", "topics": { "mod-unshielded.changes": { "address": ["mn_addr_preprod1q…7k"] } } }
-← { "type": "subscribed", "topics": ["mod-unshielded.changes"], "height": "3672992" }
+→ { "type": "subscribe", "topics": { "unshielded.changes": { "address": ["mn_addr_preprod1q…7k"] } } }
+← { "type": "subscribed", "topics": ["unshielded.changes"], "height": "3672992" }
 ← { "type": "height", "height": "3672993", "hash": "0x…", "messages": [
-    { "topic": "mod-unshielded.changes", "value": {
+    { "topic": "unshielded.changes", "value": {
         "address": "mn_addr_preprod1q…7k",
         "spent":   [{ "intentHash": "0x…", "outputNo": 0, "tokenType": "0x00…00", "value": "1000000", "txIndex": 0,
                      "registeredForDustGeneration": true }],

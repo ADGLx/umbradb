@@ -9,7 +9,7 @@ import { PROCESS_BACKENDS, type ProcessBackend } from "../../runner/process-back
 import { hex, unusableWrite } from "./block-fixtures.js";
 
 /**
- * The topic `mod-contracts.states` on the `contract-states` items the real process gives, on PostgreSQL 18 and PGlite
+ * The topic `contracts.states` on the `contract-states` items the real process gives, on PostgreSQL 18 and PGlite
  * 0.5.10: the backbone with `core-ledger-state`, `core-contract-states` and `core-contract-logs-full` runs a synthetic
  * ledger tape of real transactions (`../../backbone/contract-data-checks.ts`), and a recorder module runs
  * `mod-contracts`' own `on-db-write` on each block's items, keeping what it emits by height.

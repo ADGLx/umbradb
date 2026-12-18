@@ -82,11 +82,11 @@ export async function startChain(
   };
 }
 
-/** Waits until `GET /mod-shielded/manifest` answers the manifest of `height`; rejects after `ms` with the run's log. */
+/** Waits until `GET /shielded/manifest` answers the manifest of `height`; rejects after `ms` with the run's log. */
 export async function manifestAt(run: ChainRun, height: number, ms = 180_000): Promise<Record<string, any>> {
   const until = Date.now() + ms;
   for (;;) {
-    const got = await run.get("/mod-shielded/manifest");
+    const got = await run.get("/shielded/manifest");
     if (got.status === 200 && got.json?.height === height) return got.json as Record<string, any>;
     // A process stopped at its configured height still serves; any other end is a failure.
     const ended = run.handle.status().ended;

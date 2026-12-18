@@ -79,7 +79,7 @@ async function made(): Promise<{ fixture: FixtureVector; scanned: ScanVector }> 
     });
     try {
       const { genesis } = await manifestAt(run, FIXTURE_HEAD);
-      const served = (await run.get("/mod-shielded/file/commitments")).bytes;
+      const served = (await run.get("/shielded/file/commitments")).bytes;
       const rows = await db.query(
         `SELECT height::int AS height, commitment, ciphertext FROM core_ledger_state.zswap_outputs ORDER BY height, tx_index, event_index`,
       );

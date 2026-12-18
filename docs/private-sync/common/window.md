@@ -24,7 +24,7 @@ is `409 height-ahead`.
 
 **The answer of the tables as they were at that height**, byte for byte: with that height's `tables`, `rows` and
 `cols`, decoding with that height's masks to the records as they were then. A wallet reads that height's manifest
-(`GET /<module>/<height>/manifest`), builds its call from it (calls.md), downloads its masks at that height (masks.md),
+(`GET /<area>/<height>/manifest`), builds its call from it (calls.md), downloads its masks at that height (masks.md),
 and decodes as at the latest height. A block's masks at a height of the window are those it was served with at that
 height, whatever was written to it since. How the server makes such an answer from its current tables, and what the
 wallet may assume of it, is in `../ipir-sp/answer-at-a-height.md`.
@@ -37,7 +37,7 @@ wallet may assume of it, is in `../ipir-sp/answer-at-a-height.md`.
 
 ## Files at an earlier height
 
-Each public file is served as of every height of the window, `GET /<module>/<height>/file/<name>` (`public-files.md`):
+Each public file is served as of every height of the window, `GET /<area>/<height>/file/<name>` (`public-files.md`):
 that height's size, bytes and `etag`. An append-only file is served so at every height of the window, its bytes of
 an earlier height being a prefix of it; a file rewritten at its end (`spends`) or changed in place (`generation-paths`)
 only while its bytes are still that height's, and `410 file-changed` after, its body naming the latest height. So a

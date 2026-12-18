@@ -71,8 +71,8 @@ describe("mod-unshielded's declaration", () => {
     const routes: { name: string; http?: unknown }[] = [];
     await MOD_UNSHIELDED.points["on-start-api"]?.(context("preprod"), { route: (route: { name: string; http?: unknown }) => routes.push(route) } as never);
     expect(routes.map((route) => [route.name, route.http])).toEqual([
-      ["getOutputs", { method: "GET", path: "/v1/outputs" }],
-      ["getChanges", { method: "GET", path: "/v1/changes" }],
+      ["getOutputs", { method: "GET", path: "/outputs" }],
+      ["getChanges", { method: "GET", path: "/changes" }],
     ]);
     expect(MOD_UNSHIELDED.topics).toEqual([MOD_UNSHIELDED_CHANGES]);
     expect(MOD_UNSHIELDED_CHANGES).toMatchObject({ name: "changes", filter: { address: { max: 256 } }, indexBy: "address" });
@@ -266,7 +266,7 @@ describe.each(PROCESS_BACKENDS)("core-unshielded and mod-unshielded in the proce
       };
 
       // At height 2: A's two claims (the first spent by block 2) and its change of block 2.
-      const early = await get(`/mod-unshielded/v1/outputs?address=${addressA}`);
+      const early = await get(`/unshielded/outputs?address=${addressA}`);
       expect(early.status).toBe(200);
       expect(early.json).toMatchObject({ height: "2", nextCursor: null });
       expect((early.json.outputs as Record<string, unknown>[]).map((output) => [output.value, output.height, output.spentHeight])).toEqual([
@@ -278,7 +278,7 @@ describe.each(PROCESS_BACKENDS)("core-unshielded and mod-unshielded in the proce
       // A subscribes with its address, B's client with B's; a third names an address the chain never touches.
       const subscribe = async (address: string): Promise<Client> => {
         const client = await Client.connect(origin.replace("http", "ws"));
-        client.send({ type: "subscribe", topics: { "mod-unshielded.changes": { address: [address] } } });
+        client.send({ type: "subscribe", topics: { "unshielded.changes": { address: [address] } } });
         expect(await client.until(1)).toMatchObject([{ type: "subscribed", height: "2" }]);
         return client;
       };
@@ -294,7 +294,7 @@ describe.each(PROCESS_BACKENDS)("core-unshielded and mod-unshielded in the proce
       type ChangesMessageWire = { address: string; incompleteResponse?: true; spent: WireRow[]; created: WireRow[] };
       type WireRow = { tokenType: string; value: string; txIndex: number; outputNo: number };
       const shown = (rows: WireRow[]) => rows.map((row) => [row.tokenType === `0x${NIGHT_HEX}` ? "NIGHT" : row.tokenType === `0x${OTHER_TOKEN_HEX}` ? "OTHER" : row.tokenType, row.value, row.txIndex, row.outputNo]);
-      const TOPIC = "mod-unshielded.changes";
+      const TOPIC = "unshielded.changes";
       // Blocks 3 to 7: partial, a failure by the ledger, a failure on chain, created and spent in one block, empty.
       expect(await framesOf(clientA)).toEqual([
         ["height", "3", [[TOPIC, addressA, false, [["NIGHT", "4000000", 0, 0], ["NIGHT", "3000000", 0, 1]], [["OTHER", "5", 0, 0]]]]],
@@ -313,7 +313,7 @@ describe.each(PROCESS_BACKENDS)("core-unshielded and mod-unshielded in the proce
       expect((await framesOf(clientNone)).map(([, , messages]) => messages)).toEqual([[], [], [], [], []]);
 
       // The same changes from getChanges since the height the subscription was acknowledged at.
-      const changes = await get(`/mod-unshielded/v1/changes?address=${addressA}&since=2`);
+      const changes = await get(`/unshielded/changes?address=${addressA}&since=2`);
       expect(changes.json).toMatchObject({ height: "7", nextCursor: null });
       expect((changes.json.outputs as Record<string, unknown>[]).map((output) => [output.value, output.height, output.spentHeight, output.spentTxIndex])).toEqual([
         ["5", "3", null, null],
@@ -327,7 +327,7 @@ describe.each(PROCESS_BACKENDS)("core-unshielded and mod-unshielded in the proce
       // Each wallet's unspent rows are the ledger's own set for its address after block 7.
       const last = blocks[6] as RecordedBlock;
       for (const [address, raw] of [[addressA, a.address], [addressB, b.address]] as const) {
-        const all = await get(`/mod-unshielded/v1/outputs?address=${address}&limit=1000`);
+        const all = await get(`/unshielded/outputs?address=${address}&limit=1000`);
         expect(all.json).toMatchObject({ height: "7", nextCursor: null });
         const unspent = (all.json.outputs as Record<string, string | number | null>[])
           .filter((output) => output.spentHeight === null)
@@ -338,13 +338,13 @@ describe.each(PROCESS_BACKENDS)("core-unshielded and mod-unshielded in the proce
       }
 
       // What the HTTP adapter refuses and how it writes a route's refusal.
-      expect((await get("/mod-unshielded/v1/outputs?address=0x12")).status).toBe(400);
+      expect((await get("/unshielded/outputs?address=0x12")).status).toBe(400);
       // The same owner as hex, and as an address of another network: refused, with the module API's code.
       for (const other of [`0x${a.address}`, addr(bytesOf(a.address), "mn_addr_preprod"), addr(bytesOf(a.address), "mn_addr")]) {
-        const refused = await get(`/mod-unshielded/v1/outputs?address=${other}`);
+        const refused = await get(`/unshielded/outputs?address=${other}`);
         expect([refused.status, (refused.json.error as { code: string }).code], other).toEqual([400, "invalid-request"]);
       }
-      const above = await get(`/mod-unshielded/v1/changes?address=${addressA}&since=8`);
+      const above = await get(`/unshielded/changes?address=${addressA}&since=8`);
       expect(above.json).toMatchObject({ error: { code: "since-above-height" } });
       expect(above.status).toBeGreaterThanOrEqual(400);
       for (const client of [clientA, clientB, clientNone]) await client.close();

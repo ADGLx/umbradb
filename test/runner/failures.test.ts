@@ -29,7 +29,7 @@ function listenError(code: string): Error {
 describe("the codes reasons keep", () => {
   it("REFUSAL_CODES are exactly the startup refusals that are UmbraError codes, and HALT_CODES the halts", () => {
     expect([...REFUSAL_CODES].sort()).toEqual([
-      "bad-id", "callback-error", "cannot-start-mid-chain", "changes-past", "cursor-hash-mismatch",
+      "bad-id", "callback-error", "cannot-start-mid-chain", "changes-past", "conflicting-api-area", "cursor-hash-mismatch",
       "development-opt-in-required", "duplicate-api-route", "duplicate-id", "durability-fsync-off",
       "durability-full-page-writes-off", "durability-pooler", "field-no-kind", "genesis-mismatch", "graph-cycle",
       "invalid-configuration", "invalid-declaration", "item-no-lifetime", "item-no-provider", "item-not-available",

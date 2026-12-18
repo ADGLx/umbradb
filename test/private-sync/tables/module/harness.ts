@@ -44,6 +44,7 @@ export function makeCore(setup: CoreSetup): { readonly core: SyncModuleCore; rea
   const engine = setup.engine ?? new StandInEngine({ profile: TEST_PROFILE, ...setup.engineOptions });
   const options: SyncModuleOptions = {
     module: "mod-shielded",
+    prefix: "/shielded",
     genesis: setup.model.genesis,
     folder: setup.folder,
     engine,

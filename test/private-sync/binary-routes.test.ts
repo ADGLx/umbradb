@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { ReadHandle } from "../../src/db/api.js";
+import { defineArea } from "../../src/modules/area.js";
 import { binaryData, defineBinaryQueryRoute, defineBinaryRoute } from "../../src/modules/route.js";
 import { listenModuleApi, type ModuleApiServer } from "../../src/runner/api-socket.js";
 import { ApiRoutes, ModuleApi } from "../../src/runner/module-api.js";
@@ -39,8 +40,10 @@ const sha256 = (bytes: Uint8Array): Uint8Array => new Uint8Array(createHash("sha
 function demoApi(): ModuleApi {
   const routes = new ApiRoutes();
   const registration = routes.open("demo");
+  const area = defineArea({ name: "demo" });
   registration.registry.binaryRoute(
     defineBinaryRoute({
+      area,
       name: "file",
       input: z.object({ name: z.enum(["commitments"]) }),
       http: { method: "GET", path: "/file/:name" },
@@ -49,6 +52,7 @@ function demoApi(): ModuleApi {
   );
   registration.registry.binaryQueryRoute(
     defineBinaryQueryRoute({
+      area,
       name: "query",
       input: z.object({ height: z.int().min(0), name: z.enum(["commitments"]) }),
       http: { method: "POST", path: "/:height/query/:name" },
@@ -58,6 +62,7 @@ function demoApi(): ModuleApi {
   );
   registration.registry.binaryQueryRoute(
     defineBinaryQueryRoute({
+      area,
       name: "short",
       input: z.object({ height: z.int().min(0) }),
       http: { method: "POST", path: "/:height/short-query" },

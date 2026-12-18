@@ -6,7 +6,7 @@ This document is written by `scripts/private-sync/calls-documents.ts` from the c
 
 ## The route
 
-- `POST /<module>/<height>/query/<name>`: the module (`mod-shielded` or `mod-dust`), a height of the window (`oldestHeight` to `height` of the latest manifest), and a name with a table in that height's manifest: `commitments`, `nullifiers`, `paths` for `mod-shielded`; `paths`, `first-coins`, `generation-paths` for `mod-dust`.
+- `POST /<area>/<height>/query/<name>`: the area (`shielded` or `dust`), a height of the window (`oldestHeight` to `height` of the latest manifest), and a name with a table in that height's manifest: `commitments`, `nullifiers`, `paths` for `mod-shielded`; `paths`, `first-coins`, `generation-paths` for `mod-dust`.
 - The body is the call's bytes, sent with `Content-Type: application/octet-stream` and its `Content-Length`.
 - A query parameter `genesis`, required: the 64 lower-case hex digits of the genesis the wallet's files are of, the manifest's `genesis` (`…/query/commitments?genesis=<64 hex digits>`). A server of another chain answers `410 chain-changed`; a request without it is `400 invalid-request` (see [refusals.md](refusals.md)).
 - A query parameter `counts`, a short call's only: its requests to each table of the name, in table order, whole numbers between commas (`…&counts=2,0,1`). The full call sends none.

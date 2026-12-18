@@ -66,7 +66,7 @@ At the height h of a manifest the wallet holds:
    figures, position 700,123 is group 2,734, slot 219: row 2,734 of table 0, blocks 0 and 1, its commitment bytes 7,008
    to 7,039 of the record.
 2. **The masks.** The masks of every block of `paths` the route serves, blocks 0 to `cols` / `ring` − 1 of every
-   table, at height h (`masksToDownload(manifest, ["paths"])`, `GET /mod-dust/<h>/masks/paths/<k>/<b>`): never only the
+   table, at height h (`masksToDownload(manifest, ["paths"])`, `GET /dust/<h>/masks/paths/<k>/<b>`): never only the
    blocks of the groups it reads, which would tell the server where its coins are. A returning wallet downloads again
    only the blocks that changed and those served since ([../common/masks.md](../common/masks.md)). The client's masks
    file of a table is put together from its blocks' masks as
@@ -74,7 +74,7 @@ At the height h of a manifest the wallet holds:
    in block order, then every block's second mask. A group table is two blocks wide at least, so the blocks' masks
    laid one after another do not decode.
 3. **The call.** One request for each group's row, all the wallet's groups in one padded call to
-   `POST /mod-dust/<h>/query/paths` ([../common/calls.md](../common/calls.md)): recommended, a full call of 32 requests
+   `POST /dust/<h>/query/paths` ([../common/calls.md](../common/calls.md)): recommended, a full call of 32 requests
    (⌈32 / N⌉ to each table), sent at every sync whatever the wallet has to read, and with nothing to read a call of the
    same size. A short call, or a second call at the same sync, is the wallet's choice; what each shows is in "What a
    read shows the server", below.

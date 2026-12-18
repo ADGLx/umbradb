@@ -8,7 +8,7 @@
  * - **It serves nothing itself.** It has no table, no migration, no route, no topic and no setting: it requires
  *   `mod-dust`'s `process` item `mod-dust-registry` and registers its builder (`./builder.ts`) from its
  *   `on-start-api`; the sync module calls it at its start and at each height, and serves both files
- *   (`GET /mod-dust/file/spends`, `GET /mod-dust/file/spends-chunks`), the name's manifest fields and the block's
+ *   (`GET /dust/file/spends`, `GET /dust/file/spends-chunks`), the name's manifest fields and the block's
  *   entries in the `generations` topic's message.
  * - **`date-map` needs it**, and the first-coins submodule: without both, the date map is not published.
  * - **Requires** `mod-dust-registry`, `dust-spends` (the stored spends, `core-dust-spends`) and `ledger-state` (the two

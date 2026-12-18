@@ -41,7 +41,7 @@ file holds `entries` × `fileBytes` bytes. A wallet holding the first N bytes of
 after them as of its target height T (below), with no manifest and no `If-Match`:
 
 ```http
-GET /mod-shielded/3605000/file/commitments
+GET /shielded/3605000/file/commitments
 Range: bytes=1080000-
 ```
 

@@ -1,6 +1,6 @@
 /**
  * The route of `core-ledger-parameters` (`./core-ledger-parameters.ts`): `getParameters`, over HTTP
- * `GET /core-ledger-parameters/v1/parameters`, the parameters in force after the block at a height, the latest
+ * `GET /chain/parameters`, the parameters in force after the block at a height, the latest
  * committed one when the query names none. It is the route the core names for the fee prices a wallet prices a
  * transaction with (`docs/private-sync/common/parameters.md`).
  *
@@ -14,6 +14,7 @@
  * input schema.
  */
 
+import { CHAIN_AREA } from "../../modules/areas.js";
 import { z } from "zod";
 import { hexBytes } from "../../config/core-settings.js";
 import type { ReadHandle } from "../../db/api.js";
@@ -91,12 +92,13 @@ export function parametersRoute(
   answerAt: (height: bigint, read: ReadHandle) => Promise<LedgerParametersAt | null>,
 ): Route<typeof ParametersRequest, typeof ParametersResponse> {
   return defineRoute({
+    area: CHAIN_AREA,
     name: "getParameters",
     description:
       "The ledger parameters in force after the block at a height (the latest committed one by default): global_ttl, how long a shielded path's root stays accepted, the Dust parameters, the fee prices, and the whole parameters a wallet prices a transaction with.",
     input: ParametersRequest,
     output: ParametersResponse,
-    http: { method: "GET", path: "/v1/parameters" },
+    http: { method: "GET", path: "/parameters" },
     handle: async (input, { read, height: committed }) => {
       const height = input.height ?? committed;
       if (height > committed) throw heightAhead();

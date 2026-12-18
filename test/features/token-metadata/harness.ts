@@ -242,7 +242,7 @@ export async function post(origin: string, path: string, body: unknown): Promise
 }
 
 /** The tokens route of `token-metadata-api`, where HTTP serves it. */
-export const TOKENS_PATH = "/token-metadata-api/v1/tokens";
+export const TOKENS_PATH = "/token-metadata/tokens";
 
 /** A selector as the tokens route's parameters: each value as text, a list of colors joined by commas. */
 export const tokensParams = (selector: object): Record<string, string> =>

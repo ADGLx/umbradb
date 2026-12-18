@@ -6,7 +6,7 @@ import { coreEntry, defineConfig } from "../../../src/config/entries.js";
 import { CONFIDENTIAL_HOLDINGS, CONFIDENTIAL_HOLDINGS_ITEM, holdingsHubOf } from "../../../src/features/confidential-holdings/confidential-holdings.js";
 import { HOLDINGS_EVM_RPC, HOLDINGS_EVM_RPC_ID } from "../../../src/features/holdings-evm-rpc/holdings-evm-rpc.js";
 import { tokenAddress } from "../../../src/features/holdings-evm-rpc/tokens.js";
-import { HOLDINGS_REST_API, HOLDINGS_REST_API_ID } from "../../../src/features/holdings-rest-api/holdings-rest-api.js";
+import { HOLDINGS_REST_API } from "../../../src/features/holdings-rest-api/holdings-rest-api.js";
 import { startUmbraDB, type UmbraDBHandle } from "../../../src/library/start-umbradb.js";
 import { defineModule, type ModuleDeclaration } from "../../../src/modules/declaration.js";
 import { InMemoryBlockSource } from "../../../src/runner/in-memory-source.js";
@@ -88,8 +88,8 @@ const balanceCall = (id: number, to: string, owner: string) => ({
 
 describe("holdings-evm-rpc served by UmbraDB", () => {
   let running: Running;
-  const rest = (path: string) => `${running.base}/${HOLDINGS_REST_API_ID}/v1${path}`;
-  const own = (path: string) => `${running.base}/${HOLDINGS_EVM_RPC_ID}/v1${path}`;
+  const rest = (path: string) => `${running.base}/holdings${path}`;
+  const own = (path: string) => `${running.base}/evm-rpc${path}`;
   const open = async (credential: string) => ((await (await post(rest("/sessions/open"), { credentials: [{ source: "fake", credential }] })).json()) as { token: string }).token;
 
   beforeAll(async () => {
@@ -102,7 +102,7 @@ describe("holdings-evm-rpc served by UmbraDB", () => {
     const answer = await post(own("/bind"), { token, address: HOLDER });
     expect(answer.status).toBe(200);
     const body = (await answer.json()) as { rpcUrl: string; rpcPath: string; chainId: string; chainName: string };
-    expect(body.rpcPath).toBe(`/${HOLDINGS_EVM_RPC_ID}/v1/rpc/${token}`);
+    expect(body.rpcPath).toBe(`/evm-rpc/rpc/${token}`);
     expect(body.rpcUrl).toBe(`https://umbradb.example${body.rpcPath}`);
     expect(body.chainId).toBe(`0x${CHAIN_ID.toString(16)}`);
     expect(body.chainName).toBe("Test chain");
@@ -138,7 +138,7 @@ describe("holdings-evm-rpc served by UmbraDB", () => {
 
   it("answers 0 to every address until the session is bound, and refuses its RPC once it is closed", async () => {
     const token = await open("c");
-    const rpc = (body: unknown) => post(`${running.base}/${HOLDINGS_EVM_RPC_ID}/v1/rpc/${token}`, body);
+    const rpc = (body: unknown) => post(`${running.base}/evm-rpc/rpc/${token}`, body);
     const unbound = (await (await rpc(balanceCall(1, tokenAddress("fake:c"), HOLDER))).json()) as { result: string };
     expect(BigInt(unbound.result)).toBe(0n);
     await post(rest("/sessions/close"), { token });

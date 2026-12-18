@@ -1,26 +1,26 @@
 /**
  * A sync module's manifest and file routes, beside the query and masks routes of `../routes.ts`. Objects that fit the
  * core's binary route by shape (`BinaryRoute`); each takes the module's state once ({@link PublishedState}) and turns a
- * refusal into the core's error with the caller's function, as `../routes.ts` does:
+ * refusal into the core's error with the caller's function, as `../routes.ts` does; the module adds its area:
  *
- *     api.binaryRoute(manifestRoute(core, toError));
- *     api.binaryRoute(heightManifestRoute(core, toError));
- *     api.binaryRoute(fileRoute(core, toError));
- *     api.binaryRoute(heightFileRoute(core, toError));
+ *     api.binaryRoute({ ...manifestRoute(core, toError), area: SHIELDED_AREA });
+ *     api.binaryRoute({ ...heightManifestRoute(core, toError), area: SHIELDED_AREA });
+ *     api.binaryRoute({ ...fileRoute(core, toError), area: SHIELDED_AREA });
+ *     api.binaryRoute({ ...heightFileRoute(core, toError), area: SHIELDED_AREA });
  *
- * - `GET /<module>/manifest`: the latest manifest's canonical bytes, `application/json`, with their SHA-256 as `ETag`;
+ * - `GET /<area>/manifest`: the latest manifest's canonical bytes, `application/json`, with their SHA-256 as `ETag`;
  *   `503 not-ready` before the first publication.
- * - `GET /<module>/<height>/manifest`: that height's manifest, while the height is in the window, its bytes as they were
+ * - `GET /<area>/<height>/manifest`: that height's manifest, while the height is in the window, its bytes as they were
  *   published. The height's refusals are the query route's (`resolveHeight`): `not-ready`, `chain-changed` (only with
  *   the optional `genesis` parameter, which a wallet sends once it knows its chain), `era-changed` (Dust),
  *   `height-gone`, `height-ahead`.
- * - `GET /<module>/file/<name>`: a present name's file at the latest height, whole or by `Range`, at most
+ * - `GET /<area>/file/<name>`: a present name's file at the latest height, whole or by `Range`, at most
  *   {@link FILE_READ_BYTES} an answer (the core's `maxAnswerBytes`: a wallet reads in ranges), with its `etag` as
  *   `ETag` (`../files/etag.ts`: the content hash with the latest manifest's genesis, era and module, and the file's
  *   name), so an `If-Match` of an earlier state is `412`; 404 in the core's envelope for a name not in the manifest,
  *   `503 not-ready` before the first publication. A file that comes with a name (`spends-chunks` with `spends`,
  *   `./names.ts`) is served while its name is present, from the same publication.
- * - `GET /<module>/<height>/file/<name>`: the file as it was published at that height of the window, whole or by
+ * - `GET /<area>/<height>/file/<name>`: the file as it was published at that height of the window, whole or by
  *   `Range`, at most {@link FILE_READ_BYTES} an answer, with that height's size and `etag` (the one that height's
  *   manifest names; `spends-chunks`'s of its bytes at that height), so a wallet reads every file as of one height. The
  *   height's refusals are the height manifest's (with the optional `genesis`); then `404` for a name that height's

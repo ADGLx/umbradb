@@ -3,13 +3,13 @@
  * core tables. A feature module, not one of the core's: a configuration enables it with `MOD_CHAIN.entry(...)`, beside
  * the entry of `core-block-parsed`. The documentation is `docs/mod-chain.md`.
  *
- * - **Four routes**, under the module's namespace, registered with the core, which checks their inputs and outputs
+ * - **Four routes**, in the area `chain`, registered with the core, which checks their inputs and outputs
  *   against their zod schemas (`./schemas.ts`):
- *   - `getTransaction`, `GET /mod-chain/v1/transaction?hash=` or `?identifier=`: every stored transaction with that
+ *   - `getTransaction`, `GET /chain/transaction?hash=` or `?identifier=`: every stored transaction with that
  *     hash or identifier, by height;
- *   - `getBlock`, `GET /mod-chain/v1/block?height=` or `?hash=`: a block's header and its transactions;
- *   - `getHead`, `GET /mod-chain/v1/head`: the committed height read at, its hash, time and protocol version;
- *   - `getBlocks`, `GET /mod-chain/v1/blocks?from=&to=&include=&contract=&skip=`: a range of blocks, each with its
+ *   - `getBlock`, `GET /chain/block?height=` or `?hash=`: a block's header and its transactions;
+ *   - `getHead`, `GET /chain/head`: the committed height read at, its hash, time and protocol version;
+ *   - `getBlocks`, `GET /chain/blocks?from=&to=&include=&contract=&skip=`: a range of blocks, each with its
  *     header, its transactions and the parts asked, bounded by the core's `apiRangeHeights` and `apiRangeBytes`
  *     (`./blocks.ts`, `./parts.ts`).
  * - **Requires** the core's `blocks` (`core_block_commit.blocks` and `runtimes`), `chain-identity` (block S's parent

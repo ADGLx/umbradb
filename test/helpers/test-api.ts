@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { pageCursor } from "../../src/helpers/page-cursor.js";
+import { defineArea } from "../../src/modules/area.js";
 import { defineModule, type ModuleDeclaration } from "../../src/modules/declaration.js";
 import { defineRoute, RouteError } from "../../src/modules/route.js";
 
@@ -11,12 +12,14 @@ import { defineRoute, RouteError } from "../../src/modules/route.js";
  *   (`no-block`) above the committed height.
  * - `listBlocks`, served `GET /test-api/v1/blocks?limit=&cursor=`: the committed blocks from the newest, a page at a
  *   time (`pageCursor`).
- * - `echo`, with no `http` hint, so served `POST /test-api/echo` `{ text }`: `{ text }` back. Two texts exercise the
+ * - `echo`, served `POST /test-api/echo` `{ text }`: `{ text }` back. Two texts exercise the
  *   error paths: `refuse` throws a `RouteError` (`failed-precondition`, `refused`), and `wrong-answer` returns an
  *   answer its schema refuses (the module API's 500).
  */
 
 export const TEST_API_ID = "test-api";
+/** Its area, named as the module, so its paths are `/test-api/...`. */
+const AREA = defineArea({ name: TEST_API_ID });
 
 const Height = z.int().min(0).max(999_999_999_999_999);
 const Block = z.strictObject({ height: Height, hash: z.string().regex(/^0x[0-9a-f]{64}$/) });
@@ -27,6 +30,7 @@ const blockOf = (row: Record<string, unknown>) => ({ height: Number(row.height),
 const cursors = pageCursor(z.strictObject({ below: Height }));
 
 export const getBlock = defineRoute({
+  area: AREA,
   name: "getBlock",
   description: "One committed block's height and hash.",
   input: z.object({ height: Height }),
@@ -41,6 +45,7 @@ export const getBlock = defineRoute({
 });
 
 export const listBlocks = defineRoute({
+  area: AREA,
   name: "listBlocks",
   description: "The committed blocks from the newest, a page at a time.",
   input: z.object({ limit: z.int().min(1).max(50).default(10), cursor: z.string().optional() }),
@@ -60,9 +65,11 @@ export const listBlocks = defineRoute({
 });
 
 export const echo = defineRoute({
+  area: AREA,
   name: "echo",
   input: z.object({ text: z.string().max(64) }),
   output: z.strictObject({ text: z.string() }),
+  http: { method: "POST", path: "/echo" },
   async handle({ text }) {
     if (text === "refuse") throw new RouteError("failed-precondition", "refused", "this text is refused");
     if (text === "wrong-answer") return { text: 42 } as unknown as { text: string };

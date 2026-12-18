@@ -5,11 +5,11 @@ block they are read at, in one request; where a contract was deployed; the heigh
 recorded; a contract's MIP-0002 events with their fields decoded; and two topics that push each recorded state and
 each event to the subscribers of its contract.
 
-- **Routes:** `mod-contracts.getState`, `mod-contracts.getDeploy`, `mod-contracts.getStates` and
-  `mod-contracts.getEvents`, registered with the core (module guide §7), which serves them over HTTP at
-  `GET /mod-contracts/v1/state`, `GET /mod-contracts/v1/deploy`, `GET /mod-contracts/v1/states` and
-  `GET /mod-contracts/v1/events` on the module API (`listen.api`). Implementation: `src/features/mod-contracts/`.
-- **Topics:** `mod-contracts.states` and `mod-contracts.events`, filtered by contract address (and the events by type),
+- **Routes:** `contracts.getState`, `contracts.getDeploy`, `contracts.getStates` and
+  `contracts.getEvents`, registered with the core (module guide §7), which serves them over HTTP at
+  `GET /contracts/state`, `GET /contracts/deploy`, `GET /contracts/states` and
+  `GET /contracts/events` on the module API (`listen.api`). Implementation: `src/features/mod-contracts/`.
+- **Topics:** `contracts.states` and `contracts.events`, filtered by contract address (and the events by type),
   on the module API's subscriptions (module guide §7, topic filters); described in `/asyncapi.json` and at
   `/docs/events`.
 - **One index** on a core table, `contract_logs.logs (contract_address, height, tx_index, log_index)`, which UmbraDB
@@ -47,8 +47,8 @@ each event to the subscribers of its contract.
 A contract's state at a height, with what a page needs to build a call on it.
 
 ```
-GET /mod-contracts/v1/state?address=0x5c1f…e2a0
-GET /mod-contracts/v1/state?address=0x5c1f…e2a0&height=3650112
+GET /contracts/state?address=0x5c1f…e2a0
+GET /contracts/state?address=0x5c1f…e2a0&height=3650112
 ```
 
 | Parameter | Value |
@@ -89,7 +89,7 @@ the deploy's block: if another transaction of that block touched the contract, i
 Where a contract was deployed, for a page that has only its address.
 
 ```
-GET /mod-contracts/v1/deploy?address=0x5c1f…e2a0
+GET /contracts/deploy?address=0x5c1f…e2a0
 ```
 
 ```json
@@ -112,11 +112,11 @@ Only an applied deploy is recorded: an address whose deploy failed answers `cont
 ## `getStates`
 
 The heights above `since` at which a contract's state was recorded, in height order, a page at a time: for a
-subscriber of `mod-contracts.states` that reconnects (see [Catching up](#catching-up)).
+subscriber of `contracts.states` that reconnects (see [Catching up](#catching-up)).
 
 ```
-GET /mod-contracts/v1/states?address=0x5c1f…e2a0&since=3705917
-GET /mod-contracts/v1/states?address=0x5c1f…e2a0&cursor=<nextCursor>
+GET /contracts/states?address=0x5c1f…e2a0&since=3705917
+GET /contracts/states?address=0x5c1f…e2a0&cursor=<nextCursor>
 ```
 
 | Parameter | Value |
@@ -139,14 +139,14 @@ GET /mod-contracts/v1/states?address=0x5c1f…e2a0&cursor=<nextCursor>
 
 - `states`: one row per block that recorded the contract's state (called it, deployed it, or maintained it), with the
   block's hash and the key of the state after the block. Equal keys are equal states: a call that left the state as it
-  was gives the key of the row before. A row's key is the key of the `mod-contracts.states` message of the same block.
+  was gives the key of the row before. A row's key is the key of the `contracts.states` message of the same block.
   Read the state's bytes with `getState` at the row's `height`.
 - `nextCursor`: send it as `cursor` for the next page; `null` on the last page.
 
 **A pass is one height**, as for `getEvents`: a cursor carries the committed height of the pass's first page, and no
 later page gives a row above it, while each answer's `height` and `hash` are its own read.
 
-## The topic `mod-contracts.states`
+## The topic `contracts.states`
 
 For each block, one message per contract whose state the block recorded, in the byte order of the addresses: the
 contract's address and the key of its state after the block. The topic declares a filter on the message's `address`:
@@ -155,16 +155,16 @@ a subscription names 1 to 256 contracts and receives only their messages. `addre
 digits.
 
 ```jsonc
-→ { "type": "subscribe", "topics": { "mod-contracts.states": { "address": ["0x5c1f…e2a0"] } } }
-← { "type": "subscribed", "topics": ["mod-contracts.states"], "height": "3705915" }
+→ { "type": "subscribe", "topics": { "contracts.states": { "address": ["0x5c1f…e2a0"] } } }
+← { "type": "subscribed", "topics": ["contracts.states"], "height": "3705915" }
 
 ← { "type": "height", "height": "3705916", "hash": "0x77…0c", "messages": [] }
 ← { "type": "height", "height": "3705917", "hash": "0x2d…91", "messages": [
-     { "topic": "mod-contracts.states", "value": { "address": "0x5c1f…e2a0", "stateKey": "0xe4…07" } } ] }
+     { "topic": "contracts.states", "value": { "address": "0x5c1f…e2a0", "stateKey": "0xe4…07" } } ] }
 ```
 
 - A message says the contract's state was recorded at the frame's height. Read its bytes with `getState` at that
-  height: `GET /mod-contracts/v1/state?address=0x5c1f…e2a0&height=3705917`.
+  height: `GET /contracts/state?address=0x5c1f…e2a0&height=3705917`.
 - **One message per contract per block:** several transactions of one block that touch the contract give one
   message, whose key is the key of the state after all of them. A deploy that did not apply gives none.
 - `stateKey` tells a changed state from an unchanged one: a call that left the state as it was gives the key of the
@@ -173,7 +173,7 @@ digits.
   conversion block every contract has a state recorded, so the frame carries one message per contract followed.
 - Nothing is kept for a subscriber that was not connected, and a restart drops every subscription: catch up as below.
 
-## The topic `mod-contracts.events`
+## The topic `contracts.events`
 
 For each block, one message per MIP-0002 event the block's contracts logged, in emission order: the event exactly as
 `getEvents` gives it at the same position, with `address`, the contract that logged it. The topic declares a filter on
@@ -181,12 +181,12 @@ For each block, one message per MIP-0002 event the block's contracts logged, in 
 receives the events of its contracts, of its types when it names some.
 
 ```jsonc
-→ { "type": "subscribe", "topics": { "mod-contracts.events": {
+→ { "type": "subscribe", "topics": { "contracts.events": {
      "address": ["0x5c1f…e2a0", "0x91d0…4b7e"], "eventType": ["Misc", "UnshieldedReceive"] } } }
-← { "type": "subscribed", "topics": ["mod-contracts.events"], "height": "3705915" }
+← { "type": "subscribed", "topics": ["contracts.events"], "height": "3705915" }
 
 ← { "type": "height", "height": "3705918", "hash": "0x0a…5f", "messages": [
-     { "topic": "mod-contracts.events", "value": {
+     { "topic": "contracts.events", "value": {
          "address": "0x5c1f…e2a0", "height": "3705918", "txIndex": 0, "logIndex": 2, "txHash": "0x41…9e",
          "blockHash": "0x0a…5f", "protocolVersion": 2001100,
          "entryPoint": { "hex": "0x7472616e73666572", "utf8": "transfer" },
@@ -206,7 +206,7 @@ receives the events of its contracts, of its types when it names some.
 - A block with many events of a contract gives one message per event, each a few KiB at most. A subscriber that holds
   more than 1 MiB unsent is disconnected, as for every topic.
 
-**Order in a frame:** a block's `mod-contracts.states` messages, in address order, then its `mod-contracts.events`
+**Order in a frame:** a block's `contracts.states` messages, in address order, then its `contracts.events`
 messages, in emission order.
 
 ### Catching up
@@ -227,9 +227,9 @@ A contract's MIP-0002 events, optionally of some types and within heights, in `(
 page at a time, each with its fields decoded.
 
 ```
-GET /mod-contracts/v1/events?address=0x5c1f…e2a0
-GET /mod-contracts/v1/events?address=0x5c1f…e2a0&types=Misc,UnshieldedReceive&fromHeight=3650000&limit=2
-GET /mod-contracts/v1/events?address=0x5c1f…e2a0&cursor=<nextCursor>&limit=2
+GET /contracts/events?address=0x5c1f…e2a0
+GET /contracts/events?address=0x5c1f…e2a0&types=Misc,UnshieldedReceive&fromHeight=3650000&limit=2
+GET /contracts/events?address=0x5c1f…e2a0&cursor=<nextCursor>&limit=2
 ```
 
 | Parameter | Value |

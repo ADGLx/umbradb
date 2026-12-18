@@ -1,6 +1,6 @@
 # TEST PROFILE tiny: a full call when no height is published since the server started (503, Retry-After); UmbraDB received the whole body before the route refused the height.
 REQUEST
-POST /mod-shielded/100/query/commitments?genesis=9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a HTTP/1.1
+POST /shielded/100/query/commitments?genesis=9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a HTTP/1.1
 Host: umbradb.example
 Content-Type: application/octet-stream
 Content-Length: 688
@@ -41,5 +41,5 @@ Connection: keep-alive
 Keep-Alive: timeout=5
 Transfer-Encoding: chunked
 
-BODY 151 text
-{"code":"not-ready","message":"no height is published yet since the server started: ask again later","latest":null,"manifest":"/mod-shielded/manifest"}
+BODY 147 text
+{"code":"not-ready","message":"no height is published yet since the server started: ask again later","latest":null,"manifest":"/shielded/manifest"}

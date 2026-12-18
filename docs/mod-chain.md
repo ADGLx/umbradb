@@ -4,15 +4,15 @@ The API of the `mod-chain` module over core tables: a transaction by its hash or
 range of blocks, and the head. A page that submitted a transaction polls the transaction route until the transaction is
 stored, then reads its block, outcome and segment results. A sync reads a range of blocks in one request.
 
-- **Routes:** `mod-chain.getTransaction`, `mod-chain.getBlock`, `mod-chain.getBlocks` and `mod-chain.getHead`,
+- **Routes:** `chain.getTransaction`, `chain.getBlock`, `chain.getBlocks` and `chain.getHead`,
   registered with the core (module guide §7), which serves them over HTTP on the module API (`listen.api`):
 
   | Route | HTTP |
   |---|---|
-  | `getTransaction` | `GET /mod-chain/v1/transaction?hash=<0x…>` or `GET /mod-chain/v1/transaction?identifier=<0x…>` |
-  | `getBlock` | `GET /mod-chain/v1/block?height=<digits>` or `GET /mod-chain/v1/block?hash=<0x…>` |
-  | `getBlocks` | `GET /mod-chain/v1/blocks?from=<digits>&to=<digits>&include=<parts>&contract=<0x…,…>&skip=empty` |
-  | `getHead` | `GET /mod-chain/v1/head` |
+  | `getTransaction` | `GET /chain/transaction?hash=<0x…>` or `GET /chain/transaction?identifier=<0x…>` |
+  | `getBlock` | `GET /chain/block?height=<digits>` or `GET /chain/block?hash=<0x…>` |
+  | `getBlocks` | `GET /chain/blocks?from=<digits>&to=<digits>&include=<parts>&contract=<0x…,…>&skip=empty` |
+  | `getHead` | `GET /chain/head` |
 
   They are listed in `/openapi.json` (with `apiDocs` on). Implementation: `src/features/mod-chain/`.
 - **The GraphQL path**, `POST` and `GET /api/<version>/graphql`: a GraphQL client pointed at UmbraDB fails at once with
@@ -80,7 +80,7 @@ Every stored transaction with a hash, or with an identifier, by height, then ind
 read, in `X-Umbra-Height`, either way.
 
 ```jsonc
-// GET /mod-chain/v1/transaction?hash=0x5b1e…09c4, before the block that holds it commits
+// GET /chain/transaction?hash=0x5b1e…09c4, before the block that holds it commits
 // X-Umbra-Height: 3672992
 { "transactions": [] }
 
@@ -124,7 +124,7 @@ A block by exactly one of `height` and `hash`: its header and its transactions b
 without the block's own fields. By height and by its hash, the answer is the same.
 
 ```jsonc
-// GET /mod-chain/v1/block?height=3672993  (or ?hash=0x2c4b…7e)
+// GET /chain/block?height=3672993  (or ?hash=0x2c4b…7e)
 // X-Umbra-Height: 3705915, the committed height read at; the body holds the block asked for
 {
   "block": {
@@ -152,7 +152,7 @@ A range of blocks in height order, each in `getBlock`'s shape, with the parts `i
 range at a time and continues from `next`.
 
 ```jsonc
-// GET /mod-chain/v1/blocks?from=3672992&to=3672993
+// GET /chain/blocks?from=3672992&to=3672993
 {
   "from": "3672992", "to": "3672993", "next": null,
   "blocks": [
@@ -202,7 +202,7 @@ range at a time and continues from `next`.
 | `unshielded` | `unshielded`: `created` (by transaction and position) and `spent` (by spending transaction, intent hash and output number, with `createdHeight` and `createdTxIndex`), each with `txIndex`, `intentHash`, `outputNo`, `owner`, `tokenType` and `value`, every address | `core_unshielded.outputs`, by `height` and by `spent_height` | `core-unshielded` |
 
 ```jsonc
-// GET /mod-chain/v1/blocks?from=3672993&to=3672993&include=zswap,zswap-root,unshielded  (one block's parts)
+// GET /chain/blocks?from=3672993&to=3672993&include=zswap,zswap-root,unshielded  (one block's parts)
 "zswap": {
   "inputs":  [ { "txIndex": 0, "eventIndex": 0, "logicalSegment": 0, "physicalSegment": 0,
                  "nullifier": "0x9e02…44", "contract": null } ],
@@ -217,7 +217,7 @@ range at a time and continues from `next`.
 ```
 
 ```jsonc
-// GET /mod-chain/v1/blocks?from=3673010&to=3673010&include=contracts&contract=0x3f7a…c2
+// GET /chain/blocks?from=3673010&to=3673010&include=contracts&contract=0x3f7a…c2
 // Where core-contract-tx-states was not active at the block: one state, after the block
 "contracts": {
   "perTransaction": false,
@@ -270,7 +270,7 @@ range at a time and continues from `next`.
 The committed height a read sees, its block hash, time and protocol version.
 
 ```jsonc
-// GET /mod-chain/v1/head
+// GET /chain/head
 { "height": "3705915", "hash": "0x91aa…03", "blockTime": "2026-12-08T10:41:30Z", "protocolVersion": 2001100 }
 ```
 

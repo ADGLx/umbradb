@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { ReadHandle } from "../../src/db/api.js";
 import type { ApiRegistry } from "../../src/modules/declaration.js";
+import { defineArea } from "../../src/modules/area.js";
 import { defineBinaryQueryRoute, defineBinaryRoute, defineRoute, RouteError } from "../../src/modules/route.js";
 import { listenModuleApi, type ModuleApiServer, moduleApiHandlers } from "../../src/runner/api-socket.js";
 import { type ApiResponse, ApiRoutes, ModuleApi } from "../../src/runner/module-api.js";
@@ -17,6 +18,9 @@ import { JSON_HEADERS } from "../../src/runner/route-http.js";
  * process: `./binary-query-routes.test.ts`.
  */
 
+/** Module `m`'s area, named as the module, so its paths and ids are as before areas. */
+const AREA = defineArea({ name: "m" });
+
 const HASH = new Uint8Array(32).fill(0xab);
 const CHAIN = { "X-Umbra-View": "finalized", "X-Umbra-Height": "7", "X-Umbra-Hash": `0x${"ab".repeat(32)}` };
 
@@ -25,8 +29,8 @@ function refusing(refused: RouteError) {
   const routes = new ApiRoutes();
   const registration = routes.open("m");
   const registry: ApiRegistry = registration.registry;
-  registry.route(defineRoute({ name: "json", input: z.object({}), output: z.object({}), handle: async () => Promise.reject(refused) }));
-  registry.binaryRoute(defineBinaryRoute({ name: "file", input: z.object({}), handle: async () => Promise.reject(refused) }));
+  registry.route(defineRoute({ area: AREA, name: "json", http: { method: "POST", path: "/json" }, input: z.object({}), output: z.object({}), handle: async () => Promise.reject(refused) }));
+  registry.binaryRoute(defineBinaryRoute({ area: AREA, name: "file", http: { method: "GET", path: "/file" }, input: z.object({}), handle: async () => Promise.reject(refused) }));
   registration.close();
   routes.check();
   const read: ReadHandle = Object.freeze({ height: 7n, query: async () => [{ hash: HASH }] });
@@ -146,9 +150,9 @@ describe("RouteError's HTTP hint read off a connection", () => {
   const routes = new ApiRoutes();
   const registration = routes.open("m");
   const throwing = async (): Promise<never> => Promise.reject(current);
-  registration.registry.route(defineRoute({ name: "json", input: z.object({}), output: z.object({}), handle: throwing }));
-  registration.registry.binaryRoute(defineBinaryRoute({ name: "file", input: z.object({}), handle: throwing }));
-  registration.registry.binaryQueryRoute(defineBinaryQueryRoute({ name: "query", input: z.object({}), maxRequestBytes: 4_300_000, handle: throwing }));
+  registration.registry.route(defineRoute({ area: AREA, name: "json", http: { method: "POST", path: "/json" }, input: z.object({}), output: z.object({}), handle: throwing }));
+  registration.registry.binaryRoute(defineBinaryRoute({ area: AREA, name: "file", http: { method: "GET", path: "/file" }, input: z.object({}), handle: throwing }));
+  registration.registry.binaryQueryRoute(defineBinaryQueryRoute({ area: AREA, name: "query", http: { method: "POST", path: "/query" }, input: z.object({}), maxRequestBytes: 4_300_000, handle: throwing }));
   registration.close();
   routes.check();
   const read: ReadHandle = Object.freeze({ height: 7n, query: async () => [{ hash: HASH }] });

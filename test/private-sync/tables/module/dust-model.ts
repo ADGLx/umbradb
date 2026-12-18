@@ -491,6 +491,7 @@ export function makeDustCore(setup: DustCoreSetup): { readonly core: SyncModuleC
   const logs: string[] = [];
   const options: SyncModuleOptions = {
     module: "mod-dust",
+    prefix: "/dust",
     genesis: setup.model.genesis,
     folder: setup.folder,
     engine: setup.engine ?? new StandInEngine({ profile: TEST_PROFILE }),

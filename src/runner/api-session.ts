@@ -15,7 +15,7 @@
  * `invalid-request`.
  *
  * **Subscriptions.** Each message is a JSON text of at most {@link ModuleApiLimits.maxMessageBytes}:
- * - `{ "type": "subscribe", "topics": [...] }` adds topics (`<module-id>.<name>`), all or none, and is answered
+ * - `{ "type": "subscribe", "topics": [...] }` adds topics (`<area>.<name>`), all or none, and is answered
  *   `{ "type": "subscribed", "topics": [...held], "height" }`: the next frame is for `height + 1` (`height` null before
  *   any commit), so a client reads routes up to `height` and follows the frames from there;
  * - `topics` of a `subscribe` is that list, or an object from a topic id to a filter, `{ "<id>": { "<field>": [...] } }`;

@@ -16,7 +16,7 @@ coin. It is written by the submodule `mod-shielded-nullifiers`. Its table, which
 
 ## Reading it
 
-- **From the count it holds**: a wallet keeps its copy and asks `GET /mod-shielded/<T>/file/nullifiers`, as of its
+- **From the count it holds**: a wallet keeps its copy and asks `GET /shielded/<T>/file/nullifiers`, as of its
   height T ([../common/public-files.md](../common/public-files.md#every-file-at-one-height)), with
   `Range: bytes=<7 × its count>-` and no `If-Match`. The answer runs to the file's end, at most 8 MiB an answer (the
   route's largest): a longer tail comes in parts, and the wallet asks again from the byte after the last it got. A
@@ -25,7 +25,7 @@ coin. It is written by the submodule `mod-shielded-nullifiers`. Its table, which
 - **From a date**: a wallet with no copy starts at its date's pointer in the date map, whose second position is this
   file's entries before that day ([../common/date-map.md](../common/date-map.md)), with the step back the date map's
   document gives. It never reads single entries.
-- **Connected**: each generation's message on `mod-shielded.generations` carries under `entries.nullifiers` the bytes
+- **Connected**: each generation's message on `shielded.generations` carries under `entries.nullifiers` the bytes
   the height added, whole entries as lower-case hex ([generations-topic.md](generations-topic.md)); the wallet appends
   them to its copy.
 

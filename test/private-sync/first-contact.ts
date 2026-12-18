@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 
 import { decodeDateMap, fileEtag } from "../../src/private-sync/tables/files/index.js";
 import { IPIR_SP_1, type Manifest, masksToDownload, parseManifest, type SyncModule } from "../../src/private-sync/tables/index.js";
+import { areaOf } from "./tables/windows.js";
 
 /**
  * The first contact of `docs/private-sync/reaching-a-server.md`, as numbered requests to a base URL: both latest
@@ -12,6 +13,9 @@ import { IPIR_SP_1, type Manifest, masksToDownload, parseManifest, type SyncModu
  * genesis and Dust era. The first step that differs throws, naming its step. It reads a server as any client does, by
  * `fetch`.
  */
+
+/** The routes' prefix of `module`: its area's, as the real modules serve them. */
+const at = (module: SyncModule): string => `/${areaOf(module).name}`;
 
 /** The page whose first contact this runs, relative to the repository. */
 export const FIRST_CONTACT_PAGE = "docs/private-sync/reaching-a-server.md";
@@ -94,8 +98,8 @@ export async function firstContact(base: string, expect: FirstContactExpect, pag
 
   // 1 and 2: the latest manifests, the genesis check, and the era.
   const latest = async (step: string, module: SyncModule): Promise<Manifest> => {
-    const got = await ask(step, "GET", `/${module}/manifest`);
-    check(step, got.status === stated(Number(step)).status, `GET /${module}/manifest answered ${got.status}: ${got.text().slice(0, 200)}`);
+    const got = await ask(step, "GET", `${at(module)}/manifest`);
+    check(step, got.status === stated(Number(step)).status, `GET ${at(module)}/manifest answered ${got.status}: ${got.text().slice(0, 200)}`);
     check(step, (got.headers.get("content-type") ?? "").startsWith("application/json"), "not application/json");
     check(step, got.headers.get("etag") === `"${createHash("sha256").update(got.bytes).digest("hex")}"`, "its ETag is not the SHA-256 of its bytes");
     chainHeaders(step, got.headers);
@@ -114,7 +118,7 @@ export async function firstContact(base: string, expect: FirstContactExpect, pag
   if (expect.eraFirstHeight !== undefined) check("2", dust.eraFirstHeight === expect.eraFirstHeight, `eraFirstHeight ${dust.eraFirstHeight}`);
 
   // 3: the parameters route.
-  const parameters = await ask("3", "GET", "/core-ledger-parameters/v1/parameters");
+  const parameters = await ask("3", "GET", "/chain/parameters");
   check("3", parameters.status === stated(3).status, `the parameters route answered ${parameters.status}: ${parameters.text().slice(0, 200)}`);
   const values = JSON.parse(parameters.text()) as Record<string, unknown>;
   for (const field of ["height", "globalTtl", "shieldedRootTtl", "dust", "feePrices", "parameters"]) check("3", field in values, `no ${field}`);
@@ -123,13 +127,13 @@ export async function firstContact(base: string, expect: FirstContactExpect, pag
   const perModule = async (prefix: string, module: SyncModule, manifest: Manifest): Promise<void> => {
     const h = manifest.height;
     const step = (n: number): string => (prefix === "" ? String(n) : `10 (${n})`);
-    const byHeight = await ask(step(4), "GET", `/${module}/${h}/manifest`);
-    check(step(4), byHeight.status === stated(4).status, `GET /${module}/${h}/manifest answered ${byHeight.status}`);
+    const byHeight = await ask(step(4), "GET", `${at(module)}/${h}/manifest`);
+    check(step(4), byHeight.status === stated(4).status, `GET ${at(module)}/${h}/manifest answered ${byHeight.status}`);
     check(step(4), parseManifest(module, byHeight.text()).height === h, "another height's manifest");
 
     const dateMap = manifest.names["date-map"];
     check(step(5), dateMap !== undefined, "the manifest has no date-map");
-    const read = await ask(step(5), "GET", `/${module}/file/date-map`, { "if-match": `"${dateMap!.etag}"` });
+    const read = await ask(step(5), "GET", `${at(module)}/file/date-map`, { "if-match": `"${dateMap!.etag}"` });
     check(step(5), read.status === stated(5).status, `the date map answered ${read.status}`);
     // The etag a wallet computes again over the bytes: of the manifest's genesis and era, the module and the name.
     const context = { genesis: manifest.genesis, era: manifest.eraFirstHeight ?? 0, module, name: "date-map" };
@@ -139,7 +143,7 @@ export async function firstContact(base: string, expect: FirstContactExpect, pag
 
     const block = masksToDownload(manifest)[0];
     check(step(6), block !== undefined, "no name queried at a sync has a table holding records");
-    const masks = await ask(step(6), "GET", `/${module}/${block!.route}?genesis=${expect.genesis}`);
+    const masks = await ask(step(6), "GET", `${at(module)}/${block!.route}?genesis=${expect.genesis}`);
     check(step(6), masks.status === stated(6).status, `the masks answered ${masks.status}`);
     check(step(6), masks.bytes.length === page.masksBytes, `the masks are ${masks.bytes.length} bytes, not the page's ${page.masksBytes}`);
     check(step(6), masks.headers.get("etag") === null, "the masks carry an ETag");
@@ -152,10 +156,10 @@ export async function firstContact(base: string, expect: FirstContactExpect, pag
       check(step(n), typeof body.latest === "number" && typeof body.manifest === "string", "no latest or manifest");
       chainHeaders(step(n), got.headers);
     };
-    await refused(7, "GET", `/${module}/${block!.route}?genesis=${other}`);
-    await refused(8, "POST", `/${module}/${h}/query/${block!.name}?genesis=${other}`);
+    await refused(7, "GET", `${at(module)}/${block!.route}?genesis=${other}`);
+    await refused(8, "POST", `${at(module)}/${h}/query/${block!.name}?genesis=${other}`);
 
-    const none = await ask(step(9), "GET", `/${module}/${block!.route}`);
+    const none = await ask(step(9), "GET", `${at(module)}/${block!.route}`);
     check(step(9), none.status === stated(9).status, `without genesis: ${none.status}, not ${stated(9).status}`);
     const code = (JSON.parse(none.text()) as { error?: { code?: string } }).error?.code;
     check(step(9), code === stated(9).code, `the code is ${code}, not ${stated(9).code}`);

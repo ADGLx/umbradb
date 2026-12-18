@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 
+import { DUST_AREA } from "../../../src/modules/areas.js";
 import type { ReadHandle } from "../../../src/db/api.js";
-import { type AnyBinaryRoute, RouteError } from "../../../src/modules/route.js";
+import { RouteError } from "../../../src/modules/route.js";
 import { listenModuleApi, type ModuleApiServer } from "../../../src/runner/api-socket.js";
 import { ApiRoutes, ModuleApi } from "../../../src/runner/module-api.js";
 import {
@@ -50,21 +51,22 @@ import { coinCommitment, elementBytes, elementOf } from "./ledger.js";
 
 const toError = (r: RouteRefusal): RouteError => new RouteError(r.kind, r.code, r.message, { http: { status: r.status, headers: r.headers, body: r.body } });
 
-/** Serves `core`'s five routes under `/mod-dust` on a free port. */
+/** Serves `core`'s five routes under `/dust` on a free port. */
 export async function serve(core: SyncModuleCore, profile: Profile): Promise<{ server: ModuleApiServer; base: string }> {
   const routes = new ApiRoutes();
   const registration = routes.open("mod-dust");
-  const binary: readonly AnyBinaryRoute[] = [manifestRoute(core, toError), heightManifestRoute(core, toError), fileRoute(core, toError)];
-  for (const route of binary) registration.registry.binaryRoute(route);
-  registration.registry.binaryRoute(masksRoute(core.served, core.masks, toError, { profile }));
-  registration.registry.binaryQueryRoute(queryRoute(core.served, core.answerer, toError, { profile }));
+  const area = DUST_AREA;
+  const binary = [manifestRoute(core, toError), heightManifestRoute(core, toError), fileRoute(core, toError)];
+  for (const route of binary) registration.registry.binaryRoute({ ...route, area });
+  registration.registry.binaryRoute({ ...masksRoute(core.served, core.masks, toError, { profile }), area });
+  registration.registry.binaryQueryRoute({ ...queryRoute(core.served, core.answerer, toError, { profile }), area });
   registration.close();
   routes.check();
   // The envelope's chain data view reads the block hash of the read's height: the module's routes read nothing else.
   const read: ReadHandle = Object.freeze({ height: 7n, query: async () => [{ hash: new Uint8Array(32).fill(0xab) }] });
   const api = new ModuleApi(routes, { db: { read: (body) => body(read) }, timeoutMs: 30_000, onError: () => undefined });
   const server = await listenModuleApi(api, "127.0.0.1:0");
-  return { server, base: `http://127.0.0.1:${server.port}/mod-dust` };
+  return { server, base: `http://127.0.0.1:${server.port}/${area.name}` };
 }
 
 /** A request the wallet made: what the privacy checks read. */

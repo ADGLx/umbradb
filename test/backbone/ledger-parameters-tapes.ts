@@ -33,7 +33,7 @@ import { tapeSettings } from "./refcount-tapes.js";
  *   found from the packages' renderings alone;
  * - each `param-change` event says the `global_ttl` and Dust parameters the parameters after its block hold;
  * and the two backends' table digests (`core_digest.tables`) and rows are equal. Asked to, a replay also keeps the
- * route's answers (`GET /core-ledger-parameters/v1/parameters?height=h`) at every `every`-th height, and at the height
+ * route's answers (`GET /chain/parameters?height=h`) at every `every`-th height, and at the height
  * above its last, before the process stops.
  */
 
@@ -130,7 +130,7 @@ export async function replayParameters(found: FoundTape, backend: ProcessBackend
       const api = every === undefined ? null : process.handle.listening().api;
       for (const height of askedHeights(last, every)) {
         if (api === null) throw new Error("the module API does not listen");
-        const response = await fetch(`http://${api.host}:${api.port}/core-ledger-parameters/v1/parameters?height=${height}`);
+        const response = await fetch(`http://${api.host}:${api.port}/chain/parameters?height=${height}`);
         answers.set(height, { status: response.status, body: await response.text() });
       }
     } finally {

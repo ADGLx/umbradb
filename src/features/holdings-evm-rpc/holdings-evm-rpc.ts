@@ -2,16 +2,17 @@
  * The `holdings-evm-rpc` module: a `confidential-holdings` session's holdings in MetaMask, as ERC-20 tokens on one
  * custom network. A dapp opens the session (`holdings-rest-api`), then:
  *
- * - `POST /holdings-evm-rpc/v1/bind` with `{ token, address }` binds the session to the EVM address whose balances it
+ * - `POST /evm-rpc/bind` with `{ token, address }` binds the session to the EVM address whose balances it
  *   shows, and answers the network to add to MetaMask, whose RPC URL carries the token.
- * - `POST /holdings-evm-rpc/v1/tokens` with `{ token }` lists the session's tokens, for `wallet_watchAsset`.
- * - `POST /holdings-evm-rpc/v1/rpc/:token` answers MetaMask's JSON-RPC (`./rpc.ts`). A wallet takes only a URL, so
+ * - `POST /evm-rpc/tokens` with `{ token }` lists the session's tokens, for `wallet_watchAsset`.
+ * - `POST /evm-rpc/rpc/:token` answers MetaMask's JSON-RPC (`./rpc.ts`). A wallet takes only a URL, so
  *   this token is in a path, which access logs may keep; the two routes above take it in the body.
  *
  * Each asset is one token (`./tokens.ts`); `balanceOf` answers the bound address's amount and 0 for any other.
  * Block numbers are Midnight heights. What the module keeps for a session goes when the session closes.
  */
 
+import { EVM_RPC_AREA } from "../../modules/areas.js";
 import { z } from "zod";
 import { UMBRADB_VERSION } from "../../config/build.js";
 import type { ReadHandle, RequestWrites } from "../../db/api.js";
@@ -85,13 +86,14 @@ async function answering<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-const rpcPathOf = (token: string): string => `/${HOLDINGS_EVM_RPC_ID}/v1/rpc/${token}`;
+const rpcPathOf = (token: string): string => `/${EVM_RPC_AREA.name}/rpc/${token}`;
 
 const token = z.string().min(1).max(64);
 
 function routes(hub: HoldingsHub, settings: Settings): AnyRoute[] {
   return [
     defineRoute({
+      area: EVM_RPC_AREA,
       name: "bind",
       description: "Binds a session to the EVM address whose balances it shows, and answers the network to add to MetaMask.",
       input: z.object({ token, address: z.string().regex(EVM_ADDRESS, { error: "expected a 20-byte hex address" }) }),
@@ -103,7 +105,7 @@ function routes(hub: HoldingsHub, settings: Settings): AnyRoute[] {
         chainName: z.string(),
         nativeCurrency: z.strictObject({ name: z.string(), symbol: z.string(), decimals: z.int() }),
       }),
-      http: { method: "POST", path: "/v1/bind" },
+      http: { method: "POST", path: "/bind" },
       handle: ({ token, address }, { queueWrite }) =>
         answering(async () => {
           const attached = attachedTo(hub, token);
@@ -120,13 +122,14 @@ function routes(hub: HoldingsHub, settings: Settings): AnyRoute[] {
         }),
     }),
     defineRoute({
+      area: EVM_RPC_AREA,
       name: "tokens",
       description: "Lists the tokens a session shows, each with its address, asset, name, symbol and decimals.",
       input: z.object({ token }),
       output: z.strictObject({
         tokens: z.array(z.strictObject({ address: z.string(), asset: z.string(), name: z.string(), symbol: z.string(), decimals: z.int() })),
       }),
-      http: { method: "POST", path: "/v1/tokens" },
+      http: { method: "POST", path: "/tokens" },
       handle: ({ token }, { read, height, queueWrite }) =>
         answering(async () => {
           const attached = attachedTo(hub, token);

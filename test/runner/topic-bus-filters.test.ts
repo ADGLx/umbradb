@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { defineArea } from "../../src/modules/area.js";
 import { uintText } from "../../src/helpers/bigint-text.js";
 import type { ModuleDeclaration } from "../../src/modules/declaration.js";
 import { defineTopic, type Topic, type TopicSink } from "../../src/modules/topic.js";
@@ -9,6 +10,9 @@ import { TopicBus, type TopicSubscriber } from "../../src/runner/topic-bus.js";
 // Topic filters on the bus (spec 00080): a subscription with a filter gets only the messages that pass it, each once,
 // in emit order, one frame per committed height; the emit is the one a topic without a filter has.
 
+/** Module `m`'s area, named as the module, so its paths and ids are as before areas. */
+const AREA = defineArea({ name: "m" });
+
 const hex = z.string().regex(/^0x[0-9a-f]{4}$/);
 const K = "0x000a";
 const L = "0x000b";
@@ -16,14 +20,14 @@ const OTHER = "0x000c";
 const NATIVE = "0x0000";
 const TOKEN = "0x5ce1";
 
-const CHANGES = defineTopic("changes", z.strictObject({ address: hex, n: z.int() }), { filter: { address: { max: 4 } }, indexBy: "address" });
-const TYPED = defineTopic("typed", z.strictObject({ address: hex, tokenTypes: z.array(hex), memo: z.string().optional() }), {
+const CHANGES = defineTopic(AREA, "changes", z.strictObject({ address: hex, n: z.int() }), { filter: { address: { max: 4 } }, indexBy: "address" });
+const TYPED = defineTopic(AREA, "typed", z.strictObject({ address: hex, tokenTypes: z.array(hex), memo: z.string().optional() }), {
   filter: { address: { optional: true }, tokenTypes: { optional: true }, memo: { optional: true } },
   indexBy: "address",
 });
-const GROUPS = defineTopic("groups", z.strictObject({ members: z.array(hex), n: z.int() }), { filter: { members: {} }, indexBy: "members" });
-const SUPPLY = defineTopic("supply", z.strictObject({ token: uintText(64), supply: uintText(128) }), { filter: { token: { max: 64 } }, indexBy: "token" });
-const NOTES = defineTopic("notes", z.string());
+const GROUPS = defineTopic(AREA, "groups", z.strictObject({ members: z.array(hex), n: z.int() }), { filter: { members: {} }, indexBy: "members" });
+const SUPPLY = defineTopic(AREA, "supply", z.strictObject({ token: uintText(64), supply: uintText(128) }), { filter: { token: { max: 64 } }, indexBy: "token" });
+const NOTES = defineTopic(AREA, "notes", z.string());
 const M = { id: "m", topics: [CHANGES, TYPED, GROUPS, SUPPLY, NOTES] } as unknown as ModuleDeclaration;
 const HASH = Uint8Array.of(0xab);
 

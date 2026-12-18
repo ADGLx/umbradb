@@ -156,11 +156,11 @@ describe.each(PROCESS_BACKENDS)("mod-shielded-outputs over the fixture chain on 
     try {
       const manifest = await manifestAt(run, FIXTURE_HEAD);
       expect(Object.keys(manifest)).not.toContain("commitments");
-      const query = await run.get(`/mod-shielded/${FIXTURE_HEAD}/query/commitments?genesis=${manifest.genesis}`, { method: "POST", body: new Uint8Array(8) });
+      const query = await run.get(`/shielded/${FIXTURE_HEAD}/query/commitments?genesis=${manifest.genesis}`, { method: "POST", body: new Uint8Array(8) });
       expect(query.status).toBe(404);
-      const masks = await run.get(`/mod-shielded/${FIXTURE_HEAD}/masks/commitments/0/0?genesis=${manifest.genesis}`);
+      const masks = await run.get(`/shielded/${FIXTURE_HEAD}/masks/commitments/0/0?genesis=${manifest.genesis}`);
       expect(masks.status).toBe(404);
-      expect((await run.get("/mod-shielded/file/commitments")).status).toBe(404);
+      expect((await run.get("/shielded/file/commitments")).status).toBe(404);
     } finally {
       await run.close();
     }

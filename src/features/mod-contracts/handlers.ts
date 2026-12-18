@@ -175,7 +175,7 @@ function statesPassOf(input: StatesRequest, committed: bigint): StatesPass {
 /**
  * The handler of `getStates`: the contract's recorded states with a height above `since` and at or below the pass's
  * committed height, in height order, a page at a time; each the block's height and hash and the state's key, as the
- * topic `mod-contracts.states` gives the key at that height.
+ * topic `contracts.states` gives the key at that height.
  *
  * - **A first page** takes `since`, which it requires: a client that reconnects reads the rows above the last height it
  *   holds. A `since` above the committed height is `height-ahead`; one at it gives an empty page.

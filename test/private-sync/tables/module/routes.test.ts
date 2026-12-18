@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { SHIELDED_AREA } from "../../../../src/modules/areas.js";
 import type { ReadHandle } from "../../../../src/db/api.js";
 import { RouteError } from "../../../../src/modules/route.js";
 import type { AnyBinaryRoute, BinaryRoute } from "../../../../src/modules/route.js";
@@ -30,25 +31,32 @@ import { ChainModel, ModelSubmodule, TEST_PROFILE } from "./model.js";
 
 const toError = (r: RouteRefusal): RouteError => new RouteError(r.kind, r.code, r.message, { http: { status: r.status, headers: r.headers, body: r.body } });
 
-/** The routes fit the core's binary route type, each with its input. */
+/** The area `mod-shielded` serves its routes in. */
+const AREA = SHIELDED_AREA;
+
+/** The routes, given an area, fit the core's binary route type, each with its input. */
 export function routesFit(core: SyncModuleCore): readonly [BinaryRoute<typeof MANIFEST_INPUT>, BinaryRoute<typeof HEIGHT_MANIFEST_INPUT>, BinaryRoute<typeof FILE_INPUT>] {
-  return [manifestRoute(core, toError), heightManifestRoute(core, toError), fileRoute(core, toError)];
+  return [
+    { ...manifestRoute(core, toError), area: AREA },
+    { ...heightManifestRoute(core, toError), area: AREA },
+    { ...fileRoute(core, toError), area: AREA },
+  ];
 }
 
-/** Serves `core`'s five routes under `/mod-shielded` on a free port. */
+/** Serves `core`'s five routes under `/shielded` on a free port. */
 async function serve(core: SyncModuleCore): Promise<{ server: ModuleApiServer; base: string }> {
   const routes = new ApiRoutes();
   const registration = routes.open("mod-shielded");
   const binary: readonly AnyBinaryRoute[] = routesFit(core);
   for (const route of binary) registration.registry.binaryRoute(route);
-  registration.registry.binaryRoute(masksRoute(core.served, core.masks, toError, { profile: TEST_PROFILE }));
-  registration.registry.binaryQueryRoute(queryRoute(core.served, core.answerer, toError, { profile: TEST_PROFILE }));
+  registration.registry.binaryRoute({ ...masksRoute(core.served, core.masks, toError, { profile: TEST_PROFILE }), area: AREA });
+  registration.registry.binaryQueryRoute({ ...queryRoute(core.served, core.answerer, toError, { profile: TEST_PROFILE }), area: AREA });
   registration.close();
   routes.check();
   const read: ReadHandle = Object.freeze({ height: 7n, query: async () => [{ hash: new Uint8Array(32).fill(0xab) }] });
   const api = new ModuleApi(routes, { db: { read: (body) => body(read) }, timeoutMs: 30_000, onError: () => undefined });
   const server = await listenModuleApi(api, "127.0.0.1:0");
-  return { server, base: `http://127.0.0.1:${server.port}/mod-shielded` };
+  return { server, base: `http://127.0.0.1:${server.port}/${AREA.name}` };
 }
 
 interface Got {
@@ -92,7 +100,7 @@ describe("a sync module's routes through the core's listener", () => {
     for (const path of ["/manifest", "/10/manifest", "/file/nullifiers", "/10/masks/nullifiers/0/0?genesis=" + model.genesis]) {
       const got = await request(`${base}${path}`);
       expect(got.status, path).toBe(503);
-      expect(got.json).toMatchObject({ code: "not-ready", latest: null, manifest: "/mod-shielded/manifest" });
+      expect(got.json).toMatchObject({ code: "not-ready", latest: null, manifest: "/shielded/manifest" });
       expect(got.headers.get("retry-after")).toBe("5");
     }
   });
@@ -113,7 +121,7 @@ describe("a sync module's routes through the core's listener", () => {
   });
 
   it("refuses a height outside the window and another chain as the query route does", async () => {
-    expect((await request(`${base}/9/manifest`)).json).toMatchObject({ code: "height-gone", latest: 20, manifest: "/mod-shielded/20/manifest" });
+    expect((await request(`${base}/9/manifest`)).json).toMatchObject({ code: "height-gone", latest: 20, manifest: "/shielded/20/manifest" });
     expect((await request(`${base}/9/manifest`)).status).toBe(410);
     const ahead = await request(`${base}/21/manifest`);
     expect([ahead.status, ahead.json.code, ahead.headers.get("retry-after")]).toEqual([409, "height-ahead", "2"]);
@@ -186,7 +194,7 @@ describe("a sync module's routes through the core's listener", () => {
     ] as const) {
       const got = await request(`${base}${path}`, { method, ...(method === "POST" ? { body: call } : {}) });
       expect([got.status, got.json.code], path).toEqual([410, "height-gone"]);
-      expect(got.json, path).toMatchObject({ latest: 31, manifest: "/mod-shielded/31/manifest" });
+      expect(got.json, path).toMatchObject({ latest: 31, manifest: "/shielded/31/manifest" });
     }
     expect((await request(`${base}/12/query/nullifiers?genesis=${model.genesis}`, { method: "POST", body: call })).status).toBe(200);
   });

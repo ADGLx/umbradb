@@ -5,12 +5,12 @@ the module API's topics. The server's side is `src/private-sync/tables/module/to
 
 ## Subscribing
 
-Each sync module declares one topic, `generations`, served as `mod-shielded.generations` and `mod-dust.generations`.
+Each sync module declares one topic, `generations`, served as `shielded.generations` and `dust.generations`.
 A wallet opens one WebSocket to the module API, at the server's base URL with `wss://` in place of `https://`
 (UmbraDB's listener takes the upgrade at any path), and subscribes to both:
 
 ```json
-{ "type": "subscribe", "topics": ["mod-shielded.generations", "mod-dust.generations"] }
+{ "type": "subscribe", "topics": ["shielded.generations", "dust.generations"] }
 ```
 
 It is answered `{ "type": "subscribed", "topics": [...], "height": "<c>" }`, c the last height the indexer committed
@@ -19,7 +19,7 @@ commits after c, empty ones too, in order:
 
 ```json
 { "type": "height", "height": "3605001", "hash": "0x…", "messages": [
-  { "topic": "mod-shielded.generations", "value": { "height": 3605000, "entries": { "commitments": "…", "nullifiers": "" } } }
+  { "topic": "shielded.generations", "value": { "height": 3605000, "entries": { "commitments": "…", "nullifiers": "" } } }
 ] }
 ```
 

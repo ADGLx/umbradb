@@ -4,7 +4,7 @@
  *
  * A sync module publishes a height's generation after the height commits, and a topic is emitted only inside the
  * module's `on-db-write`; so a generation's message goes out in a later height's frame (the next block's, when the
- * module keeps up): `{ "type": "height", "height": h + 1, …, "messages": [{ "topic": "mod-shielded.generations",
+ * module keeps up): `{ "type": "height", "height": h + 1, …, "messages": [{ "topic": "shielded.generations",
  * "value": { "height": h, "entries": { … } } }] }`. Every height published has its message, one that added nothing
  * with every name's bytes empty; heights published together go out together, in order. A message stays queued until a
  * frame that carried it commits: a block write that rolls back takes none away.
@@ -12,7 +12,7 @@
 
 import { z } from "zod";
 
-/** The topic's name; a module declares it, and it is served as `<module-id>.generations`. */
+/** The topic's name; a module declares it, and it is served as `<area>.generations` (`shielded.generations`, `dust.generations`). */
 export const GENERATIONS_TOPIC = "generations";
 
 /** Lower-case hex of whole bytes, empty for none. */

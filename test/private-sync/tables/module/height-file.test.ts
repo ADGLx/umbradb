@@ -1,7 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { areaOf } from "../windows.js";
 import type { ReadHandle } from "../../../../src/db/api.js";
-import { type AnyBinaryRoute, RouteError } from "../../../../src/modules/route.js";
+import { RouteError } from "../../../../src/modules/route.js";
 import { listenModuleApi, type ModuleApiServer } from "../../../../src/runner/api-socket.js";
 import { ApiRoutes, ModuleApi } from "../../../../src/runner/module-api.js";
 import { fileEtag } from "../../../../src/private-sync/tables/files/index.js";
@@ -32,18 +33,19 @@ const toError = (r: RouteRefusal): RouteError => new RouteError(r.kind, r.code, 
 /** The committed height the stand-in database's read is at: the core's `X-Umbra-Height`. */
 const READ_HEIGHT = 7n;
 
-/** Serves `core`'s manifest and file routes under `/<module>` on a free port. */
+/** Serves `core`'s manifest and file routes under its area on a free port. */
 async function serve(core: SyncModuleCore, module: string): Promise<{ server: ModuleApiServer; base: string }> {
   const routes = new ApiRoutes();
   const registration = routes.open(module);
-  const binary: readonly AnyBinaryRoute[] = [manifestRoute(core, toError), heightManifestRoute(core, toError), fileRoute(core, toError), heightFileRoute(core, toError)];
-  for (const route of binary) registration.registry.binaryRoute(route);
+  const area = areaOf(core.module);
+  const binary = [manifestRoute(core, toError), heightManifestRoute(core, toError), fileRoute(core, toError), heightFileRoute(core, toError)];
+  for (const route of binary) registration.registry.binaryRoute({ ...route, area });
   registration.close();
   routes.check();
   const read: ReadHandle = Object.freeze({ height: READ_HEIGHT, query: async () => [{ hash: new Uint8Array(32).fill(0xab) }] });
   const api = new ModuleApi(routes, { db: { read: (body) => body(read) }, timeoutMs: 30_000, onError: () => undefined });
   const server = await listenModuleApi(api, "127.0.0.1:0");
-  return { server, base: `http://127.0.0.1:${server.port}/${module}` };
+  return { server, base: `http://127.0.0.1:${server.port}/${area.name}` };
 }
 
 interface Got {
@@ -138,7 +140,7 @@ describe("mod-shielded's files as of a height", () => {
     const ahead = await request(`${base}/${latest + 1}/file/commitments`);
     expect([ahead.status, ahead.json.code, ahead.json.latest, ahead.headers.get("retry-after")]).toEqual([409, "height-ahead", latest, "2"]);
     const gone = await request(`${base}/${oldest - 1}/file/commitments`);
-    expect([gone.status, gone.json.code, gone.json.latest, gone.json.manifest]).toEqual([410, "height-gone", latest, `/mod-shielded/${latest}/manifest`]);
+    expect([gone.status, gone.json.code, gone.json.latest, gone.json.manifest]).toEqual([410, "height-gone", latest, `/shielded/${latest}/manifest`]);
     const other = await request(`${base}/${latest}/file/commitments?genesis=${"0".repeat(64)}`);
     expect([other.status, other.json.code]).toEqual([410, "chain-changed"]);
     expect((await request(`${base}/${latest}/file/commitments?genesis=${model.genesis}`)).status).toBe(200);
@@ -193,7 +195,7 @@ describe("mod-dust's files as of a height", () => {
                 FILE_CHANGED.status,
                 "file-changed",
                 latest,
-                `/mod-dust/${latest}/manifest`,
+                `/dust/${latest}/manifest`,
               ]);
               kinds.changed++;
               continue;

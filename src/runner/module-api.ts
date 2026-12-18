@@ -5,7 +5,7 @@
  *
  * **Routes and raw handlers.** A module registers its API two ways. `registry.route(route)` gives the core a route
  * (`../modules/route.ts`): a named operation with schemas and no transport, which the core keeps
- * ({@link ApiRoutes.routes}) and serves over HTTP through `./route-http.ts`, under `/<module-id>`. `registry.http(…)`
+ * ({@link ApiRoutes.routes}) and serves over HTTP through `./route-http.ts`, under `/<area>`. `registry.http(…)`
  * gives a raw HTTP handler, for what is HTTP by nature (a GraphQL endpoint, a file): the module owns its path, its
  * status and its headers. `registry.binaryRoute(route)` gives a route that answers bytes, and
  * `registry.binaryQueryRoute(route)` one whose body is bytes too (`./route-binary.ts`). All end as HTTP routes here,
@@ -16,8 +16,9 @@
  * included. A part whose revisions all ended below the cursor runs no point in this process and serves no API. The
  * callbacks run in the startup order, in series, each with its module's process context and a registry of its own,
  * closed when the callback ends ({@link ApiRoutes.open}). A malformed registration throws at the call, as does a route
- * name the module already registered. Once every
- * `on-start-api` has run, two registrations of one method and path (parameters' names aside) refuse startup with `duplicate-api-route`, naming the route and both modules, before anything listens.
+ * id the module already registered. Once every `on-start-api` has run, startup refuses before anything listens with
+ * `duplicate-api-route` for two registrations of one method and path (parameters' names aside), two routes of one id
+ * or two topics of one id, naming both modules; and with `conflicting-api-area` for an area given two descriptions.
  *
  * **Paths.** `/` or `/` and segments, each a literal of `A–Z a–z 0–9 - . _ ~ ! $ & ' ( ) * + , ; = @` or a parameter
  * `:name`. A request's segments are percent-decoded before they are compared, and a literal segment wins over a
@@ -81,6 +82,7 @@ import { UmbraError } from "../db/errors.js";
 import type { RequestWriter } from "../db/request-writes.js";
 import { parseJsonLossless } from "../deterministic-postgresql/index.js";
 import type { ApiRegistry, RequestHeaders } from "../modules/declaration.js";
+import { mergeAreas } from "../modules/area.js";
 import type { ResolvedGraph } from "../modules/graph.js";
 import { type BinaryQueryRoute, type BinaryRoute, DEFAULT_RANGE_BOUNDS, type RangeBounds, type Route } from "../modules/route.js";
 import { type ApiDocs, DocsAnswers, docsPaths } from "./api-docs.js";
@@ -88,7 +90,8 @@ import { encodeJson, readExactNumber, UnreadableNumber } from "./api-json.js";
 import { runSchedule, seriesOf } from "./dispatch.js";
 import type { ChainDataAnswer } from "./envelope.js";
 import type { ProcessContexts } from "./process-context.js";
-import { TopicBus } from "./topic-bus.js";
+import { topicId, TopicBus } from "./topic-bus.js";
+import type { DeclaredTopic } from "./asyncapi.js";
 import { bindBinaryQueryRoute, bindBinaryRoute } from "./route-binary.js";
 import { type BoundRoute, bindRoute, type RouteEntry } from "./route-http.js";
 import { WriteQueue } from "./write-queue.js";
@@ -275,6 +278,8 @@ const shapeOf = (route: HttpRoute): string =>
 export class ApiRoutes {
   readonly #registrations: Registration[] = [];
   readonly #routes = new Map<string, RouteEntry>();
+  /** Routes of one id registered by two modules: the first and the later one. */
+  readonly #clashes: (readonly [RouteEntry, RouteEntry])[] = [];
   /** The `apiDocs` setting: what documentation the module API serves. */
   readonly docs: ApiDocs;
   /** The `apiRangeHeights` and `apiRangeBytes` settings, given to every route's handler in its context. */
@@ -334,9 +339,12 @@ export class ApiRoutes {
       if (!open) throw after(`the route ${String((declared as { name?: unknown } | null)?.name)}`);
       const bound = bind(module, declared as never, this.range);
       const { id, kind, maxRequestBytes } = bound.entry;
-      if (this.#routes.has(id)) throw new TypeError(`${module} registered the route ${bound.entry.name} twice: a route's name is registered once`);
+      const known = this.#routes.get(id);
+      if (known?.module === module) throw new TypeError(`${module} registered the route ${id} twice: a route's name is registered once in its area`);
       http(bound.entry.http.method, bound.entry.http.path, bound.handler, true, { bytes: kind === "binary-query", maxRequestBytes });
-      this.#routes.set(id, bound.entry);
+      // Another module's route of this id is refused by `check`, as a duplicate path is.
+      if (known === undefined) this.#routes.set(id, bound.entry);
+      else this.#clashes.push([known, bound.entry]);
     };
     const registry: ApiRegistry = Object.freeze({
       route: (declared: Route): void => route(declared, bindRoute),
@@ -357,9 +365,11 @@ export class ApiRoutes {
 
   /**
    * Refuses the first registration, in registration order, whose method and path (parameters' names aside) an earlier
-   * one has: `duplicate-api-route`, naming the route as first registered and both modules.
+   * one has: `duplicate-api-route`, naming the route as first registered and both modules. Then two routes of one id,
+   * two of `topics` of one id (`duplicate-api-route`), and an area the routes and `topics` give two descriptions
+   * (`conflicting-api-area`).
    */
-  check(): void {
+  check(topics: readonly DeclaredTopic[] = []): void {
     const seen = new Map<string, Registration>();
     for (const registration of this.#registrations) {
       const key = this.key(registration.kind, registration.route.module, shapeOf(registration.route));
@@ -376,6 +386,36 @@ export class ApiRoutes {
         route: shown,
         modules,
       });
+    }
+    const clash = this.#clashes[0];
+    if (clash !== undefined) {
+      const [first, later] = clash;
+      throw new UmbraError("duplicate-api-route", `${first.module} and ${later.module} both register the route ${first.id}: a route's name is registered once in its area`, {
+        kind: "route",
+        route: first.id,
+        modules: [first.module, later.module],
+      });
+    }
+    const declared = new Map<string, DeclaredTopic>();
+    for (const entry of topics) {
+      const id = topicId(entry.topic);
+      const earlier = declared.get(id);
+      if (earlier !== undefined) {
+        throw new UmbraError("duplicate-api-route", `${earlier.module} and ${entry.module} both declare the topic ${id}: a topic's name is declared once in its area`, {
+          kind: "topic",
+          route: id,
+          modules: [earlier.module, entry.module],
+        });
+      }
+      declared.set(id, entry);
+    }
+    const { conflict } = mergeAreas([...[...this.#routes.values()].map((entry) => entry.area), ...topics.map((entry) => entry.topic.area)]);
+    if (conflict !== undefined) {
+      throw new UmbraError(
+        "conflicting-api-area",
+        `the area ${conflict[0].name} is given two descriptions: define it once (src/modules/areas.ts) and import it where it is extended`,
+        { area: conflict[0].name, descriptions: conflict.map((area) => area.description) },
+      );
     }
   }
 
@@ -573,7 +613,7 @@ export interface ApiStartup {
  * - the dispatch's `CallbackFailure` (point `on-start-api`, the module) for a callback that fails, a malformed
  *   registration included, and a refused `publish` of the module, caught or not;
  * - the first refused `publish` of the process made meanwhile;
- * - or `duplicate-api-route`.
+ * - or `duplicate-api-route` or `conflicting-api-area`.
  */
 export async function registerModuleApis(startup: ApiStartup, routes: ApiRoutes = new ApiRoutes()): Promise<ApiRoutes> {
   const { graph, contexts } = startup;
@@ -601,6 +641,6 @@ export async function registerModuleApis(startup: ApiStartup, routes: ApiRoutes 
     },
   );
   contexts.check();
-  routes.check();
+  routes.check(graph.modules.filter((part) => running.has(part.id)).flatMap((part) => (part.topics ?? []).map((topic) => ({ module: part.id, topic }))));
   return routes;
 }

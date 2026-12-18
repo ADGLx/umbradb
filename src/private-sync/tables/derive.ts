@@ -134,7 +134,7 @@ export interface MaskPart {
   readonly name: string;
   readonly table: number;
   readonly block: number;
-  /** The route's parts after the module's prefix: `<height>/masks/<name>/<table>/<block>`. */
+  /** The route's parts after the area's prefix: `<height>/masks/<name>/<table>/<block>`. */
   readonly route: string;
 }
 

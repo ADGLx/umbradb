@@ -80,21 +80,21 @@ describe("mod-contracts' declaration", () => {
     const routes: AnyRoute[] = [];
     await MOD_CONTRACTS.points["on-start-api"]?.(context({ maxStateBytes: 1024 }), { route: (route: AnyRoute) => routes.push(route) } as never);
     expect(routes.map((route) => [route.name, route.http])).toEqual([
-      ["getState", { method: "GET", path: "/v1/state" }],
-      ["getDeploy", { method: "GET", path: "/v1/deploy" }],
-      ["getStates", { method: "GET", path: "/v1/states" }],
-      ["getEvents", { method: "GET", path: "/v1/events" }],
+      ["getState", { method: "GET", path: "/state" }],
+      ["getDeploy", { method: "GET", path: "/deploy" }],
+      ["getStates", { method: "GET", path: "/states" }],
+      ["getEvents", { method: "GET", path: "/events" }],
     ]);
     // Their schemas are JSON the core can describe, and a GET's text parameters read as the schema asks.
     for (const route of routes) expect(() => bindRoute("mod-contracts", route)).not.toThrow();
-    const events = bindInput("mod-contracts", routes[3] as AnyRoute, "POST");
+    const events = bindInput("mod-contracts", routes[3] as AnyRoute);
     expect(events.inputOf({ params: { address: `0x${"ab".repeat(32)}`, types: "Misc", limit: "5", toHeight: "9" }, body: undefined })).toEqual({
       address: `0x${"ab".repeat(32)}`,
       types: ["Misc"],
       limit: 5,
       toHeight: 9n,
     });
-    const states = bindInput("mod-contracts", routes[2] as AnyRoute, "POST");
+    const states = bindInput("mod-contracts", routes[2] as AnyRoute);
     expect(states.inputOf({ params: { address: `0x${"ab".repeat(32)}`, since: "3705917", limit: "5" }, body: undefined })).toEqual({
       address: `0x${"ab".repeat(32)}`,
       since: 3_705_917n,

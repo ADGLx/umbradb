@@ -74,10 +74,10 @@ describe("mod-chain's declaration", () => {
     };
     const { routes, raw } = await register(context(5n, true));
     expect(routes.map((route) => [route.name, route.http])).toEqual([
-      ["getTransaction", { method: "GET", path: "/v1/transaction" }],
-      ["getBlock", { method: "GET", path: "/v1/block" }],
-      ["getHead", { method: "GET", path: "/v1/head" }],
-      ["getBlocks", { method: "GET", path: "/v1/blocks" }],
+      ["getTransaction", { method: "GET", path: "/transaction" }],
+      ["getBlock", { method: "GET", path: "/block" }],
+      ["getHead", { method: "GET", path: "/head" }],
+      ["getBlocks", { method: "GET", path: "/blocks" }],
     ]);
     // The GraphQL path, at the official indexer's place, any version.
     expect(raw).toEqual([["POST", "/api/:version/graphql"], ["GET", "/api/:version/graphql"]]);
@@ -152,60 +152,60 @@ describe.each(PROCESS_BACKENDS)("mod-chain in the process on $name", (backend) =
         return [headers.get("x-umbra-height"), headers.get("x-umbra-hash")];
       };
 
-      const head = await get("/mod-chain/v1/head");
+      const head = await get("/chain/head");
       expect(head.status).toBe(200);
       expect(head.json).toMatchObject({ height: "24", hash: hashOf(HEAD) });
       expect(head.json.blockTime).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{3})?Z$/);
       expect(Number.isInteger(head.json.protocolVersion)).toBe(true);
 
-      const byHeight = await get("/mod-chain/v1/block?height=22");
+      const byHeight = await get("/chain/block?height=22");
       expect(byHeight.status).toBe(200);
       expect(byHeight.json).toEqual({
         block: { height: "22", hash: hashOf(22n), parentHash: hashOf(21n), blockTime: expect.any(String), protocolVersion: head.json.protocolVersion, transactions: [] },
       });
-      expect(await get(`/mod-chain/v1/block?hash=${hashOf(22n)}`)).toEqual(byHeight);
-      expect(await readOf("/mod-chain/v1/block?height=22")).toEqual(["24", hashOf(HEAD)]);
+      expect(await get(`/chain/block?hash=${hashOf(22n)}`)).toEqual(byHeight);
+      expect(await readOf("/chain/block?height=22")).toEqual(["24", hashOf(HEAD)]);
       // Block S: its parent hash is the one the chain gave with it.
-      expect((await get(`/mod-chain/v1/block?height=${S}`)).json.block).toMatchObject({ height: "20", parentHash: hashOf(19n) });
+      expect((await get(`/chain/block?height=${S}`)).json.block).toMatchObject({ height: "20", parentHash: hashOf(19n) });
       // The head by height is the head.
-      expect((await get("/mod-chain/v1/block?height=24")).json.block).toMatchObject({ hash: head.json.hash, blockTime: head.json.blockTime });
+      expect((await get("/chain/block?height=24")).json.block).toMatchObject({ hash: head.json.hash, blockTime: head.json.blockTime });
 
-      expect(await get(`/mod-chain/v1/transaction?hash=${hex(new Uint8Array(32).fill(0x77))}`)).toEqual({ status: 200, json: { transactions: [] } });
-      expect(await readOf(`/mod-chain/v1/transaction?hash=${hex(new Uint8Array(32).fill(0x77))}`)).toEqual(["24", hashOf(HEAD)]);
+      expect(await get(`/chain/transaction?hash=${hex(new Uint8Array(32).fill(0x77))}`)).toEqual({ status: 200, json: { transactions: [] } });
+      expect(await readOf(`/chain/transaction?hash=${hex(new Uint8Array(32).fill(0x77))}`)).toEqual(["24", hashOf(HEAD)]);
 
       // A range: two heights at a time, as the core entry's apiRangeHeights says; each block as getBlock gives it.
-      const range = await get("/mod-chain/v1/blocks?from=21&to=24");
+      const range = await get("/chain/blocks?from=21&to=24");
       expect(range.status).toBe(200);
       expect({ ...range.json, blocks: undefined }).toEqual({ from: "21", to: "22", next: "23", blocks: undefined });
-      expect(await readOf("/mod-chain/v1/blocks?from=21&to=24")).toEqual(["24", hashOf(HEAD)]);
-      expect(range.json.blocks).toEqual([(await get("/mod-chain/v1/block?height=21")).json.block, byHeight.json.block]);
-      expect(await get("/mod-chain/v1/blocks?from=23")).toMatchObject({ status: 200, json: { from: "23", to: "24", next: null } });
+      expect(await readOf("/chain/blocks?from=21&to=24")).toEqual(["24", hashOf(HEAD)]);
+      expect(range.json.blocks).toEqual([(await get("/chain/block?height=21")).json.block, byHeight.json.block]);
+      expect(await get("/chain/blocks?from=23")).toMatchObject({ status: 200, json: { from: "23", to: "24", next: null } });
 
       // The refusals: their statuses and codes.
       const refused = async (path: string) => {
         const answer = await get(path);
         return [answer.status, answer.json.error?.code];
       };
-      expect(await refused(`/mod-chain/v1/transaction?hash=${hashOf(22n).slice(2)}`)).toEqual([400, "invalid-request"]);
-      expect(await refused(`/mod-chain/v1/transaction?hash=${hashOf(22n).toUpperCase()}`)).toEqual([400, "invalid-request"]);
-      expect(await refused("/mod-chain/v1/transaction")).toEqual([400, "invalid-request"]);
+      expect(await refused(`/chain/transaction?hash=${hashOf(22n).slice(2)}`)).toEqual([400, "invalid-request"]);
+      expect(await refused(`/chain/transaction?hash=${hashOf(22n).toUpperCase()}`)).toEqual([400, "invalid-request"]);
+      expect(await refused("/chain/transaction")).toEqual([400, "invalid-request"]);
       // This process does not run core-tx-identifiers.
-      expect(await refused(`/mod-chain/v1/transaction?identifier=0x00${hashOf(22n).slice(2)}`)).toEqual([400, "identifiers-unavailable"]);
-      expect(await refused("/mod-chain/v1/block")).toEqual([400, "invalid-request"]);
-      expect(await refused(`/mod-chain/v1/block?height=22&hash=${hashOf(22n)}`)).toEqual([400, "invalid-request"]);
-      expect(await refused("/mod-chain/v1/block?height=25")).toEqual([400, "height-ahead"]);
-      expect(await refused("/mod-chain/v1/block?height=19")).toEqual([404, "no-block"]);
-      expect(await refused(`/mod-chain/v1/block?hash=${hashOf(25n)}`)).toEqual([404, "no-block"]);
-      expect(await refused("/mod-chain/v1/head?height=1")).toEqual([400, "invalid-request"]);
-      expect(await refused("/mod-chain/v1/blocks?from=25")).toEqual([400, "height-ahead"]);
-      expect(await refused("/mod-chain/v1/blocks?from=19")).toEqual([400, "before-start"]);
-      expect(await refused("/mod-chain/v1/blocks?from=22&to=21")).toEqual([400, "invalid-request"]);
-      expect(await refused("/mod-chain/v1/blocks?from=22&include=logs")).toEqual([400, "invalid-request"]);
-      expect(await refused("/mod-chain/v1/blocks?from=22&include=contracts")).toEqual([400, "part-unavailable"]);
-      expect(await refused("/mod-chain/v1/blocks?from=22&include=mints")).toEqual([400, "part-unavailable"]);
+      expect(await refused(`/chain/transaction?identifier=0x00${hashOf(22n).slice(2)}`)).toEqual([400, "identifiers-unavailable"]);
+      expect(await refused("/chain/block")).toEqual([400, "invalid-request"]);
+      expect(await refused(`/chain/block?height=22&hash=${hashOf(22n)}`)).toEqual([400, "invalid-request"]);
+      expect(await refused("/chain/block?height=25")).toEqual([400, "height-ahead"]);
+      expect(await refused("/chain/block?height=19")).toEqual([404, "no-block"]);
+      expect(await refused(`/chain/block?hash=${hashOf(25n)}`)).toEqual([404, "no-block"]);
+      expect(await refused("/chain/head?height=1")).toEqual([400, "invalid-request"]);
+      expect(await refused("/chain/blocks?from=25")).toEqual([400, "height-ahead"]);
+      expect(await refused("/chain/blocks?from=19")).toEqual([400, "before-start"]);
+      expect(await refused("/chain/blocks?from=22&to=21")).toEqual([400, "invalid-request"]);
+      expect(await refused("/chain/blocks?from=22&include=logs")).toEqual([400, "invalid-request"]);
+      expect(await refused("/chain/blocks?from=22&include=contracts")).toEqual([400, "part-unavailable"]);
+      expect(await refused("/chain/blocks?from=22&include=mints")).toEqual([400, "part-unavailable"]);
       // Neither core-ledger-state nor core-unshielded runs here.
-      expect(await refused("/mod-chain/v1/blocks?from=22&include=zswap")).toEqual([400, "part-unavailable"]);
-      expect(await refused("/mod-chain/v1/blocks?from=22&include=unshielded")).toEqual([400, "part-unavailable"]);
+      expect(await refused("/chain/blocks?from=22&include=zswap")).toEqual([400, "part-unavailable"]);
+      expect(await refused("/chain/blocks?from=22&include=unshielded")).toEqual([400, "part-unavailable"]);
 
       // The GraphQL path: one POST or GET, status 200, one GraphQL error and no data, at v4 and its alias v3.
       const refusal = { errors: [{ message: GRAPHQL_REFUSAL_TEXT, extensions: { code: "UMBRADB_GRAPHQL_NOT_IMPLEMENTED" } }] };
@@ -228,7 +228,7 @@ describe.each(PROCESS_BACKENDS)("mod-chain in the process on $name", (backend) =
 
       const openapi = await get("/openapi.json");
       expect(openapi.status).toBe(200);
-      for (const path of ["/mod-chain/v1/transaction", "/mod-chain/v1/block", "/mod-chain/v1/head", "/mod-chain/v1/blocks"]) expect(Object.keys(openapi.json.paths)).toContain(path);
+      for (const path of ["/chain/transaction", "/chain/block", "/chain/head", "/chain/blocks"]) expect(Object.keys(openapi.json.paths)).toContain(path);
     } finally {
       await handle.stop();
     }

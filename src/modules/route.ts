@@ -4,7 +4,8 @@
  * with `api.route(route)` (`ApiRegistry`, `./declaration.ts`). The core keeps the declaration and serves it: over HTTP
  * today (`../runner/route-http.ts`), and over any transport added later, with no change to the module.
  *
- * - **Name.** lowerCamelCase, unique within the module. `<module-id>.<name>` identifies the route on every transport.
+ * - **Area and name.** Every route names its area (`./area.ts`) and a lowerCamelCase name, unique within the area.
+ *   `<area>.<name>` identifies the route on every transport; the module that serves it is no part of it.
  * - **Two sides.** A schema has a wire side, what a client sends and receives, and a handler side, what the handler
  *   works with. For most schemas they are the same (`z.int()`, `z.string()`). A zod codec gives them different types:
  *   `bigintText()` (`../helpers/bigint-text.ts`) is digits in a string on the wire and a `bigint` to the handler. The
@@ -27,8 +28,7 @@
  *   carries `http`: the HTTP adapter answers with it, and every other transport still writes the kind.
  * - **Writes.** A handler may queue writes to the module's tables declared `deterministic: false`
  *   ({@link RequestWrites}). They commit before the answer is sent.
- * - **`http`** is a hint for the HTTP adapter only, and optional: the method and the path under `/<module-id>`.
- *   Without it the route is `POST /<module-id>/<name>`.
+ * - **`http`** says how the HTTP adapter serves the route: the method and the path under `/<area>`.
  * - **Binary routes** ({@link BinaryRoute}, `api.binaryRoute`) answer bytes instead of JSON, whole or a byte range
  *   (`../runner/route-binary.ts`).
  * - **Binary query routes** ({@link BinaryQueryRoute}, `api.binaryQueryRoute`) take a body of bytes by `POST`, up to a
@@ -36,6 +36,7 @@
  */
 
 import type { z } from "zod";
+import type { Area } from "./area.js";
 import type { ReadHandle, RequestWrites } from "../db/api.js";
 
 /**
@@ -203,7 +204,7 @@ export interface RouteContext extends RequestWrites {
   readonly range: RangeBounds;
 }
 
-/** The HTTP adapter's hint: the method, and the path under `/<module-id>` (`/v1/blocks/:height`). */
+/** How the HTTP adapter serves a route: the method, and the path under `/<area>` (`/blocks/:height`). */
 export interface RouteHttp {
   readonly method: "GET" | "POST";
   readonly path: string;
@@ -211,14 +212,14 @@ export interface RouteHttp {
 
 /** A route (see the module comment). */
 export interface Route<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> {
-  /** lowerCamelCase, unique within the module. */
+  readonly area: Area;
+  /** lowerCamelCase, unique within the area. */
   readonly name: string;
   /** One sentence a description of the API may show. */
   readonly description?: string;
   readonly input: I;
   readonly output: O;
-  /** How the HTTP adapter serves the route; `POST /<module-id>/<name>` without it. */
-  readonly http?: RouteHttp;
+  readonly http: RouteHttp;
   /** A property, not a method, so that a handler must take every input its schema reads. */
   readonly handle: (input: z.output<I>, context: RouteContext) => Promise<z.output<O>>;
 }
@@ -227,7 +228,7 @@ export interface Route<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.
 // biome-ignore lint/suspicious/noExplicitAny: the schemas of a registered route are not known where it is held
 export type AnyRoute = Route<any, any>;
 
-/** {@link Route}, typed by its schemas: `defineRoute({ name, input, output, handle })`. */
+/** {@link Route}, typed by its schemas: `defineRoute({ area, name, input, output, http, handle })`. */
 export const defineRoute = <I extends z.ZodType, O extends z.ZodType>(route: Route<I, O>): Route<I, O> => route;
 
 /**
@@ -250,14 +251,14 @@ export interface BinaryFile {
 
 /**
  * A binary route: a {@link Route} whose answer is a {@link BinaryFile}, all of it or the byte range a request names
- * (`Range`, or the `range` parameter, which its input may not declare). Always a `GET`; `GET /<module-id>/<name>`
- * without `http`.
+ * (`Range`, or the `range` parameter, which its input may not declare). Always a `GET`.
  */
 export interface BinaryRoute<I extends z.ZodType = z.ZodType> {
+  readonly area: Area;
   readonly name: string;
   readonly description?: string;
   readonly input: I;
-  readonly http?: RouteHttp & { readonly method: "GET" };
+  readonly http: RouteHttp & { readonly method: "GET" };
   /** The media type its files have, for the API's description (`image/png`); not checked against an answer's. */
   readonly contentType?: string;
   /**
@@ -272,12 +273,12 @@ export interface BinaryRoute<I extends z.ZodType = z.ZodType> {
 // biome-ignore lint/suspicious/noExplicitAny: the schema of a registered route is not known where it is held
 export type AnyBinaryRoute = BinaryRoute<any>;
 
-/** {@link BinaryRoute}, typed by its input: `defineBinaryRoute({ name, input, handle })`. */
+/** {@link BinaryRoute}, typed by its input: `defineBinaryRoute({ area, name, input, http, handle })`. */
 export const defineBinaryRoute = <I extends z.ZodType>(route: BinaryRoute<I>): BinaryRoute<I> => route;
 
 /**
  * A binary query route: a route whose request is a body of bytes sent by `POST` (a query too large or too binary for
- * parameters), answered with a {@link BinaryFile}, sent whole. `POST /<module-id>/<name>` without `http`.
+ * parameters), answered with a {@link BinaryFile}, sent whole.
  *
  * - **Input** is the path's and the query's parameters, read as a `GET`'s are (`/:height/query/paths` works), so it is
  *   an object of text, numbers and booleans. The body is not in it.
@@ -291,10 +292,11 @@ export const defineBinaryRoute = <I extends z.ZodType>(route: BinaryRoute<I>): B
  *   read on a `POST`. One over `maxAnswerBytes` is refused as a binary route's whole file is (429 `answer-too-large`).
  */
 export interface BinaryQueryRoute<I extends z.ZodType = z.ZodType> {
+  readonly area: Area;
   readonly name: string;
   readonly description?: string;
   readonly input: I;
-  readonly http?: RouteHttp & { readonly method: "POST" };
+  readonly http: RouteHttp & { readonly method: "POST" };
   /**
    * The largest body the route takes, in bytes: a positive integer, at most 16 MiB (refused above it at registration).
    * The listener's limit, 1 MiB, without it.
@@ -309,7 +311,7 @@ export interface BinaryQueryRoute<I extends z.ZodType = z.ZodType> {
 // biome-ignore lint/suspicious/noExplicitAny: the schema of a registered route is not known where it is held
 export type AnyBinaryQueryRoute = BinaryQueryRoute<any>;
 
-/** {@link BinaryQueryRoute}, typed by its input: `defineBinaryQueryRoute({ name, input, maxRequestBytes, handle })`. */
+/** {@link BinaryQueryRoute}, typed by its input: `defineBinaryQueryRoute({ area, name, input, http, maxRequestBytes, handle })`. */
 export const defineBinaryQueryRoute = <I extends z.ZodType>(route: BinaryQueryRoute<I>): BinaryQueryRoute<I> => route;
 
 /** `bytes` held in memory as a {@link BinaryFile}. */

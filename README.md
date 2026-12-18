@@ -412,7 +412,7 @@ GraphQL response's `extensions`):
 - `X-Umbra-Height` and `X-Umbra-Hash`: the committed height the request read, and its block hash.
 
 ```text
-$ curl -i http://127.0.0.1:18080/stats-module/latest
+$ curl -i http://127.0.0.1:18080/stats/latest
 HTTP/1.1 200 OK
 X-Umbra-View: finalized
 X-Umbra-Height: 10000
@@ -433,10 +433,10 @@ empty one; `"topics":[]` follows the heights alone), until an unsubscribe leaves
 that misses heights reads routes to catch up.
 
 ```text
-→ {"type":"subscribe","topics":["stats-module.blocks"]}
-← {"type":"subscribed","topics":["stats-module.blocks"],"height":"251"}
-← {"type":"height","height":"252","hash":"0xd445…","messages":[{"topic":"stats-module.blocks","value":{"height":"252","hash":"0xd445…","tx_count":0,"failed_count":0,"total_tx":"59"}}]}
-→ {"type":"unsubscribe","topics":["stats-module.blocks"]}
+→ {"type":"subscribe","topics":["stats.blocks"]}
+← {"type":"subscribed","topics":["stats.blocks"],"height":"251"}
+← {"type":"height","height":"252","hash":"0xd445…","messages":[{"topic":"stats.blocks","value":{"height":"252","hash":"0xd445…","tx_count":0,"failed_count":0,"total_tx":"59"}}]}
+→ {"type":"unsubscribe","topics":["stats.blocks"]}
 ← {"type":"unsubscribed","topics":[]}
 ```
 
@@ -445,8 +445,9 @@ subscriber that gives values for a field gets only the messages whose field shar
 second topic counts a block's transactions by outcome, one message per outcome:
 
 ```ts
+const STATS_AREA = defineArea({ name: "stats", description: "Transaction counts by block." }); // topic id stats.outcomes
 const OUTCOMES = ["success", "partial", "failure"] as const;
-const outcomesTopic = defineTopic("outcomes", z.strictObject({ height: uintText(64), outcome: z.enum(OUTCOMES), count: z.int() }), {
+const outcomesTopic = defineTopic(STATS_AREA, "outcomes", z.strictObject({ height: uintText(64), outcome: z.enum(OUTCOMES), count: z.int() }), {
   filter: { outcome: { optional: true } },   // a field of the message; a filter value has the field's type
   indexBy: "outcome",                        // the field UmbraDB looks subscriptions up by
 });
@@ -459,9 +460,9 @@ A subscriber gives `topics` as an object from a topic's id to its filter; the li
 id. This one follows the failed transactions only, so a height without any sends it an empty frame:
 
 ```text
-→ {"type":"subscribe","topics":{"stats-module.outcomes":{"outcome":["failure"]}}}
-← {"type":"subscribed","topics":["stats-module.outcomes"],"height":"251"}
-← {"type":"height","height":"252","hash":"0xd445…","messages":[{"topic":"stats-module.outcomes","value":{"height":"252","outcome":"failure","count":1}}]}
+→ {"type":"subscribe","topics":{"stats.outcomes":{"outcome":["failure"]}}}
+← {"type":"subscribed","topics":["stats.outcomes"],"height":"251"}
+← {"type":"height","height":"252","hash":"0xd445…","messages":[{"topic":"stats.outcomes","value":{"height":"252","outcome":"failure","count":1}}]}
 ← {"type":"height","height":"253","hash":"0x91c0…","messages":[]}
 ```
 
@@ -540,7 +541,7 @@ the [module guide](docs/module-guide.md) walks through it. It imports from `"umb
 
 ```ts
 import { z } from "zod";
-import { defineModule, defineRoute, hexBytes, type ParsedTransaction, RouteError, uintText } from "umbradb";
+import { defineArea, defineModule, defineRoute, hexBytes, type ParsedTransaction, RouteError, uintText } from "umbradb";
 
 export const statsModule = defineModule({
   id: "stats-module", // its schema is stats_module
@@ -586,24 +587,24 @@ From the repository, after `npm ci && npm run build`:
 cd examples/stats-module
 ./run.sh check                                         # umbradb config check umbradb.config.ts
 ./run.sh                                               # umbradb run
-curl -i http://127.0.0.1:18080/stats-module/latest     # from a second terminal; ./try.sh sends more
+curl -i http://127.0.0.1:18080/stats/latest     # from a second terminal; ./try.sh sends more
 ```
 
 The first rows take several seconds (about 8 on a Mac 250 ms from the node), most of it waiting for the node: startup
 checks the chain and subscribes to it, then the first fetch reads block 0 (300 KB) and the runtime's metadata; meanwhile
 `/status` shows `starting`, then `syncing` with `cursor` null.
 
-Its routes: `GET /stats-module/latest`, `GET /stats-module/blocks/:height`, `GET /stats-module/recent?limit=N`, and the
-topics `stats-module.blocks` and `stats-module.outcomes` (the second with a filter by `outcome`). `/recent` lists only blocks with transactions
+Its routes: `GET /stats/latest`, `GET /stats/blocks/:height`, `GET /stats/recent?limit=N`, and the
+topics `stats.blocks` and `stats.outcomes` (the second with a filter by `outcome`). `/recent` lists only blocks with transactions
 (`tx_count > 0`), newest first, so its heights can lag `/latest` by the empty blocks between. At height 10,000 of
 preview:
 
 ```text
-$ curl http://127.0.0.1:18080/stats-module/recent?limit=2
+$ curl http://127.0.0.1:18080/stats/recent?limit=2
 {"blocks":[{"height":"9998","hash":"0x1a8c…","block_time":"2026-07-17T08:06:36Z","tx_count":1,"total_tx":"290",…},
            {"height":"9997","hash":"0x4580…","block_time":"2026-07-17T08:06:30Z","tx_count":1,"total_tx":"289",…}]}
 
-$ curl http://127.0.0.1:18080/stats-module/blocks/abc
+$ curl http://127.0.0.1:18080/stats/blocks/abc
 {"error":{"code":"invalid-request","message":"input/height: expected an integer from 0 to 2^64 - 1, as digits in a string or as a JSON number"}}
 ```
 

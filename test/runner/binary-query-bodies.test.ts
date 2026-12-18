@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { ReadHandle } from "../../src/db/api.js";
 import type { ApiRegistry } from "../../src/modules/declaration.js";
+import { defineArea } from "../../src/modules/area.js";
 import { binaryData, defineBinaryQueryRoute, defineBinaryRoute, defineRoute } from "../../src/modules/route.js";
 import { DEFAULT_MAX_BODY_BYTES, moduleApiFetch } from "../../src/runner/api-session.js";
 import { listenModuleApi, type ModuleApiServer, moduleApiHandlers } from "../../src/runner/api-socket.js";
@@ -29,6 +30,9 @@ import { ApiRoutes, ModuleApi } from "../../src/runner/module-api.js";
  * - `POST /m/json`: a JSON route (`{ "pad": text }`, answered with the text's length), which keeps 1 MiB beside them.
  */
 
+/** Module `m`'s area, named as the module, so its paths and ids are as before areas. */
+const AREA = defineArea({ name: "m" });
+
 const LIMIT = 4_300_000;
 const SMALL = 2_000_000;
 const HASH = new Uint8Array(32).fill(0xab);
@@ -44,7 +48,9 @@ function moduleApi(): ModuleApi {
   const registry: ApiRegistry = registration.registry;
   const digest = (name: string, maxRequestBytes: number) =>
     defineBinaryQueryRoute({
+      area: AREA,
       name,
+      http: { method: "POST", path: `/${name}` },
       input: z.object({}),
       maxRequestBytes,
       handle: async (_input, body) => {
@@ -56,7 +62,9 @@ function moduleApi(): ModuleApi {
   registry.binaryQueryRoute(digest("small", SMALL));
   registry.binaryQueryRoute(
     defineBinaryQueryRoute({
+      area: AREA,
       name: "echo",
+      http: { method: "POST", path: "/echo" },
       input: z.object({}),
       maxAnswerBytes: DEFAULT_MAX_BODY_BYTES,
       handle: async (_input, body) => {
@@ -65,10 +73,12 @@ function moduleApi(): ModuleApi {
       },
     }),
   );
-  registry.binaryRoute(defineBinaryRoute({ name: "file", input: z.object({}), handle: async () => binaryData(Uint8Array.of(1, 2, 3), "a/b") }));
+  registry.binaryRoute(defineBinaryRoute({ area: AREA, name: "file", http: { method: "GET", path: "/file" }, input: z.object({}), handle: async () => binaryData(Uint8Array.of(1, 2, 3), "a/b") }));
   registry.route(
     defineRoute({
+      area: AREA,
       name: "json",
+      http: { method: "POST", path: "/json" },
       input: z.object({ pad: z.string() }),
       output: z.object({ length: z.int() }),
       handle: async ({ pad }) => {

@@ -3,7 +3,7 @@
   "tape": "preprod-0-10000",
   "tapeSha256": "f470b4d4dbe5abe7fc9a79880260409fe9b83287229d7da854f671e3daa8ba90",
   "umbradb": "d12440f025d8544b55596215bd58d0582b76813b",
-  "made": "GET /core-ledger-parameters/v1/parameters?height=h at each height h, and core_ledger_parameters.fee_prices, of that build after replaying the tape"
+  "made": "GET /chain/parameters?height=h at each height h, and core_ledger_parameters.fee_prices, of that build after replaying the tape"
  },
  "feePriceChanges": [
   0,

@@ -5,12 +5,16 @@ import { requestWriter } from "../../src/db/request-writes.js";
 import { planSchemas } from "../../src/db/roles.js";
 import { startUmbraDB, type UmbraDBHandle } from "../../src/library/start-umbradb.js";
 import { defineModule } from "../../src/modules/declaration.js";
+import { defineArea } from "../../src/modules/area.js";
 import { defineRoute, RouteError } from "../../src/modules/route.js";
 import { InMemoryBlockSource } from "../../src/runner/in-memory-source.js";
 import { cursorReaches, libraryData } from "../library/library-fixtures.js";
 import { PROCESS_BACKENDS } from "./process-backends.js";
 
 /** What API handlers queue to write (`RequestWrites`), through a running process and in `requestWriter` alone. */
+
+/** Module `notes`'s area, named as the module, so its paths and ids are as before areas. */
+const AREA = defineArea({ name: "notes" });
 
 const KEEP = "INSERT INTO notes.kept (id, text) VALUES ($1, $2)";
 const note = z.object({ id: z.string(), text: z.string() });
@@ -38,7 +42,9 @@ const NOTES = defineModule({
       const route = (name: string, handle: (input: z.output<typeof note>, queueWrite: (sql: string, params?: readonly unknown[]) => void) => void) =>
         api.route(
           defineRoute({
+            area: AREA,
             name,
+            http: { method: "POST", path: `/${name}` },
             input: note,
             output: saved,
             async handle(input, { queueWrite }) {

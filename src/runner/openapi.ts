@@ -5,6 +5,7 @@
  */
 
 import { UMBRADB_VERSION } from "../config/build.js";
+import { mergeAreas } from "../modules/area.js";
 import { VERSION_HEADER } from "./api-answers.js";
 import { CHAIN_DATA_HEADERS, CHAIN_DATA_VIEW } from "./envelope.js";
 import type { JsonSchema, RouteEntry } from "./route-http.js";
@@ -104,7 +105,7 @@ function operationOf(entry: RouteEntry, schemas: Json): Json {
   const input = embed(entry.input, `${entry.id}.input`, schemas);
   const operation: Json = {
     operationId: entry.id,
-    tags: [entry.module],
+    tags: [entry.area.name],
     ...(entry.description === undefined ? {} : { summary: entry.description }),
   };
 
@@ -171,7 +172,7 @@ export function openApiDocument(routes: readonly RouteEntry[], description?: str
     info: { title: "UmbraDB module API", version: UMBRADB_VERSION, ...(description === undefined ? {} : { description }) },
     // Relative to the document, so "try it" works behind a proxy that serves the API under a prefix.
     servers: [{ url: "." }],
-    tags: [...new Set(routes.map((entry) => entry.module))].map((name) => ({ name })),
+    tags: [...mergeAreas(routes.map((entry) => entry.area)).areas.values()].map((area) => ({ ...area })),
     paths,
     components: {
       schemas,

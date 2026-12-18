@@ -4,7 +4,7 @@ A table's masks are public: a wallet needs them to decode an answer, and downloa
 
 ## The route
 
-- `GET /<module>/<height>/masks/<name>/<table>/<block>`: a height of the window, a name with a table at that height, a table k from 0 to `tables` − 1 and a column block from 0 to `cols` / `ring` − 1 (`maskRoute`). Any other name, table or block is `404` in UmbraDB's envelope, code `not-found`.
+- `GET /<area>/<height>/masks/<name>/<table>/<block>`: a height of the window, a name with a table at that height, a table k from 0 to `tables` − 1 and a column block from 0 to `cols` / `ring` − 1 (`maskRoute`). Any other name, table or block is `404` in UmbraDB's envelope, code `not-found`.
 - The answer is one column block's masks: 14,848 bytes under `ipir-sp-1`, two masks of 29 bits for each of the block's 2,048 columns, with no header.
 - **The client's masks file.** A client decodes with a table's masks as one file: a header (its magic and the table's setup identifier), then every block's first mask in block order, then every block's second mask; [../ipir-sp/request-and-answer.md](../ipir-sp/request-and-answer.md#the-masks) gives its bytes. A wallet puts it together from the blocks it downloaded: for a table two blocks wide or more, the blocks' masks laid one after another decode nothing. The route serves no header, so a wallet computes the setup identifier itself: the SHA-256 of 283 bytes in which only the table's rows vary (the name's `rows` in the manifest), as [../ipir-sp/setup-identifier.md](../ipir-sp/setup-identifier.md#the-setup-identifier) gives it. [identifiers.json](../../../test/private-sync/vectors/setup-identifier/identifiers.json) holds those bytes and the identifier for each of the 16 row counts, to check a wallet's code against.
 - It is served as any file route of UmbraDB (see [binary-routes.md](binary-routes.md)): whole (`200`, sent chunked) or one byte range by `Range` (`206`).
@@ -26,7 +26,7 @@ At the vector manifests ([masks.json](../../../test/private-sync/vectors/calls/m
 | Dust, Mainnet | 5 (74,240 bytes) | none |
 | Shielded, 50 million outputs | 76 (1,128,448 bytes) | 23 (341,504 bytes) |
 
-For example, at Mainnet's height 3,605,000 a shielded wallet downloads `3605000/masks/commitments/0/0`, `3605000/masks/paths/0/0`, `3605000/masks/paths/0/1` after the module's prefix, each with its `genesis` parameter; at 50 million outputs a nullifier read downloads 23 blocks, every block of the one nullifier table. At 47,861,761 outputs (`shielded-table-0-ahead.json` in the manifest vectors) table 0 of `commitments` holds records in 20 blocks and tables 1 and 2 in 19; a wallet downloads 20 of each, 60 in all.
+For example, at Mainnet's height 3,605,000 a shielded wallet downloads `3605000/masks/commitments/0/0`, `3605000/masks/paths/0/0`, `3605000/masks/paths/0/1` after the area's prefix, each with its `genesis` parameter; at 50 million outputs a nullifier read downloads 23 blocks, every block of the one nullifier table. At 47,861,761 outputs (`shielded-table-0-ahead.json` in the manifest vectors) table 0 of `commitments` holds records in 20 blocks and tables 1 and 2 in 19; a wallet downloads 20 of each, 60 in all.
 
 ## Test vectors
 

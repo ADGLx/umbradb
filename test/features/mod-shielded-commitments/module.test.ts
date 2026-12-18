@@ -77,7 +77,7 @@ describe.each(PROCESS_BACKENDS)("mod-shielded-commitments over the fixture chain
       const reference = Buffer.concat(outputs.map((o) => o.entry));
       const [state] = await db.query(`SELECT first_free::int AS size FROM core_ledger_state.zswap_tree WHERE height <= ${FIXTURE_HEAD} ORDER BY height DESC LIMIT 1`);
       expect(reference.length).toBe(36 * Number(state!.size));
-      const file = await run.get("/mod-shielded/file/commitments");
+      const file = await run.get("/shielded/file/commitments");
       expect(file.status).toBe(200);
       expect(hex(file.bytes)).toBe(hex(reference));
       expect(manifest.commitments).toMatchObject({ fileBytes: 36, entries: FIXTURE_COUNTS.outputs, etag: etagOf("mod-shielded", manifest, "commitments", reference) });
@@ -85,13 +85,13 @@ describe.each(PROCESS_BACKENDS)("mod-shielded-commitments over the fixture chain
       // Each height of the window: its manifest names the prefix of its height.
       const sizes = new Map((await db.query(`SELECT s.height::int AS h, (SELECT t.first_free FROM core_ledger_state.zswap_tree t WHERE t.height <= s.height ORDER BY t.height DESC LIMIT 1)::int AS n FROM core_ledger_state.states s`)).map((r) => [Number(r.h), Number(r.n)]));
       for (let h = manifest.oldestHeight as number; h <= FIXTURE_HEAD; h++) {
-        const at = await run.get(`/mod-shielded/${h}/manifest`);
+        const at = await run.get(`/shielded/${h}/manifest`);
         expect(at.status, `the manifest of ${h}`).toBe(200);
         const n = sizes.get(h)!;
         expect([at.json.commitments.entries, at.json.commitments.etag], `the manifest of ${h}`).toEqual([n, etagOf("mod-shielded", at.json, "commitments", reference.subarray(0, 36 * n))]);
       }
       // A range, as a wallet reads it from a date mark's pointer.
-      const range = await run.get("/mod-shielded/file/commitments", { headers: { Range: "bytes=180-359" } });
+      const range = await run.get("/shielded/file/commitments", { headers: { Range: "bytes=180-359" } });
       expect([range.status, hex(range.bytes)]).toEqual([206, hex(reference.subarray(180, 360))]);
       // The scan: each wallet finds exactly the outputs the chain gave it; the contract's output, zeros, matches no key.
       const owned = (name: "A" | "B"): number[] => outputs.filter((o) => chain.received[name].includes(o.commitment)).map((o) => o.position);
@@ -129,7 +129,7 @@ describe.each(PROCESS_BACKENDS)("mod-shielded-commitments over the fixture chain
     try {
       const manifest = await manifestAt(run, FIXTURE_HEAD);
       expect(Object.keys(manifest)).not.toContain("commitments");
-      const file = await run.get("/mod-shielded/file/commitments");
+      const file = await run.get("/shielded/file/commitments");
       expect([file.status, file.json?.error?.code]).toEqual([404, "not-found"]);
     } finally {
       await run.close();

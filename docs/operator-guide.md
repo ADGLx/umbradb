@@ -212,7 +212,7 @@ pauses the loop for long.
 
 The package ships two public modules for MIP-0018 token metadata: `token-metadata` creates, fills and guards its
 tables (schema `token_metadata`), and `token-metadata-api` serves them on the module API (`listen.api`; its one route,
-`GET /token-metadata-api/v1/tokens`, is in [token-metadata-api.md](token-metadata-api.md)). Run the indexer alone to keep the tables for your own reads, or
+`GET /token-metadata/tokens`, is in [token-metadata-api.md](token-metadata-api.md)). Run the indexer alone to keep the tables for your own reads, or
 both to serve the tokens route. The configuration file imports `TOKEN_METADATA` (and `TOKEN_METADATA_API`) from `umbradb`, lists
 them in its `modules` export, and adds their entries with the core modules the indexer needs:
 `core-contract-logs`, which needs `core-block-parsed` (and so `core-chain-events`):
@@ -366,7 +366,7 @@ apiCorsOrigins: ["https://wallet.example", "http://localhost:5173"], // or "*" f
 
 ```text
 $ curl -i -X OPTIONS -H "Origin: https://wallet.example" -H "Access-Control-Request-Method: GET" \
-       http://127.0.0.1:8080/token-metadata-api/v1/tokens
+       http://127.0.0.1:8080/token-metadata/tokens
 HTTP/1.1 204 No Content
 Access-Control-Allow-Methods: GET
 Access-Control-Allow-Headers: Content-Type, If-Match, If-None-Match, If-Range, Range
@@ -1020,7 +1020,7 @@ MOD_SHIELDED.entry({ start: 0, config: { folder: "data/mod-shielded" } }),
 `mod-dust` serves private Dust sync as `mod-shielded` serves shielded sync (above: its start, its blocks behind the
 indexer, its failures, what it logs, with the add-on's answer backends and warnings, and the read each route holds are
 the same; its lines are prefixed `mod-dust: `): a generation at every height, its manifest, its public files
-(`spends-chunks` with `spends`) and its IPIR+SP tables under `/mod-dust`, and the topic `mod-dust.generations`. It
+(`spends-chunks` with `spends`) and its IPIR+SP tables under `/dust`, and the topic `dust.generations`. It
 needs the IPIR+SP add-on, `core-ledger-state` and `core-ledger-parameters`, and its submodules, which give its names
 and read the Dust core modules (`core-dust-spends`, `core-dust-generations`: enable them for the submodules); with no
 submodule it publishes a manifest with no name. It does not need `mod-shielded`.

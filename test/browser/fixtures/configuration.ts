@@ -6,6 +6,7 @@ import { CORE_TX_RESULTS } from "../../../src/backbone/core-tx-results/core-tx-r
 import { coreEntry, defineConfig } from "../../../src/config/entries.js";
 import { bigintText } from "../../../src/helpers/bigint-text.js";
 import type { ModuleDeclaration } from "../../../src/modules/declaration.js";
+import { defineArea } from "../../../src/modules/area.js";
 import { defineTopic } from "../../../src/modules/topic.js";
 import {
   type BrowserConfiguration,
@@ -55,7 +56,7 @@ export function probeDocument(height: bigint): string {
   return `{"height": ${height}, "big": ${9_007_199_254_740_993n + height * 1_000n}, "list": [${2n ** 62n + height}, -${2n ** 60n}]}`;
 }
 
-const HEIGHTS = defineTopic("heights", z.object({ height: bigintText() }));
+const HEIGHTS = defineTopic(defineArea({ name: "probe" }), "heights", z.object({ height: bigintText() }));
 
 /** The user module `probe` (see the module comment). */
 export const PROBE: ModuleDeclaration = {

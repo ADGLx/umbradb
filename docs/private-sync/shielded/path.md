@@ -53,7 +53,7 @@ Entry g of `file/paths` (bytes 32·g to 32·g + 31) is the root of full group g.
 
 - **At a first sync**, the whole file: about 1.25 MB at 10 million outputs (148 entries, 4.7 KB, on Mainnet at 38,053).
 - **After that**, from the count it holds: `Range: bytes=<32 × held>-<32 × full − 1>`, where `full` comes from the
-  newer manifest, as of that manifest's height (`GET /mod-shielded/<height>/file/paths`, that height's size and
+  newer manifest, as of that manifest's height (`GET /shielded/<height>/file/paths`, that height's size and
   `ETag`); on the latest route a range below a height's size is that height's bytes too.
 - The new entries are not in the `generations` topic's message: a wallet reads them by range when it reads a newer
   manifest, as it does every public file (`changesSince` lists them), whether or not it reads the table then.
@@ -98,7 +98,7 @@ At the height h of a manifest the wallet holds, when it reads (above):
    k = group mod N, its row, its two column blocks and its first column. On Mainnet's figures, position 30,000 is group
    117, row 117 of table 0, blocks 0 and 1.
 2. **The masks.** The masks of every block of `paths` the route serves, blocks 0 to `cols` / `ring` − 1 of every
-   table, at height h (`masksToDownload(manifest, ["paths"])`, `GET /mod-shielded/<h>/masks/paths/<k>/<b>`): never
+   table, at height h (`masksToDownload(manifest, ["paths"])`, `GET /shielded/<h>/masks/paths/<k>/<b>`): never
    only the two blocks of its group, which would tell the server where its coin is. A wallet keeps them current at
    each sync, downloading only the blocks that changed and those served since
    ([../common/masks.md](../common/masks.md)), so at a read it holds them already. The client's masks
@@ -106,7 +106,7 @@ At the height h of a manifest the wallet holds, when it reads (above):
    [../ipir-sp/request-and-answer.md](../ipir-sp/request-and-answer.md) gives it: the header, every block's first mask
    in block order, then every block's second mask. A group table is two blocks wide at least, so the blocks' masks
    laid one after another do not decode.
-3. **The call.** One request for its group's row, in a call to `POST /mod-shielded/<h>/query/paths`
+3. **The call.** One request for its group's row, in a call to `POST /shielded/<h>/query/paths`
    ([../common/calls.md](../common/calls.md)): a full call of 32 requests (⌈32 / N⌉ to each table), the wallet's
    groups padded with dummies, or a short call of its groups alone. Recommended: a full call when the wallet reads the
    groups of many coins (a scheduled read), a short call when it needs one group (a coin received since). A short

@@ -45,7 +45,7 @@
  * when the block does not continue the one before. **At `on-db-write`** it writes the block's fee prices where they
  * differ from the height before's, and its change where there is one. **At `on-after-db-write`**, once the block
  * committed, it adds the change to the maps and caches the block's parameters as the latest. **At `on-start-api`** it registers the route `getParameters`
- * (`GET /core-ledger-parameters/v1/parameters`, `./routes.ts`).
+ * (`GET /chain/parameters`, `./routes.ts`).
  *
  * It requires `ledger-state`, so it is off by default, and it cannot start mid-chain: every height from genesis is
  * stored.

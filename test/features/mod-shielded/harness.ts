@@ -123,11 +123,11 @@ export async function startRun(db: ProcessDatabase, options: RunOptions): Promis
   return { handle, source, origin };
 }
 
-/** Waits until `GET /mod-shielded/manifest` answers the manifest of `height`; rejects after `ms`. */
+/** Waits until `GET /shielded/manifest` answers the manifest of `height`; rejects after `ms`. */
 export async function manifestReaches(origin: string, height: number, ms = 60_000): Promise<Record<string, any>> {
   const until = Date.now() + ms;
   for (;;) {
-    const response = await fetch(`${origin}/mod-shielded/manifest`);
+    const response = await fetch(`${origin}/shielded/manifest`);
     const text = await response.text();
     if (response.status === 200) {
       const json = JSON.parse(text) as Record<string, any>;

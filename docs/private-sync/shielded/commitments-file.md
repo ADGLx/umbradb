@@ -1,6 +1,6 @@
 # The commitments file
 
-`GET /mod-shielded/<height>/file/commitments` (as of a height of the window) and `GET /mod-shielded/file/commitments`
+`GET /shielded/<height>/file/commitments` (as of a height of the window) and `GET /shielded/file/commitments`
 (the latest) serve the public file a wallet scans to find its shielded outputs without telling the server which they
 are: one 36-byte entry per shielded output, in tree order. It is an append-only public file
 ([../common/public-files.md](../common/public-files.md)), written by the submodule `mod-shielded-commitments`
@@ -40,10 +40,10 @@ are: one 36-byte entry per shielded output, in tree order. It is an append-only 
   it got. A `416` whose size is 36 n means nothing new. The file is append-only, so the bytes read stay valid when a
   block lands between two answers ([../common/public-files.md](../common/public-files.md#reading-a-files-tail)).
 - **Kept current**: a connected wallet appends the bytes of `entries.commitments` of each message of
-  `mod-shielded.generations` ([generations-topic.md](generations-topic.md)): the entries the height added, whole, as
+  `shielded.generations` ([generations-topic.md](generations-topic.md)): the entries the height added, whole, as
   hex, empty for a height with no output. A wallet that missed a message reads the file from what it holds.
 - **Absent**: when `mod-shielded` does not publish `commitments` (a submodule of the name not configured, or dropped),
-  the manifest has no `commitments`, `paths` or `date-map`, and `GET /mod-shielded/file/commitments` answers `404`.
+  the manifest has no `commitments`, `paths` or `date-map`, and `GET /shielded/file/commitments` answers `404`.
 
 ## What authenticates it
 

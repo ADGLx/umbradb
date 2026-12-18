@@ -2,10 +2,14 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { ReadHandle } from "../../src/db/api.js";
 import type { ApiRegistry } from "../../src/modules/declaration.js";
+import { defineArea } from "../../src/modules/area.js";
 import { type BinaryFile, type BinaryRoute, binaryData, defineBinaryRoute, RouteError } from "../../src/modules/route.js";
 import { type ApiRequest, type ApiResponse, ApiRoutes, ModuleApi } from "../../src/runner/module-api.js";
 
 /** Binary routes (`src/runner/route-binary.ts`) served by the module API without a listener, over a stand-in database. */
+
+/** Module `m`'s area, named as the module, so its paths and ids are as before areas. */
+const AREA = defineArea({ name: "m" });
 
 const HASH = new Uint8Array(32).fill(0xab);
 const BYTES = Uint8Array.from({ length: 100 }, (_, index) => index);
@@ -27,7 +31,9 @@ function blob(file: Partial<BinaryFile> = {}, maxAnswerBytes?: number) {
   const reads: [number, number][] = [];
   const whole = binaryData(BYTES, "application/octet-stream", "v1");
   const route = defineBinaryRoute({
+    area: AREA,
     name: "blob",
+    http: { method: "GET", path: "/blob" },
     input: z.object({}),
     ...(maxAnswerBytes === undefined ? {} : { maxAnswerBytes }),
     handle: async (): Promise<BinaryFile> => ({
@@ -55,7 +61,7 @@ const errorOf = (response: ApiResponse) => {
 };
 
 describe("api.binaryRoute: registration", () => {
-  it("serves a binary route at GET /<module-id>/<name> and keeps it in the catalog with its range parameter", () => {
+  it("serves a binary route at GET /<area><path> and keeps it in the catalog with its range parameter", () => {
     const { routes } = blob();
     expect(routes.http.map(({ method, path }) => [method, path])).toEqual([["GET", "/m/blob"]]);
     expect(routes.routes[0]).toMatchObject({
@@ -68,7 +74,7 @@ describe("api.binaryRoute: registration", () => {
   });
 
   it("keeps a declared contentType in the catalog, and refuses one that is no media type", () => {
-    const ok = { name: "blob", input: z.object({}), handle: async () => binaryData(BYTES, "a/b") };
+    const ok = { area: AREA, name: "blob", http: { method: "GET", path: "/blob" }, input: z.object({}), handle: async () => binaryData(BYTES, "a/b") } as const;
     const { routes } = apiOf((registry) => registry.binaryRoute({ ...ok, contentType: "image/png" }));
     expect(routes.routes[0]?.contentType).toBe("image/png");
     for (const contentType of ["", "png", "image/png\n", 5]) {
@@ -77,9 +83,11 @@ describe("api.binaryRoute: registration", () => {
     expect(() => apiOf((registry) => registry.binaryRoute({ ...ok, contentType: "text/plain; charset=utf-8" }))).not.toThrow();
   });
 
-  it("refuses a POST, an input that declares range or ifMatch and a maxAnswerBytes that is no positive integer", () => {
+  it("refuses no http, no area, a POST, an input that declares range or ifMatch and a maxAnswerBytes that is no positive integer", () => {
     const refused = (route: BinaryRoute) => () => apiOf((registry) => registry.binaryRoute(route));
-    const ok = { name: "blob", input: z.object({}), handle: async () => binaryData(BYTES, "a/b") };
+    const ok = { area: AREA, name: "blob", http: { method: "GET", path: "/blob" }, input: z.object({}), handle: async () => binaryData(BYTES, "a/b") } as const;
+    expect(refused({ ...ok, http: undefined } as never)).toThrow(/m registered the route blob, whose http is not \{ method, path \}/);
+    expect(refused({ ...ok, area: undefined } as never)).toThrow(/m registered the route blob, whose area is not an area/);
     expect(refused({ ...ok, http: { method: "POST", path: "/blob" } } as never)).toThrow(/m registered the route blob, whose http method is POST/);
     expect(refused({ ...ok, input: z.object({ range: z.string() }) })).toThrow(/m registered the route blob, whose input declares range/);
     expect(refused({ ...ok, input: z.object({ ifMatch: z.string() }) })).toThrow(/m registered the route blob, whose input declares ifMatch/);
@@ -177,7 +185,9 @@ describe("api.binaryRoute: answers", () => {
 
   it("answers a RouteError in the envelope and 503 before block S", async () => {
     const refusing = defineBinaryRoute({
+      area: AREA,
       name: "blob",
+      http: { method: "GET", path: "/blob" },
       input: z.object({}),
       handle: async () => {
         throw new RouteError("not-found", "no-blob", "no blob");

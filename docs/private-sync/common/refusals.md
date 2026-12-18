@@ -9,7 +9,7 @@ Each is a standard HTTP status, with `Content-Type: application/json; charset=ut
 - `code`: the refusal, as below;
 - `message`: what happened, for a person; it never repeats what the request sent;
 - `latest`: the newest height the server serves, a JSON number; `null` before the first height is published;
-- `manifest`: the route of the manifest to read next, with the module's prefix: the manifest of height `latest` (`/mod-shielded/3605000/manifest`), or the latest-manifest route (`/mod-shielded/manifest`) before the first height.
+- `manifest`: the route of the manifest to read next, with the area's prefix: the manifest of height `latest` (`/shielded/3605000/manifest`), or the latest-manifest route (`/shielded/manifest`) before the first height.
 
 A request is checked in this order, the first that holds answering: `not-ready`, `chain-changed`, `era-changed`, `height-gone`, `height-ahead`; then a name, table or block that is not served (`404`); then, on the query route, the body (`bad-call`). So with no height published every request is `not-ready`, whatever its height or body, and a body of the wrong length at a height outside the window gets the height's refusal.
 
@@ -25,7 +25,7 @@ UmbraDB reads a query's body, up to the route's limit (8,221,968 bytes), before 
 | 6 | 404 | `not-found` |  | UmbraDB's envelope | A name with no table at the height (a submodule that did not start), a table at or above `tables`, a block at or above `cols` / `ring` |
 | 7 | 400 | `bad-call` |  | The refusals' body | A short call's counts that the name at the height does not have (one a table, from 0 to R, one at least), a body that is not the full call or the short call its counts name, or one holding a request the scheme refuses (its magic or setup identifier is not the table's) |
 
-For example ([refusals.json](../../../test/private-sync/vectors/calls/refusals.json)): `{"code":"height-gone","message":"the height has left this server's window, 3604981 to 3605000: read the manifest of height 3605000 and ask again","latest":3605000,"manifest":"/mod-shielded/3605000/manifest"}`.
+For example ([refusals.json](../../../test/private-sync/vectors/calls/refusals.json)): `{"code":"height-gone","message":"the height has left this server's window, 3604981 to 3605000: read the manifest of height 3605000 and ask again","latest":3605000,"manifest":"/shielded/3605000/manifest"}`.
 
 ## What a client does
 

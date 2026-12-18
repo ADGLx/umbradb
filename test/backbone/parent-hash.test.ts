@@ -5,7 +5,7 @@ import { parentHashAt, readCursor } from "../../src/backbone/core-block-commit/s
 import { coreEntry, defineConfig } from "../../src/config/entries.js";
 import { CONFIDENTIAL_HOLDINGS, CONFIDENTIAL_HOLDINGS_ITEM, holdingsHubOf } from "../../src/features/confidential-holdings/confidential-holdings.js";
 import { HOLDINGS_EVM_RPC, HOLDINGS_EVM_RPC_ID } from "../../src/features/holdings-evm-rpc/holdings-evm-rpc.js";
-import { HOLDINGS_REST_API, HOLDINGS_REST_API_ID } from "../../src/features/holdings-rest-api/holdings-rest-api.js";
+import { HOLDINGS_REST_API } from "../../src/features/holdings-rest-api/holdings-rest-api.js";
 import { startUmbraDB } from "../../src/library/start-umbradb.js";
 import { defineModule, type ModuleDeclaration } from "../../src/modules/declaration.js";
 import { InMemoryBlockSource, inMemoryBlock } from "../../src/runner/in-memory-source.js";
@@ -115,10 +115,10 @@ const get = async (url: string): Promise<unknown> => (await fetch(url)).json();
 
 /** What the served process answers of the parent hashes at `heights`: the cursor, the lookup and the RPC's blocks. */
 async function answers(served: Served, heights: readonly bigint[]) {
-  const { token } = (await post(`${served.base}/${HOLDINGS_REST_API_ID}/v1/sessions/open`, { credentials: [{ source: "fake", credential: "a" }] })) as {
+  const { token } = (await post(`${served.base}/holdings/sessions/open`, { credentials: [{ source: "fake", credential: "a" }] })) as {
     token: string;
   };
-  const rpc = `${served.base}/${HOLDINGS_EVM_RPC_ID}/v1/rpc/${token}`;
+  const rpc = `${served.base}/evm-rpc/rpc/${token}`;
   const blocks = (await post(
     rpc,
     heights.map((height, id) => ({ jsonrpc: "2.0", id, method: "eth_getBlockByNumber", params: [`0x${height.toString(16)}`, false] })),

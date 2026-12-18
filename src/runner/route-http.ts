@@ -6,15 +6,16 @@
  * **Registration** refuses, with a `TypeError` naming the module and the route:
  * - a name that is not lowerCamelCase, a handler that is not a function, a schema that is not a zod schema or that
  *   wire side JSON cannot carry (`z.toJSONSchema`);
- * - an `http` hint whose method is neither `GET` nor `POST` or whose path does not start with `/`;
+ * - an area that is none (`../modules/area.ts`);
+ * - no `http`, or one whose method is neither `GET` nor `POST` or whose path does not start with `/`;
  * - a `POST` whose path takes a parameter: a `POST`'s input is its body;
  * - a `GET` whose input is not an object of text, numbers and booleans, or whose path names a parameter the input
  *   lacks: a `GET`'s input is its parameters. A binary query route's input is its parameters too, though it is a
  *   `POST` (`./route-binary.ts`): its body is the bytes;
  * - a `maxRequestBytes`, which only a binary query route takes.
  *
- * **Where.** `/<module-id>` and the hint's path, so two modules' routes cannot clash. Without a hint,
- * `POST /<module-id>/<name>`.
+ * **Where.** `/<area>` and the hint's path. The module that serves a route is no part of its path or its id, so a
+ * route can move between modules; two routes of one path or id refuse startup (`duplicate-api-route`).
  *
  * **Input.** A `GET`'s input is its parameters, the query's and the path's. They arrive as text: each is read as the
  * type its schema asks for (a number, `true` or `false`), and left as text where the schema takes text or the text is
@@ -45,6 +46,7 @@
 
 import { z } from "zod";
 import { UmbraError } from "../db/errors.js";
+import { type Area, areaNameOf } from "../modules/area.js";
 import type { ApiRegistry } from "../modules/declaration.js";
 import type { ReadHandle, RequestWrites } from "../db/api.js";
 import {
@@ -70,15 +72,16 @@ export type JsonSchema = Readonly<Record<string, unknown>>;
 /** A registered route, as the core keeps it: what any transport needs to serve it and to describe it. */
 export interface RouteEntry {
   readonly module: string;
+  readonly area: Area;
   readonly name: string;
-  /** `<module-id>.<name>`: the route's identity on every transport. */
+  /** `<area>.<name>`: the route's identity on every transport. */
   readonly id: string;
   readonly description?: string;
   /** What a client sends, as JSON Schema: the input schema's wire side. */
   readonly input: JsonSchema;
   /** What a client receives, as JSON Schema: the output schema's wire side. */
   readonly output: JsonSchema;
-  /** Where the HTTP adapter serves it: the method and the whole path, `/<module-id>` included. */
+  /** Where the HTTP adapter serves it: the method and the whole path, `/<area>` included. */
   readonly http: RouteHttp;
   /**
    * `binary` for a binary route, whose answer is bytes; `binary-query` for a binary query route, whose body is bytes too
@@ -222,12 +225,13 @@ function issuesOf(error: z.ZodError, where: string): string[] {
 
 /** A route's checked name, input and place: what JSON and binary routes share. */
 export interface BoundInput {
+  readonly area: Area;
   readonly name: string;
   readonly id: string;
   readonly description?: string;
   /** The input schema's wire side. */
   readonly input: JsonSchema;
-  /** The method and the whole path, `/<module-id>` included. */
+  /** The method and the whole path, `/<area>` included. */
   readonly http: RouteHttp;
   /** A `TypeError` refusing the route, naming the module and the route. */
   readonly refuse: (why: string) => TypeError;
@@ -252,30 +256,32 @@ function jsonSchemaOf(route: AnyRoute | AnyBinaryRoute | AnyBinaryQueryRoute, si
 }
 
 /**
- * `route`'s name, handler, input and `http` hint, checked (see the module comment); `method` without a hint. Its input
+ * `route`'s area, name, handler, input and `http`, checked (see the module comment). Its input
  * is a `POST`'s JSON body and a `GET`'s parameters, or its parameters whatever the method with `inputFrom`
  * `"parameters"` (a binary query route's, whose body is bytes). Throws a `TypeError` for a route that cannot be served.
  */
 export function bindInput(
   module: string,
   route: AnyRoute | AnyBinaryRoute | AnyBinaryQueryRoute,
-  method: "GET" | "POST",
   inputFrom: "method" | "parameters" = "method",
 ): BoundInput {
   if (typeof route !== "object" || route === null) throw new TypeError(`${module} registered a route that is not an object`);
-  const { name, description, handle } = route;
+  const { area, name, description, handle } = route;
   if (typeof name !== "string" || !NAME.test(name)) {
     throw new TypeError(`${module} registered a route whose name is not lowerCamelCase (a letter, then up to 63 letters and digits): ${JSON.stringify(name)}`);
   }
   const refuse = (why: string) => new TypeError(`${module} registered the route ${name}, ${why}`);
+  const areaName = areaNameOf(area);
+  if (areaName === undefined) throw refuse("whose area is not an area: give one of src/modules/areas.ts, or defineArea({ name })");
+  if (area.description !== undefined && typeof area.description !== "string") throw refuse(`whose area ${areaName}'s description is not a string`);
   if (typeof handle !== "function") throw refuse("whose handle is not a function");
   if (description !== undefined && typeof description !== "string") throw refuse("whose description is not a string");
   const input = jsonSchemaOf(route, "input", refuse);
   // The schema as registered: what the catalog describes is what each request is checked against.
   const inputSchema: z.ZodType = route.input;
 
-  const hint: unknown = route.http ?? { method, path: `/${name}` };
-  if (!isRecord(hint)) throw refuse("whose http is not { method, path }");
+  const hint: unknown = route.http;
+  if (!isRecord(hint)) throw refuse("whose http is not { method, path }: every route says where HTTP serves it");
   const { method: hintMethod, path } = hint;
   if (hintMethod !== "GET" && hintMethod !== "POST") throw refuse(`whose http method is ${String(hintMethod)}, neither GET nor POST`);
   /** Whether the input is the request's parameters (a `GET`'s, a binary query route's), not a JSON body. */
@@ -344,11 +350,12 @@ export function bindInput(
   };
 
   return Object.freeze({
+    area: Object.freeze({ name: areaName, ...(area.description === undefined ? {} : { description: area.description }) }),
     name,
-    id: `${module}.${name}`,
+    id: `${areaName}.${name}`,
     ...(description === undefined ? {} : { description }),
     input,
-    http: Object.freeze({ method: hintMethod, path: path === "/" ? `/${module}` : `/${module}${path}` }),
+    http: Object.freeze({ method: hintMethod, path: path === "/" ? `/${areaName}` : `/${areaName}${path}` }),
     refuse,
     inputOf,
   });
@@ -404,7 +411,7 @@ export async function answerAtView(
  * its context. Throws a `TypeError` for a route that cannot be served.
  */
 export function bindRoute(module: string, route: AnyRoute, range: RangeBounds = DEFAULT_RANGE_BOUNDS): BoundRoute {
-  const bound = bindInput(module, route, "POST");
+  const bound = bindInput(module, route);
   const { id, inputOf } = bound;
   // Given through a variable or from JavaScript, where TypeScript does not see it, it would otherwise be ignored.
   if ((route as { readonly maxRequestBytes?: unknown }).maxRequestBytes !== undefined) {
@@ -415,6 +422,7 @@ export function bindRoute(module: string, route: AnyRoute, range: RangeBounds = 
   const outputSchema: z.ZodType = route.output;
   const entry: RouteEntry = Object.freeze({
     module,
+    area: bound.area,
     name: bound.name,
     id,
     ...(bound.description === undefined ? {} : { description: bound.description }),

@@ -207,11 +207,11 @@ describe.skipIf(addon === undefined)(`mod-shielded over the add-on with answerBa
       ]);
       expect(report.backends.find((b) => b.name === "wgpu")!.adapter).toBeNull();
       // A wallet's call for the last commitment record, answered by the only backend the process has, decodes to it.
-      const manifest = parseManifest("mod-shielded", await (await fetch(`${origin}/mod-shielded/${head}/manifest`)).text());
+      const manifest = parseManifest("mod-shielded", await (await fetch(`${origin}/shielded/${head}/manifest`)).text());
       const entry = manifest.names.commitments!;
       const blocks: Uint8Array[] = [];
       for (const part of masksToDownload(manifest, ["commitments"])) {
-        blocks.push(new Uint8Array(await (await fetch(`${origin}/mod-shielded/${part.route}?genesis=${manifest.genesis}`)).arrayBuffer()));
+        blocks.push(new Uint8Array(await (await fetch(`${origin}/shielded/${part.route}?genesis=${manifest.genesis}`)).arrayBuffer()));
       }
       // The masks file's header: the profile's magic and the setup identifier, which any table of the same rows gives.
       const probe = await addon!.build({ rows: entry.rows!, capacity: 1, cells: new Uint16Array(entry.rows! * IPIR_SP_1.ring) });
@@ -225,7 +225,7 @@ describe.skipIf(addon === undefined)(`mod-shielded over the add-on with answerBa
       const place = placeRecord(IPIR_SP_1, 98, layout, key);
       const [plan] = planCalls(manifest, "commitments", [{ table: place.table, row: place.row }], "full");
       const call = await assembleCall<IpirRequest>(plan!, { request: (_setup, r) => client.request(r) });
-      const response = await fetch(`${origin}/mod-shielded/${head}/query/commitments?genesis=${manifest.genesis}`, {
+      const response = await fetch(`${origin}/shielded/${head}/query/commitments?genesis=${manifest.genesis}`, {
         method: "POST",
         headers: { "content-type": "application/octet-stream" },
         body: call.body as Uint8Array<ArrayBuffer>,

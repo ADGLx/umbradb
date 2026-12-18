@@ -41,7 +41,7 @@ const frame = (height: number) => ({
   type: "height",
   height: `${height}`,
   hash: "0x01",
-  messages: [{ topic: "stats-module.blocks", value: { height: `${height}` } }],
+  messages: [{ topic: "stats.blocks", value: { height: `${height}` } }],
 });
 
 /** Runs `try.sh subscribe` against `port` and resolves with its exit code and standard output. */
@@ -80,7 +80,7 @@ describe("examples/stats-module/try.sh subscribe", () => {
     expect(code).toBe(0);
     const messages = stdout.split("\n").filter((line) => line.startsWith("{"));
     expect(messages).toEqual([
-      '{"type":"subscribed","topics":["stats-module.blocks"],"height":null}',
+      '{"type":"subscribed","topics":["stats.blocks"],"height":null}',
       ...[1, 2, 3].map((height) => JSON.stringify(frame(height))),
     ]);
   }, 90_000);

@@ -8,7 +8,7 @@
  *   declarations, whose `entry` writes their entries (`CORE_BLOCK_PARSED.entry({ start, config: {} })`).
  * - **A module**: {@link defineModule} and its types, the points ({@link POINTS}), the handles, the cursor-table and
  *   height-versioned-table helpers, the canonical encodings and the contents hash (with the content-defined tables of
- *   UmbraDB's own declarations), routes ({@link defineRoute}, registered with `api.route`), their page cursors and
+ *   UmbraDB's own declarations), routes ({@link defineRoute}, registered with `api.route`) and the areas they and topics are served in ({@link defineArea}, the standard ones such as {@link CHAIN_AREA}), their page cursors and
  *   `bigint` schemas, topics ({@link defineTopic}, emitted to from `on-db-write`), the module API's envelope helpers for a raw HTTP handler, `hexBytes` for a settings schema, and
  *   `retainedStatesOf`.
  * - **Public modules**: {@link TOKEN_METADATA}, MIP-0018 token metadata in its tables, and the errors its refused
@@ -176,6 +176,17 @@ export {
   type RouteErrorKind,
 } from "./modules/route.js";
 export { defineTopic, type Topic, type TopicSink } from "./modules/topic.js";
+export { type Area, defineArea } from "./modules/area.js";
+export {
+  CHAIN_AREA,
+  CONTRACTS_AREA,
+  DUST_AREA,
+  EVM_RPC_AREA,
+  HOLDINGS_AREA,
+  SHIELDED_AREA,
+  TOKEN_METADATA_AREA,
+  UNSHIELDED_AREA,
+} from "./modules/areas.js";
 export type { BlockRef } from "./runner/block-source.js";
 export { answerChainData, chainDataHeaders, readChainDataView, withViewExtensions } from "./runner/envelope.js";
 export { InMemoryBlockSource } from "./runner/in-memory-source.js";

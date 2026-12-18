@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { SHIELDED_AREA } from "../../src/modules/areas.js";
 import type { ReadHandle } from "../../src/db/api.js";
 import { RouteError } from "../../src/modules/route.js";
 import { listenModuleApi, type ModuleApiServer } from "../../src/runner/api-socket.js";
@@ -68,7 +69,7 @@ class Module implements Served {
     const follower = this.follower;
     this.#manifests.push(this.manifestNow());
     while (this.#manifests[0]!.height < follower.oldest) this.#manifests.shift();
-    this.state = servedState({ module: "mod-shielded", genesis: this.#manifests[0]!.genesis, prefix: "/mod-shielded", manifests: this.#manifests });
+    this.state = servedState({ module: "mod-shielded", genesis: this.#manifests[0]!.genesis, prefix: "/shielded", manifests: this.#manifests });
   }
 }
 
@@ -76,8 +77,9 @@ class Module implements Served {
 async function listen(module: Module): Promise<{ server: ModuleApiServer; base: string }> {
   const routes = new ApiRoutes();
   const registration = routes.open("mod-shielded");
-  registration.registry.binaryQueryRoute(queryRoute(module, module.follower, toError, { profile: module.profile }));
-  registration.registry.binaryRoute(masksRoute(module, module.follower, toError, { profile: module.profile }));
+  const area = SHIELDED_AREA;
+  registration.registry.binaryQueryRoute({ ...queryRoute(module, module.follower, toError, { profile: module.profile }), area });
+  registration.registry.binaryRoute({ ...masksRoute(module, module.follower, toError, { profile: module.profile }), area });
   registration.close();
   routes.check();
   const read: ReadHandle = Object.freeze({ height: 7n, query: async () => [{ hash: new Uint8Array(32).fill(0xab) }] });
@@ -103,8 +105,8 @@ function client(base: string, genesis: string) {
       const plan = planCalls(manifest, name, [{ table: 0, row: 1 }], "short")[0]!;
       return { body: (await assembleCall(plan, standInScheme)).body, counts: countsParameter(plan.layout)! };
     },
-    query: (height: number, name: string, body: Uint8Array, counts?: string) => ask("POST", `/mod-shielded/${height}/query/${name}`, body, counts),
-    masks: (height: number, name: string, table: number, block: number) => ask("GET", `/mod-shielded/${height}/masks/${name}/${table}/${block}`),
+    query: (height: number, name: string, body: Uint8Array, counts?: string) => ask("POST", `/shielded/${height}/query/${name}`, body, counts),
+    masks: (height: number, name: string, table: number, block: number) => ask("GET", `/shielded/${height}/masks/${name}/${table}/${block}`),
   };
 }
 
@@ -153,7 +155,7 @@ describe("the window of 20 heights through the routes", () => {
     await expectAnswered(START);
     const before = await wallet.query(START - 1, "commitments", await wallet.call(manifests.get(START)!, "commitments"));
     expect(before.status).toBe(410);
-    expect(before.json()).toMatchObject({ code: "height-gone", latest: START, manifest: `/mod-shielded/${START}/manifest` });
+    expect(before.json()).toMatchObject({ code: "height-gone", latest: START, manifest: `/shielded/${START}/manifest` });
     for (let h = START + 1; h < START + 20; h++) {
       await follow(follower, chain, h);
       module.published();
@@ -176,7 +178,7 @@ describe("the window of 20 heights through the routes", () => {
       const call = await wallet.call(manifests.get(gone)!, "commitments");
       for (const answer of [await wallet.query(gone, "commitments", call), await wallet.masks(gone, "commitments", 0, 0)]) {
         expect(answer.status).toBe(410);
-        expect(answer.json()).toMatchObject({ code: "height-gone", latest: h, manifest: `/mod-shielded/${h}/manifest` });
+        expect(answer.json()).toMatchObject({ code: "height-gone", latest: h, manifest: `/shielded/${h}/manifest` });
       }
       expect((await wallet.query(h + 1, "commitments", await wallet.call(manifests.get(h)!, "commitments"))).status).toBe(409);
       expect((await wallet.masks(h + 1, "commitments", 0, 0)).status).toBe(409);

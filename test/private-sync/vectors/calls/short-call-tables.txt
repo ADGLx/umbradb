@@ -1,6 +1,6 @@
 # TEST PROFILE tiny, commitments split into 2 tables (4 requests to each in a full call): a short call of rows 5 and 2 of table 1 at height 100 (counts=0,2, 172 bytes) answered with their 2 answers, 96 bytes (200).
 REQUEST
-POST /mod-shielded/100/query/commitments?genesis=9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a&counts=0,2 HTTP/1.1
+POST /shielded/100/query/commitments?genesis=9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a&counts=0,2 HTTP/1.1
 Host: umbradb.example
 Content-Type: application/octet-stream
 Content-Length: 172

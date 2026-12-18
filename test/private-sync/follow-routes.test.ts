@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { SHIELDED_AREA } from "../../src/modules/areas.js";
 import type { ReadHandle } from "../../src/db/api.js";
 import { RouteError } from "../../src/modules/route.js";
 import { listenModuleApi, type ModuleApiServer } from "../../src/runner/api-socket.js";
@@ -47,7 +48,7 @@ class Module implements Served {
     return this.state;
   }
   publish(manifest: Manifest): void {
-    this.state = servedState({ module: "mod-shielded", genesis: manifest.genesis, prefix: "/mod-shielded", manifests: [manifest] });
+    this.state = servedState({ module: "mod-shielded", genesis: manifest.genesis, prefix: "/shielded", manifests: [manifest] });
   }
 }
 
@@ -68,8 +69,9 @@ describe.skipIf(addon === undefined)(`the follower behind the query and masks ro
     module.publish(manifest);
     const routes = new ApiRoutes();
     const registration = routes.open("mod-shielded");
-    registration.registry.binaryQueryRoute(queryRoute(module, follower, toError));
-    registration.registry.binaryRoute(masksRoute(module, follower, toError));
+    const area = SHIELDED_AREA;
+    registration.registry.binaryQueryRoute({ ...queryRoute(module, follower, toError), area });
+    registration.registry.binaryRoute({ ...masksRoute(module, follower, toError), area });
     registration.close();
     routes.check();
     const read: ReadHandle = Object.freeze({ height: 7n, query: async () => [{ hash: new Uint8Array(32).fill(0xab) }] });
@@ -98,7 +100,7 @@ describe.skipIf(addon === undefined)(`the follower behind the query and masks ro
     const parts = masksToDownload(manifest, ["commitments"]);
     const blocks: Uint8Array[] = [];
     for (const part of parts) {
-      const answer = await get(`/mod-shielded/${part.route}`);
+      const answer = await get(`/shielded/${part.route}`);
       expect(answer.status).toBe(200);
       expect(Buffer.from(answer.body).equals(Buffer.from(table.masks(part.block).bytes))).toBe(true);
       blocks.push(answer.body);
@@ -120,7 +122,7 @@ describe.skipIf(addon === undefined)(`the follower behind the query and masks ro
     const [plan] = planCalls(manifest, "commitments", [{ table: place.table, row: place.row }], "full");
     const call = await assembleCall<IpirRequest>(plan!, { request: (_setup, r) => client.request(r) });
     expect(call.body.byteLength).toBe(32 * 40_228);
-    const answer = await post(`/mod-shielded/${follower.height}/query/commitments`, call.body);
+    const answer = await post(`/shielded/${follower.height}/query/commitments`, call.body);
     expect(answer.status).toBe(200);
     const real = splitAnswers(plan!, answer.body).findIndex((a) => a.real);
     const cells = client.decode(call.requests[real]!.state, splitAnswers(plan!, answer.body)[real]!.answer);
@@ -135,7 +137,7 @@ describe.skipIf(addon === undefined)(`the follower behind the query and masks ro
     const [plan] = planCalls(manifest, "commitments", [], "full");
     const call = await assembleCall(plan!, { request: (_setup, r) => client.request(r) });
     call.body[4] = call.body[4]! ^ 0xff;
-    const answer = await post(`/mod-shielded/${follower.height}/query/commitments`, call.body);
+    const answer = await post(`/shielded/${follower.height}/query/commitments`, call.body);
     expect(answer.status).toBe(400);
     expect(JSON.parse(Buffer.from(answer.body).toString("utf8"))).toMatchObject({ code: "bad-call", latest: follower.height });
     client.free();
@@ -151,10 +153,10 @@ describe.skipIf(addon === undefined)(`the follower behind the query and masks ro
     const prepared = await follower.prepare(before + 1, chain.changesAt(before + 1));
     follower.publish(prepared);
     module.publish(manifestOf("mod-shielded", p, follower, before + 1));
-    const answer = await post(`/mod-shielded/${before}/query/commitments`, call.body);
+    const answer = await post(`/shielded/${before}/query/commitments`, call.body);
     expect(answer.status).toBe(410);
-    expect(JSON.parse(Buffer.from(answer.body).toString("utf8"))).toMatchObject({ code: "height-gone", latest: before + 1, manifest: `/mod-shielded/${before + 1}/manifest` });
-    expect((await get(`/mod-shielded/${before}/masks/commitments/0/0`)).status).toBe(410);
+    expect(JSON.parse(Buffer.from(answer.body).toString("utf8"))).toMatchObject({ code: "height-gone", latest: before + 1, manifest: `/shielded/${before + 1}/manifest` });
+    expect((await get(`/shielded/${before}/masks/commitments/0/0`)).status).toBe(410);
     client.free();
   }, 120_000);
 

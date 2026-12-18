@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { SHIELDED_AREA } from "../../src/modules/areas.js";
 import type { ReadHandle } from "../../src/db/api.js";
 import { type AnyBinaryQueryRoute, type AnyBinaryRoute, type BinaryQueryRoute, type BinaryRoute, RouteError } from "../../src/modules/route.js";
 import { listenModuleApi, type ModuleApiServer } from "../../src/runner/api-socket.js";
@@ -27,12 +28,13 @@ import {
   type Served,
   type ServedState,
   splitAnswers,
+  type SyncModule,
   syncNames,
   type TableAnswerer,
 } from "../../src/private-sync/tables/index.js";
 import { dustMainnet, patched, shielded50Million, shieldedMainnet } from "./tables/manifests.js";
 import { answers, type AnswerCall, standInAnswerer, standInMasks, standInMasksSource, standInScheme } from "./tables/stand-in.js";
-import { stateOf, windowOf } from "./tables/windows.js";
+import { areaOf, stateOf, windowOf } from "./tables/windows.js";
 
 /**
  * The query and masks routes of the table layer (`src/private-sync/tables/routes.ts`) served by UmbraDB's own listener,
@@ -49,7 +51,7 @@ const HASH = `0x${"ab".repeat(32)}`;
 const CHAIN = { "x-umbra-view": "finalized", "x-umbra-height": "7", "x-umbra-hash": HASH };
 const JSON_TYPE = "application/json; charset=utf-8";
 /** The manifest route of the latest height, which a refusal names. */
-const LATEST_MANIFEST = "/mod-shielded/3605000/manifest";
+const LATEST_MANIFEST = "/shielded/3605000/manifest";
 
 /** What the sync module gives (`Served`), a state a test replaces. */
 class Module implements Served {
@@ -101,8 +103,9 @@ function moduleApi(): ModuleApi {
     ["mod-dust", dust],
   ] as const) {
     const registration = routes.open(id);
-    registration.registry.binaryQueryRoute(queryRoute(module, seams[id], toError));
-    registration.registry.binaryRoute(masksRoute(module, seams[id], toError));
+    const area = areaOf(id);
+    registration.registry.binaryQueryRoute({ ...queryRoute(module, seams[id], toError), area });
+    registration.registry.binaryRoute({ ...masksRoute(module, seams[id], toError), area });
     registration.close();
   }
   routes.check();
@@ -139,9 +142,11 @@ async function send(method: "GET" | "POST", path: string, body?: Uint8Array, hea
 }
 /** The `genesis` parameter every query and masks request carries: the server's own unless a test names another. */
 const OWN = `?genesis=${GENESIS}`;
-const query = (module: string, height: number | string, name: string, body: Uint8Array, search = OWN) => send("POST", `/${module}/${height}/query/${name}${search}`, body);
-const masksOf = (module: string, height: number | string, name: string, table: number, block: number, search = OWN, headers: Record<string, string> = {}) =>
-  send("GET", `/${module}/${height}/masks/${name}/${table}/${block}${search}`, undefined, headers);
+/** The routes' prefix of `module`: its area's. */
+const at = (module: SyncModule): string => `/${areaOf(module).name}`;
+const query = (module: SyncModule, height: number | string, name: string, body: Uint8Array, search = OWN) => send("POST", `${at(module)}/${height}/query/${name}${search}`, body);
+const masksOf = (module: SyncModule, height: number | string, name: string, table: number, block: number, search = OWN, headers: Record<string, string> = {}) =>
+  send("GET", `${at(module)}/${height}/masks/${name}/${table}/${block}${search}`, undefined, headers);
 const json = (answer: Answer): unknown => JSON.parse(Buffer.from(answer.body).toString("utf8"));
 
 /** The first full call to `name` at the manifest's height, the stand-in's requests for `reads`. */
@@ -255,8 +260,8 @@ describe("a full call through the listener", () => {
       [LATEST, 0, 16],
       [LATEST, 1, 16],
     ]);
-    expectRefusal(await query("mod-shielded", LATEST, "commitments", old.body), "bad-call", LATEST, "/mod-shielded/3605000/manifest");
-    expectRefusal(await query("mod-shielded", LATEST - 1, "commitments", now.body), "bad-call", LATEST, "/mod-shielded/3605000/manifest");
+    expectRefusal(await query("mod-shielded", LATEST, "commitments", old.body), "bad-call", LATEST, "/shielded/3605000/manifest");
+    expectRefusal(await query("mod-shielded", LATEST - 1, "commitments", now.body), "bad-call", LATEST, "/shielded/3605000/manifest");
   });
 });
 
@@ -330,8 +335,8 @@ describe("each refusal through the listener, on the query route and on the masks
       [0, new Uint8Array(0)],
       [LATEST + 100, new Uint8Array(5)],
     ] as const) {
-      expectRefusal(await query("mod-shielded", height, "commitments", body), "not-ready", null, "/mod-shielded/manifest", "5");
-      expectRefusal(await masksOf("mod-shielded", height, "commitments", 0, 0), "not-ready", null, "/mod-shielded/manifest", "5");
+      expectRefusal(await query("mod-shielded", height, "commitments", body), "not-ready", null, "/shielded/manifest", "5");
+      expectRefusal(await masksOf("mod-shielded", height, "commitments", 0, 0), "not-ready", null, "/shielded/manifest", "5");
     }
     expect(seams["mod-shielded"].calls).toEqual([]);
   });
@@ -374,8 +379,8 @@ describe("each refusal through the listener, on the query route and on the masks
     dust.state = dustWindow(era);
     const { body } = await callBody(dustMainnet(), "first-coins");
     for (const height of [era - 1, LATEST - 19, 1000]) {
-      expectRefusal(await query("mod-dust", height, "first-coins", body), "era-changed", LATEST, "/mod-dust/3605000/manifest");
-      expectRefusal(await masksOf("mod-dust", height, "first-coins", 0, 0), "era-changed", LATEST, "/mod-dust/3605000/manifest");
+      expectRefusal(await query("mod-dust", height, "first-coins", body), "era-changed", LATEST, "/dust/3605000/manifest");
+      expectRefusal(await masksOf("mod-dust", height, "first-coins", 0, 0), "era-changed", LATEST, "/dust/3605000/manifest");
     }
     expect((await query("mod-dust", era, "first-coins", body)).status).toBe(200);
     // mod-shielded has no era: a height below the window is height-gone.
@@ -453,11 +458,11 @@ describe("the core's own answers on these routes, as the client documents state 
   it("refuses a body one byte over the route's limit with 413 request-too-large in the core's envelope, without calling the handler", async () => {
     reset();
     const limit = callLimits(IPIR_SP_1).maxRequestBytes;
-    const answer = await api.answer({ method: "POST", path: `/mod-shielded/${LATEST}/query/commitments`, body: new Uint8Array(limit + 1) });
+    const answer = await api.answer({ method: "POST", path: `/shielded/${LATEST}/query/commitments`, body: new Uint8Array(limit + 1) });
     expect([answer.status, JSON.parse(answer.body as string)]).toEqual([413, { error: { code: "request-too-large", message: `the request body is larger than ${limit} bytes` } }]);
     expect(seams["mod-shielded"].calls).toEqual([]);
     // At the limit the body is read, and refused by its length at the height.
-    const atLimit = await api.answer({ method: "POST", path: `/mod-shielded/${LATEST}/query/commitments`, query: new URLSearchParams({ genesis: GENESIS }), body: new Uint8Array(limit) });
+    const atLimit = await api.answer({ method: "POST", path: `/shielded/${LATEST}/query/commitments`, query: new URLSearchParams({ genesis: GENESIS }), body: new Uint8Array(limit) });
     expect([atLimit.status, (JSON.parse(atLimit.body as string) as { code: string }).code]).toEqual([400, "bad-call"]);
   });
 
@@ -466,7 +471,7 @@ describe("the core's own answers on these routes, as the client documents state 
     const limit = callLimits(IPIR_SP_1).maxRequestBytes;
     const genesis = new URLSearchParams({ genesis: GENESIS });
     for (const height of [LATEST - 20, LATEST + 1]) {
-      const path = `/mod-shielded/${height}/query/commitments`;
+      const path = `/shielded/${height}/query/commitments`;
       const over = await api.answer({ method: "POST", path, query: genesis, body: new Uint8Array(limit + 1) });
       expect([over.status, (JSON.parse(over.body as string) as { error: { code: string } }).error.code]).toEqual([413, "request-too-large"]);
       // At the limit the body is received whole, then refused by its height, as an empty body is.
@@ -477,7 +482,7 @@ describe("the core's own answers on these routes, as the client documents state 
     }
     // With no height published, the same: 413 over the limit, not-ready at it.
     shielded.state = stateOf("mod-shielded", GENESIS, []);
-    const path = `/mod-shielded/${LATEST}/query/commitments`;
+    const path = `/shielded/${LATEST}/query/commitments`;
     expect((await api.answer({ method: "POST", path, query: genesis, body: new Uint8Array(limit + 1) })).status).toBe(413);
     expect((await api.answer({ method: "POST", path, query: genesis, body: new Uint8Array(limit) })).status).toBe(503);
     expect(seams["mod-shielded"].calls).toEqual([]);
@@ -485,9 +490,9 @@ describe("the core's own answers on these routes, as the client documents state 
 
   it("answers a GET on the query route 405 with Allow: POST, and a height that is no integer 400 invalid-request", async () => {
     reset();
-    const get = await send("GET", `/mod-shielded/${LATEST}/query/commitments`);
+    const get = await send("GET", `/shielded/${LATEST}/query/commitments`);
     expect([get.status, get.headers.allow, (json(get) as { error: { code: string } }).error.code]).toEqual([405, "POST", "method-not-allowed"]);
-    const post = await send("POST", `/mod-shielded/${LATEST}/masks/commitments/0/0`, new Uint8Array(1));
+    const post = await send("POST", `/shielded/${LATEST}/masks/commitments/0/0`, new Uint8Array(1));
     expect([post.status, post.headers.allow]).toEqual([405, "GET"]);
     for (const height of ["abc", "1.5", "-1"]) {
       const answer = await query("mod-shielded", height, "commitments", new Uint8Array(0));
@@ -515,7 +520,7 @@ describe("the masks route through the listener", () => {
       const parts = [...masksToDownload(manifest), ...(manifest.names.nullifiers === undefined ? [] : nullifierReadMasks(manifest))];
       expect(parts.length).toBeGreaterThan(0);
       for (const part of parts) {
-        const answer = await send("GET", `/${module}/${part.route}${OWN}`);
+        const answer = await send("GET", `${at(module)}/${part.route}${OWN}`);
         expect([answer.status, answer.headers["content-type"], answer.headers["accept-ranges"], answer.headers.etag]).toEqual([200, "application/octet-stream", "bytes", undefined]);
         expect(answer.body).toEqual(standInMasks(IPIR_SP_1, { name: part.name, table: part.table, block: part.block, height: manifest.height }));
       }
@@ -556,15 +561,16 @@ describe("the seams' contract", () => {
       shielded.state = stateOf("mod-shielded", GENESIS, windowOf(shieldedMainnet(), LATEST - 18, LATEST + 1));
       throw new HeightLeft("the window moved on");
     };
-    expectRefusal(await query("mod-shielded", LATEST - 19, "commitments", body), "height-gone", LATEST + 1, "/mod-shielded/3605001/manifest");
+    expectRefusal(await query("mod-shielded", LATEST - 19, "commitments", body), "height-gone", LATEST + 1, "/shielded/3605001/manifest");
   });
 });
 
 describe("the route objects fit the core's types", () => {
   it("are accepted where BinaryQueryRoute and BinaryRoute are, and a RouteRefusal's fields where RouteError's arguments are", () => {
     const module = new Module(shieldedWindow());
-    const q: BinaryQueryRoute<typeof QUERY_INPUT> = queryRoute(module, seams["mod-shielded"], toError);
-    const m: BinaryRoute<typeof MASKS_INPUT> = masksRoute(module, seams["mod-shielded"], toError);
+    const area = SHIELDED_AREA;
+    const q: BinaryQueryRoute<typeof QUERY_INPUT> = { ...queryRoute(module, seams["mod-shielded"], toError), area };
+    const m: BinaryRoute<typeof MASKS_INPUT> = { ...masksRoute(module, seams["mod-shielded"], toError), area };
     const anyQ: AnyBinaryQueryRoute = q;
     const anyM: AnyBinaryRoute = m;
     expect([anyQ.name, anyM.name]).toEqual(["query", "masks"]);

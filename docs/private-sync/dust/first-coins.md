@@ -5,11 +5,11 @@ first Dust coin) and one generation record (its Night record), both at index i, 
 ([era.md](era.md)). `mod-dust` serves them without learning which are a wallet's, under two names of its manifest
 ([../common/manifest.md](../common/manifest.md)), published together or not at all:
 
-- **`first-coins`**: the map, `GET /mod-dust/<height>/file/first-coins` (as of a height) or
-  `GET /mod-dust/file/first-coins`, 4 bytes a first coin, which every wallet downloads and scans; and the table of
+- **`first-coins`**: the map, `GET /dust/<height>/file/first-coins` (as of a height) or
+  `GET /dust/file/first-coins`, 4 bytes a first coin, which every wallet downloads and scans; and the table of
   first-coin records, 64 bytes each, which a wallet reads by PIR for its matches.
-- **`first-coins-changes`**: the change log, `GET /mod-dust/<height>/file/first-coins-changes` or
-  `GET /mod-dust/file/first-coins-changes`, 8 bytes each time a record's Night is spent.
+- **`first-coins-changes`**: the change log, `GET /dust/<height>/file/first-coins-changes` or
+  `GET /dust/file/first-coins-changes`, 8 bytes each time a record's Night is spent.
 
 Both are written by the submodule `mod-dust-first-coins` (`src/features/mod-dust-first-coins/`) from the stored rows
 of `core-dust-generations` ([events.md](events.md)); the formats are `src/private-sync/tables/dust-first-coins.ts`,
@@ -38,7 +38,7 @@ with `generation-paths` ([generation-path.md](generation-path.md): its tree's si
   From what it holds, its tail: `Range: bytes=<4 n>-`, with no `If-Match`, to the file's end, in answers of at most
   8 MiB; a `416` whose size is 4 n means nothing new. The map is append-only, so bytes already read stay valid when a
   block lands between two answers ([../common/public-files.md](../common/public-files.md#reading-a-files-tail)).
-- **Kept current**: a connected wallet appends `entries["first-coins"]` of each message of `mod-dust.generations`
+- **Kept current**: a connected wallet appends `entries["first-coins"]` of each message of `dust.generations`
   ([generations-topic.md](generations-topic.md)): the height's new entries, in index order, as hex.
 
 ## The record
@@ -83,7 +83,7 @@ and cuts columns 640 to 671 (`recordOfRow`).
 
 ### Reading records
 
-- **A call** to `POST /mod-dust/<height>/query/first-coins` carries ⌈32 / N⌉ requests to each of the N tables
+- **A call** to `POST /dust/<height>/query/first-coins` carries ⌈32 / N⌉ requests to each of the N tables
   ([../common/calls.md](../common/calls.md)): a full call holds the wallet's rows padded with dummies to that count, a
   short call its rows alone (`counts` names how many a table). A full call is the same size for every wallet at a
   height; a short call shows how many records the wallet reads. Recommended: a full call at a sync, a short call when
@@ -180,7 +180,7 @@ generation tree's. A wallet then reads the manifest without them: their routes a
 | `rows.json` | A manifest's `first-coins` entry, an index, its table, row, block and columns, the row's cells as decoded, the record, and the same row one height before its record was rewritten |
 | `map-range.txt`, `changes-range.txt` | HTTP/1.1 exchanges with UmbraDB's listener: a range of each file with `If-Match` its `etag`, `206` |
 | `map-moved-on.txt` | The map read with an earlier height's `etag`: `412`, none of its bytes, the current `etag` |
-| `absent.txt` | Without the submodule: `GET /mod-dust/file/first-coins` answers `404` |
+| `absent.txt` | Without the submodule: `GET /dust/file/first-coins` answers `404` |
 
 `test/private-sync/tables/dust-first-coins.test.ts` and `test/features/mod-dust-first-coins/*vector*.test.ts` check
 them.

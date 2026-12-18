@@ -68,6 +68,7 @@ export function firstCoinsCore(setup: FirstCoinsCoreSetup): FirstCoinsCore {
   const logs: string[] = [];
   const core = new SyncModuleCore({
     module: "mod-dust",
+    prefix: "/dust",
     genesis: model.genesis,
     folder: setup.folder,
     engine,

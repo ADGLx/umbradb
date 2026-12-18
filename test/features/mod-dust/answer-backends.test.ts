@@ -63,7 +63,7 @@ describe.skipIf(addon === undefined)(`mod-dust over the add-on with answerBacken
       expect(refused.startsWith("mod-dust: ")).toBe(true);
       expect(refused).toContain(`${ABSENT}: not-built (${REASON})`);
       expect(refused).toContain("cpu: not-listed (not in the answer backends' setting)");
-      expect((await get(`${run.origin!}/mod-dust/manifest`)).json).toMatchObject({ code: "not-ready" });
+      expect((await get(`${run.origin!}/dust/manifest`)).json).toMatchObject({ code: "not-ready" });
       const report = await addon!.backends();
       expect(report).toMatchObject({ order: [ABSENT], picked: null });
     } finally {

@@ -48,7 +48,7 @@ class Module implements Served {
   }
 }
 const stateOf = (manifests: Manifest[]): ServedState =>
-  servedState({ module: "mod-shielded", genesis: shieldedMainnet().genesis, prefix: "/mod-shielded", manifests });
+  servedState({ module: "mod-shielded", genesis: shieldedMainnet().genesis, prefix: "/shielded", manifests });
 
 /** The refusal a handler throws through `toError`, or "answered". */
 async function outcome(run: () => Promise<unknown>): Promise<RouteRefusal | "answered"> {
@@ -201,7 +201,7 @@ describe("the query route", () => {
     );
     const body = new Uint8Array(callLayout(m, "commitments").bodyBytes);
     const gone = (await outcome(() => route.handle({ genesis: G, height: m.height, name: "commitments" }, body))) as RouteRefusal;
-    expect([gone.code, gone.body?.latest, gone.body?.manifest]).toEqual(["height-gone", m.height + 1, "/mod-shielded/3605001/manifest"]);
+    expect([gone.code, gone.body?.latest, gone.body?.manifest]).toEqual(["height-gone", m.height + 1, "/shielded/3605001/manifest"]);
     module.state = stateOf([m]);
     then = stateOf([]);
     expect(((await outcome(() => route.handle({ genesis: G, height: m.height, name: "commitments" }, body))) as RouteRefusal).code).toBe("not-ready");
@@ -266,7 +266,7 @@ describe("the query route", () => {
 
   it("is a failure of the server for a name split into more tables than its limits were declared for, before the answerer runs", async () => {
     const m = patched(shieldedMainnet(), { names: { commitments: { tables: 9, rows: 2048, cols: 2048 } } });
-    const module = new Module(servedState({ module: "mod-shielded", genesis: m.genesis, prefix: "/mod-shielded", manifests: [m], maxTables: 9 }));
+    const module = new Module(servedState({ module: "mod-shielded", genesis: m.genesis, prefix: "/shielded", manifests: [m], maxTables: 9 }));
     const answerer = standInAnswerer(module, refuse);
     const route = queryRoute(module, answerer, toError);
     for (const length of [0, callLayout(m, "commitments").bodyBytes]) {
@@ -286,7 +286,7 @@ describe("the query route", () => {
 
   it("refuses to answer from a manifest of another profile than the route's", async () => {
     const m = tinyShielded();
-    const module = new Module(servedState({ module: "mod-shielded", genesis: m.genesis, prefix: "/mod-shielded", manifests: [m] }));
+    const module = new Module(servedState({ module: "mod-shielded", genesis: m.genesis, prefix: "/shielded", manifests: [m] }));
     const route = queryRoute(module, standInAnswerer(module, refuse), toError);
     await expect(route.handle({ genesis: m.genesis, height: m.height, name: "commitments" }, new Uint8Array(0))).rejects.toThrow(
       "mod-shielded's manifest of height 100 is of the profile tiny, its routes of ipir-sp-1",

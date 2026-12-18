@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { defineArea } from "../../src/modules/area.js";
 import type { ReadHandle } from "../../src/db/api.js";
 import { bigintText, uintText } from "../../src/helpers/bigint-text.js";
 import type { ApiRegistry } from "../../src/modules/declaration.js";
@@ -29,6 +30,9 @@ import { JSON_HEADERS, ROUTE_ERROR_STATUS } from "../../src/runner/route-http.js
  *
  * Through the real process and its HTTP listener: `test/helpers/routes.process.test.ts`.
  */
+
+/** Module `m`'s area, named as the module, so its paths and ids are as before areas. */
+const AREA = defineArea({ name: "m" });
 
 const HASH = new Uint8Array(32).fill(0xab);
 const HEX = `0x${"ab".repeat(32)}`;
@@ -69,14 +73,15 @@ function refusal(register: (api: ApiRegistry) => void): string {
 
 const Greeting = z.strictObject({ greeting: z.string() });
 const hello = (handle: Route<z.ZodObject<{ name: z.ZodString }>, typeof Greeting>["handle"]) =>
-  defineRoute({ name: "hello", input: z.object({ name: z.string().max(8) }), output: Greeting, handle });
+  defineRoute({ area: AREA, name: "hello", http: { method: "POST", path: "/hello" }, input: z.object({ name: z.string().max(8) }), output: Greeting, handle });
 
 describe("api.route: registration", () => {
-  it("serves a route without an http hint at POST /<module-id>/<name>, and one with a hint under /<module-id>", async () => {
+  it("serves each route at its http's method and path under /<area>", async () => {
     const { api, routes } = apiOf((registry) => {
       registry.route(hello(async ({ name }) => ({ greeting: `hello ${name}` })));
       registry.route(
         defineRoute({
+          area: AREA,
           name: "getBlock",
           input: z.object({ height: z.int() }),
           output: z.object({ height: z.int() }),
@@ -96,6 +101,7 @@ describe("api.route: registration", () => {
 
   it("keeps each route in the catalog: its identity, its schemas as JSON Schema, where HTTP serves it, the declaration", () => {
     const route = defineRoute({
+      area: AREA,
       name: "getBlock",
       description: "One block.",
       input: z.object({ height: z.int().min(0), full: z.boolean().optional() }),
@@ -107,6 +113,7 @@ describe("api.route: registration", () => {
     expect(rest).toEqual([]);
     expect(entry).toMatchObject({
       module: "m",
+      area: { name: "m" },
       name: "getBlock",
       id: "m.getBlock",
       description: "One block.",
@@ -118,8 +125,10 @@ describe("api.route: registration", () => {
   });
 
   it("refuses a route that cannot be served, naming the module and the route", () => {
-    const ok = { name: "r", input: z.object({}), output: z.object({}), handle: async () => ({}) };
+    const ok = { area: AREA, name: "r", http: { method: "POST", path: "/r" }, input: z.object({}), output: z.object({}), handle: async () => ({}) };
     const refused = (route: unknown) => refusal((registry) => registry.route(route as Route));
+    expect(refused({ ...ok, http: undefined })).toMatch(/^m registered the route r, whose http is not \{ method, path \}/);
+    for (const area of [undefined, "m", { name: "M" }]) expect(refused({ ...ok, area })).toMatch(/^m registered the route r, whose area is not an area/);
     for (const name of ["", "Hello", "get-block", "1a", "a".repeat(65), 5]) expect(refused({ ...ok, name })).toMatch(/^m registered a route whose name is not lowerCamelCase/);
     expect(refused(null)).toBe("m registered a route that is not an object");
     expect(refused({ ...ok, handle: 1 })).toBe("m registered the route r, whose handle is not a function");
@@ -134,7 +143,7 @@ describe("api.route: registration", () => {
   });
 
   it("refuses a POST whose path takes a parameter, and a GET whose input its parameters cannot carry", () => {
-    const base = { name: "r", output: z.object({}), handle: async () => ({}) };
+    const base = { area: AREA, name: "r", output: z.object({}), handle: async () => ({}) };
     const refused = (route: unknown) => refusal((registry) => registry.route(route as Route));
     expect(refused({ ...base, input: z.object({ id: z.string() }), http: { method: "POST", path: "/things/:id" } })).toMatch(
       /whose POST path takes the parameter id: a POST's input is its body/,
@@ -151,17 +160,17 @@ describe("api.route: registration", () => {
   it("types a handler by its schemas: one that takes less than the input schema reads does not compile", () => {
     const input = z.object({ kind: z.enum(["one", "two"]) });
     const output = z.object({ kind: z.string() });
-    defineRoute({ name: "ok", input, output, handle: async ({ kind }) => ({ kind }) });
+    defineRoute({ area: AREA, name: "ok", http: { method: "POST", path: "/ok" }, input, output, handle: async ({ kind }) => ({ kind }) });
     // @ts-expect-error a handler of { kind: "one" } cannot take the "two" the schema reads
-    defineRoute({ name: "narrow", input, output, handle: async (given: { kind: "one" }) => ({ kind: given.kind }) });
+    defineRoute({ area: AREA, name: "narrow", http: { method: "POST", path: "/narrow" }, input, output, handle: async (given: { kind: "one" }) => ({ kind: given.kind }) });
     // @ts-expect-error an answer the output schema does not write
-    defineRoute({ name: "wrong", input, output, handle: async () => ({ kind: 1 }) });
+    defineRoute({ area: AREA, name: "wrong", http: { method: "POST", path: "/wrong" }, input, output, handle: async () => ({ kind: 1 }) });
   });
 
   it("refuses a name the module registered already, and a path another registration has", () => {
     const route = hello(async () => ({ greeting: "" }));
     expect(refusal((registry) => (registry.route(route), registry.route({ ...route, http: { method: "POST", path: "/other" } })))).toBe(
-      "m registered the route hello twice: a route's name is registered once",
+      "m registered the route m.hello twice: a route's name is registered once in its area",
     );
     expect(() => apiOf((registry) => (registry.route(route), registry.http("POST", "/m/hello", async () => ({ status: 200, body: null }))))).toThrow(
       /m registers POST \/m\/hello twice/,
@@ -171,11 +180,11 @@ describe("api.route: registration", () => {
     expect(() => (kept as ApiRegistry).route(route)).toThrow(/m registered the route hello after its on-start-api callback ended/);
   });
 
-  it("gives two modules their own namespace: one name, two routes", async () => {
+  it("gives one name in two areas two routes", async () => {
     const routes = new ApiRoutes();
     for (const module of ["a", "b"]) {
       const registration = routes.open(module);
-      registration.registry.route(hello(async () => ({ greeting: module })));
+      registration.registry.route({ ...hello(async () => ({ greeting: module })), area: defineArea({ name: module }) });
       registration.close();
     }
     routes.check();
@@ -189,6 +198,7 @@ describe("api.route: registration", () => {
 describe("a route's input", () => {
   const seen: unknown[] = [];
   const find = defineRoute({
+    area: AREA,
     name: "find",
     input: z.object({
       height: z.int().min(0),
@@ -245,6 +255,7 @@ describe("a route's input", () => {
 
   it("reads a parameter that is text or a number as the text first, and as the number when the schema refuses the text", async () => {
     const page = defineRoute({
+      area: AREA,
       name: "page",
       input: z.object({ size: z.union([z.literal("all"), z.int().min(1)]), from: z.union([z.literal("start"), z.int()]).optional(), note: z.string().optional() }),
       output: z.object({}),
@@ -266,7 +277,7 @@ describe("a route's input", () => {
   });
 
   it("cuts a client's own names and a rule to a fixed length, so an answer is never as long as the client chose", async () => {
-    const strict = defineRoute({ name: "strict", input: z.object({ inner: z.strictObject({ n: z.int() }), map: z.record(z.string(), z.int()).optional() }), output: z.object({}), handle: async () => ({}) });
+    const strict = defineRoute({ area: AREA, name: "strict", http: { method: "POST", path: "/strict" }, input: z.object({ inner: z.strictObject({ n: z.int() }), map: z.record(z.string(), z.int()).optional() }), output: z.object({}), handle: async () => ({}) });
     const { api: served } = apiOf((registry) => registry.route(strict));
     const long = "k".repeat(200_000);
     const top = await served.answer(post("/m/strict", { [long]: 1 }));
@@ -278,7 +289,7 @@ describe("a route's input", () => {
   });
 
   it("sends a message a schema writes itself as written: it is the schema's to keep the input out of", async () => {
-    const own = defineRoute({ name: "own", input: z.object({ word: z.string().refine((word) => word === "open", { error: "the word is wrong" }) }), output: z.object({}), handle: async () => ({}) });
+    const own = defineRoute({ area: AREA, name: "own", http: { method: "POST", path: "/own" }, input: z.object({ word: z.string().refine((word) => word === "open", { error: "the word is wrong" }) }), output: z.object({}), handle: async () => ({}) });
     const { api: served } = apiOf((registry) => registry.route(own));
     expect(error(await served.answer(post("/m/own", { word: "secret-value" })))).toEqual([400, "invalid-request", "input/word: the word is wrong"]);
   });
@@ -288,7 +299,7 @@ describe("a route's input", () => {
   });
 
   it("gives a loose object's undeclared parameters to the handler as text", async () => {
-    const loose = defineRoute({ name: "loose", input: z.looseObject({ n: z.int() }), output: z.object({}), http: { method: "GET", path: "/loose" }, handle: async (input) => (seen.push(input), {}) });
+    const loose = defineRoute({ area: AREA, name: "loose", input: z.looseObject({ n: z.int() }), output: z.object({}), http: { method: "GET", path: "/loose" }, handle: async (input) => (seen.push(input), {}) });
     seen.length = 0;
     expect((await apiOf((registry) => registry.route(loose)).api.answer(get("/m/loose", { n: "1", other: "2" }))).status).toBe(200);
     expect(seen).toEqual([{ n: 1, other: "2" }]);
@@ -314,7 +325,9 @@ describe("a route's input", () => {
 
   it("refuses an undeclared name of a union of objects at the top level, and leaves nested objects to the schema", async () => {
     const select = defineRoute({
+      area: AREA,
       name: "select",
+      http: { method: "POST", path: "/select" },
       input: z.union([z.strictObject({ colors: z.array(z.string()) }), z.strictObject({ contract: z.string(), page: z.object({ limit: z.int() }).optional() })]),
       output: z.object({}),
       handle: async (input) => (seen.push(input), {}),
@@ -328,7 +341,9 @@ describe("a route's input", () => {
 
   it("gives the handler what the schema parsed: defaults filled, transforms applied", async () => {
     const route = defineRoute({
+      area: AREA,
       name: "parsed",
+      http: { method: "POST", path: "/parsed" },
       input: z.object({ amount: z.string().regex(/^[0-9]+$/).transform(BigInt), limit: z.int().default(3) }),
       output: z.object({}),
       handle: async (input) => (seen.push(input), {}),
@@ -364,10 +379,10 @@ describe("a route's answer", () => {
     const { api } = apiOf((registry) => {
       registry.route(hello(async (_input, context) => (seen.push(context.range), { greeting: "" })));
       registry.binaryRoute(
-        defineBinaryRoute({ name: "blob", input: z.object({}), handle: async (_input, context) => (seen.push(context.range), binaryData(new Uint8Array(1), "application/octet-stream")) }),
+        defineBinaryRoute({ area: AREA, name: "blob", http: { method: "GET", path: "/blob" }, input: z.object({}), handle: async (_input, context) => (seen.push(context.range), binaryData(new Uint8Array(1), "application/octet-stream")) }),
       );
       registry.binaryQueryRoute(
-        defineBinaryQueryRoute({ name: "query", input: z.object({}), handle: async (_input, _body, context) => (seen.push(context.range), binaryData(new Uint8Array(1), "application/octet-stream")) }),
+        defineBinaryQueryRoute({ area: AREA, name: "query", http: { method: "POST", path: "/query" }, input: z.object({}), handle: async (_input, _body, context) => (seen.push(context.range), binaryData(new Uint8Array(1), "application/octet-stream")) }),
       );
     }, 7n, range);
     expect((await api.answer(post("/m/hello", { name: "a" }))).status).toBe(200);
@@ -384,7 +399,9 @@ describe("a route's answer", () => {
   it("is sent as the output schema parsed it: a field the schema does not declare is left out", async () => {
     const row = { a: 1, secretColumn: "x", nested: { b: "y", other: "z" } };
     const route = defineRoute({
+      area: AREA,
       name: "row",
+      http: { method: "POST", path: "/row" },
       input: z.object({}),
       output: z.object({ a: z.int(), nested: z.object({ b: z.string() }) }),
       handle: async () => row,
@@ -411,17 +428,17 @@ describe("a route's answer", () => {
       [z.object({ list: z.array(z.unknown()) }), { list: [Number.NaN] }],
       [z.unknown(), Number.POSITIVE_INFINITY],
     ] as const) {
-      const route = defineRoute({ name: "none", input: z.object({}), output: output as z.ZodType, handle: async () => result });
+      const route = defineRoute({ area: AREA, name: "none", http: { method: "POST", path: "/none" }, input: z.object({}), output: output as z.ZodType, handle: async () => result });
       const { api: served, errors } = apiOf((registry) => registry.route(route));
       expect(error(await served.answer(post("/m/none", {})))).toEqual([500, "internal-error", "the module API could not answer the request"]);
       expect((errors[0] as Error).message).toMatch(/^the route m\.none built an answer JSON cannot carry \(JSON has no value for (undefined|NaN|Infinity)\): an output is a JSON value, null where there is none$/);
     }
-    const optional = defineRoute({ name: "some", input: z.object({}), output: z.object({ a: z.string().optional(), b: z.null() }), handle: async () => ({ a: undefined, b: null }) });
+    const optional = defineRoute({ area: AREA, name: "some", http: { method: "POST", path: "/some" }, input: z.object({}), output: z.object({ a: z.string().optional(), b: z.null() }), handle: async () => ({ a: undefined, b: null }) });
     expect((await apiOf((registry) => registry.route(optional)).api.answer(post("/m/some", {}))).body).toBe('{"b":null}');
   });
 
   it("is never sent through an output transform, which reads one way only: the module API's 500, naming the fix", async () => {
-    const route = defineRoute({ name: "oneWay", input: z.object({}), output: z.object({ n: z.string().transform(Number) }), handle: async () => ({ n: 1 }) });
+    const route = defineRoute({ area: AREA, name: "oneWay", http: { method: "POST", path: "/oneWay" }, input: z.object({}), output: z.object({ n: z.string().transform(Number) }), handle: async () => ({ n: 1 }) });
     const { api, errors } = apiOf((registry) => registry.route(route));
     expect(error(await api.answer(post("/m/oneWay", {})))[0]).toBe(500);
     expect((errors[0] as Error).message).toMatch(/^the route m\.oneWay's output schema cannot write an answer \(.*\): an output takes a codec, never a transform$/);
@@ -478,13 +495,14 @@ describe("integers beyond 2^53: bigintText and uintText", () => {
   const BIG = 2n ** 127n;
   const seen: unknown[] = [];
   const balance = defineRoute({
+    area: AREA,
     name: "balance",
     input: z.object({ above: uintText(128), delta: bigintText().optional() }),
     output: z.strictObject({ amount: uintText(128), deltas: z.array(bigintText()) }),
     http: { method: "GET", path: "/balance/:above" },
     handle: async (input) => (seen.push(input), { amount: input.above + 1n, deltas: [input.delta ?? 0n, -BIG] }),
   });
-  const send = defineRoute({ name: "send", input: z.object({ amount: uintText(64) }), output: z.object({ amount: uintText(64) }), handle: async (input) => (seen.push(input), input) });
+  const send = defineRoute({ area: AREA, name: "send", http: { method: "POST", path: "/send" }, input: z.object({ amount: uintText(64) }), output: z.object({ amount: uintText(64) }), handle: async (input) => (seen.push(input), input) });
   const api = () => ((seen.length = 0), apiOf((registry) => (registry.route(balance), registry.route(send))));
 
   it("give the handler a bigint from a GET's text, and send a bigint as digits in a string", async () => {
@@ -520,7 +538,7 @@ describe("integers beyond 2^53: bigintText and uintText", () => {
 
   it("check the handler's bigint on the way out: one outside the range, or no bigint, is the module API's 500", async () => {
     for (const amount of [-1n, 2n ** 64n, 5, "5"]) {
-      const wrong = defineRoute({ name: "wrong", input: z.object({}), output: z.object({ amount: uintText(64) }), handle: async () => ({ amount }) as never });
+      const wrong = defineRoute({ area: AREA, name: "wrong", http: { method: "POST", path: "/wrong" }, input: z.object({}), output: z.object({ amount: uintText(64) }), handle: async () => ({ amount }) as never });
       const { api: served, errors } = apiOf((registry) => registry.route(wrong));
       expect([String(amount), error(await served.answer(post("/m/wrong", {})))[0]]).toEqual([String(amount), 500]);
       expect((errors[0] as Error).message).toMatch(/^the route m\.wrong built an answer its output schema refuses: answer\/amount: /);
@@ -528,7 +546,7 @@ describe("integers beyond 2^53: bigintText and uintText", () => {
   });
 
   it("read a JSON number exactly however it is written, and refuse one that would be read as another value", async () => {
-    const any = defineRoute({ name: "any", input: z.object({ n: bigintText() }), output: z.object({ n: bigintText() }), handle: async (input) => input });
+    const any = defineRoute({ area: AREA, name: "any", http: { method: "POST", path: "/any" }, input: z.object({ n: bigintText() }), output: z.object({ n: bigintText() }), handle: async (input) => input });
     const { api: served } = apiOf((registry) => registry.route(any));
     const sent = (n: string) => served.answer(request("POST", "/m/any", { body: `{"n":${n}}` }));
     for (const [n, read] of [
@@ -550,7 +568,7 @@ describe("integers beyond 2^53: bigintText and uintText", () => {
   });
 
   it("take at most 78 digits, and read no longer text or number as a bigint", async () => {
-    const any = defineRoute({ name: "any", input: z.object({ n: bigintText() }), output: z.object({ n: bigintText() }), handle: async (input) => input });
+    const any = defineRoute({ area: AREA, name: "any", http: { method: "POST", path: "/any" }, input: z.object({ n: bigintText() }), output: z.object({ n: bigintText() }), handle: async (input) => input });
     const { api: served } = apiOf((registry) => registry.route(any));
     const most = "9".repeat(78);
     expect((await served.answer(post("/m/any", { n: most }))).body).toBe(`{"n":"${most}"}`);
@@ -570,7 +588,7 @@ describe("integers beyond 2^53: bigintText and uintText", () => {
 
   it("take a default on the wire side, prefault; a bigint default is refused at registration, naming it", () => {
     expect(z.decode(z.object({ n: bigintText().prefault("0") }), {})).toEqual({ n: 0n });
-    const route = (n: z.ZodType) => defineRoute({ name: "d", input: z.object({ n }), output: z.object({}), handle: async () => ({}) });
+    const route = (n: z.ZodType) => defineRoute({ area: AREA, name: "d", http: { method: "POST", path: "/d" }, input: z.object({ n }), output: z.object({}), handle: async () => ({}) });
     expect(apiOf((registry) => registry.route(route(bigintText().prefault("0")))).routes.routes[0]?.input).toMatchObject({ properties: { n: { default: "0" } } });
     expect(refusal((registry) => registry.route(route(bigintText().default(0n))))).toMatch(/BigInt defaults.*: give a bigintText's default on the wire side, \.prefault\("0"\)$/);
   });

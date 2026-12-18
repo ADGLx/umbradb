@@ -47,19 +47,19 @@ export interface SentCall<R extends BuiltRequest> {
 
 /** The manifest of `height`, the file to its entries, the scan with `secret`, and the masks. */
 export async function readHeight(run: ChainRun, height: number, secret: Uint8Array): Promise<HeightRead> {
-  const got = await run.get(`/mod-shielded/${height}/manifest`);
+  const got = await run.get(`/shielded/${height}/manifest`);
   if (got.status !== 200) throw new Error(`the manifest of ${height}: ${got.status}`);
   const manifest = parseManifest("mod-shielded", Buffer.from(got.bytes).toString("utf8"));
   const entries = manifest.names.commitments!.entries!;
   let file: Uint8Array = new Uint8Array(0);
   if (entries > 0) {
-    const range = await run.get("/mod-shielded/file/commitments", { headers: { Range: `bytes=0-${36 * entries - 1}` } });
+    const range = await run.get("/shielded/file/commitments", { headers: { Range: `bytes=0-${36 * entries - 1}` } });
     if (range.status !== 206 && range.status !== 200) throw new Error(`file/commitments to ${entries} entries: ${range.status}`);
     file = range.bytes.subarray(0, 36 * entries);
   }
   const masks: { part: MaskPart; bytes: Uint8Array }[] = [];
   for (const part of masksToDownload(manifest, ["commitments"])) {
-    const response = await run.get(`/mod-shielded/${part.route}?genesis=${manifest.genesis}`);
+    const response = await run.get(`/shielded/${part.route}?genesis=${manifest.genesis}`);
     if (response.status !== 200) throw new Error(`the masks ${part.route}: ${response.status}`);
     masks.push({ part, bytes: response.bytes });
   }
@@ -82,7 +82,7 @@ export async function sendCalls<R extends BuiltRequest>(
   for (const plan of planCalls(manifest, "commitments", reads, call)) {
     const assembled = await assembleCall<R>(plan, scheme);
     const counts = countsParameter(plan.layout);
-    const response = await run.get(`/mod-shielded/${manifest.height}/query/commitments?genesis=${manifest.genesis}${counts === undefined ? "" : `&counts=${counts}`}`, {
+    const response = await run.get(`/shielded/${manifest.height}/query/commitments?genesis=${manifest.genesis}${counts === undefined ? "" : `&counts=${counts}`}`, {
       method: "POST",
       headers: { "content-type": "application/octet-stream" },
       body: assembled.body as Uint8Array<ArrayBuffer>,

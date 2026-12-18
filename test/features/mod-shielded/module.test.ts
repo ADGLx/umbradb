@@ -87,19 +87,19 @@ describe.each(PROCESS_BACKENDS)("mod-shielded on $name", (backend) => {
       });
       expect(Object.keys(manifest).slice(8)).toEqual(["commitments", "nullifiers", "paths", "date-map"]);
       for (const name of ["commitments", "nullifiers", "paths"] as const) {
-        const file = await get(`${origin}/mod-shielded/file/${name}`);
+        const file = await get(`${origin}/shielded/file/${name}`);
         expect(file.status, name).toBe(200);
         expect(hex(file.bytes), name).toBe(hex(model.fileBytes(name, HEAD)));
         expect([manifest[name].etag, file.headers.get("etag")]).toEqual([etagOf("mod-shielded", manifest, name, file.bytes), `"${manifest[name].etag}"`]);
         // The same file as of the manifest's height, by the module's own route.
-        const atHeight = await get(`${origin}/mod-shielded/${manifest.height}/file/${name}`);
+        const atHeight = await get(`${origin}/shielded/${manifest.height}/file/${name}`);
         expect([atHeight.status, hex(atHeight.bytes), atHeight.headers.get("etag")], `${name} as of ${manifest.height}`).toEqual([200, hex(file.bytes), `"${manifest[name].etag}"`]);
         served[name] = file.bytes;
       }
-      const dateMap = await get(`${origin}/mod-shielded/file/date-map`);
+      const dateMap = await get(`${origin}/shielded/file/date-map`);
       expect(hex(dateMap.bytes)).toBe(hex(await expectedDateMap(model, HEAD)));
       served["date-map"] = dateMap.bytes;
-      const latest = await get(`${origin}/mod-shielded/manifest`);
+      const latest = await get(`${origin}/shielded/manifest`);
       expect(latest.headers.get("etag")).toBe(`"${sha256(latest.bytes)}"`);
       served.manifest = latest.bytes;
       // A wallet's call: a stand-in request for each of the call's requests to the nullifier table.
@@ -107,15 +107,15 @@ describe.each(PROCESS_BACKENDS)("mod-shielded on $name", (backend) => {
       const one = standInRequest(IPIR_SP_1, rows, 0);
       const call = Buffer.concat(Array.from({ length: requestsPerTable(IPIR_SP_1, manifest.nullifiers.tables) }, () => one));
       const genesis = manifest.genesis as string;
-      const answer = await get(`${origin}/mod-shielded/${HEAD}/query/nullifiers?genesis=${genesis}`, { method: "POST", body: call });
+      const answer = await get(`${origin}/shielded/${HEAD}/query/nullifiers?genesis=${genesis}`, { method: "POST", body: call });
       expect(answer.status).toBe(200);
       expect(answer.bytes.byteLength).toBeGreaterThan(0);
-      const masks = await get(`${origin}/mod-shielded/${HEAD}/masks/commitments/0/0?genesis=${genesis}`);
+      const masks = await get(`${origin}/shielded/${HEAD}/masks/commitments/0/0?genesis=${genesis}`);
       expect(masks.status).toBe(200);
       expect(masks.bytes.byteLength).toBe(14_848);
       // The window starts at the module's start: a height before it is gone.
-      expect((await get(`${origin}/mod-shielded/${HEAD - 1}/manifest`)).json).toMatchObject({ code: "height-gone", latest: HEAD });
-      expect((await get(`${origin}/mod-shielded/${HEAD}/manifest`)).bytes).toEqual(latest.bytes);
+      expect((await get(`${origin}/shielded/${HEAD - 1}/manifest`)).json).toMatchObject({ code: "height-gone", latest: HEAD });
+      expect((await get(`${origin}/shielded/${HEAD}/manifest`)).bytes).toEqual(latest.bytes);
       // Three blocks more: each height's manifest and answer as served when it was the latest.
       const then = new Map<number, { manifest: Uint8Array; answer: Uint8Array }>([[HEAD, { manifest: latest.bytes, answer: answer.bytes }]]);
       const callAt = (m: Record<string, any>) =>
@@ -123,25 +123,25 @@ describe.each(PROCESS_BACKENDS)("mod-shielded on $name", (backend) => {
       for (let h = HEAD + 1; h <= HEAD + 3; h++) {
         run.source.finalize(BigInt(h));
         const m = await manifestReaches(origin, h);
-        const bytes = (await get(`${origin}/mod-shielded/manifest`)).bytes;
-        const answered = await get(`${origin}/mod-shielded/${h}/query/nullifiers?genesis=${genesis}`, { method: "POST", body: callAt(m) });
+        const bytes = (await get(`${origin}/shielded/manifest`)).bytes;
+        const answered = await get(`${origin}/shielded/${h}/query/nullifiers?genesis=${genesis}`, { method: "POST", body: callAt(m) });
         expect(answered.status).toBe(200);
         then.set(h, { manifest: bytes, answer: answered.bytes });
       }
       // The window is the last 3 heights: the past ones answered as they were, the start's height gone.
       expect(JSON.parse(Buffer.from(then.get(HEAD + 3)!.manifest).toString("utf8")).oldestHeight).toBe(HEAD + 1);
       for (let h = HEAD + 1; h <= HEAD + 2; h++) {
-        const past = await get(`${origin}/mod-shielded/${h}/manifest`);
+        const past = await get(`${origin}/shielded/${h}/manifest`);
         expect(hex(past.bytes), `the manifest of ${h}`).toBe(hex(then.get(h)!.manifest));
         const m = past.json as Record<string, any>;
-        const again = await get(`${origin}/mod-shielded/${h}/query/nullifiers?genesis=${genesis}`, { method: "POST", body: callAt(m) });
+        const again = await get(`${origin}/shielded/${h}/query/nullifiers?genesis=${genesis}`, { method: "POST", body: callAt(m) });
         expect([again.status, hex(again.bytes)], `the call at ${h}`).toEqual([200, hex(then.get(h)!.answer)]);
-        expect((await get(`${origin}/mod-shielded/${h}/masks/commitments/0/0?genesis=${genesis}`)).status, `the masks at ${h}`).toBe(200);
+        expect((await get(`${origin}/shielded/${h}/masks/commitments/0/0?genesis=${genesis}`)).status, `the masks at ${h}`).toBe(200);
       }
-      const gone = await get(`${origin}/mod-shielded/${HEAD}/query/nullifiers?genesis=${genesis}`, { method: "POST", body: call });
+      const gone = await get(`${origin}/shielded/${HEAD}/query/nullifiers?genesis=${genesis}`, { method: "POST", body: call });
       expect([gone.status, gone.json.code, gone.json.latest]).toEqual([410, "height-gone", HEAD + 3]);
-      expect((await get(`${origin}/mod-shielded/${HEAD}/masks/commitments/0/0?genesis=${genesis}`)).status).toBe(410);
-      expect((await get(`${origin}/mod-shielded/${HEAD}/manifest`)).status).toBe(410);
+      expect((await get(`${origin}/shielded/${HEAD}/masks/commitments/0/0?genesis=${genesis}`)).status).toBe(410);
+      expect((await get(`${origin}/shielded/${HEAD}/manifest`)).status).toBe(410);
     } finally {
       await run.handle.stop();
     }
@@ -167,7 +167,7 @@ describe.each(PROCESS_BACKENDS)("mod-shielded on $name", (backend) => {
         [`/12/query/commitments?genesis=${manifest.genesis}`, "POST"],
         [`/12/masks/paths/0/0?genesis=${manifest.genesis}`, "GET"],
       ] as const) {
-        const got = await get(`${origin}/mod-shielded${path}`, { method, ...(method === "POST" ? { body: new Uint8Array(8) } : {}) });
+        const got = await get(`${origin}/shielded${path}`, { method, ...(method === "POST" ? { body: new Uint8Array(8) } : {}) });
         expect(got.status, path).toBe(404);
         expect(got.json, path).toMatchObject({ error: { code: "not-found" } });
       }
@@ -176,7 +176,7 @@ describe.each(PROCESS_BACKENDS)("mod-shielded on $name", (backend) => {
     }
   }, 120_000);
 
-  it("sends each generation's message on mod-shielded.generations, the same bytes to every subscriber", async () => {
+  it("sends each generation's message on shielded.generations, the same bytes to every subscriber", async () => {
     const model = new ChainModel("module topic");
     const db = await backend.database();
     const run = await startRun(db, {
@@ -199,7 +199,7 @@ describe.each(PROCESS_BACKENDS)("mod-shielded on $name", (backend) => {
           socket.once("error", reject);
         });
         socket.on("message", (data) => frames[i]!.push(String(data)));
-        socket.send(JSON.stringify({ type: "subscribe", topics: ["mod-shielded.generations"] }));
+        socket.send(JSON.stringify({ type: "subscribe", topics: ["shielded.generations"] }));
       }
       while (frames.some((f) => f.length === 0)) await new Promise((resolve) => setTimeout(resolve, 10));
       // A block every time the last one's generation is published, as a chain's blocks come seconds apart.

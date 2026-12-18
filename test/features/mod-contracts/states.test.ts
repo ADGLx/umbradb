@@ -17,7 +17,7 @@ import { hash, hex, NO_LOGS, stateRow, unusableWrite } from "./block-fixtures.js
 
 /**
  * `mod-contracts`' `getStates` over `core_contract_states.states`, on PostgreSQL and PGlite, and its agreement with the
- * topic `mod-contracts.states`: a chain of 201 blocks (0 to 200) whose `contract-states` items are written by
+ * topic `contracts.states`: a chain of 201 blocks (0 to 200) whose `contract-states` items are written by
  * `core-contract-states`' own writer and emitted by the module's `on-db-write`, block by block, from the same item.
  *
  * - C's state is recorded at 90, 120 and 150; D's at 120, beside C's; M's at every height from 1, unchanged at 120.

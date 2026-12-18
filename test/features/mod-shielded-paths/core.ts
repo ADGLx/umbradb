@@ -66,6 +66,7 @@ export function pathsCore(setup: PathsCoreSetup): PathsCore {
   const logs: string[] = [];
   const core = new SyncModuleCore({
     module: "mod-shielded",
+    prefix: "/shielded",
     genesis: GENESIS,
     folder: setup.folder,
     engine,

@@ -175,7 +175,7 @@ describe.skipIf(!WRITE)("the read record's vectors, written again", () => {
       });
       try {
         await manifestAt(run, FIXTURE_HEAD);
-        const manifest = parseManifest("mod-shielded", Buffer.from((await run.get(`/mod-shielded/${FIXTURE_HEAD}/manifest`)).bytes).toString("utf8"));
+        const manifest = parseManifest("mod-shielded", Buffer.from((await run.get(`/shielded/${FIXTURE_HEAD}/manifest`)).bytes).toString("utf8"));
         const outputs = await fixtureOutputs(db);
         const evidence = new Map((await db.query("SELECT tree_index::int AS p, evidence FROM core_ledger_state.zswap_outputs")).map((r) => [Number(r.p), String(r.evidence)]));
         const records = outputs.map((o) => ({

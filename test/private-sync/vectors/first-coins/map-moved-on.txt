@@ -1,6 +1,6 @@
 # The map read with an earlier height's etag: 412, none of its bytes, the current etag.
 REQUEST
-GET /mod-dust/file/first-coins HTTP/1.1
+GET /dust/file/first-coins HTTP/1.1
 Host: umbradb.example
 Range: bytes=4-15
 If-Match: "fee778f3cc0c35ca210a1ec125a6b22cca0b29a98c72da8eb545d7ba43304f5a"

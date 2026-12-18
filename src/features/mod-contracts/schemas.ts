@@ -84,7 +84,7 @@ const cursorText = () => z.string().regex(/^[A-Za-z0-9_-]{1,2048}$/, { error: "e
 export const MAX_FILTER_ADDRESSES = 256;
 
 /**
- * A message of the topic `mod-contracts.states`: a contract whose state the frame's block recorded, and the key of
+ * A message of the topic `contracts.states`: a contract whose state the frame's block recorded, and the key of
  * that state. Equal keys are equal states, so a key equal to the previous message's is an unchanged state.
  */
 export const StateMessage = z.strictObject({
@@ -120,7 +120,7 @@ export type StatesCursor = z.output<typeof StatesCursor>;
 export const StateRow = z.strictObject({
   height: height(),
   blockHash: bytes32(),
-  stateKey: bytes32().describe("the key of the contract's state after the block, as the topic mod-contracts.states gives it"),
+  stateKey: bytes32().describe("the key of the contract's state after the block, as the topic contracts.states gives it"),
 });
 export type StateRow = z.output<typeof StateRow>;
 
@@ -238,7 +238,7 @@ export const Event = z.strictObject({
 export type Event = z.output<typeof Event>;
 
 /**
- * A message of the topic `mod-contracts.events`: one event of a contract, the `getEvents` item at the same position with
+ * A message of the topic `contracts.events`: one event of a contract, the `getEvents` item at the same position with
  * `address`, the contract, added. `fields` is null with `fieldsError` for data that does not decode, as in `getEvents`.
  */
 export const EventMessage = z.strictObject({ address: address(), ...Event.shape });
