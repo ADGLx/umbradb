@@ -214,47 +214,57 @@ The package ships two public modules for MIP-0018 token metadata: `token-metadat
 tables (schema `token_metadata`), and `token-metadata-api` serves them on the module API (`listen.api`; its one route,
 `GET /token-metadata-api/v1/tokens`, is in [token-metadata-api.md](token-metadata-api.md)). Run the indexer alone to keep the tables for your own reads, or
 both to serve the tokens route. The configuration file imports `TOKEN_METADATA` (and `TOKEN_METADATA_API`) from `umbradb`, lists
-them in its `modules` export, and adds their entries with the core modules the indexer needs: a `contract-logs`
-provider (`core-contract-logs-fast` needs `core-chain-events` and `core-block-parsed`):
+them in its `modules` export, and adds their entries with the core modules the indexer needs:
+`core-contract-logs`, which needs `core-block-parsed` (and so `core-chain-events`):
 
 ```ts
 export const modules = [TOKEN_METADATA, TOKEN_METADATA_API];
 // in `entries`, each from the same start:
 CORE_CHAIN_EVENTS.entry({ start, config: {} }),
 CORE_BLOCK_PARSED.entry({ start, config: {} }),
-CORE_CONTRACT_LOGS_FAST.entry({ start, config: {} }), // or CORE_CONTRACT_LOGS_FULL from 0
+CORE_CONTRACT_LOGS.entry({ start, config: {} }), // with CORE_LEDGER_STATE from 0, the ledger's own logs
 TOKEN_METADATA.entry({ start, config: {} }),
 TOKEN_METADATA_API.entry({ start, config: {} }),
 ```
 
 `umbradb config check` checks the file; a missing provider is refused when the process starts.
 
-- **A new database starts early enough to hold every event.** On mainnet, preprod, preview and undeployed, a new
+- **A new database starts before the first event.** On mainnet, preprod, preview and undeployed, a new
   database with `token-metadata` configured above the network's first block with contract logs (mainnet 3,346,139,
   preprod 3,348,434, preview 1,572, undeployed 0) starts there instead and backfills from the chain: the log says so
-  (`the database starts at …`), and `config check` notes it. Every database started at or below that block holds the
-  same token metadata, on any machine. The node must serve those blocks and the state at their parents: an archive
+  (`the database starts at …`), and `config check` notes it. Every database started at or below that block with the
+  same logs source (with or without `core-ledger-state`, below) holds the same token metadata, on any machine. The
+  node must serve those blocks and the state at their parents: an archive
   node, or one that kept that state. A `custom` network is not moved.
 - **The indexer starts with its database, or later when nothing was published yet.** Its state is built from every
-  MIP-0018 event since the database's first block. In a new database, give it the same start as the core entry. To
+  MIP-0018 event in the contract logs stored since the database's first block (every event with `core-ledger-state`,
+  best effort without it: below). In a new database, give it the same start as the core entry. To
   add it to a database that already ran, give its entry a start above the cursor, like any added entry: at startup
   it reads the contract logs the database stored below that start, and starts when none of them is a MIP-0018 event
   it would have applied (it then holds what a run from the first block would hold). The read happens once, before
   its first block. It is refused when:
   - a stored log below its start is an event it would have applied (the log names it: log, transaction and height);
   - the database stored no contract logs for some height below its start (no logs provider was configured there);
-  - with `core-contract-logs-fast`, a log site below its start is unresolved, since that site may be an event.
+  - without `core-ledger-state`, a log site below its start is unresolved, since that site may be an event.
 
   A refused startup ends with `callback-error` at `on-start-db` of `token-metadata`; the log names the cause,
   `token-metadata-start-after-database`, with both heights and which of the three it found. To serve token metadata
   from such a database, start a new one with the indexer in it. A configuration that stops the indexer and starts it
   again later (a revision's `stop` below the next one's start minus one) is refused the same way:
   `callback-error` at `on-start-db`, caused by `token-metadata-revision-gap`, naming the stop and the next start.
-- **Which logs provider.** `core-contract-logs-full` gives every log from the ledger but starts only at 0 (it needs
-  `core-ledger-state`). `core-contract-logs-fast` starts anywhere but is development only (the core entry's
-  `developmentOptIn`); a log it cannot read from the transcripts (a value from the contract's state, a log behind a
-  branch, a log in a partly successful transaction's fallible part) it records as an unresolved site. The
-  module applies nothing for such a site and stores nothing of it.
+- **Where the logs come from.** With `core-ledger-state`, `core-contract-logs` gives every log from the ledger, but
+  the database starts only at 0 or from a restored backup. Without it, it reads the transcripts and starts anywhere; a
+  log it cannot read that way (a value from the contract's state, a log behind a branch) it records as an unresolved
+  site, and a partly successful transaction's fallible logs it takes as failed. The indexer applies nothing for an
+  unresolved site and stores nothing of it. Without `core-ledger-state` the token metadata is best effort: a fallible
+  segment that applied in a partly successful transaction loses its logs with no mark, so a metadata change made
+  there is missed, and the later-start check above cannot see it. Only a database with `core-ledger-state` holds every
+  event. `core-ledger-state` may stop at a height while the logs continue from the transcripts (every module that
+  requires its items stops with it); the logs above that height are then best effort too.
+- **A database that ran `core-contract-logs-full` or `core-contract-logs-fast`.** The two are now one module,
+  `core-contract-logs`. A database whose history records either is refused at startup, before any migration
+  (`missing-entry`, or an unknown module id while the configuration still names it). Renaming the entry is not
+  enough: delete the database and sync it again.
 - **The API holds no state.** It requires the indexer's tables (startup refuses it without `token-metadata`), and can be
   added to a database whose indexer already ran, from a height above the cursor like any added entry.
 - **What it stores and serves** is what contracts published: untrusted text and URIs. It fetches nothing.
@@ -289,6 +299,9 @@ MOD_UNSHIELDED.entry({ start: 0, config: {} }),
   outputs and its unspent NIGHT are compared with the ledger state's own. A difference halts the process at that
   block (`callback-error`, the message gives both pairs of numbers) and nothing of the block is stored. A spend that
   matches no unspent row, and an output created twice, halt it the same way.
+- **A transaction index the table cannot hold halts the block.** `tx_index` and `spent_tx_index` are `integer`
+  columns: a transaction index outside 0 to 2^31 − 1 halts the process at that block with `position-out-of-range`,
+  naming the column and the value, and nothing of the block is stored.
 - **Size.** One row per output the chain ever created, spent or not, with two indexes by owner. The table is not
   partitioned by height.
 
@@ -1313,6 +1326,7 @@ Later changes may add keys to a line for the work they measure; the files and th
 | `rq.<type>`, `rqN.<type>` | The time the thread ran requests of that type, node waits included, and how many started. |
 | `post.<type>` | Of `rq.<type>`: the time posting the answers. |
 | `parse`, `adapterApply`, `settle` | The phases: a block's parse; the ledger package's apply, with `deserialize`, `segments`, `wellFormed`, `cost`, `stateApply`, `applySystem`, `events` and `postBlockUpdate` inside it; and what follows the apply, with `stateKey`, `stateRoot`, `summary`, `persist`, `contracts`, `release` and `flush` inside it. |
+| `task.<module>.<task>` | Of `rq.tasks`: the time a module's ledger task ran (for `core-contract-logs`, `task.core-contract-logs.contract-log-sites`, its reading of the transcripts). A task's time counts in the line of the next block applied. |
 | `nodeWaitMs`, `nodeWaits` | The time the thread was blocked while the main thread read stored nodes for it, and how many times. |
 | `nodeGets`, `nodeGot` | The nodes the package asked its store for, and the nodes the main thread's answers carried. |
 | `node.<phase>`, `node.rq.<type>` | Of `nodeWaitMs`: what fell inside that phase, and inside a request of that type. |

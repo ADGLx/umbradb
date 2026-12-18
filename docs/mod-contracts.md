@@ -17,19 +17,19 @@ each event to the subscribers of its contract.
 - **A feature module:** it owns no table, has no migration, and may be added at any height. It emits at every block it
   writes, whether or not anyone subscribes, and reads nothing from a table to emit. It needs the core modules
   that store contracts, each from genesis: `core-ledger-state` (the stored nodes, the deploys), `core-ledger-parameters`,
-  `core-contract-states` and `core-contract-logs-full`, with what they need. A configuration enables them together:
+  `core-contract-states` and `core-contract-logs`, with what they need. A configuration enables them together:
 
   ```ts
   CORE_LEDGER_STATE.entry({ start: 0, config: {} }),
   CORE_LEDGER_PARAMETERS.entry({ start: 0, config: {} }),
   CORE_CONTRACT_STATES.entry({ start: 0, config: {} }),
-  CORE_CONTRACT_LOGS_FULL.entry({ start: 0, config: {} }),
+  CORE_CONTRACT_LOGS.entry({ start: 0, config: {} }),
   MOD_CONTRACTS.entry({ start: 0, config: {} }),
   ```
 
-  Those core modules are off by default and cannot start mid-chain: an instance serves contracts only if it synced
-  with them from genesis, or was restored from a backup that did. Without one of them, startup refuses the module and
-  names the item it misses (`item-no-provider`).
+  Those core modules are off by default, and all but `core-contract-logs` cannot start mid-chain: an instance serves
+  contracts only if it synced with them from genesis, or was restored from a backup that did. Without one of them,
+  startup refuses the module and names the item it misses (`item-no-provider`).
 - **One setting**, `maxStateBytes` (operational): the most bytes of stored nodes one state read may take; 16,777,216
   (16 MiB) by default, at least 1. A larger state is refused `state-too-large`.
 - **Bytes and integers:** a contract address, a block hash and a transaction hash are 32 bytes, `0x` and 64 lowercase
@@ -198,9 +198,9 @@ receives the events of its contracts, of its types when it names some.
 
 - Each field is as in [`getEvents`](#getevents), [Fields](#fields) included: an event whose data does not decode has
   `"fields": null`, `fieldsError` and its `data` as `getEvents` gives it, and its block commits as any other.
-- Only events of applied segments: a fallible segment that failed logged nothing. Under the development-only
-  `core-contract-logs-fast`, a log site it could not read is no event and gives no message; `getEvents` counts such
-  sites.
+- Only events of applied segments: a fallible segment that failed logged nothing. The module runs only where
+  `core-ledger-state` does, so the core module `core-contract-logs` gives it the ledger's own logs there, and no log
+  site is unresolved.
 - An event type that is not one of the 11 names, and an address that is not `0x` and 64 lowercase hex digits, are
   refused, as are the list form of `subscribe` and a filter without `address`.
 - A block with many events of a contract gives one message per event, each a few KiB at most. A subscriber that holds
@@ -280,10 +280,12 @@ GET /mod-contracts/v1/events?address=0x5c1f…e2a0&cursor=<nextCursor>&limit=2
   whether or not `fields` decodes; `null` when the logged value is not one cell of one atom. The ledger's
   serialization of the value, which only the ledger's own code reads, is not served.
 - `nextCursor`: send it as `cursor` for the next page; `null` on the last page.
-- `unresolvedSites`: under the development-only `core-contract-logs-fast`, the number of the contract's log sites it
-  could not read, in the positions this page covers (after the previous page's last event, through this page's last
+- `unresolvedSites`: the number of the contract's log sites that `core-contract-logs` could not read from the
+  transcripts, in the positions this page covers (after the previous page's last event, through this page's last
   event, or through the highest height on the last page), whatever `types` holds: a pass counts each site once. Such a
-  site is no event. 0 under `core-contract-logs-full`.
+  site is no event. `core-contract-logs` reads the transcripts only at a height where `core-ledger-state` does not
+  run; where it runs, the logs are the ledger's and no site is unresolved, so the count is 0 over the heights
+  `mod-contracts` runs at.
 
 **A pass is one height.** A cursor carries the committed height of the pass's first page: no later page gives an
 event above it, however many blocks commit meanwhile, while each answer's `height` and `hash` are its own read. Start

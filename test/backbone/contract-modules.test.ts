@@ -11,13 +11,14 @@ import { CONTRACT_LOGS_MIGRATIONS, LOG_EVENT_TYPES, UNRESOLVED_REASONS } from ".
 import type { BlockTransaction } from "../../src/backbone/core-block-parsed/core-block-parsed.js";
 import {
   CONTRACT_LOG_SITES_TASK,
-  CORE_CONTRACT_LOGS_FAST_ID,
-  fastLogsFrom,
-  fastLogsOf,
-} from "../../src/backbone/core-contract-logs-fast/core-contract-logs-fast.js";
+  contractLogsOf,
+  CORE_CONTRACT_LOGS_ID,
+  ledgerLogsOf,
+  transcriptLogsFrom,
+  transcriptLogsOf,
+} from "../../src/backbone/core-contract-logs/core-contract-logs.js";
 import { mainThreadLogReader as inThreadLogReader } from "./main-thread-log-reader.js";
-import { literalAt, type LogSite, logSitesOf } from "../../src/backbone/core-contract-logs-fast/transcripts.js";
-import { fullLogsOf } from "../../src/backbone/core-contract-logs-full/core-contract-logs-full.js";
+import { literalAt, logReadsOf, type LogSite, logSitesOf } from "../../src/backbone/core-contract-logs/transcripts.js";
 import { contractStatesOf, writeStateRows } from "../../src/backbone/core-contract-states/core-contract-states.js";
 import { CONTRACT_STATES_MIGRATIONS } from "../../src/backbone/core-contract-states/sql.js";
 import { loadLedgerPackage } from "../../src/ledger/load.js";
@@ -43,10 +44,10 @@ import { LOG_STATE, wrapper } from "./contract-data-checks.js";
 
 /**
  * The contract-data modules, tested in parts.
- * - `core-contract-logs-fast`: its literal rule over a transcript's ops; its reading of a transaction's transcripts in
- *   the ledger's emission order, held to the vendored v9 package's own apply on a transaction of two intents; its rows
- *   and halts per outcome; its ledger task, on ledger v8, v9 and v9-rc3.
- * - `core-contract-logs-full`: its rows from `vm-logs`.
+ * - `core-contract-logs` without `core-ledger-state`: its literal rule over a transcript's ops; its reading of a
+ *   transaction's transcripts in the ledger's emission order, held to the vendored v9 package's own apply on a
+ *   transaction of two intents; its rows and unresolved sites per outcome; its ledger task, on ledger v8, v9 and v9-rc3.
+ * - `core-contract-logs` with it: its rows from `vm-logs`.
  * - `core-contract-states`: its rows from the `ledger-state` item's keys.
  * - The shared table's columns.
  *
@@ -56,7 +57,7 @@ import { LOG_STATE, wrapper } from "./contract-data-checks.js";
 const op = (name: string, args?: Record<string, unknown>): unknown => (args === undefined ? name : { [name]: args });
 const push = (byte: number): unknown => ({ push: { storage: false, value: cellValue(Uint8Array.of(byte)) } });
 
-describe("core-contract-logs-fast's literal rule (a literal pushed by the transcript on an unconditional path)", () => {
+describe("core-contract-logs's transcript literal rule (a literal pushed by the transcript on an unconditional path)", () => {
   it("takes the value of a push right before the log, and only when no branch or jump before them can skip either", () => {
     const cases: [string, unknown[], number, "literal" | "not-a-literal" | "conditional"][] = [
       ["push, log", [push(1), "log"], 1, "literal"],
@@ -78,9 +79,78 @@ describe("core-contract-logs-fast's literal rule (a literal pushed by the transc
     for (const [name, program, at, expected] of cases) {
       const read = literalAt(program, at);
       expect(typeof read === "string" ? read : "literal", name).toBe(expected);
+      // The one-pass reading (the one logSitesOf uses) gives the same for that log.
+      expect(logReadsOf(program).find((entry) => entry.op === at)?.read, name).toEqual(read);
       if (expected === "literal") expect((read as { value: unknown }).value, name).toEqual((program[at - 1] as { push: { value: unknown } }).push.value);
     }
     expect(() => literalAt([push(1)], 0)).toThrow(/not a log/);
+  });
+
+  it("is read for a whole program in one pass with the same result as literalAt at each log", () => {
+    // A seeded generator, so a failure repeats: programs of pushes, logs, pops, branches and jumps of small skips.
+    let seed = 0x2492;
+    const next = (n: number) => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31;
+      return seed % n;
+    };
+    const ops = [() => push(next(4)), () => "log", () => "pop", () => op("branch", { skip: next(4) }), () => op("jmp", { skip: next(4) }), () => op("dup", { n: 0 })];
+    for (let round = 0; round < 500; round++) {
+      const program = Array.from({ length: 1 + next(16) }, () => ops[next(ops.length)]!());
+      const expected = program.flatMap((o, at) => (o === "log" ? [{ op: at, read: literalAt(program, at) }] : []));
+      expect(logReadsOf(program), JSON.stringify(program)).toEqual(expected);
+    }
+    expect(logReadsOf([op("branch", {}), push(1), "log"])).toEqual([{ op: 2, read: literalAt([op("branch", {}), push(1), "log"], 2) }]);
+  });
+
+  it("takes time linear in the program's length (FR-008): 10,000 logs in at most 15 times the time of 1,000", () => {
+    const program = (logs: number) => [op("branch", { skip: 0 }), ...Array.from({ length: logs }, () => [push(1), "log"]).flat()];
+    const fastest = (p: unknown[]) => {
+      let best = Infinity;
+      for (let run = 0; run < 15; run++) {
+        const start = performance.now();
+        logReadsOf(p);
+        best = Math.min(best, performance.now() - start);
+      }
+      return best;
+    };
+    const small = program(1_000);
+    const large = program(10_000);
+    fastest(large); // warm-up
+    expect(fastest(large) / fastest(small)).toBeLessThanOrEqual(15);
+    // Control: literalAt at each log (the scan before FR-008) grows with the square of the length and fails the bound.
+    // It runs on 300 and 3,000 logs, the same tenfold step: at 10,000 its scan alone takes over a minute on a CI runner.
+    const quadratic = (p: unknown[]) => () => p.forEach((o, at) => o === "log" && literalAt(p, at));
+    const timed = (run: () => void) => {
+      let best = Infinity;
+      for (let n = 0; n < 3; n++) {
+        const start = performance.now();
+        run();
+        best = Math.min(best, performance.now() - start);
+      }
+      return best;
+    };
+    timed(quadratic(program(3_000))); // warm-up
+    expect(timed(quadratic(program(3_000))) / timed(quadratic(program(300)))).toBeGreaterThan(15);
+  });
+
+  it("logSitesOf, the reading the ledger task runs, reads a transaction of 10,000 logs in at most 15 times the time of 1,000 (FR-008)", async () => {
+    const contract = await contractFixture(RAW.v9);
+    const reader = inThreadLogReader();
+    const transaction = (logs: number) => callTransaction(RAW.v9, contract, logProgram(Array.from({ length: logs }, (_, k) => cellValue(Uint8Array.of(k % 251 + 1)))));
+    const small = transaction(1_000);
+    const large = transaction(10_000);
+    const fastest = async (bytes: Uint8Array) => {
+      let best = Infinity;
+      for (let run = 0; run < 5; run++) {
+        const start = performance.now();
+        const [sites] = await reader.read("v9", [bytes]);
+        best = Math.min(best, performance.now() - start);
+        expect(sites).toHaveLength(bytes === large ? 10_000 : 1_000);
+      }
+      return best;
+    };
+    await fastest(small); // warm-up: the adapter loads once
+    expect((await fastest(large)) / (await fastest(small))).toBeLessThanOrEqual(15);
   });
 });
 
@@ -138,7 +208,7 @@ function twoIntentCall(first: Uint8Array, second: Uint8Array): Uint8Array {
   return unproven.eraseProofs().serialize();
 }
 
-/** `block-parsed`'s transaction `index` of `bytes` (the fields `-fast` reads; its outcome is given apart). */
+/** `block-parsed`'s transaction `index` of `bytes` (the fields the transcript reading reads; its outcome is given apart). */
 function parsedOf(adapter: LedgerPackage, bytes: Uint8Array, index: number, eventIndex: number | null = null): BlockTransaction {
   return { ...adapter.parseTransaction(bytes, index), phase: "apply-extrinsic", phaseIndex: index + 1, eventIndex, outcome: "success" };
 }
@@ -146,7 +216,7 @@ function parsedOf(adapter: LedgerPackage, bytes: Uint8Array, index: number, even
 /** The ledger's own logs as `contract-logs` rows. */
 const asRows = (logs: readonly VmLog[]): ContractLog[] => logs.map((log) => ({ ...log }));
 
-describe("core-contract-logs-fast's reading of a transaction's transcripts", () => {
+describe("core-contract-logs's transcript reading of a transaction's transcripts", () => {
   it("reads every call's transcripts in the ledger's emission order — the guaranteed ones of each intent by segment, then the fallible ones — and its rows are the v9 package's own logs", async () => {
     const adapter = await loadLedgerPackage("v9", { networkId: NETWORK_ID });
     const [first, second] = [await contractFixture(RAW.v9), await contractFixture(RAW.v9)];
@@ -175,7 +245,7 @@ describe("core-contract-logs-fast's reading of a transaction's transcripts", () 
       [2, true, 0, 4],
     ]);
     expect(sites[2]).toEqual([]);
-    const rows = fastLogsFrom(2n, transactions, ["success", "success", "success"], sites);
+    const rows = transcriptLogsFrom(2n, transactions, ["success", "success", "success"], sites);
     expect(rows).toEqual({ logs: asRows(output.logs), unresolved: [] });
     for (const site of sites.flat()) expect(structuredClone(site)).toEqual(site);
   });
@@ -246,7 +316,7 @@ describe("core-contract-logs-fast's reading of a transaction's transcripts", () 
       expect(sites[1], ledger).toEqual([]);
       const { output } = adapter.apply(deployed, input);
       expect(output.logs, ledger).toHaveLength(2);
-      expect(fastLogsFrom(2n, transactions, ["success", "success"], sites), ledger).toEqual({ logs: asRows(output.logs), unresolved: [] });
+      expect(transcriptLogsFrom(2n, transactions, ["success", "success"], sites), ledger).toEqual({ logs: asRows(output.logs), unresolved: [] });
     }
   });
 });
@@ -277,12 +347,12 @@ const tx = (index: number): BlockTransaction => ({
   outcome: "success",
 });
 /** A `block` item's logs and unresolved sites as `[transaction, index, data byte]` and `[transaction, index, reason, op]`. */
-const shapeOf = ({ logs, unresolved }: ReturnType<typeof fastLogsFrom>) => ({
+const shapeOf = ({ logs, unresolved }: ReturnType<typeof transcriptLogsFrom>) => ({
   logs: logs.map((row) => [row.transaction, row.index, row.data[0]]),
   unresolved: unresolved.map((u) => [u.transaction, u.index, u.reason, u.op]),
 });
 
-describe("core-contract-logs-fast's rows and unresolved sites per outcome", () => {
+describe("core-contract-logs's transcript rows and unresolved sites per outcome", () => {
   it("stores a successful transaction's literal logs numbered in the block, skips oversized ones, and nothing of a failed transaction", () => {
     const sites = [
       [site({}, { literal: item(1) }), site({ op: 3 }, { literal: null }), site({ fallible: true, segment: 2 }, { literal: item(2) })],
@@ -290,7 +360,7 @@ describe("core-contract-logs-fast's rows and unresolved sites per outcome", () =
       [site({}, { literal: item(4) })],
     ];
     const outcomes: ChainOutcome[] = ["success", "failure", "success"];
-    const { logs: rows, unresolved } = fastLogsFrom(5n, [tx(0), tx(1), tx(2)], outcomes, sites);
+    const { logs: rows, unresolved } = transcriptLogsFrom(5n, [tx(0), tx(1), tx(2)], outcomes, sites);
     expect(rows.map((row) => [row.transaction, row.index, row.logicalSegment, row.physicalSegment, row.data[0]])).toEqual([
       [0, 0, 0, 1, 1],
       [0, 1, 0, 2, 2],
@@ -302,7 +372,7 @@ describe("core-contract-logs-fast's rows and unresolved sites per outcome", () =
   });
 
   it("records a site it cannot read exactly as unresolved, with its reason and place, and numbers it with the logs: one not a literal, one behind a branch", () => {
-    const { logs, unresolved } = fastLogsFrom(
+    const { logs, unresolved } = transcriptLogsFrom(
       7n,
       [tx(0), tx(1), tx(2)],
       ["success", "success", "success"],
@@ -329,8 +399,8 @@ describe("core-contract-logs-fast's rows and unresolved sites per outcome", () =
     expect(unresolved[1]).toMatchObject({ segment: 3, fallible: true, call: 0 });
   });
 
-  it("reads a partial success's guaranteed sites as a success's and records its fallible ones unresolved (partial-transaction); an oversized literal takes no number", () => {
-    const { logs, unresolved } = fastLogsFrom(
+  it("reads a partial success's guaranteed sites as a success's and takes its fallible ones as failed: no log, no unresolved site, no number", () => {
+    const { logs, unresolved } = transcriptLogsFrom(
       8n,
       [tx(0), tx(1)],
       ["partial", "success"],
@@ -348,33 +418,29 @@ describe("core-contract-logs-fast's rows and unresolved sites per outcome", () =
     expect(shapeOf({ logs, unresolved })).toEqual({
       logs: [
         [0, 0, 1],
-        [1, 4, 3],
+        [1, 2, 3],
       ],
-      unresolved: [
-        [0, 1, "not-a-literal", 3],
-        [0, 2, "partial-transaction", 2],
-        [0, 3, "partial-transaction", 4],
-      ],
+      unresolved: [[0, 1, "not-a-literal", 3]],
     });
     // A partial success without a log gives nothing.
-    expect(fastLogsFrom(8n, [tx(0)], ["partial"], [[]])).toEqual({ logs: [], unresolved: [] });
+    expect(transcriptLogsFrom(8n, [tx(0)], ["partial"], [[]])).toEqual({ logs: [], unresolved: [] });
   });
 
   it("refuses readings or outcomes that are not one per transaction", () => {
-    expect(() => fastLogsFrom(7n, [tx(0)], ["success"], [])).toThrow(/1 transactions and 0 readings/);
-    expect(() => fastLogsFrom(7n, [tx(0)], [], [[]])).toThrow(/0 outcomes for 1 transactions/);
+    expect(() => transcriptLogsFrom(7n, [tx(0)], ["success"], [])).toThrow(/1 transactions and 0 readings/);
+    expect(() => transcriptLogsFrom(7n, [tx(0)], [], [[]])).toThrow(/0 outcomes for 1 transactions/);
   });
 
   it("negative control: numbering the logs alone, as before unresolved sites, moves a later log's index, which the numbering check names", () => {
     const sites = [[site({}, { unsure: "not-a-literal" }), site({ op: 3 }, { literal: item(1) })]];
-    const real = fastLogsFrom(9n, [tx(0)], ["success"], sites);
+    const real = transcriptLogsFrom(9n, [tx(0)], ["success"], sites);
     const logsAlone = { ...real, logs: real.logs.map((log, k) => ({ ...log, index: k })) };
     expect(real.logs.map((log) => log.index)).toEqual([1]);
     expect(logsAlone.logs.map((log) => log.index)).not.toEqual(real.logs.map((log) => log.index));
   });
 });
 
-describe("core-contract-logs-fast's reading of a block", () => {
+describe("core-contract-logs's transcript reading of a block", () => {
   it("asks its reader for the transactions that call a contract only, and gives each its own sites; the outcomes are the chain events'", async () => {
     const calls = (n: number) => [{ segment: 1, calls: Array.from({ length: n }, () => ({ address: ADDRESS, entryPoint: utf8("emit") })), deploys: [], maintains: [] }];
     const parsed = (index: number, n: number, outcome: BlockTransaction["outcome"] = "success"): BlockTransaction => ({
@@ -392,7 +458,7 @@ describe("core-contract-logs-fast's reading of a block", () => {
         return transactions.map((bytes) => [site({}, { literal: item(bytes[0]! + 10) })]);
       },
     };
-    const { logs: rows } = await fastLogsOf(b, { reader });
+    const { logs: rows } = await transcriptLogsOf(b, { reader });
     expect(asked).toEqual([[Uint8Array.of(1), Uint8Array.of(3)]]);
     expect(rows.map((row) => [row.transaction, row.index, row.data[0]])).toEqual([
       [1, 0, 11],
@@ -400,24 +466,29 @@ describe("core-contract-logs-fast's reading of a block", () => {
     ]);
     // A failed transaction's sites give no row: its outcome is block-parsed's.
     const failed = blockOf([parsed(0, 0), parsed(1, 1, "failure"), parsed(2, 0), parsed(3, 1)]);
-    expect((await fastLogsOf(failed, { reader })).logs.map((row) => row.transaction)).toEqual([3]);
+    expect((await transcriptLogsOf(failed, { reader })).logs.map((row) => row.transaction)).toEqual([3]);
     // The rule a negative control replaces is the one called, with the block's height, transactions, outcomes and sites.
     const seen: unknown[] = [];
-    const rule = (...args: Parameters<typeof fastLogsFrom>) => (seen.push([args[0], args[1].length, args[2], args[3].length]), { logs: [], unresolved: [] });
-    expect(await fastLogsOf(b, { reader, rule })).toEqual({ logs: [], unresolved: [] });
+    const rule = (...args: Parameters<typeof transcriptLogsFrom>) => (seen.push([args[0], args[1].length, args[2], args[3].length]), { logs: [], unresolved: [] });
+    expect(await transcriptLogsOf(b, { reader, rule })).toEqual({ logs: [], unresolved: [] });
     expect(seen).toEqual([[9n, 4, ["success", "success", "success", "success"], 4]]);
     const short = { async read() { return []; } };
-    await expect(fastLogsOf(b, { reader: short })).rejects.toThrow(/read 0 of 2 transactions/);
+    await expect(transcriptLogsOf(b, { reader: short })).rejects.toThrow(/read 0 of 2 transactions/);
   });
 });
 
-describe("core-contract-logs-full's rows", () => {
-  it("are the block's vm-logs as the ledger gave them, with both segments; a block without the item fails", () => {
+describe("core-contract-logs's rows with core-ledger-state", () => {
+  it("are the block's vm-logs as the ledger gave them, with both segments, and no unresolved site; without vm-logs it reads the transcripts", async () => {
     const log: VmLog = { transaction: 1, index: 0, address: ADDRESS, entryPoint: utf8("emit"), logicalSegment: 0, physicalSegment: 2, ...item(9) };
+    const row = { transaction: 1, index: 0, address: ADDRESS, entryPoint: utf8("emit"), logicalSegment: 0, physicalSegment: 2, ...item(9) };
+    expect(ledgerLogsOf([log])).toEqual([row]);
+    // The transcripts are not read when vm-logs is there: a reader that throws is never called.
+    const reader = { async read(): Promise<never> { throw new Error("read"); } };
     const b = { height: 3n, items: new Map([["vm-logs", [log]]]) } as unknown as BlockContext;
-    expect(fullLogsOf(b)).toEqual([{ transaction: 1, index: 0, address: ADDRESS, entryPoint: utf8("emit"), logicalSegment: 0, physicalSegment: 2, ...item(9) }]);
-    expect(() => fullLogsOf({ height: 3n, items: new Map() } as unknown as BlockContext)).toThrow(/no vm-logs item/);
-    expect(() => contractLogsItemOf({ height: 3n, items: new Map() } as unknown as BlockContext, CORE_CONTRACT_LOGS_FAST_ID)).toThrow(/no contract-logs item/);
+    expect(await contractLogsOf(b, { reader })).toEqual({ logs: [row], unresolved: [] });
+    // Without vm-logs (core-ledger-state off), the transcript reading runs, and needs block-parsed.
+    await expect(contractLogsOf({ height: 3n, items: new Map() } as unknown as BlockContext, { reader })).rejects.toThrow(/block-parsed/);
+    expect(() => contractLogsItemOf({ height: 3n, items: new Map() } as unknown as BlockContext, CORE_CONTRACT_LOGS_ID)).toThrow(/no contract-logs item/);
   });
 });
 
@@ -464,7 +535,7 @@ describe("the contract-logs block item", () => {
   const log: ContractLog = { transaction: 0, index: 1, address: ADDRESS, entryPoint: utf8("emit"), logicalSegment: 0, physicalSegment: 1, ...item(5) };
   const unresolvedSite = { transaction: 0, index: 0, address: ADDRESS, entryPoint: utf8("emit"), reason: "not-a-literal" as const, segment: 1, fallible: false, call: 0, op: 3 };
 
-  it("holds a block's logs and its unresolved sites, frozen through; -full's has no unresolved sites", () => {
+  it("holds a block's logs and its unresolved sites, frozen through; the vm-logs branch gives no unresolved site", () => {
     const item = contractLogsBlock([log], [unresolvedSite]);
     expect(contractLogsItemOf(at(item), "reader")).toEqual([log]);
     expect(unresolvedLogSitesOf(at(item), "reader")).toEqual([unresolvedSite]);
@@ -484,7 +555,7 @@ describe("the contract tables", () => {
   const created = (sql: string): string[] =>
     (/\(\n([\s\S]*?)\n\)/.exec(sql)?.[1] as string).split("\n").map((l) => /^\s*([a-z_]+) [a-z]/.exec(l)?.[1]).filter((c): c is string => c !== undefined && c !== "primary");
 
-  it("contract_logs.logs, contract_logs.unresolved and core_contract_states.states have exactly their columns; the event types are the eleven, the reasons the three", () => {
+  it("contract_logs.logs, contract_logs.unresolved and core_contract_states.states have exactly their columns; the event types are the eleven, the reasons the two", () => {
     expect(CONTRACT_LOGS_MIGRATIONS.map((migration) => migration.id)).toEqual(["001", "002", "003"]);
     // `003` adds the physical segment to the logs table, nullable: a row from before it has none.
     expect(CONTRACT_LOGS_MIGRATIONS[2]!.sql).toMatch(/^ALTER TABLE contract_logs\.logs\s+ADD COLUMN physical_segment integer CHECK \(physical_segment >= 0 AND physical_segment <= 65535\);$/);
@@ -494,7 +565,8 @@ describe("the contract tables", () => {
     expect(created(CONTRACT_LOGS_MIGRATIONS[1]!.sql)).toEqual([
       "height", "tx_index", "log_index", "contract_address", "entry_point", "reason", "segment", "fallible", "call_index", "op_index",
     ]);
-    expect(UNRESOLVED_REASONS).toEqual(["not-a-literal", "conditional", "partial-transaction"]);
+    expect(UNRESOLVED_REASONS).toEqual(["not-a-literal", "conditional"]);
+    expect(CONTRACT_LOGS_MIGRATIONS[1]!.sql).toContain("CHECK (reason IN ('not-a-literal', 'conditional'))");
     expect(created(CONTRACT_STATES_MIGRATIONS[0]!.sql)).toEqual(["contract_address", "height", "state_key", "zswap_state_key"]);
     expect(LOG_EVENT_TYPES).toEqual([
       "ShieldedSpend", "ShieldedReceive", "ShieldedMint", "ShieldedBurn",

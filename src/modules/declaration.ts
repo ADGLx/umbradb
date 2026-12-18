@@ -16,7 +16,7 @@
 import type { LedgerTask } from "../ledger/types.js";
 import type { z } from "zod";
 import { type EntryBuilder, moduleEntryBuilder } from "../config/entries.js";
-import type { BlockWriteHandle, ReadHandle, SchemaWriteHandle } from "../db/api.js";
+import type { BlockWriteHandle, ReadHandle, RequestWrites, SchemaWriteHandle } from "../db/api.js";
 import type { TableIndexParam } from "../db/table-indexes.js";
 import type { ContentFunction } from "../determinism/contents-hash.js";
 import type { BinaryQueryRoute, BinaryRoute, Route } from "./route.js";
@@ -145,8 +145,6 @@ export interface ModuleDeclaration {
   /** Whether the module can start at a height after genesis, without the blocks before it. */
   startsMidChain: boolean;
   /**
-   * This is only for core-contract-logs-fast.
-   *
    * The latest height a new database with this module starts at, per network: a module whose rows must cover the
    * chain from some height (for example from the network's first block with contract logs) names it here, and a
    * configuration whose database would start above it starts there instead (the entries starting with the database
@@ -220,7 +218,7 @@ export interface BlockContext {
   active: (moduleId: string) => boolean;
   /**
    * Whether the block before this one was committed by this process with no failure between, and nothing else wrote
-   * the database since: true when its `COMMIT` answered in the same run of processing and the writer still has the
+   * the database since but the module's own API requests (tables declared `deterministic: false` only): true when its `COMMIT` answered in the same run of processing and the writer still has the
    * session that committed it when this context is made (so it held the writer lock all along, and no other writer can
    * have changed a row), so what a module kept in memory of it is what the database holds. False at a run's first
    * height (a start, any retry), for a height processed again after a failure, for the height after one whose `COMMIT`
@@ -282,6 +280,7 @@ export interface ApiRegistry {
     handler: (
       req: { params: Record<string, string>; body: unknown; headers?: RequestHeaders },
       read: ReadHandle,
+      writes: RequestWrites,
     ) => Promise<{ status: number; headers?: Record<string, string>; body: unknown }>,
   ): void;
 }

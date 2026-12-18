@@ -52,6 +52,8 @@ const MAX_KEYS = 8;
 const key = z.string().regex(BYTES32);
 const credentialSchema = z.strictObject({ contract: key, key: z.union([key, z.array(key).min(1).max(MAX_KEYS)]) });
 
+const storedAccount = z.strictObject({ contract: key, secrets: z.array(key).min(1).max(MAX_KEYS) });
+
 interface Credential {
   readonly contract: string;
   readonly secrets: readonly Uint8Array[];
@@ -157,6 +159,11 @@ export function passportSource(settings: z.output<typeof settingsSchema>, states
       cache.last = await stateOf(read, account.contract, height, null);
       if (current(cache.encKeys, cache.last.state) < 0) throw new HoldingsRefusal("not-found", "wrong-key", `no key given is contract ${account.contract}'s enc_key`);
       return { account, cache };
+    },
+    encodeAccount: ({ contract, secrets }) => ({ contract, secrets: secrets.map((secret) => `0x${hex(secret)}`) }),
+    decodeAccount(stored) {
+      const { contract, secrets } = storedAccount.parse(stored);
+      return { contract, secrets: secrets.map((secret) => new Uint8Array(Buffer.from(secret.slice(2), "hex"))) };
     },
     async holdings(account, cached, read, height) {
       const cache = cached ?? cacheOf(account);

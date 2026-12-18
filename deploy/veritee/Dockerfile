@@ -30,7 +30,7 @@ RUN npm run build \
  && tar -xzf /tmp/umbradb-*.tgz -C /app --strip-components=1 \
  && mv node_modules /app/ \
  && cp deploy/veritee/umbradb.config.ts /app/umbradb.config.ts \
- && cp deploy/veritee/healthcheck.mjs deploy/veritee/start.sh /app/
+ && cp deploy/veritee/healthcheck.mjs deploy/veritee/start.sh deploy/veritee/restore-snapshot.mjs /app/
 # The IPIR+SP add-on (npm run build:native, for mod-dust and mod-shielded) is not built: the configuration runs neither.
 
 FROM postgres:18-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873

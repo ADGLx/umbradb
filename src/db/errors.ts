@@ -60,6 +60,30 @@ export function queryTimeout(timeoutMs: number, setting: ReadTimeoutSetting, cau
 }
 
 /**
+ * `query-timeout` for the writes of a module API request (`./request-writes.ts`): they waited `timeoutMs` for the
+ * writer, or one of their statements ran that long. Either way nothing was written.
+ */
+export function writeTimeout(timeoutMs: number, ended: "waiting" | "statement_timeout", cause?: unknown): UmbraError {
+  const what = ended === "waiting" ? "it waited for the writer" : "a statement ran";
+  return new UmbraError(
+    "query-timeout",
+    `the write was ended by its timeout: ${what} for ${timeoutMs} ms; nothing was written`,
+    { timeoutMs, setting: ended },
+    cause === undefined ? undefined : { cause },
+  );
+}
+
+/** A module API request that wrote `tables`, which are not declared `deterministic: false`: rolled back. */
+export function deterministicRequestWrite(module: string, tables: readonly string[]): UmbraError {
+  return new UmbraError(
+    "database-error",
+    `a request of ${module} wrote ${tables.join(", ")}, and was rolled back: a request may write only tables declared ` +
+      "deterministic: false; write the others in on-db-write",
+    { reason: "deterministic-request-write", module, tables },
+  );
+}
+
+/**
  * A `COMMIT` that PostgreSQL answered with `ROLLBACK`, because a failed statement aborted the transaction and the body
  * caught its error: never reported as a commit, on either backend.
  */

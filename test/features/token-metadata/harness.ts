@@ -131,8 +131,8 @@ export function blockLogs(
   return logs.map(([transaction, address, data, type], index) => log(transaction, index, address, data, type ?? "Misc"));
 }
 
-/** The core modules that give `contract-logs` without the ledger's state: `-fast` and what it requires. */
-export const FAST_CORE = Object.freeze(["core-chain-events", "core-block-parsed", "core-contract-logs-fast"]);
+/** The core modules that give `contract-logs` without the ledger's state: `core-contract-logs` and what it requires. */
+export const TRANSCRIPT_CORE = Object.freeze(["core-chain-events", "core-block-parsed", "core-contract-logs"]);
 
 /** What a run gives: the handle (stopped) and its database. */
 export interface Run {
@@ -147,17 +147,17 @@ export interface RunOptions {
   /** The in-memory chain's finalized head: the run processes up to it, then stops. */
   readonly head: number;
   readonly logs?: ReadonlyMap<bigint, readonly ContractLog[]>;
-  /** The test provider's unresolved log sites per height (as `core-contract-logs-fast` gives them). */
+  /** The test provider's unresolved log sites per height (as `core-contract-logs` gives them). */
   readonly unresolved?: ReadonlyMap<bigint, readonly UnresolvedLogSite[]>;
   /** The modules besides the provider (default: `token-metadata` and `token-metadata-api`). */
   readonly modules?: readonly ModuleDeclaration[];
   /** Each module's entry start (default: `start`). */
   readonly moduleStart?: (id: string) => number;
   /**
-   * Gives `contract-logs` with UmbraDB's own development-only provider, `core-contract-logs-fast` (and the core modules
-   * it needs, `core-chain-events` and `core-block-parsed`), from S, in place of the test provider.
+   * Gives `contract-logs` with UmbraDB's own `core-contract-logs`, without `core-ledger-state` (and the core
+   * modules it needs, `core-chain-events` and `core-block-parsed`), from S, in place of the test provider.
    */
-  readonly fast?: boolean;
+  readonly transcripts?: boolean;
   /** Each in-memory block's own items (its ledger, its runtime). */
   readonly items?: (height: bigint) => InMemoryItems;
   /** The `core` entry's network in place of the tests' `custom` one: `undeployed`, the local network. */
@@ -169,7 +169,7 @@ export interface RunOptions {
 /** The configuration data of a run: the `core` entry from S, the provider and the modules from their starts. */
 function runData(db: ProcessDatabase, modules: readonly ModuleDeclaration[], options: RunOptions) {
   const data = libraryData(db.setting, [], options.network === undefined ? {} : { network: options.network }, options.start);
-  const core = options.fast === true ? FAST_CORE.map((id) => ({ id, start: options.start, version: UMBRADB_VERSION, config: {} })) : [];
+  const core = options.transcripts === true ? TRANSCRIPT_CORE.map((id) => ({ id, start: options.start, version: UMBRADB_VERSION, config: {} })) : [];
   return {
     entries: [
       ...data.entries,
@@ -181,7 +181,7 @@ function runData(db: ProcessDatabase, modules: readonly ModuleDeclaration[], opt
 
 /** Starts a process on `db` with the provider and `options.modules`; resolves with its handle once `started` settles. */
 export function startRun(db: ProcessDatabase, options: RunOptions, serve = false): UmbraDBHandle {
-  const modules = [...(options.fast === true ? [] : [logsProvider(options.logs ?? new Map(), options.unresolved)]), ...(options.modules ?? [TOKEN_METADATA as ModuleDeclaration, TOKEN_METADATA_API as ModuleDeclaration])];
+  const modules = [...(options.transcripts === true ? [] : [logsProvider(options.logs ?? new Map(), options.unresolved)]), ...(options.modules ?? [TOKEN_METADATA as ModuleDeclaration, TOKEN_METADATA_API as ModuleDeclaration])];
   const source = new InMemoryBlockSource({
     head: BigInt(options.head),
     ...(options.blocks === undefined ? {} : { blocks: options.blocks }),

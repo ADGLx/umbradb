@@ -133,9 +133,11 @@ export interface TaskSeen {
   readonly readers: Map<string, [bigint, number][]>;
   /** Every block item a main-thread callback saw that does not come back the same from a structured clone. */
   readonly notPlain: string[];
+  /** By height, the `log` sites the `contract-log-sites` item held (the logs module's task), when a watcher saw one. */
+  readonly logSites: Map<bigint, number>;
 }
 
-export const taskSeen = (): TaskSeen => ({ callArgs: new Map(), stateBefore: new Map(), readers: new Map(), notPlain: [] });
+export const taskSeen = (): TaskSeen => ({ callArgs: new Map(), stateBefore: new Map(), readers: new Map(), notPlain: [], logSites: new Map() });
 
 const base = (id: string, requires: string[], provides: string[], startsMidChain: boolean) => ({
   id,

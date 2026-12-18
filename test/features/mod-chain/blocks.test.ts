@@ -758,7 +758,7 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
           let sent = 0;
           const counting = { height: read.height, query: (sql: never, params?: unknown[]) => (sent++, read.query(sql, params)) } as ReadHandle;
           const route = routesOf({ ...OPTIONS, states: NO_LOAD }).getBlocks;
-          const answer = await route.handle(route.input.parse({ from: "100", to: "105", include: "contracts" }), { read: counting, height: 105n, hash: hex(blockHash(105n)), range: DEFAULT_RANGE_BOUNDS });
+          const answer = await route.handle(route.input.parse({ from: "100", to: "105", include: "contracts" }), { read: counting, height: 105n, hash: hex(blockHash(105n)), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => { throw new Error("the route wrote"); } });
           return { sent, given: answer.blocks.map((block) => [block.contracts?.perTransaction, block.contracts?.states.length]) };
         });
       }, TX_HISTORY);

@@ -104,6 +104,9 @@ changes and why in `../patches/README.md`:
 - `0007-two-mask-state-from-parts.patch`: `reinspiring` gains a hidden constructor,
   `NativePreprocessed::from_two_mask_parts`, a two-mask block's compiled state from the masks and matrix a compile on a
   GPU reads back; no computation changes.
+- `0008-narrow-matrix-words.patch`: `reinspiring` gains two hidden read-only accessors, `NativeMatrix::narrow_words`
+  and `unpack_rows`, a compiled matrix's entries as 32-bit words in place or unpacked into a buffer, for the CPU's
+  answer to a call in one pass; no computation changes.
 
 `check-copy.sh` (below) finds the copy equal to a fresh archive of the commit, less the paths left out above, the
 two files renamed above under their name here, with those patches applied.

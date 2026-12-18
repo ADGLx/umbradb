@@ -203,8 +203,8 @@ export function bindBinaryRoute(module: string, route: AnyBinaryRoute, range: Ra
   /** The refusal of a whole answer over the limit, `why` ending its message. */
   const tooLarge = (why = "ask for a range") => new RouteError("resource-exhausted", "answer-too-large", `this route answers at most ${max} bytes at once: ${why}`);
 
-  const handler: BoundRoute["handler"] = (request, read) =>
-    answerAtView(read, async (context, chainHeaders) => {
+  const handler: BoundRoute["handler"] = (request, read, writes) =>
+    answerAtView(read, writes, async (context, chainHeaders) => {
       const { [RANGE_PARAMETER]: rangeParameter, [IF_MATCH_PARAMETER]: ifMatchParameter, ...params } = request.params;
       const specs = requestedRanges(rangeParameter, request.headers?.range);
       const ifMatch = requestedIfMatch(ifMatchParameter, request.headers?.ifMatch);
@@ -267,8 +267,8 @@ export function bindBinaryQueryRoute(module: string, route: AnyBinaryQueryRoute,
     route,
   });
 
-  const handler: BoundRoute["handler"] = (request, read) =>
-    answerAtView(read, async (context, chainHeaders) => {
+  const handler: BoundRoute["handler"] = (request, read, writes) =>
+    answerAtView(read, writes, async (context, chainHeaders) => {
       // The module API gives a binary query route its body as bytes, empty when there are none.
       const body = request.body instanceof Uint8Array ? request.body : new Uint8Array(0);
       const file = checkFile(id, await handle.call(route, inputOf({ params: request.params, body: undefined }), body, context));

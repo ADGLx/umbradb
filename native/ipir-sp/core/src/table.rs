@@ -1,6 +1,7 @@
 //! A table allocated for a capacity of column blocks, compiled and answered block by block.
 
 use crate::backend::{AnswerBackend, AnswerFailure, Ask, CpuBackend, TableChange, CPU};
+use crate::hints::{Candidate, HintCache, HintsInfo};
 use crate::lane::Lane;
 use crate::past::{CellBefore, HeldState, PastBlock, PastCall};
 use crate::pools::{self, Pool, Witness};
@@ -46,7 +47,7 @@ static NEXT_PREPARED: AtomicU64 = AtomicU64::new(1);
 pub struct Table {
     number: u64,
     /// Shared with the blocks a serve replaced ([`PastBlock`]), which store and read their state under it.
-    setup: Arc<NativePublicSetup>,
+    pub(crate) setup: Arc<NativePublicSetup>,
     growable: bool,
     capacity: usize,
     context: HintContext,
@@ -56,6 +57,8 @@ pub struct Table {
     preparing: Arc<AtomicUsize>,
     /// The table's block work, one piece after another ([`Table::queue_block_work`]).
     lane: Arc<Lane>,
+    /// The calls waiting for the CPU's next pass over the table ([`Table::respond_merged`]).
+    pub(crate) together: crate::together::Together,
     /// The pool whose threads built it ([`pools::current`] when it was built).
     built_on: Pool,
     /// Why the device did not compile a block of the build (the CPU did).
@@ -85,6 +88,8 @@ pub const PLACE_AGAIN: u32 = 3;
 struct HintContext {
     lift: LiftContext,
     polys: PreparedPublicDot,
+    /// One block's exact hints, kept for the next compile of that block ([`crate::hints`]).
+    kept: HintCache,
 }
 
 struct State {
@@ -125,6 +130,9 @@ pub struct ServedBlock {
     pre: NativePreprocessed,
     masks: Vec<u8>,
     timing: BlockTiming,
+    /// The block's exact hints, from its compile on the CPU until the step that serves it takes them
+    /// ([`crate::hints`]); a block that is never served drops them with itself.
+    hints: Mutex<Option<Candidate>>,
 }
 
 /// How long a block's compile took: its hints, its packing (mask trace and matrix compilation), and the whole.
@@ -204,7 +212,13 @@ impl ServedBlock {
             pre,
             masks,
             timing,
+            hints: Mutex::new(None),
         })
+    }
+
+    /// The hints its compile left with it, taken: the step that serves the block gives them to its table.
+    fn take_hints(&self) -> Option<Candidate> {
+        lock(&self.hints).take()
     }
 
     /// The block's compiled matrix as signed 32-bit words (`NativePreprocessed::matrix()`, then `to_compiled()`,
@@ -710,6 +724,7 @@ impl Table {
             placed: RwLock::new(placed),
             preparing: Arc::new(AtomicUsize::new(0)),
             lane: Lane::new(),
+            together: Default::default(),
             built_on: pools::current(),
             build_warnings: built.warnings,
             state: RwLock::new(State {
@@ -724,6 +739,10 @@ impl Table {
             state.slots = slots;
             for block in &compiled {
                 state.slots[block.index].served = Some(block.clone());
+                table
+                    .context
+                    .kept
+                    .served(block.index, &block.cells, block.take_hints());
             }
             state.served = served;
             // What the backend was not told yet: the whole build, or, on a device that compiled blocks of it, the blocks
@@ -1000,6 +1019,45 @@ impl Table {
         }
     }
 
+    /// What the table keeps of its blocks' hints, and what its compiles did with them ([`crate::hints`]).
+    pub fn hints_info(&self) -> HintsInfo {
+        self.context.kept.info()
+    }
+
+    /// Keeps one block's hints for its next compile, or not. Turned off, the kept hints are dropped and every block
+    /// is compiled from its cells alone, as a table without them always was; the answers and masks are the same
+    /// either way. On by default, unless [`crate::HINTS_ENV`] says `off`.
+    pub fn keep_hints(&self, on: bool) {
+        self.context.kept.set(on);
+    }
+
+    /// A copy of the hints kept for block `index`. For tests.
+    #[doc(hidden)]
+    pub fn kept_hints(&self, index: usize) -> Option<Vec<Vec<u64>>> {
+        self.context.kept.kept_columns(index)
+    }
+
+    /// The hints of one block's cells (`rows × RING`, column-major), every column computed from the cells. For
+    /// tests.
+    #[doc(hidden)]
+    pub fn whole_hints(&self, cells: &[u16]) -> Result<Vec<Vec<u64>>, Error> {
+        let (rows, d) = (self.rows(), RING);
+        if cells.len() != rows * d {
+            return Err(Error::invalid("one column block of cells"));
+        }
+        (0..d)
+            .into_par_iter()
+            .map(|col| {
+                let coeffs: Vec<Vec<u64>> = cells[col * rows..(col + 1) * rows]
+                    .chunks_exact(d)
+                    .map(|poly| poly.iter().map(|&x| u64::from(x)).collect())
+                    .collect();
+                self.context.lift.public_dot(&self.context.polys, &coeffs)
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(failed)
+    }
+
     /// Writes `cells` along row `row` from column `col` (cell i at column `col + i`), in place, into whichever blocks
     /// they reach. Answers do not see them until each block is compiled again ([`Table::compile_block`]). Returns the
     /// blocks written. A block whose compiled state answers still use is copied before its first write after a compile.
@@ -1197,7 +1255,7 @@ impl Table {
                 )),
             }
         }
-        let block = compile_cells(&self.setup, &self.context, index, cells, witness)?;
+        let block = compile_cells(&self.setup, &self.context, index, cells, witness, true)?;
         Ok((Arc::new(block), warnings))
     }
 
@@ -1238,6 +1296,9 @@ impl Table {
         }
         let previous = slot.served.replace(block.clone());
         slot.served_version = version;
+        self.context
+            .kept
+            .served(index, &block.cells, block.take_hints());
         state.generation += 1;
         let mut changes = vec![TableChange::BlockCompiled { block: &block }];
         if index == served {
@@ -1475,6 +1536,9 @@ impl Table {
             slot.version += 1;
             slot.served_version = slot.version;
             previous.extend(slot.served.replace(prepared.block.clone()));
+            self.context
+                .kept
+                .served(index, &prepared.block.cells, prepared.block.take_hints());
             blocks.push(prepared.block);
         }
         // The other prepared blocks of the blocks served were made from cells those blocks no longer have.
@@ -1627,6 +1691,100 @@ impl Table {
             device_ms: encoded.device_ms,
             placement: (!placement.is_empty()).then(|| placement.join("; ")),
         })
+    }
+
+    /// Whether the CPU answers this table's calls now, with no step pending that places it on a device again.
+    pub(crate) fn cpu_answers(&self) -> bool {
+        let placed = self.read_placed();
+        placed.backend.name() == CPU && !(placed.again && placed.home.is_some())
+    }
+
+    /// Answers several calls made against the same served blocks (`snapshot`), each as [`Table::respond_at`] answers
+    /// it alone: the same bytes, generation, backend and warnings, and a call the scheme refuses is refused alone.
+    /// When the CPU answers the table, all the calls' requests go through one pass over it ([`crate::cpu`]), so the
+    /// table is read from memory once for all of them; the calls may hold more than [`crate::CALL_REQUESTS`] requests
+    /// together. Otherwise, and for fewer than two calls to answer, each call is answered alone, one after another.
+    pub fn respond_together(
+        &self,
+        snapshot: &Snapshot,
+        calls: &[&[u8]],
+    ) -> Vec<Result<Answers, Error>> {
+        let alone = || -> Vec<Result<Answers, Error>> {
+            calls
+                .iter()
+                .map(|call| self.respond_at(snapshot, call))
+                .collect()
+        };
+        if calls.len() < 2 || snapshot.table != self.number || !self.cpu_answers() {
+            return alone();
+        }
+        let mut checked: Vec<Result<Vec<CheckedRequest>, Error>> = calls
+            .par_iter()
+            .map(|call| request::check_call(&self.setup, call))
+            .collect();
+        if checked.iter().filter(|call| call.is_ok()).count() < 2 {
+            return alone();
+        }
+        let view = TableView {
+            table: self,
+            generation: snapshot.generation,
+            blocks: snapshot.blocks.clone(),
+        };
+        let body_len = packed_len(view.cols(), self.setup.profile().response_bits());
+        // A table whose backend failed is answered by the CPU, and every answer says so.
+        let warnings: Vec<String> = self.read_placed().failed.clone().into_iter().collect();
+        let mut counts = Vec::with_capacity(calls.len());
+        let mut requests = Vec::new();
+        for call in &mut checked {
+            if let Ok(call) = call {
+                counts.push(call.len());
+                requests.append(call);
+            } else {
+                counts.push(0);
+            }
+        }
+        let bodies = catch_unwind(AssertUnwindSafe(|| {
+            CpuBackend.answer_encoded(&view, &requests)
+        }))
+        .unwrap_or_else(|_| Err(crate::AnswerFailure("it panicked".to_string())))
+        .and_then(|encoded| {
+            if encoded.bodies.len() == requests.len() * body_len {
+                Ok(encoded.bodies)
+            } else {
+                Err(crate::AnswerFailure(
+                    "it gave answers of the wrong shape".to_string(),
+                ))
+            }
+        })
+        .map_err(|failure| Error::failed(format!("the CPU's answer failed: {failure}")));
+        let mut first = 0;
+        checked
+            .into_iter()
+            .zip(counts)
+            .map(|(call, count)| {
+                call?;
+                let bodies = bodies.as_ref().map_err(Clone::clone)?;
+                let mut bytes = Vec::with_capacity(count * (36 + 32 + body_len));
+                for (request, body) in requests[first..first + count].iter().zip(
+                    bodies[first * body_len..(first + count) * body_len].chunks_exact(body_len),
+                ) {
+                    bytes.extend(ANSWER_MAGIC);
+                    bytes.extend(self.setup.id());
+                    bytes.extend(request.digest());
+                    bytes.extend(body);
+                }
+                first += count;
+                Ok(Answers {
+                    bytes,
+                    count,
+                    generation: snapshot.generation,
+                    backend: CPU.to_string(),
+                    warnings: warnings.clone(),
+                    device_ms: None,
+                    placement: None,
+                })
+            })
+            .collect()
     }
 
     /// Keeps a compiled block this table served and a serve or a compile replaced ([`ServedSet::previous`],
@@ -1959,7 +2117,11 @@ impl HintContext {
         let polys = lift
             .prepare_public_dot(setup.query_masks(), (p.packing().p() - 1).min(q / 2))
             .map_err(failed)?;
-        Ok(Self { lift, polys })
+        Ok(Self {
+            lift,
+            polys,
+            kept: HintCache::new(setup),
+        })
     }
 }
 
@@ -2119,12 +2281,14 @@ fn compile_build(
     for (index, block) in on_device.into_iter().enumerate() {
         built.blocks.push(match block {
             Some(block) => block,
+            // The last served block is the one a growing table writes to: its hints are the ones worth keeping.
             None => Arc::new(compile_cells(
                 setup,
                 context,
                 index,
                 slots[index].cells.clone(),
                 witness,
+                index + 1 == n,
             )?),
         });
     }
@@ -2140,35 +2304,90 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// Compiles one block alone by the calls upstream's build makes for it: its hints (each column's polynomials dotted
 /// with the prepared query polynomials), then its packing state (`NativePreprocessed::build_two_mask`), then its
 /// published masks. `witness` notes the threads that compute the hints (tests only).
+///
+/// With `keep` and hints kept for this block (`context.kept`), the hints are not all computed from the cells: each
+/// column's cells are compared with the kept cells, and the kept hint is copied (no change), changed in place (a few
+/// changed cells) or computed as above (many). The words are the same either way ([`crate::hints`]). The block's
+/// hints then go with the block as its candidate, when there is a place for one.
 fn compile_cells(
     setup: &NativePublicSetup,
     context: &HintContext,
     index: usize,
     cells: Arc<Vec<u16>>,
     witness: Option<&Witness>,
+    keep: bool,
 ) -> Result<ServedBlock, Error> {
+    let kept = keep.then_some(&context.kept);
     let start = Instant::now();
     let p = setup.profile();
     let (rows, d) = (p.rows(), p.packing().d());
-    let hints = (0..d)
-        .into_par_iter()
-        .map(|col| {
-            if let Some(witness) = witness {
-                witness.note();
+    let whole = |col: usize| {
+        let coeffs: Vec<Vec<u64>> = cells[col * rows..(col + 1) * rows]
+            .chunks_exact(d)
+            .map(|poly| poly.iter().map(|&x| u64::from(x)).collect())
+            .collect();
+        context.lift.public_dot(&context.polys, &coeffs)
+    };
+    let base = kept
+        .and_then(|kept| kept.base(index))
+        .filter(|(old, columns)| old.len() == cells.len() && columns.len() == d);
+    let hints = match &base {
+        Some((old, columns)) => {
+            let (polys, mask) = (setup.query_masks(), p.packing().q() - 1);
+            let recomputed = AtomicUsize::new(0);
+            let hints = (0..d)
+                .into_par_iter()
+                .map(|col| {
+                    if let Some(witness) = witness {
+                        witness.note();
+                    }
+                    let (before, after) = (
+                        &old[col * rows..(col + 1) * rows],
+                        &cells[col * rows..(col + 1) * rows],
+                    );
+                    let mut hint = columns[col].clone();
+                    if Arc::ptr_eq(old, &cells) || before == after {
+                        return Ok(hint);
+                    }
+                    match crate::hints::change_column(&mut hint, before, after, polys, mask) {
+                        Some(()) => Ok(hint),
+                        None => {
+                            recomputed.fetch_add(1, Ordering::Relaxed);
+                            whole(col)
+                        }
+                    }
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(failed)?;
+            if let Some(kept) = kept {
+                kept.count(true, recomputed.into_inner());
             }
-            let coeffs: Vec<Vec<u64>> = cells[col * rows..(col + 1) * rows]
-                .chunks_exact(d)
-                .map(|poly| poly.iter().map(|&x| u64::from(x)).collect())
-                .collect();
-            context.lift.public_dot(&context.polys, &coeffs)
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(failed)?;
+            hints
+        }
+        None => {
+            let hints = (0..d)
+                .into_par_iter()
+                .map(|col| {
+                    if let Some(witness) = witness {
+                        witness.note();
+                    }
+                    whole(col)
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(failed)?;
+            if let Some(kept) = kept {
+                kept.count(false, 0);
+            }
+            hints
+        }
+    };
+    drop(base);
     let hints_time = start.elapsed();
     let pack_start = Instant::now();
     let pre = NativePreprocessed::build_two_mask(setup.packing_setup(), &hints).map_err(failed)?;
     let packing = pack_start.elapsed();
     let masks = published_masks_of(setup, &pre)?;
+    let candidate = kept.and_then(|kept| kept.candidate(hints));
     Ok(ServedBlock {
         index,
         rows,
@@ -2180,6 +2399,7 @@ fn compile_cells(
             packing,
             total: start.elapsed(),
         },
+        hints: Mutex::new(candidate),
     })
 }
 
