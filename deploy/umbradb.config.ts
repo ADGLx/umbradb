@@ -8,11 +8,14 @@ import {
   CORE_CHAIN_EVENTS,
   CORE_CONTRACT_LOGS,
   CORE_CONTRACT_STATES,
+  CORE_CONTRACT_TX_STATES,
   CORE_DUST_GENERATIONS,
   CORE_DUST_SPENDS,
   CORE_LEDGER_PARAMETERS,
   CORE_LEDGER_STATE,
+  CORE_TX_IDENTIFIERS,
   CORE_TX_RESULTS,
+  CORE_UNSHIELDED,
   coreEntry,
   defineConfig,
   defineModule,
@@ -20,6 +23,9 @@ import {
   HOLDINGS_OZ_CFT,
   HOLDINGS_PASSPORT,
   HOLDINGS_REST_API,
+  MOD_CHAIN,
+  MOD_CONTRACTS,
+  MOD_UNSHIELDED,
   TOKEN_METADATA,
   TOKEN_METADATA_API,
 } from "umbradb";
@@ -88,7 +94,7 @@ const holdingsEntries =
       ];
 
 // Private shielded and Dust sync (PIR). A database restored from a snapshot whose source ran these ten modules has
-// them in its history (Preprod's, from 3649208). The host does not run them: with no entry here they stop at the
+// them in its history (the host's three, from genesis). The host does not run them: with no entry here they stop at the
 // snapshot's height. The build still loads every module a database's history names, stopped or not, and the real
 // mod-shielded and mod-dust then load the native IPIR+SP add-on, which the host does not build. config.json's
 // <network>.listPir gives the build stand-ins instead: the same ids, the version the snapshot recorded, no settings,
@@ -122,6 +128,9 @@ const pirStandIns =
     : [];
 
 export const modules = [
+  MOD_CHAIN,
+  MOD_CONTRACTS,
+  MOD_UNSHIELDED,
   TOKEN_METADATA,
   TOKEN_METADATA_API,
   ...(holdings === undefined ? [] : [CONFIDENTIAL_HOLDINGS, HOLDINGS_OZ_CFT, HOLDINGS_REST_API]),
@@ -137,13 +146,20 @@ export default defineConfig({
     coreEntry({ start: 0, config: core }),
     CORE_CHAIN_EVENTS.entry({ start: 0, config: {} }),
     CORE_BLOCK_PARSED.entry({ start: 0, config: {} }),
+    CORE_TX_IDENTIFIERS.entry({ start: 0, config: {} }),
     CORE_TX_RESULTS.entry({ start: 0, config: {} }),
     CORE_LEDGER_STATE.entry({ start: 0, config: {} }),
     CORE_CONTRACT_STATES.entry({ start: 0, config: {} }),
+    // The host's Preprod database records core-contract-tx-states from genesis; Preview's and Mainnet's do not.
+    ...(network === "preprod" ? [CORE_CONTRACT_TX_STATES.entry({ start: 0, config: {} })] : []),
     CORE_CONTRACT_LOGS.entry({ start: 0, config: {} }),
     CORE_DUST_SPENDS.entry({ start: 0, config: {} }),
     CORE_DUST_GENERATIONS.entry({ start: 0, config: {} }),
     CORE_LEDGER_PARAMETERS.entry({ start: 0, config: {} }),
+    CORE_UNSHIELDED.entry({ start: 0, config: {} }),
+    MOD_CHAIN.entry({ start: 0, config: {} }),
+    MOD_CONTRACTS.entry({ start: 0, config: {} }),
+    MOD_UNSHIELDED.entry({ start: 0, config: {} }),
     TOKEN_METADATA.entry({ start: 0, config: {} }),
     TOKEN_METADATA_API.entry({ start: 0, config: {} }),
     ...holdingsEntries,
