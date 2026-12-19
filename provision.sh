@@ -2,8 +2,9 @@
 # shellcheck disable=SC2029 # ssh commands expand on the laptop on purpose: they hold only fixed values.
 # Prepares the umbradb host for deploy.sh: PostgreSQL 18 on /mnt/data with a database per network, the umbradb user
 # and role, its settings (~umbradb/config.json, from deploy/config.json when missing), Node.js, the
-# umbradb@ systemd unit and the token explorer's, and nginx + Let's Encrypt on $DOMAIN. Run it once, and again after changing any of these: it
-# is idempotent, never overwrites the settings and never upgrades installed packages.
+# umbradb@ systemd unit and the token explorer's, and nginx + Let's Encrypt on $DOMAIN and <network>.$API_DOMAIN. Run
+# it once, and again after changing any of these: it is idempotent, never overwrites the settings and never upgrades
+# installed packages.
 #
 #   CERTBOT_EMAIL=... ./provision.sh    (the email is optional: Let's Encrypt's expiry notices)
 set -euo pipefail
@@ -170,19 +171,18 @@ WantedBy=multi-user.target
 EOF
   install -d -o umbradb -g umbradb "$APP/explorer"
 
-  log "nginx and certificate for ${SITE_NAMES[*]}"
+  log "nginx and certificates for ${SITE_NAMES[*]} ${API_NAMES[*]}"
   install -d /var/www/certbot
   rm -f /etc/nginx/sites-enabled/default
   write_nginx
-  if ! cert_covers_site; then
-    local account=(--register-unsafely-without-email) names=() name
-    [[ -n $email ]] && account=(--email "$email")
-    for name in "${SITE_NAMES[@]}"; do names+=(-d "$name"); done
-    # --expand: adds the names missing from an existing certificate.
-    certbot certonly --webroot -w /var/www/certbot --cert-name "$DOMAIN" --expand "${names[@]}" \
-      --non-interactive --agree-tos "${account[@]}" --deploy-hook 'systemctl reload nginx' \
-      || die "certbot failed: do all of ${SITE_NAMES[*]} point here, and is port 80 open (GCP firewall)?"
+  write_nginx_api
+  if ! cert_covers "$DOMAIN" "${SITE_NAMES[@]}"; then
+    issue_cert "$DOMAIN" "$email" "${SITE_NAMES[@]}"
     write_nginx
+  fi
+  if ! cert_covers umbradb-api "${API_NAMES[@]}"; then
+    issue_cert umbradb-api "$email" "${API_NAMES[@]}"
+    write_nginx_api
   fi
 
   log "provisioned: now ./deploy.sh"
@@ -190,13 +190,28 @@ EOF
 
 # The site's names: $DOMAIN, and <network>.$DOMAIN, which opens the token explorer on that network.
 SITE_NAMES=("$DOMAIN" "${NETWORKS[@]/%/.$DOMAIN}")
+# Each network's module API on a name of its own.
+API_NAMES=("${NETWORKS[@]/%/.$API_DOMAIN}")
 
-# Whether the certificate names every one of SITE_NAMES.
-cert_covers_site() {
-  local cert=/etc/letsencrypt/live/$DOMAIN/cert.pem names name
+# cert_covers <cert name> <name>...: whether that certificate names every one of the names.
+cert_covers() {
+  local cert=/etc/letsencrypt/live/$1/cert.pem names name
+  shift
   [[ -f $cert ]] || return 1
   names=$(openssl x509 -in "$cert" -noout -ext subjectAltName)
-  for name in "${SITE_NAMES[@]}"; do [[ $names == *"DNS:$name"* ]] || return 1; done
+  for name in "$@"; do [[ $names == *"DNS:$name"* ]] || return 1; done
+}
+
+# issue_cert <cert name> <email> <name>...: the certificate by the ACME webroot; --expand adds the names an existing
+# certificate lacks.
+issue_cert() {
+  local cert_name=$1 email=$2 account=(--register-unsafely-without-email) names=() name
+  shift 2
+  [[ -n $email ]] && account=(--email "$email")
+  for name in "$@"; do names+=(-d "$name"); done
+  certbot certonly --webroot -w /var/www/certbot --cert-name "$cert_name" --expand "${names[@]}" \
+    --non-interactive --agree-tos "${account[@]}" --deploy-hook 'systemctl reload nginx' \
+    || die "certbot failed: do all of $* point here, and is port 80 open (GCP firewall)?"
 }
 
 # The site: HTTP for the ACME challenge (and a redirect once there is a certificate), HTTPS with the token explorer at
@@ -270,6 +285,65 @@ EOF
   for temp in body proxy fastcgi scgi uwsgi; do install -d -o www-data -g root -m 0700 "/var/lib/nginx/$temp"; done
   nginx -t -q
   systemctl enable -q nginx
+  systemctl reload-or-restart nginx
+}
+
+# The API names: HTTP for the ACME challenge (and a redirect once there is a certificate), HTTPS for each network's
+# module API at the root of <network>.$API_DOMAIN, WebSocket upgrades passed through. The API sends no pings, so a
+# quiet socket is held for an hour. The admin endpoints are not reachable here.
+# shellcheck disable=SC2016 # nginx's variables, in single quotes
+write_nginx_api() {
+  local cert=/etc/letsencrypt/live/umbradb-api net i
+  {
+    cat <<'EOF'
+map $http_upgrade $umbradb_connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+EOF
+    cat <<EOF
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${API_NAMES[*]};
+    location /.well-known/acme-challenge/ { root /var/www/certbot; }
+EOF
+    if [[ -f $cert/fullchain.pem ]]; then
+      echo '    location / { return 301 https://$host$request_uri; }'
+      echo '}'
+      for net in "${NETWORKS[@]}"; do
+        i=$(index_of "$net")
+        cat <<EOF
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name $net.$API_DOMAIN;
+    ssl_certificate $cert/fullchain.pem;
+    ssl_certificate_key $cert/privkey.pem;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host \$host;
+    proxy_set_header Upgrade \$http_upgrade;
+    proxy_set_header Connection \$umbradb_connection_upgrade;
+    proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto \$scheme;
+    proxy_read_timeout 1h;
+    proxy_send_timeout 1h;
+
+    location / { proxy_pass http://127.0.0.1:809$i; }
+}
+EOF
+      done
+    else
+      echo '    location / { return 404; }'
+      echo '}'
+    fi
+  } | put /etc/nginx/sites-available/umbradb-api 0644 root:root || true
+  ln -sf /etc/nginx/sites-available/umbradb-api /etc/nginx/sites-enabled/umbradb-api
+  nginx -t -q
   systemctl reload-or-restart nginx
 }
 
