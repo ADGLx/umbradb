@@ -6,8 +6,26 @@
   "packageRules": [
     {
       "description": "The IPIR+SP workspace keeps upstream's pins and lock (native/ipir-sp/vendor/ORIGIN.md); they move only with a new copy of upstream",
-      "matchFileNames": ["native/ipir-sp/**"],
+      "matchFileNames": [
+        "native/ipir-sp/**"
+      ],
       "enabled": false
+    },
+    {
+      "description": "effect stays on 3.x: @midnightntwrk/wallet-sdk-abstractions, the only reason it is installed, depends on effect ^3",
+      "matchPackageNames": [
+        "effect"
+      ],
+      "allowedVersions": "<4",
+      "minimumReleaseAge": "14 days"
+    },
+    {
+      "description": "TypeScript 7 has no compiler API (umbradb config check calls ts.createProgram) and typedoc supports up to 6.0",
+      "matchPackageNames": [
+        "typescript"
+      ],
+      "allowedVersions": "<7",
+      "minimumReleaseAge": "14 days"
     }
   ]
 }

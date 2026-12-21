@@ -62,8 +62,8 @@
   "dependencies": {
     "@electric-sql/pglite": "0.5.10",
     "@scure/base": "2.4.0",
-    "ox": "^1.9.1",
-    "postgres": "^3.4.9",
+    "ox": "^1.9.3",
+    "postgres": "^4.2.0",
     "typescript": "^5.9.0",
     "ws": "8.23.0",
     "zod": "^4.6.7"
@@ -78,18 +78,18 @@
   },
   "devDependencies": {
     "@electric-sql/pglite-tools": "0.4.10",
-    "@midnightntwrk/wallet-sdk-abstractions": "3.0.0-canary.20260716150734-e744d99",
-    "@testcontainers/postgresql": "^12.0.4",
-    "@types/node": "^26.1.1",
+    "@midnightntwrk/wallet-sdk-abstractions": "3.0.0",
+    "@testcontainers/postgresql": "12.2.2",
+    "@types/node": "26.6.11",
     "@types/ws": "8.18.2",
-    "@vitest/coverage-v8": "^4.1.12",
+    "@vitest/coverage-v8": "4.1.12",
     "ajv": "8.18.0",
-    "effect": "3.22.1",
+    "effect": "3.22.6",
     "esbuild": "0.28.2",
-    "fast-check": "^4.9.0",
-    "tinybench": "^2.9.0",
-    "tsx": "^4.23.1",
-    "typedoc": "^0.28.0",
-    "vitest": "^4.1.12"
+    "fast-check": "4.11.0",
+    "tinybench": "2.9.0",
+    "tsx": "4.23.15",
+    "typedoc": "0.28.20",
+    "vitest": "4.1.12"
   }
 }

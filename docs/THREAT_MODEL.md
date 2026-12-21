@@ -315,7 +315,7 @@ The current defaults are:
 - **PostgreSQL:** the database's parts, `ssl` passed to the driver explicitly: `require` unless the host is loopback
   or a socket directory, where it is `disable` (`src/config/database.ts:66`, `src/db/postgres.ts:245`,
   `src/config/database-parts.ts:72`).
-  The lockfile pins `postgres` 3.4.9 (`package-lock.json:3377`).
+  The lockfile pins `postgres` 4.2.0.
 - **API reads:** a default 30-second PostgreSQL statement and idle timeout; PGlite validates the option but does
   not apply it (`src/config/core-settings.ts:171`, `src/db/postgres.ts:369`, `src/db/pglite.ts:307`).
 - **Development features:** opt-in defaults to false; PGlite requires it

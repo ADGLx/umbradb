@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # UmbraDB's container image for TEE deployment (deploy/veritee/README.md). One image holds both UmbraDB and
 # PostgreSQL 18, because a Veritee application disk embeds a single application image: the deployment runs it twice,
 # as the database and as UmbraDB. The configuration is baked in and reads its settings from the environment
