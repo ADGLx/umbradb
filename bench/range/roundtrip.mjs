@@ -10,7 +10,8 @@ import { oneLine } from "./lines.mjs";
 oneLine("roundtrip.mjs");
 const [build, database] = process.argv.slice(2);
 const require = createRequire(`${build}/package.json`);
-const postgres = require("postgres");
+// The build's own `postgres` client, whose CommonJS export is its module: the client is its `default`.
+const postgres = require("postgres").default;
 const { parameterText } = await import(`${build}/dist/deterministic-postgresql/index.js`);
 const sql = postgres({ host: process.env.BENCH_PG_HOST, port: Number(process.env.BENCH_PG_PORT ?? 5432), user: "postgres", password: process.env.PGPASSWORD, database, max: 1, prepare: true, fetch_types: false });
 const N = Number(process.env.REPEAT ?? 3000);
