@@ -17,7 +17,8 @@
  * (e.g. a file filter for a scoped local run).
  *
  * Sharded runs (CI): `--shard=<i>/<n>` runs one slice and writes a blob report, skipping the coverage floors and the
- * reconciliation; `--merge-reports` merges the blobs, then checks floors and reconciles like a whole run.
+ * reconciliation; `--merge-reports` merges the blobs, then checks floors and reconciles like a whole run. Both name the
+ * blob directory, `.vitest-reports/`, which the workflow uploads and downloads, rather than vitest's default for it.
  *
  * vitest runs under a deadline, `UMBRADB_CONFORMANCE_DEADLINE_MS` (default 60 minutes; a loaded full run takes about
  * 13). A test worker can hang where no test timeout reaches it — V8 stuck in its fatal path while freeing WebAssembly, a
@@ -36,7 +37,9 @@ import { existsSync } from "node:fs";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const reportPath = resolve(repoRoot, ".conformance-report.json");
 const checker = resolve(repoRoot, "test/integration/check-required-tests.ts");
-const forwarded = process.argv.slice(2);
+const BLOB_DIRECTORY = ".vitest-reports";
+// A bare `--merge-reports` reads the blob directory; `--merge-reports=<dir>` is forwarded as given.
+const forwarded = process.argv.slice(2).map((arg) => (arg === "--merge-reports" ? `--merge-reports=${BLOB_DIRECTORY}` : arg));
 
 const forwards = (flag) => forwarded.some((arg) => arg === flag || arg.startsWith(`${flag}=`));
 const shard = forwards("--shard");
@@ -51,8 +54,15 @@ const env = { ...process.env };
 // tier — make sure the live gate is unset so nothing self-skips behind it.
 delete env.UMBRADB_LIVE_PREPROD;
 
+/** The shard `--shard=<i>/<n>` or `--shard <i>/<n>` names, as `<i>-<n>`. */
+function shardName() {
+  const at = forwarded.findIndex((arg) => arg === "--shard" || arg.startsWith("--shard="));
+  const value = forwarded[at] === "--shard" ? forwarded[at + 1] : forwarded[at].slice("--shard=".length);
+  return String(value).replace("/", "-");
+}
+
 const reporters = shard
-  ? ["--reporter=default", "--reporter=blob"]
+  ? ["--reporter=default", "--reporter=blob", `--outputFile.blob=${BLOB_DIRECTORY}/blob-${shardName()}.json`]
   : ["--reporter=default", "--reporter=json", `--outputFile=${reportPath}`];
 
 // Both children run on this Node binary directly, never through a shell: `npx` is a `.cmd` shim on
