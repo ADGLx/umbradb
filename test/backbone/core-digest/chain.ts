@@ -39,7 +39,7 @@ export function blockAt(h: bigint): BlockContext {
     items: new Map(),
     settings: {},
     active: () => true,
-    continues: false,
+    refetch: true,
   };
 }
 

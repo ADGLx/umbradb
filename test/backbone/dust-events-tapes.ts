@@ -62,7 +62,7 @@ function erasWatcher(seen: { runs: readonly LedgerRun[]; eraStart: bigint | unde
     migrations: [],
     points: {
       async "on-compute"(_p, b, read) {
-        if (!b.continues || eras === undefined) eras = await LedgerEras.read(read);
+        if (b.refetch || eras === undefined) eras = await LedgerEras.read(read);
         eras.observe(b.height, ledgerVersionOf(b) as LedgerName);
         seen.runs = eras.runs;
         seen.eraStart = eras.currentEraStart();

@@ -255,7 +255,7 @@ function afterModule(log: string[]): ModuleDeclaration {
     migrations: [{ id: "001", sql: "CREATE TABLE d.rows (height bigint PRIMARY KEY)" }],
     points: {
       async "on-after-db-write"(_p, b) {
-        log.push(`d on-after-db-write@${b.height} ${String(b.continues)}`);
+        log.push(`d on-after-db-write@${b.height} ${String(!b.refetch)}`);
       },
     },
   };

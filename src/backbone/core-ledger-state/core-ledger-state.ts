@@ -77,7 +77,7 @@
  * another module may change, also while the writes go on. At the next block's `on-compute` it takes the state at h − 1,
  * the parent time and the keys the block releases from there, and sends none of those reads (up to three: a block that
  * releases nothing, as while a retention window fills, sent no key read anyway), when two things hold: the block
- * context says the block before continues into it (`b.continues`: its `COMMIT` answered in this run of processing, with
+ * context says the block before continues into it (`b.refetch` false: its `COMMIT` answered in this run of processing, with
  * no failure since, and the writer still has the database session that committed it, so no other writer can have
  * changed a row since), and the block kept is the one at h − 1. Otherwise it reads them, as at a run's first height (a
  * start, any retry, a replaced writer's session), for a height made again (the block kept is that height's own), and
@@ -89,7 +89,7 @@
  * before at every block never sent. They are kept by height: a row missing there stays missing, only a key the block
  * releases must be stored, and a later block that releases a missing one reads the keys it releases, so a damaged
  * `states` table fails at the block it failed at before. What is kept is what the block's rows hold in its transaction,
- * and a transaction that did not commit makes the next block's `continues` false, so nothing kept is taken from a block
+ * and a transaction that did not commit makes the next block's `refetch` true, so nothing kept is taken from a block
  * that was rolled back. With the option `checkKept` (the tests and the replays of recorded chains) each value taken
  * from memory is also read and compared, and at every block every key kept of the window after the block before,
  * missing and extra heights included; a difference fails `on-compute`, naming the height, the field and both values.
@@ -157,7 +157,7 @@
  * **The keys found stored** ({@link knownKeysOf}, `./stored-keys.ts`). For each process context, the keys the
  * computation's `missing` read found stored, from one settle to the next, so that a block's references are asked about
  * only when no earlier settle found them stored. They are used only while each block continues the one before
- * (`b.continues`): a block whose context says otherwise empties them at `on-compute`, before it is handed over (a
+ * (`b.refetch` false): a block whose context says otherwise empties them at `on-compute`, before it is handed over (a
  * process's first block, a block made again after a failure, the block after a `COMMIT` whose answer was lost). Every
  * key a run deletes leaves them before the net write, and they are emptied when a settle throws, before the error
  * goes on. At most 500,000 keys: a key that would pass that empties them first.
@@ -524,11 +524,11 @@ const KEPT = new WeakMap<ProcessContext, KeptBlock>();
 const WINDOW = new WeakMap<ProcessContext, { readonly height: bigint; readonly keys: Map<bigint, Uint8Array> }>();
 
 /**
- * What `p` kept of the block before `b`: when `b` continues it (`b.continues`) and it is the block at h − 1; null
+ * What `p` kept of the block before `b`: when `b` continues it (`b.refetch` false) and it is the block at h − 1; null
  * otherwise, and `b` reads the database.
  */
 function keptBefore(p: ProcessContext, b: BlockContext): KeptBlock | null {
-  const kept = b.continues ? KEPT.get(p) : undefined;
+  const kept = b.refetch ? undefined : KEPT.get(p);
   return kept !== undefined && kept.height === b.height - 1n ? kept : null;
 }
 
@@ -794,7 +794,7 @@ export async function applyBlock(
   const interval = ledgerRootIntervalOf(latestBuildCoreEntry(configOf(p))?.settings as Readonly<Record<string, unknown>> | undefined);
   const appliedBlock = { height: b.height, specVersion: header.specVersion, ledger };
   source.rootsChecked?.((height) => rootCheckedByHeight(height, interval));
-  const nodeRoot = rootChecked(b.height, checks.contextOf(appliedBlock, interval, b.continues))
+  const nodeRoot = rootChecked(b.height, checks.contextOf(appliedBlock, interval, !b.refetch))
     ? source.ledgerStateRoot({ height: b.height, hash: b.hash, parentHash: b.parentHash })
     : null;
   nodeRoot?.catch(() => undefined);
@@ -1016,8 +1016,8 @@ export async function computeBlock(
   traceAdd("applyMs", performance.now() - applyFrom);
   traceMark("tx", applied.output.results.length);
   const collectFrom = performance.now();
-  knownKeysOf(p).begin(b.continues);
-  countsCopyOf(p)?.begin(b.continues || options.copyFault === "kept-after-failure");
+  knownKeysOf(p).begin(!b.refetch);
+  countsCopyOf(p)?.begin(!b.refetch || options.copyFault === "kept-after-failure");
   handOver(p, b.height, applied.batch, options);
   traceAdd("collectMs", performance.now() - collectFrom);
   return { applied };

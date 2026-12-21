@@ -41,7 +41,7 @@ function handle(height: bigint | null, rows: Record<string, unknown>[] = []): Sc
 }
 
 const block = (height: bigint): BlockContext =>
-  ({ height, hash: new Uint8Array(32), parentHash: new Uint8Array(32), items: new Map(), settings: {}, active: () => true, continues: true }) as BlockContext;
+  ({ height, hash: new Uint8Array(32), parentHash: new Uint8Array(32), items: new Map(), settings: {}, active: () => true, refetch: false }) as BlockContext;
 
 describe("core-ledger-parameters' points used out of order", () => {
   it("refuses a process context its on-start-db did not see", async () => {
@@ -88,7 +88,7 @@ describe.each(BACKENDS)("the fee prices a block's are compared with, on $name", 
 
   /** Block `height` of the chain, its `ledger-state` item in place, continuing the block before or not. */
   const chainBlock = (height: bigint, continues: boolean): BlockContext =>
-    ({ ...block(height), items: new Map([[LEDGER_STATE_ITEM, (chain[Number(height)] as ChainBlock).item]]), continues }) as BlockContext;
+    ({ ...block(height), items: new Map([[LEDGER_STATE_ITEM, (chain[Number(height)] as ChainBlock).item]]), refetch: !continues }) as BlockContext;
   const feePrices = (height: bigint): string => Buffer.from(parametersOf(chainBlock(height, true)).feePrices).toString("hex");
   const answerOf = (height: bigint) => parametersOf(chainBlock(height, true)).answer;
 

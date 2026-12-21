@@ -28,11 +28,11 @@
  * The way a module holds it, at `on-compute` (which reads at h − 1):
  *
  * ```ts
- * if (!b.continues || eras === undefined) eras = await LedgerEras.read(read);
+ * if (b.refetch || eras === undefined) eras = await LedgerEras.read(read);
  * eras.observe(b.height, ledgerOf(b));
  * ```
  *
- * `continues` is false at the first height of a start or a retry, so what was kept from a block that did not commit is
+ * `refetch` is true at the first height of a start or a retry, so what was kept from a block that did not commit is
  * read again from the database.
  *
  * **A database that starts mid-chain** stores blocks from its first height S only: the first run then starts at S,

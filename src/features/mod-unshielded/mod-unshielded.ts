@@ -141,7 +141,7 @@ const ERAS = new WeakMap<ProcessContext, LedgerEras>();
 /** The first height of block `b`'s Dust era: read before the block may be stored, so the block's version is observed. */
 async function blockEraStart(p: ProcessContext, b: BlockContext, w: BlockWriteHandle): Promise<bigint> {
   let eras = ERAS.get(p);
-  if (!b.continues || eras === undefined) {
+  if (b.refetch || eras === undefined) {
     eras = await LedgerEras.read(w, b.height - 1n);
     ERAS.set(p, eras);
   }

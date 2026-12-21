@@ -702,7 +702,7 @@ commit; a key missing from the set costs one read. So the set is used only while
 | Event | The set | Why |
 |---|---|---|
 | A run deletes a key | the key leaves it, in step 10, before the net write | the net write's `DELETE` is the only statement that deletes rows of `nodes` |
-| A block whose context says the block before does not continue into it (`b.continues` false): a process's first block, every block made again after a failure (a rollback, a lost connection, a `COMMIT` that did not land), the block after a `COMMIT` whose answer was lost, a block on another writer's session than the one that committed the block before | emptied at the block's `on-compute`, before it is handed over | nothing the set learned is known to hold: the block before may have rolled back, or another writer may have held the database in between (below) |
+| A block whose context says the block before does not continue into it (`b.refetch` true): a process's first block, every block made again after a failure (a rollback, a lost connection, a `COMMIT` that did not land), the block after a `COMMIT` whose answer was lost, a block on another writer's session than the one that committed the block before | emptied at the block's `on-compute`, before it is handed over | nothing the set learned is known to hold: the block before may have rolled back, or another writer may have held the database in between (below) |
 | `on-settle` throws (a check, a refusal with restarts off, a failed read or write) | emptied before the error goes on | nothing a failed settle learned is kept; the block made again does not continue either |
 | The process restarts | a new process context: empty | the set is the context's |
 | A restore | the process after it starts empty | `umbradb restore` loads an empty database that no process holds (`src/backup/restore.ts`) |
@@ -715,7 +715,7 @@ commit; a key missing from the set costs one read. So the set is used only while
 **Another writer.** A `COMMIT` whose answer was lost is decided by the cursor read after the reconnection, and a
 cursor at h with h's hash is taken as h committed (section 5.4). Another process may have committed h in between: one
 that took the writer lock while this process was away, with a configuration that sweeps at h, and deleted keys this
-process's set holds, then released the lock. The block after h does not continue (the engine sets `continues` only
+process's set holds, then released the lock. The block after h does not continue (the engine sets `refetch` false only
 after a `COMMIT` answered in the same run of the loop), so the set is emptied before it is used, and a reference to a
 key the other writer deleted halts with `missing-reference`, as it would without the set.
 
@@ -789,7 +789,7 @@ count. So the computation is right only while the copy is exact, which the updat
 |---|---|---|
 | A run deletes a key | the key leaves (counts and list), at the update | `counts-copy.test.ts` (by hand; generated histories) |
 | A node's child list replaced | the new list | `counts-copy.test.ts`; `ledger-refcount-copy.test.ts`, verifying, on the extended fixture's rewrites |
-| A block whose context says the block before does not continue into it (`b.continues` false), as in section 5.6 | emptied at the block's `on-compute`, before it is handed over | `stored-keys.test.ts`: through the callbacks; a rollback after the settle, with its negative control (`kept-after-failure`: verifying, `copy-mismatch`; not, a node deleted a block early); through the process, verifying, a lost connection at the net write and a lost `COMMIT` both ways; `ledger-refcount-copy.test.ts`, on PostgreSQL, the writer's session replaced between two blocks by another writer, and its control (a loop that says every block continues: the copy is used) |
+| A block whose context says the block before does not continue into it (`b.refetch` true), as in section 5.6 | emptied at the block's `on-compute`, before it is handed over | `stored-keys.test.ts`: through the callbacks; a rollback after the settle, with its negative control (`kept-after-failure`: verifying, `copy-mismatch`; not, a node deleted a block early); through the process, verifying, a lost connection at the net write and a lost `COMMIT` both ways; `ledger-refcount-copy.test.ts`, on PostgreSQL, the writer's session replaced between two blocks by another writer, and its control (a loop that says every block continues: the copy is used) |
 | `on-settle` throws (a check, a refusal with restarts off, a failed read or write) | emptied before the error goes on | `stored-keys.test.ts` |
 | The process restarts; a restore | a new process context: empty | `ledger-refcount-copy.test.ts` (a verifying run stopped and started again) |
 | `sweep` off, then on; a conversion or upgrade block; a worker restart after a refused eviction | nothing: only net writes change counts and lists, and the copy follows each | `stored-keys.test.ts` (the restart); the generated histories of `counts-copy.test.ts` (`sweep` drawn per block) |

@@ -274,8 +274,8 @@ export class CountsCopy {
   }
 
   /**
-   * A block's `on-compute`, before it is handed over: `continues`, its context's. When the block before does not
-   * continue into it, the copy is emptied, and the settle that follows starts afresh.
+   * A block's `on-compute`, before it is handed over: `continues`, the negation of its context's `refetch`. When the
+   * block before does not continue into it, the copy is emptied, and the settle that follows starts afresh.
    */
   begin(continues: boolean): void {
     if (continues) return;

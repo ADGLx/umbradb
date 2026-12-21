@@ -183,7 +183,7 @@ describe("mod-unshielded's messages of a block", () => {
     // The stored first coins are read from the block's own era, which starts at the block.
     expect(eraStarts).toEqual([10n]);
     // A block without changes is still observed, so the next block continues the held eras without a gap.
-    const next = (height: number, changes: UnshieldedBlockChange[]) => ({ ...block(height, "v9"), items: new Map([...block(height, "v9").items, ["unshielded-changes", changes]]), continues: true });
+    const next = (height: number, changes: UnshieldedBlockChange[]) => ({ ...block(height, "v9"), items: new Map([...block(height, "v9").items, ["unshielded-changes", changes]]), refetch: false });
     await MOD_UNSHIELDED.points["on-db-write"]?.(p, next(11, []), w as never, topics as never);
     await MOD_UNSHIELDED.points["on-db-write"]?.(p, next(12, [stored]), w as never, topics as never);
     expect(eraStarts).toEqual([10n, 10n]);

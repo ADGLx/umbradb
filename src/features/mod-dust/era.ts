@@ -57,7 +57,7 @@ export class HeldEras implements EraSource {
   #eras: LedgerEras | undefined;
 
   async compute(b: BlockContext, read: ReadHandle): Promise<void> {
-    if (!b.continues || this.#eras === undefined) this.#eras = await LedgerEras.read(read);
+    if (b.refetch || this.#eras === undefined) this.#eras = await LedgerEras.read(read);
     this.#eras.observe(b.height, ledgerVersionOf(b) as LedgerName);
   }
 

@@ -54,16 +54,16 @@
  * **The block context** of each callback holds the block's height, hash and parent hash, the `block` items published
  * before the callback started (`./block-context.ts`: a callback's puts are published when it completes), the calling
  * module's settings for the revision covering h, and whether a module's entry is active at h. At `on-after-db-write` it
- * holds no items. Its `continues` is true from `on-compute` to `on-after-db-write` when the `COMMIT` of h − 1 answered in
+ * holds no items. Its `refetch` is false from `on-compute` to `on-after-db-write` when the `COMMIT` of h − 1 answered in
  * the same run of the loop ({@link FinalizedLoop.run}), so no failure, retry or restart came between, and the writer's
  * session that committed it is the one the writer has when the context is made (`Database.writerSession`; at
  * `on-compute` and `on-after-db-write` once the callback's read is open), so no other writer can have held the writer
- * lock since; false at a run's first height, for a held height processed again and the height after one whose `COMMIT`
+ * lock since; true at a run's first height, for a held height processed again and the height after one whose `COMMIT`
  * lost its answer, at the re-delivery, from the first context made after the writer's session was replaced (to the end
- * of the height), and always at `on-fetch` and `on-parse`. A height some of whose callbacks were told true must commit
+ * of the height), and always at `on-fetch` and `on-parse`. A height some of whose callbacks were told false must commit
  * on that same session: when its transaction finds another, the attempt fails before its first `on-db-write` callback
  * with `connection-lost` (retryable, `cause` `writer-session-replaced`), and the height is made again, with
- * `continues` false. A session lost after the `COMMIT` makes the later `on-after-db-write` callbacks say false.
+ * `refetch` true. A session lost after the `COMMIT` makes the later `on-after-db-write` callbacks say true.
  *
  * **The transaction's follower** ({@link LoopInput.follower}: the process's ledger worker host and topic bus) is
  * told what became of each block's transaction (`./transaction-follower.ts`): `written` once h's body ended (its
@@ -535,8 +535,8 @@ export class FinalizedLoop {
   #lastCommittedSession: number | null = null;
   /**
    * The heights' runs of this run of the loop whose block before committed in it ({@link continues}), each with the
-   * writer's session that committed it, which the writer must still have when a block context says true; a run leaves
-   * it once a context finds another session.
+   * writer's session that committed it, which the writer must still have when a block context says `refetch` false; a
+   * run leaves it once a context finds another session.
    */
   #continuing = new WeakMap<HeightRun, number>();
   /** The writer's session each height's block transaction ran on, from its start. */
@@ -546,7 +546,7 @@ export class FinalizedLoop {
    * ({@link #prepared}).
    */
   readonly #failedPreparations = new Map<bigint, BlockRef>();
-  /** The heights' runs some of whose block contexts said `continues` true, with the session that held then. */
+  /** The heights' runs some of whose block contexts said `refetch` false, with the session that held then. */
   readonly #toldContinuing = new WeakMap<HeightRun, number>();
   /** The last block this loop told the follower committed, which it does not tell again ({@link #tell}). */
   #toldCommitted: BlockRef | null = null;
@@ -801,7 +801,7 @@ export class FinalizedLoop {
   }
 
   /**
-   * `on-compute`: each callback with its block context, a read `open` opens for it, and an item sink. Its `continues`
+   * `on-compute`: each callback with its block context, a read `open` opens for it, and an item sink. Its `refetch`
    * is decided once the read is open, against the writer's session then ({@link continues}).
    */
   protected async compute(run: HeightRun, open: ReadOpener): Promise<void> {
@@ -920,7 +920,7 @@ export class FinalizedLoop {
 
   /**
    * Whether the block before `run`'s height continues into it, as the block context made now says, from `on-compute`
-   * on (`BlockContext.continues`): its `COMMIT` answered in this run of the loop, so no failure, retry or restart came
+   * on (`BlockContext.refetch` false): its `COMMIT` answered in this run of the loop, so no failure, retry or restart came
    * between, and the writer's session that committed it is the one the writer has now. False at a run's first height,
    * for a held height processed again, at the re-delivery, and from the first context made after the writer's session
    * was replaced (then for the rest of the height). Once a context said true, the height's transaction must run on that
@@ -1353,8 +1353,8 @@ export class FinalizedLoop {
 
   /**
    * The block context of `part`'s callback at the height of `run`, with `items`; `continues` says whether the block
-   * before continues into it (always false at `on-fetch` and `on-parse`, which may run before the block before
-   * committed).
+   * before continues into it, and the context's `refetch` is its negation (`continues` is always false at `on-fetch`
+   * and `on-parse`, which may run before the block before committed).
    */
   #context(
     run: HeightRun,
@@ -1374,7 +1374,7 @@ export class FinalizedLoop {
         (graph.segments.get(id) ?? []).some(
           (segment) => segment.from <= block.height && (segment.to === null || block.height <= segment.to),
         ),
-      continues,
+      refetch: !continues,
     });
   }
 

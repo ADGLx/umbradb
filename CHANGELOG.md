@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Breaking changes
 
+- A block context's `continues` is renamed `refetch`, with the opposite value (#60): `refetch` true means the module
+  must read the block before from the database again instead of what it kept in memory. A module that read
+  `!b.continues` reads `b.refetch`.
 - The module API is named by area, not by module (#55): routes are served at `/<area>/…` with the id
   `<area>.<name>`, and topics are `<area>.<name>`, so a route can move between modules without breaking its clients.
   Paths lose their `/v1`. Routes and topics declare an `area` (`defineArea`, or a standard one such as `CHAIN_AREA`),

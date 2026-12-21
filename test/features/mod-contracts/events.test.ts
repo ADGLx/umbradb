@@ -312,7 +312,7 @@ describe.each(BACKENDS)("mod-contracts' getEvents on $name", (backend) => {
         ]),
         settings: {},
         active: () => true,
-        continues: true,
+        refetch: false,
       };
       const topics = { emit: (topic: unknown, value: unknown) => topic === MOD_CONTRACTS_EVENTS && messages.push(z.encode(EventMessage, value as EventMessage) as Record<string, unknown>) };
       await MOD_CONTRACTS.points["on-db-write"]?.(context, b, {} as never, topics as never);

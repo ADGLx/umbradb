@@ -79,7 +79,7 @@ export function readEvent(event: FixtureEvent): LedgerEvent {
 export function dustBlock(height: number | bigint, events: readonly LedgerEvent[] | undefined, ledger: string, items: Record<string, unknown> = {}): BlockContext {
   const map = new Map<string, unknown>(Object.entries({ "ledger-version": ledger, ...items }));
   if (events !== undefined) map.set("ledger-events", events);
-  return Object.freeze({ ...inMemoryBlock(BigInt(height)), items: map, settings: {}, active: () => true, continues: false });
+  return Object.freeze({ ...inMemoryBlock(BigInt(height)), items: map, settings: {}, active: () => true, refetch: true });
 }
 
 /** Records the statements a write sends. */

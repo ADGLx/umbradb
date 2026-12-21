@@ -84,7 +84,7 @@ export interface COptions {
 /** Module `c` over `log` (see the module comment). */
 export function continuesModule(log: string[], options: COptions = {}): ModuleDeclaration {
   const at = (point: CPoint, b: BlockContext): void => {
-    log.push(`c ${point}@${b.height} ${String(b.continues)}`);
+    log.push(`c ${point}@${b.height} ${String(!b.refetch)}`);
     const key = `${point}@${b.height}`;
     const fault = options.faults?.get(key);
     if (fault !== undefined) {
