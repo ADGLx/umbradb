@@ -276,7 +276,7 @@ export function coreLedgerParameters(): DefinedModule<ModuleDeclaration> {
       },
       async "on-compute"(p, b, read, out) {
         const kept = keptOf(p);
-        if (!b.continues || (kept.history.through ?? -1n) !== b.height - 1n) kept.history = await historyOf(read);
+        if (b.refetch || (kept.history.through ?? -1n) !== b.height - 1n) kept.history = await historyOf(read);
         const { answer, governance, feePrices } = parametersOf(b);
         const change = kept.history.differs(b.height, governance) ? governance : null;
         const before = await feePricesBefore(p, kept, b, read);
@@ -296,7 +296,7 @@ export function coreLedgerParameters(): DefinedModule<ModuleDeclaration> {
         const kept = keptOf(p);
         const pending = kept.pending;
         kept.pending = null;
-        if (pending !== null && pending.height === b.height && b.continues && (kept.history.through ?? -1n) === b.height - 1n) {
+        if (pending !== null && pending.height === b.height && !b.refetch && (kept.history.through ?? -1n) === b.height - 1n) {
           if (pending.change !== null) kept.history.add({ height: b.height, ...pending.change });
           else kept.history.cover(b.height);
           kept.latest = pending.answer;

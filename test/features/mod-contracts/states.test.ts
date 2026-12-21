@@ -74,7 +74,7 @@ async function writeChain(db: Database): Promise<Map<bigint, StateMessage[]>> {
         items: new Map<string, unknown>([["contract-states", Object.freeze(rowsAt(height))], ...Object.entries(NO_LOGS)]),
         settings: {},
         active: () => true,
-        continues: true,
+        refetch: false,
       };
       await writeStateRows(tx, height, contractStatesItemOf(b));
       const emitted: StateMessage[] = [];

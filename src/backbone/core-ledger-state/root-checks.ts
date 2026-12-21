@@ -7,7 +7,7 @@
  * - block 0, always: its root also decides whether the genesis state already includes block 0's transactions;
  * - every height that is a multiple of the `core` entry's `ledgerRootInterval` (600 by default, about an hour of 6 s
  *   blocks; 1 checks every height, as before the setting existed);
- * - the first height of each run of processing (a start, any retry: the block context's `continues` is false), so a
+ * - the first height of each run of processing (a start, any retry: the block context's `refetch` is true), so a
  *   restart never lengthens the unchecked gap;
  * - the first block of each ledger-version change (the v8 → v9 conversion block) and of each runtime `spec_version`
  *   change, compared with the block before as this process applied it.
@@ -34,7 +34,7 @@ export const DEFAULT_LEDGER_ROOT_INTERVAL = 600;
 export interface RootCheckContext {
   /** `ledgerRootInterval`, at least 1. */
   readonly interval: number;
-  /** Whether the height is the first of a run of processing (`continues` false), or follows no block applied here. */
+  /** Whether the height is the first of a run of processing (`refetch` true), or follows no block applied here. */
   readonly first?: boolean;
   /** Whether the block's ledger differs from the block before's. */
   readonly ledgerChanged?: boolean;

@@ -361,26 +361,25 @@ Next: types §4, chain data §6 and §9, routes §7, settings §8, ready-made ta
 
 - **Arguments.** Every callback gets the process context `processContext` first (§8, §13). The block points get `block`:
   `height`, `hash`, `parentHash`, `items`, `settings` (your revision's at this height), `active(moduleId)` and
-  `continues` (below). `on-settle` gets `run` instead (below).
+  `refetch` (below). `on-settle` gets `run` instead (below).
 - **Which point for which job.** Compute in `on-compute`: it reads the state before the block, and modules there run in
   parallel. Write a block's rows in `on-db-write`, inside the block's transaction, and emit
   to your topics there: they are sent once the height commits (§7). Set up in `on-start-db`; register routes in `on-start-api`.
-- **The block before, from memory: `block.continues`.** True exactly when the block before was committed by this
-  process in the same run of processing (its `COMMIT` answered, no failure, retry or restart since) and the writer
-  still has the database session that committed it when your callback's context is made (at `on-compute` and
-  `on-after-db-write` once its read is open). That session holds the writer lock, so no other writer can have changed
-  a row since (but your own API requests may have written your `deterministic: false` tables, §7), and what your
-  module kept in memory while it processed that block is what the database holds. Then you
-  may use that memory instead of reading the block before from the database. It is false at the first height after a
-  start or a retry, for a height processed again after a failure (§12), for the height after one whose `COMMIT` lost
+- **Read the block before again: `block.refetch`.** When it is true, read the block before from the database and drop
+  what you kept of it in memory. It is false exactly when the block before was committed by this process in the same
+  run of processing (its `COMMIT` answered, no failure, retry or restart since) and the writer still has the database
+  session that committed it when your callback's context is made (at `on-compute` and `on-after-db-write` once its
+  read is open). That session holds the writer lock, so no other writer can have changed a row since (but your own
+  API requests may have written your `deterministic: false` tables, §7), and what your module kept in memory while it
+  processed that block is what the database holds: you may use that memory instead of reading the block before. It
+  is true at the first height after a start or a retry, for a height processed again after a failure (§12), for the height after one whose `COMMIT` lost
   its answer, at the re-delivery after a restart, from the first context made after the writer's session was replaced
   to the end of that block (on PostgreSQL, a connection lost while idle is replaced by the next transaction's, and
   another writer may have held the lock in between, also during the block's own callbacks or after its `COMMIT`; on
   PGlite the session lasts as long as the process), and always at `on-fetch` and `on-parse`, which may run before the
-  block before committed. If the writer's session is replaced after some of your callbacks were told true, the block
+  block before committed. If the writer's session is replaced after some of your callbacks were told false, the block
   is not written on the new session: that attempt fails as a lost connection does (retryable), and the block is made
-  again with `continues` false. It may be false at any block: read the block before from the database then, and drop
-  what you kept.
+  again with `refetch` true. It may be true at any block.
 - **`on-settle`.** `"on-settle"(processContext, run, writer)` gets `run`, `{ first, last }`: heights, `bigint`s as
   `block.height` is, both included, `first <= last`. UmbraDB calls it inside the transaction that holds the run's last
   block, after every module's `on-db-write` of that block and before the `COMMIT`, in `on-db-write`'s order. `writer`
@@ -1603,7 +1602,7 @@ stored rows (`TreeRows`), its hash, its own id and the name, which stay in the s
 
 - **It serves the current ledger era only.** It requires the `block` item `ledger-version` and keeps the ledger eras
   at `on-compute` (`src/backbone/core-block-commit/ledger-eras.ts`, imported by its path, as `token-metadata` imports
-  `cursorHeight`): read again when `continues` is false, then told the block's version. Its files begin at the era's
+  `cursorHeight`): read again when `refetch` is true, then told the block's version. Its files begin at the era's
   first block, which its manifests name (`eraFirstHeight`), with the Dust parameters in force; before ledger 9 it
   serves nothing, and a new era starts it again in a folder of its own
   ([docs/private-sync/dust/era.md](private-sync/dust/era.md), [operator-guide.md](operator-guide.md#private-dust-sync-mod-dust)).

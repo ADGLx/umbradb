@@ -52,7 +52,7 @@ function block(height: bigint, items: Record<string, unknown> = {}): BlockContex
     })),
     settings: {},
     active: () => true,
-    continues: false,
+    refetch: true,
   };
 }
 
@@ -241,7 +241,7 @@ describe("core-ledger-state's parts", () => {
         rootMatched: (height) => void told.push(height),
       },
     });
-    const continuing = (height: bigint, items: Record<string, unknown> = {}) => ({ ...block(height, items), continues: height !== 8n });
+    const continuing = (height: bigint, items: Record<string, unknown> = {}) => ({ ...block(height, items), refetch: height === 8n });
     for (const h of [8n, 9n, 10n, 11n]) await applyBlock(p, continuing(h), reading([{ ms: 1n }]));
     // 8 is the run's first height, 10 a multiple of the interval; 9 and 11 are neither.
     expect(asked).toEqual([8n, 10n]);

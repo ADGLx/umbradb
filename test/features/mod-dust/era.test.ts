@@ -61,7 +61,7 @@ function blocksRead(low: number, high: number, fork: number): RowRead & ReadHand
 }
 
 const block = (height: number, ledger: string, continues: boolean): BlockContext =>
-  ({ height: BigInt(height), continues, items: new Map([["ledger-version", ledger]]) }) as unknown as BlockContext;
+  ({ height: BigInt(height), refetch: !continues, items: new Map([["ledger-version", ledger]]) }) as unknown as BlockContext;
 
 describe("the era helper held at on-compute", () => {
   it("answers a committed height it holds with no read, and reads one up to a height it does not hold", async () => {

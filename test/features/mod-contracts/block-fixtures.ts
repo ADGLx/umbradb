@@ -26,7 +26,7 @@ export function blockOf(height: bigint, items: Readonly<Record<string, unknown>>
     items: new Map(Object.entries(items)),
     settings: {},
     active: () => true,
-    continues: true,
+    refetch: false,
   };
 }
 

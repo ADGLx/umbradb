@@ -26,7 +26,7 @@
  *
  * **The block before, from memory.** The part keeps, per process context, the height, a copy of the hash and the
  * runtime versions of the last block it wrote, the hash taken before that block's first write, from which its rows are
- * written. A block whose context says the block before continues into it (`b.continues`: its `COMMIT` answered in this
+ * written. A block whose context says the block before continues into it (`b.refetch` false: its `COMMIT` answered in this
  * run of processing, with no failure since, and the writer still has the database session that committed it) and
  * whose kept block is the one at h − 1 is checked against the kept hash and compared with the kept versions, and
  * sends no statement for either; a block that does not extend the kept one fails with the same `parent-mismatch`, naming the
@@ -351,7 +351,7 @@ export function coreBlockCommit(options: CoreBlockCommitOptions = {}) {
     points: {
       async "on-db-write"(p, b, w) {
         // The block before, written by this part in this process, when b continues it and it is the block at h − 1.
-        const written = b.continues ? WRITTEN.get(p) : undefined;
+        const written = b.refetch ? undefined : WRITTEN.get(p);
         const kept = written !== undefined && written.height === b.height - 1n ? written : null;
         // A copy taken before the first write: the block context's hash is a buffer modules share, which one may change
         // while the writes go on. The block's row is written from it, and the same is kept.

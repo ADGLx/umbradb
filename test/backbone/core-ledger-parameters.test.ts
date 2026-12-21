@@ -43,7 +43,7 @@ beforeAll(async () => {
 
 /** A block context holding `items`. */
 const contextOf = (height: number, items: Readonly<Record<string, unknown>>): BlockContext =>
-  ({ height: BigInt(height), hash: new Uint8Array(32), parentHash: new Uint8Array(32), items: new Map(Object.entries(items)), settings: {}, active: () => true, continues: true }) as BlockContext;
+  ({ height: BigInt(height), hash: new Uint8Array(32), parentHash: new Uint8Array(32), items: new Map(Object.entries(items)), settings: {}, active: () => true, refetch: false }) as BlockContext;
 const blockOf = (block: ChainBlock): BlockContext => contextOf(block.height, { [LEDGER_STATE_ITEM]: block.item });
 
 /** The module's maps over the chain, as `on-compute` and `on-after-db-write` build them, and the heights of the changes. */
