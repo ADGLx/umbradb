@@ -51,7 +51,7 @@ tooling only — never shipped in the runtime path.
 |---|---|---|---|---|---|---|---|
 | `esbuild` | **0.28.2** | exact (no caret) | registry.npmjs.org | `sha512-HKVLS8dv…h32wIA==` | MIT | Bundler for the browser build (page and workers with WASM assets) | esbuild releases / advisories |
 | `@types/ws` | **8.18.2** | exact (no caret) | registry.npmjs.org | `sha512-67MQl+fp…iVd0/w==` | MIT | Type declarations for `ws` | DefinitelyTyped |
-| `vitest` | **4.1.12** | exact (no caret) | registry.npmjs.org | `sha512-5eWdz2yb…u0NiWA==` | MIT | Test runner (conformance + live tiers) | vitest releases / advisories |
+| `vitest` | **5.1.2** | exact (no caret) | registry.npmjs.org | `sha512-VIa2wXV2…XU3eLw==` | MIT | Test runner (conformance + live tiers) | vitest releases / advisories |
 | `tsx` | **4.23.15** | exact (no caret) | registry.npmjs.org | `sha512-Yiex1Ovn…mtwxKw==` | MIT | TS execution for the `bench` scripts | advisories (pulls `esbuild`) |
 | `typedoc` | **0.28.20** | exact (no caret) | registry.npmjs.org | `sha512-uSKqkh8C…ppmplg==` | Apache-2.0 | API docs generation (`docs:storage`) | typedoc releases |
 | `@testcontainers/postgresql` | **12.2.2** | exact (no caret) | registry.npmjs.org | `sha512-ePhFeUsw…jpVcSA==` | MIT | Disposable Postgres container for conformance tests | testcontainers releases |

@@ -41,10 +41,10 @@ export interface TinybenchOpts {
 
 /**
  * Warmup-aware microbench via `tinybench` (the explicit devDependency, NOT the transitive vitest
- * copy). Returns the raw per-iteration sample array (`task.result.samples`) so
- * {@link summarize} owns the p50/p95/p99/CV computation uniformly across tinybench-measured and
- * manually-measured workloads. `tinybench.run()` does not warm up on its own — {@link Bench.warmup}
- * is called first, so the returned samples are post-warmup.
+ * copy). Returns the raw per-iteration sample array (`task.result.latency.samples`, kept by
+ * `retainSamples`) so {@link summarize} owns the p50/p95/p99/CV computation uniformly across
+ * tinybench-measured and manually-measured workloads. `warmup: true` makes `run()` warm each task up
+ * first, so the returned samples are post-warmup.
  */
 export async function tinybenchSamples(
   name: string,
@@ -56,17 +56,18 @@ export async function tinybenchSamples(
     iterations: opts?.iterations ?? 10,
     warmupTime: opts?.warmupTime ?? 100,
     warmupIterations: opts?.warmupIterations ?? 5,
+    warmup: true,
+    retainSamples: true,
     throws: true,
   });
   bench.add(name, fn);
-  await bench.warmup();
   await bench.run();
-  const task = bench.getTask(name);
-  const result = task?.result;
-  if (!result || result.error) {
-    throw new Error(`tinybench task ${name} failed: ${String(result?.error)}`);
+  const result = bench.getTask(name)?.result;
+  if (result?.state !== "completed" || result.latency.samples === undefined) {
+    const why = result?.state === "errored" ? String(result.error) : `state ${result?.state ?? "missing"}`;
+    throw new Error(`tinybench task ${name} failed: ${why}`);
   }
-  return result.samples;
+  return [...result.latency.samples];
 }
 
 export interface ManualOpts {

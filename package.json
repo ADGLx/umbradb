@@ -82,14 +82,14 @@
     "@testcontainers/postgresql": "12.2.2",
     "@types/node": "26.6.11",
     "@types/ws": "8.18.2",
-    "@vitest/coverage-v8": "4.1.12",
+    "@vitest/coverage-v8": "5.1.2",
     "ajv": "8.18.0",
     "effect": "3.22.6",
     "esbuild": "0.28.2",
     "fast-check": "4.11.0",
-    "tinybench": "2.9.0",
+    "tinybench": "6.2.5",
     "tsx": "4.23.15",
     "typedoc": "0.28.20",
-    "vitest": "4.1.12"
+    "vitest": "5.1.2"
   }
 }
