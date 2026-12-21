@@ -49,14 +49,15 @@ describe("the coin hashes against the ledger", () => {
       const theirs = ledger.runtimeCoinCommitment({ value: coinValue(coin), alignment: COIN_ALIGNMENT }, recipient);
       const commitment = coinCommitment(coin, contract);
       expect(same(theirs.value[0] as Uint8Array, trimmed(commitment))).toBe(true);
-      // The circuits' coinCommitment and coinNullifier: persistentHash of { domain, coin, is_left, address }.
+      // The circuits' coinCommitment and coinNullifier: persistentHash of { domain, coin, is_left, address }. The
+      // ledger gives a hash without its trailing zero bytes, so ours is compared trimmed (1 in 256 ends in one).
       const hashOf = (domain: string) =>
         ledger.persistentHash(
           [bytes(21), ...COIN_ALIGNMENT, bytes(1), bytes(32)],
           [trimmed(new TextEncoder().encode(domain)), ...coinValue(coin), new Uint8Array(0), trimmed(contract)],
         )[0] as Uint8Array;
-      expect(same(hashOf(COMMITMENT_DOMAIN), commitment)).toBe(true);
-      expect(same(hashOf(NULLIFIER_DOMAIN), coinNullifier(coin, contract))).toBe(true);
+      expect(same(hashOf(COMMITMENT_DOMAIN), trimmed(commitment))).toBe(true);
+      expect(same(hashOf(NULLIFIER_DOMAIN), trimmed(coinNullifier(coin, contract)))).toBe(true);
     }
   });
 
