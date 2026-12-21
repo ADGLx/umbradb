@@ -16,14 +16,16 @@
       "matchPackageNames": [
         "effect"
       ],
-      "allowedVersions": "<4"
+      "allowedVersions": "<4",
+      "minimumReleaseAge": "14 days"
     },
     {
       "description": "TypeScript 7 has no compiler API (umbradb config check calls ts.createProgram) and typedoc supports up to 6.0",
       "matchPackageNames": [
         "typescript"
       ],
-      "allowedVersions": "<7"
+      "allowedVersions": "<7",
+      "minimumReleaseAge": "14 days"
     }
   ]
 }
