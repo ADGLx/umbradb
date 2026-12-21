@@ -35,8 +35,8 @@ and `ws` are pinned exactly, at the versions their characterization tests in
 | Component | Version/Pin | Pinning | Source | Integrity (sha512, truncated) | License | Purpose | Update-watch |
 |---|---|---|---|---|---|---|---|
 | `@electric-sql/pglite` | **0.5.10** | exact (no caret) | registry.npmjs.org | `sha512-tXc/25U3…hCOBYw==` | Apache-2.0 | PostgreSQL compiled to WASM — the in-process database backend (Node.js and browser) | PGlite releases / advisories |
-| `postgres` | `^3.4.9` → **3.4.9** | range → locked | registry.npmjs.org | `sha512-GD3qdB0x…KDLnaw==` | Unlicense | The Postgres client driver | GH advisories / `npm audit` on `postgres` |
-| `typescript` | `^5.9.0` → **5.9.3** | range → locked | registry.npmjs.org | `sha512-jl1vZzPD…5TgSw==` | Apache-2.0 | Compiler API for `umbradb config check`; also typechecking (`tsc --noEmit`), `.d.ts` | TS releases / advisories |
+| `postgres` | `^3.4.10` → **3.4.11** | range → locked | registry.npmjs.org | `sha512-Nq+91BoO…/CA2CA==` | Unlicense | The Postgres client driver | GH advisories / `npm audit` on `postgres` |
+| `typescript` | `^5.9.0` → **5.9.3** | range → locked | registry.npmjs.org | `sha512-jl1vZzPD…M5TgSw==` | Apache-2.0 | Compiler API for `umbradb config check`; also typechecking (`tsc --noEmit`), `.d.ts` | TS releases / advisories |
 | `ws` | **8.23.0** | exact (no caret) | registry.npmjs.org | `sha512-wCkmX8QM…qjVnoQ==` | MIT | WebSocket server of the process transport, with opt-in mutual TLS | ws releases / advisories |
 | `zod` | `^4.6.7` → **4.6.7** | range → locked | registry.npmjs.org | `sha512-g8W2D2kU…+3CGwg==` | MIT | Runtime schema validation (settings schemas, messages, stored/loaded state) | advisories / `npm audit` on `zod` |
 
@@ -51,14 +51,14 @@ tooling only — never shipped in the runtime path.
 |---|---|---|---|---|---|---|---|
 | `esbuild` | **0.28.2** | exact (no caret) | registry.npmjs.org | `sha512-HKVLS8dv…h32wIA==` | MIT | Bundler for the browser build (page and workers with WASM assets) | esbuild releases / advisories |
 | `@types/ws` | **8.18.2** | exact (no caret) | registry.npmjs.org | `sha512-67MQl+fp…iVd0/w==` | MIT | Type declarations for `ws` | DefinitelyTyped |
-| `vitest` | `^4.1.10` → **4.1.10** | range → locked | registry.npmjs.org | `sha512-R9jUTe5S…GUPw==` | MIT | Test runner (conformance + live tiers) | vitest releases / advisories |
-| `tsx` | `^4.23.1` → **4.23.1** | range → locked | registry.npmjs.org | `sha512-GQHnkIfx…2wcWQ==` | MIT | TS execution for the `bench` scripts | advisories (pulls `esbuild`) |
-| `typedoc` | `^0.28.0` → **0.28.20** | range → locked | registry.npmjs.org | `sha512-uSKqkh8C…mplg==` | Apache-2.0 | API docs generation (`docs:storage`) | typedoc releases |
-| `@testcontainers/postgresql` | `^12.0.4` → **12.0.4** | range → locked | registry.npmjs.org | `sha512-a/pLU6j5…qhgZA==` | MIT | Disposable Postgres container for conformance tests | testcontainers releases |
-| `@types/node` | `^26.1.1` → **26.1.1** | range → locked | registry.npmjs.org | `sha512-nxAkRSVk…GgZREw==` | MIT | Node type definitions (matches Node ≥24) | DefinitelyTyped |
-| `effect` | **3.22.0** | exact (no caret) | registry.npmjs.org | `sha512-jhYFe0zT…SPNz3g==` | MIT | Functional-effect utilities in test/harness code | effect releases |
-| `fast-check` | `^4.9.0` → **4.9.0** | range → locked | registry.npmjs.org | `sha512-7ms6T7Sy…PCllg==` | MIT | Property-based testing (P1–P10 properties) | fast-check releases |
-| `@midnightntwrk/wallet-sdk-abstractions` | **3.0.0-canary.20260716150734-e744d99** | exact canary build | registry.npmjs.org | `sha512-8oJ+0o09…7LDLw==` | Apache-2.0 | Wallet-state type/shape reference for test fixtures; test-only per the indexer-agnostic boundary | Midnight SDK — canary, watch closely |
+| `vitest` | **4.1.12** | exact (no caret) | registry.npmjs.org | `sha512-5eWdz2yb…u0NiWA==` | MIT | Test runner (conformance + live tiers) | vitest releases / advisories |
+| `tsx` | **4.23.15** | exact (no caret) | registry.npmjs.org | `sha512-Yiex1Ovn…mtwxKw==` | MIT | TS execution for the `bench` scripts | advisories (pulls `esbuild`) |
+| `typedoc` | **0.28.20** | exact (no caret) | registry.npmjs.org | `sha512-uSKqkh8C…ppmplg==` | Apache-2.0 | API docs generation (`docs:storage`) | typedoc releases |
+| `@testcontainers/postgresql` | **12.2.2** | exact (no caret) | registry.npmjs.org | `sha512-ePhFeUsw…jpVcSA==` | MIT | Disposable Postgres container for conformance tests | testcontainers releases |
+| `@types/node` | **26.6.11** | exact (no caret) | registry.npmjs.org | `sha512-uUyQ2XLE…ROyeeQ==` | MIT | Node type definitions (matches Node ≥24) | DefinitelyTyped |
+| `effect` | **3.22.6** | exact (no caret) | registry.npmjs.org | `sha512-9BPRUona…W0zfeg==` | MIT | Functional-effect utilities in test/harness code | effect releases |
+| `fast-check` | **4.11.0** | exact (no caret) | registry.npmjs.org | `sha512-V4Uc238r…z4qjoA==` | MIT | Property-based testing (P1–P10 properties) | fast-check releases |
+| `@midnightntwrk/wallet-sdk-abstractions` | **3.0.0** | exact (no caret) | registry.npmjs.org | `sha512-DuIfG3Ys…+pwr4A==` | Apache-2.0 | Wallet-state type/shape reference for test fixtures; test-only per the indexer-agnostic boundary | Midnight SDK — canary, watch closely |
 
 > **Install scripts.** 5 of the 329 packages declare an install/lifecycle script — all in the
 > **dev/optional** toolchain, **none in the runtime (`@electric-sql/pglite`, `postgres`,
