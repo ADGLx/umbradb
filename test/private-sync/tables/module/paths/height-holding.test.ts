@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { TREE_AT_SQL } from "../../../../../src/backbone/core-ledger-state/sql.js";
-import { heightHolding as outputsHeightHolding } from "../../../../../src/features/mod-shielded-outputs/rows.js";
+import { heightHolding as outputsHeightHolding } from "../../../../../src/features/mod-shielded-outputs/sql.js";
 import type { RowRead } from "../../../../../src/private-sync/tables/module/index.js";
 import { heightHolding, type StoredTree, type TreeRows } from "../../../../../src/private-sync/tables/module/paths/rows.js";
 
 /**
  * The searches for the block holding a tree position over rows stored only where the tree changes
- * (`src/private-sync/tables/module/paths/rows.ts`, `src/features/mod-shielded-outputs/rows.ts`): each gives the first
+ * (`src/private-sync/tables/module/paths/rows.ts`, `src/features/mod-shielded-outputs/sql.ts`): each gives the first
  * height after which the tree holds the position, and a step whose change row already holds it goes on from that row's
  * height, so a search over a long range with few changes reads few rows.
  */

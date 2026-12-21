@@ -1,10 +1,44 @@
 /**
- * The statements of `token-metadata`, by name ({@link STATEMENTS}), and the functions that bind them: its write path,
- * whose tables are `./schema.ts`'s, and the reads its start makes of the core's and the `contract-logs` item's tables.
+ * The SQL of `token-metadata`: its migrations ({@link MIGRATIONS}), the statements by name ({@link STATEMENTS}), and the
+ * functions that bind them: its write path, whose tables `./schema.ts` describes, and the reads its start makes of the
+ * core's and the `contract-logs` item's tables.
  */
 
 import type { BlockWriteHandle, SchemaWriteHandle } from "../../db/api.js";
 import { TOKEN_METADATA_SCHEMA } from "./schema.js";
+
+/** Migration `001`: the two tables and their indexes. Never edited once released; a change is a new migration. */
+export const MIGRATION_001 = `CREATE TABLE ${TOKEN_METADATA_SCHEMA}.tokens (
+  id bytea NOT NULL CHECK (octet_length(id) = 32),
+  kind smallint NOT NULL CHECK (kind IN (1, 2, 3)),
+  contract_address bytea NOT NULL CHECK (octet_length(contract_address) = 32),
+  domain_sep bytea NOT NULL CHECK (octet_length(domain_sep) = 32),
+  symbol bytea CHECK (symbol IS NULL OR octet_length(symbol) <= 255),
+  PRIMARY KEY (id, kind)
+);
+CREATE UNIQUE INDEX tokens_contract_idx ON ${TOKEN_METADATA_SCHEMA}.tokens (contract_address, domain_sep, kind);
+CREATE INDEX tokens_symbol_idx ON ${TOKEN_METADATA_SCHEMA}.tokens (contract_address, symbol, domain_sep, kind) WHERE symbol IS NOT NULL;
+CREATE TABLE ${TOKEN_METADATA_SCHEMA}.fields (
+  token_id bytea NOT NULL,
+  kind smallint NOT NULL,
+  key bytea NOT NULL CHECK (octet_length(key) BETWEEN 1 AND 255),
+  val_type smallint NOT NULL CHECK (val_type BETWEEN 0 AND 4),
+  value bytea NOT NULL CHECK (octet_length(value) <= 255),
+  uint_value numeric(80, 0) CHECK (uint_value IS NULL OR uint_value >= 0),
+  usable boolean,
+  set_height bigint NOT NULL CHECK (set_height >= 0),
+  set_tx integer NOT NULL CHECK (set_tx >= 0),
+  set_event integer NOT NULL CHECK (set_event >= 0),
+  set_record integer NOT NULL CHECK (set_record >= 0),
+  CHECK ((val_type = 2) = (uint_value IS NOT NULL)),
+  PRIMARY KEY (token_id, kind, key),
+  FOREIGN KEY (token_id, kind) REFERENCES ${TOKEN_METADATA_SCHEMA}.tokens (id, kind) ON DELETE CASCADE
+);`;
+
+/** The module's migrations, in order. */
+export const MIGRATIONS: readonly { readonly id: string; readonly sql: string }[] = Object.freeze([
+  Object.freeze({ id: "001", sql: MIGRATION_001 }),
+]);
 
 /** A token: its id (the hash of domain separator and contract), kind, contract and domain separator. */
 export interface TokenRef {

@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { STORED_FIRST_COIN_ROWS } from "../../../src/features/mod-dust-first-coins/rows.js";
+import { STORED_FIRST_COIN_ROWS } from "../../../src/features/mod-dust-first-coins/sql.js";
 import { GENERATION_PATHS_NAME } from "../../../src/features/mod-dust-generation-paths/mod-dust-generation-paths.js";
-import { STORED_GENERATION_ROWS } from "../../../src/features/mod-dust-generation-paths/rows.js";
+import { STORED_GENERATION_ROWS } from "../../../src/features/mod-dust-generation-paths/sql.js";
 import { GROUP_SIZE, groupRootOf, merklePath, NODE_BYTES, rootFromGroups, UpperMemo } from "../../../src/private-sync/merkle/index.js";
 import { IPIR_SP_1, type Manifest, pathOf, treeSize } from "../../../src/private-sync/tables/index.js";
 import type { ModuleApiServer } from "../../../src/runner/api-socket.js";

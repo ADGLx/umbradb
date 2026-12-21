@@ -1,7 +1,7 @@
 /**
  * The builder `mod-shielded-nullifiers` registers with `mod-shielded`: the public file `nullifiers`, 7 bytes a shielded
  * nullifier (its bytes 0 to 6), one entry per nullifier in chain order, written from the stored `zswap-input` rows
- * (`./rows.ts`).
+ * (`./sql.ts`).
  *
  * - **A start** opens the file in the submodule's folder and checks it against the chain: whole entries, and, when a
  *   block changed it, its last entries are the nullifiers of the block at its height (one read by height; nothing
@@ -36,7 +36,7 @@ import type {
   SubmoduleBuilder,
 } from "../../private-sync/tables/module/index.js";
 import { NullifierMarks } from "./marks.js";
-import { type NullifierRow, nullifiersFrom, nullifiersOf, type Query } from "./rows.js";
+import { type NullifierRow, nullifiersFrom, nullifiersOf, type Query } from "./sql.js";
 import { entriesBefore, type NullifierRun, nullifierSource } from "./source.js";
 
 /** The name whose file this builder writes. */

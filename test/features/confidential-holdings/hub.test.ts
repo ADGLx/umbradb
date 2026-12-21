@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ReadHandle, RequestWrites } from "../../../src/db/api.js";
 import { HoldingsHub } from "../../../src/features/confidential-holdings/hub.js";
-import type { SavedSession } from "../../../src/features/confidential-holdings/sessions-table.js";
+import type { SavedSession } from "../../../src/features/confidential-holdings/sql.js";
 import { defineHoldingsSource, type Holding, HoldingsRefusal, type JsonValue } from "../../../src/features/confidential-holdings/source.js";
 import type { LedgerToken } from "../../../src/features/token-metadata-lookup/lookup.js";
 import { fakeSource } from "./fake-source.js";

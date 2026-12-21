@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { STORED_DUST_COMMITMENT_ROWS } from "../../../src/features/mod-dust-paths/rows.js";
+import { STORED_DUST_COMMITMENT_ROWS } from "../../../src/features/mod-dust-paths/sql.js";
 import { PathsBuilder } from "../../../src/private-sync/tables/module/index.js";
 import { hex } from "../../private-sync/merkle/fake-hash.js";
 import { tempFolder } from "../../private-sync/tables/module/harness.js";

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { DUST_GENERATIONS_MIGRATIONS } from "../../../src/backbone/core-dust-generations/sql.js";
-import type { FirstCoinRows, Query, StoredFirstCoin, StoredRecord, StoredUpdate } from "../../../src/features/mod-dust-first-coins/rows.js";
+import type { FirstCoinRows, Query, StoredFirstCoin, StoredRecord, StoredUpdate } from "../../../src/features/mod-dust-first-coins/sql.js";
 import type { RowRead } from "../../../src/private-sync/tables/module/index.js";
 import { ledgerStateSchema, STATE_ROW_SQL, TreeRows } from "../../backbone/ledger-state-rows.js";
 

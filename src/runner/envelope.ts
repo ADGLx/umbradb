@@ -19,6 +19,7 @@
  * mounts handlers on `listen.api` and gives each request its read.
  */
 
+import { hashAt } from "../backbone/core-block-commit/sql.js";
 import type { ReadHandle } from "../db/api.js";
 import { UmbraError } from "../db/errors.js";
 
@@ -49,8 +50,6 @@ export interface ChainDataAnswer {
   readonly body: unknown;
 }
 
-const HASH_SQL = "SELECT hash FROM core_block_commit.blocks WHERE height = $1";
-
 /** `0x` and the bytes in lowercase hex. */
 const hex = (bytes: Uint8Array): string => `0x${Buffer.from(bytes).toString("hex")}`;
 
@@ -69,14 +68,14 @@ function noCommittedHeight(): UmbraError {
 export async function readChainDataView(read: ReadHandle): Promise<ChainDataView> {
   const { height } = read;
   if (height === null) throw noCommittedHeight();
-  const [row] = await read.query(HASH_SQL, [height]);
-  if (row === undefined) {
+  const hash = await hashAt(read, height);
+  if (hash === undefined) {
     throw new Error(
       `the read reports the committed height ${height}, which the cursor table does not hold: a read's committed ` +
         "height comes from the cursor table (cursorHeight)",
     );
   }
-  return Object.freeze({ view: CHAIN_DATA_VIEW, height, hash: row.hash as Uint8Array });
+  return Object.freeze({ view: CHAIN_DATA_VIEW, height, hash });
 }
 
 /** The envelope's HTTP headers for `view`. */

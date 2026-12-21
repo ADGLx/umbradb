@@ -12,7 +12,7 @@
  * file and the stored rows differ.
  */
 
-import { nullifierCounts, type Query } from "./rows.js";
+import { nullifierCounts, type Query } from "./sql.js";
 
 /** About how many nullifiers apart the marks are. */
 export const MARK_SPACING = 4096;

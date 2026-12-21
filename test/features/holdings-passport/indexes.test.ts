@@ -6,7 +6,8 @@ import type { Database, ReadHandle } from "../../../src/db/api.js";
 import { type MigrationPart, startDatabase } from "../../../src/db/migrate.js";
 import { planSchemas, type SchemaModule } from "../../../src/db/roles.js";
 import { TABLE_INDEX_PREFIX } from "../../../src/db/table-indexes.js";
-import { HOLDINGS_PASSPORT, PASSPORT_EVENTS_SQL, readEvents } from "../../../src/features/holdings-passport/holdings-passport.js";
+import { HOLDINGS_PASSPORT, readEvents } from "../../../src/features/holdings-passport/holdings-passport.js";
+import { PASSPORT_EVENTS_SQL } from "../../../src/features/holdings-passport/sql.js";
 import { tableIndexRequests } from "../../../src/modules/adapters.js";
 import { BACKENDS } from "../../db/backends.js";
 

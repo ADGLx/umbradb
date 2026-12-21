@@ -1,6 +1,6 @@
 import type { NodeBatch } from "../../src/ledger/types.js";
 import type { LedgerHost } from "../../src/ledger/worker/host.js";
-import { NODES_SQL } from "../../src/ledger/worker/node-bridge.js";
+import { NODES_BY_KEY_SQL as NODES_SQL } from "../../src/backbone/core-ledger-state/sql.js";
 import type { FixtureNode } from "../ledger/fixtures/sweep-fixture.js";
 import type { TableSnapshot } from "./ledger-graph-tapes.js";
 import type { DagRun } from "./refcount-process.js";

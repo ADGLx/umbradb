@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { STORED_DUST_COMMITMENT_ROWS } from "../../../../src/features/mod-dust-paths/rows.js";
+import { STORED_DUST_COMMITMENT_ROWS } from "../../../../src/features/mod-dust-paths/sql.js";
 import { GROUP_SIZE, merklePath, NODE_BYTES } from "../../../../src/private-sync/merkle/index.js";
 import { IPIR_SP_1, type Manifest, parseManifest, pathOf, recordOfRow, treeSize } from "../../../../src/private-sync/tables/index.js";
 import type { StandInTable } from "../../tables/follow/stand-in-engine.js";

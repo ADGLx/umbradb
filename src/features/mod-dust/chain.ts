@@ -6,24 +6,20 @@
  */
 
 import type { LedgerParameterReader } from "../../backbone/core-ledger-parameters/core-ledger-parameters.js";
+import { blockHashAndSeconds } from "../../backbone/core-block-commit/sql.js";
+import { readIdentity } from "../../backbone/core-chain/sql.js";
 import type { ReadHandle } from "../../db/api.js";
 import type { DustParameterValues } from "../../ledger/types.js";
 import type { DustParameters } from "../../private-sync/tables/index.js";
 import type { ChainFacts, RowRead } from "../../private-sync/tables/module/index.js";
 import { type EraSource, filesFromEra } from "./era.js";
 
-/** The chain's identity: its genesis hash and the database's first height. */
-const IDENTITY_SQL = "SELECT genesis_hash, start_height FROM core_chain.identity WHERE id = 1";
-
-/** A block's hash and time, whole seconds since 1970 rounded down, as `core-ledger-state` reads a block's time. */
-const BLOCK_SQL = "SELECT hash, floor(extract(epoch FROM block_time))::bigint AS seconds FROM core_block_commit.blocks WHERE height = $1::bigint";
-
 const hex = (bytes: unknown): string => Buffer.from(bytes as Uint8Array).toString("hex");
 
 /** The chain's genesis hash, or null on a database whose identity is not recorded yet. */
 export async function genesisOf(read: Pick<ReadHandle, "query">): Promise<string | null> {
-  const [row] = await read.query(IDENTITY_SQL);
-  return row === undefined ? null : hex(row.genesis_hash);
+  const identity = await readIdentity(read);
+  return identity === null ? null : hex(identity.genesisHash);
 }
 
 /** The Dust parameters as the manifest writes them: decimal strings. */
@@ -51,9 +47,10 @@ export function dustChainFacts(parametersOf: () => LedgerParameterReader, eras: 
   };
   return {
     async block(height: number, read: RowRead) {
-      const [row] = await read.query(BLOCK_SQL, [height]);
-      if (row === undefined) throw new Error(`mod-dust: no block of height ${height} is stored`);
-      return { hash: hex(row.hash), time: Number(row.seconds) };
+      // Whole seconds since 1970 rounded down, as `core-ledger-state` reads a block's time.
+      const block = await blockHashAndSeconds(read, height);
+      if (block === null) throw new Error(`mod-dust: no block of height ${height} is stored`);
+      return { hash: hex(block.hash), time: Number(block.seconds) };
     },
     async globalTtl(height: number, read: RowRead) {
       return Number((await inForce(height, read)).globalTtl);

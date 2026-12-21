@@ -38,7 +38,7 @@ describe("mod-dust-first-coins' declaration", () => {
 
   it("imports nothing of mod-shielded, and reads rows only by height and generation index", () => {
     const files = readdirSync(FOLDER).filter((file) => file.endsWith(".ts"));
-    expect(files.sort()).toEqual(["builder.ts", "mod-dust-first-coins.ts", "rows.ts", "source.ts"]);
+    expect(files.sort()).toEqual(["builder.ts", "mod-dust-first-coins.ts", "source.ts", "sql.ts"]);
     for (const file of files) {
       const source = readFileSync(join(FOLDER, file), "utf8");
       const imported = [...source.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]!);

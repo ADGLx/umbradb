@@ -14,7 +14,7 @@
 import type { RecordSource } from "../../private-sync/tables/follow/index.js";
 import { FirstCoinRangeError, type FirstCoinValues, firstCoinRecord } from "../../private-sync/tables/index.js";
 import type { ReadSource } from "../../private-sync/tables/module/index.js";
-import type { FirstCoinRows, Query } from "./rows.js";
+import type { FirstCoinRows, Query } from "./sql.js";
 
 /** How many records a piece of the source reads at once. */
 export const SOURCE_PIECE_RECORDS = 16_384;

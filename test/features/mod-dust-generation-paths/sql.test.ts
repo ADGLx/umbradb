@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { STORED_GENERATION_ROWS } from "../../../src/features/mod-dust-generation-paths/rows.js";
+import { STORED_GENERATION_ROWS } from "../../../src/features/mod-dust-generation-paths/sql.js";
 import type { RowRead } from "../../../src/private-sync/tables/module/index.js";
 import { hex } from "../../private-sync/merkle/fake-hash.js";
 import { NO_READ } from "../../private-sync/tables/module/paths/stand-in-rows.js";

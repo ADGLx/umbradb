@@ -1,6 +1,6 @@
 import { FirstCoinsBuilder } from "../../../src/features/mod-dust-first-coins/builder.js";
 import { MOD_DUST_FIRST_COINS_ID } from "../../../src/features/mod-dust-first-coins/mod-dust-first-coins.js";
-import type { FirstCoinRows } from "../../../src/features/mod-dust-first-coins/rows.js";
+import type { FirstCoinRows } from "../../../src/features/mod-dust-first-coins/sql.js";
 import { GENERATION_PATHS_NAME, MOD_DUST_GENERATION_PATHS_ID } from "../../../src/features/mod-dust-generation-paths/mod-dust-generation-paths.js";
 import type { TreeHash } from "../../../src/private-sync/merkle/index.js";
 import type { TableEngine } from "../../../src/private-sync/tables/follow/index.js";

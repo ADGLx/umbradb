@@ -20,7 +20,7 @@ import type { RecordSource } from "../../private-sync/tables/follow/index.js";
 import { NULLIFIER_ENTRY_BYTES, nullifierRecord } from "../../private-sync/tables/index.js";
 import type { ReadSource } from "../../private-sync/tables/module/index.js";
 import { type Mark, MarkError, type NullifierMarks } from "./marks.js";
-import { nullifiersFrom, type Query } from "./rows.js";
+import { nullifiersFrom, type Query } from "./sql.js";
 
 /** What one start of the builder holds: its file, its marks, and the entries after the last block given. */
 export interface NullifierRun {

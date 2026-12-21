@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { DUST_SPENDS_MIGRATIONS, SPENDS_TABLE } from "../../../src/backbone/core-dust-spends/sql.js";
 import { TREE_AT_SQL } from "../../../src/backbone/core-ledger-state/sql.js";
 import type { Database } from "../../../src/db/api.js";
-import { SPENDS_SQL } from "../../../src/features/mod-dust-spends/rows.js";
+import { SPENDS_SQL } from "../../../src/features/mod-dust-spends/sql.js";
 import { encodeSpendChunk, SPEND_CHUNK_ENTRIES, type SpendFileEntry, spendEntryOf, spendIndexEntry } from "../../../src/private-sync/tables/index.js";
 import type { ReadSource, RowRead } from "../../../src/private-sync/tables/module/index.js";
 import { ledgerStateSchema, STATE_ROW_SQL, treeRowSql } from "../../backbone/ledger-state-rows.js";

@@ -30,7 +30,7 @@ import type {
   RowRead,
   SubmoduleBuilder,
 } from "../../private-sync/tables/module/index.js";
-import { outputsBefore, outputsBetween, type StoredOutput, treeSizeAfter } from "./rows.js";
+import { outputsBefore, outputsBetween, type StoredOutput, treeSizeAfter } from "./sql.js";
 
 /** The name whose file this builder writes. */
 export const COMMITMENTS_NAME = "commitments";

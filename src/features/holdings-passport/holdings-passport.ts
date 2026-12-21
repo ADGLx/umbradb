@@ -24,7 +24,6 @@
 import { z } from "zod";
 import { CONTRACT_STATES_ITEM } from "../../backbone/core-contract-states/core-contract-states.js";
 import { LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
-import { ZSWAP_INPUTS_TABLE, ZSWAP_OUTPUTS_TABLE } from "../../backbone/core-ledger-state/sql.js";
 import { UMBRADB_VERSION } from "../../config/build.js";
 import type { ReadHandle } from "../../db/api.js";
 import { defineModule } from "../../modules/declaration.js";
@@ -32,6 +31,7 @@ import { encKeyOf, inboxCoins, type OpenedEntries, type PassportState, PassportS
 import { CONFIDENTIAL_HOLDINGS_ITEM, holdingsHubOf } from "../confidential-holdings/confidential-holdings.js";
 import { decodeContractState } from "../confidential-holdings/contract-state.js";
 import { defineHoldingsSource, type Holding, HoldingsRefusal } from "../confidential-holdings/source.js";
+import { passportEventRows } from "./sql.js";
 
 export const HOLDINGS_PASSPORT_ID = "holdings-passport";
 
@@ -102,16 +102,6 @@ const readStates: PassportStateReader = async (read, contract, height, last) => 
   return at === null ? null : { height: at.height, state: at.value };
 };
 
-/**
- * The account `$1`'s outputs among the commitments `$3` and its inputs among the nullifiers `$4`, up to height `$2`:
- * each branch is served by the module's partial index on its table.
- */
-export const PASSPORT_EVENTS_SQL = `SELECT 'zswap-output' AS kind, commitment, NULL::bytea AS nullifier FROM ${ZSWAP_OUTPUTS_TABLE}
-    WHERE contract_address = $1 AND height <= $2 AND commitment = ANY($3::bytea[])
-  UNION ALL
-  SELECT 'zswap-input' AS kind, NULL::bytea AS commitment, nullifier FROM ${ZSWAP_INPUTS_TABLE}
-    WHERE contract_address = $1 AND height <= $2 AND nullifier = ANY($4::bytea[])`;
-
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");
 
 /** The index of the key that is the account's `enc_key`, or -1. */
@@ -121,7 +111,7 @@ const current = (encKeys: readonly Uint8Array[], state: PassportState): number =
 export const readEvents: PassportEventReader = async (read, contract, height, commitments, nullifiers) => {
   const outputs = new Set<string>();
   const inputs = new Set<string>();
-  const rows = await read.query(PASSPORT_EVENTS_SQL, [Buffer.from(contract.slice(2), "hex"), height, commitments.map(Buffer.from), nullifiers.map(Buffer.from)]);
+  const rows = await passportEventRows(read, Buffer.from(contract.slice(2), "hex"), height, commitments.map(Buffer.from), nullifiers.map(Buffer.from));
   for (const row of rows) {
     if (row.kind === "zswap-output") outputs.add(hex(row.commitment as Uint8Array));
     else inputs.add(hex(row.nullifier as Uint8Array));

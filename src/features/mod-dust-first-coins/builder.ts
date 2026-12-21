@@ -48,7 +48,7 @@ import type {
   RowRead,
   SubmoduleBuilder,
 } from "../../private-sync/tables/module/index.js";
-import { type FirstCoinRows, type Query, STORED_FIRST_COIN_ROWS, type StoredFirstCoin, type StoredUpdate } from "./rows.js";
+import { type FirstCoinRows, type Query, STORED_FIRST_COIN_ROWS, type StoredFirstCoin, type StoredUpdate } from "./sql.js";
 import { firstCoinSource, recordOf } from "./source.js";
 
 /** The name of the map and the table. */

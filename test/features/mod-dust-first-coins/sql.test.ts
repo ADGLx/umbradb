@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { STORED_FIRST_COIN_ROWS } from "../../../src/features/mod-dust-first-coins/rows.js";
+import { STORED_FIRST_COIN_ROWS } from "../../../src/features/mod-dust-first-coins/sql.js";
 import { FirstCoinChain } from "./chain.js";
 import { ROWS_BACKENDS } from "./databases.js";
 
 /**
- * The submodule's SQL over the core's own tables (`src/features/mod-dust-first-coins/rows.ts`), on PGlite and
+ * The submodule's SQL over the core's own tables (`src/features/mod-dust-first-coins/sql.ts`), on PGlite and
  * PostgreSQL 18: the first coins and updates of a height range in chain order, the count of updates, the generation
  * tree's size, and the records of a range as at a height, bounded below by the era's first block, equal what the
  * chain's stand-in gives. Rows of an earlier era (generation indexes from 0 again) are never read.

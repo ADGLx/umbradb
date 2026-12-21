@@ -43,8 +43,8 @@ import { type LogReader, writeTokenMetadata } from "./apply.js";
 import { lookupTokenMetadata, TOKEN_METADATA_LOOKUP_ITEM } from "../token-metadata-lookup/lookup.js";
 import { classifyEvent, EVENT_NAME_TEXT, splitMiscData } from "./codec/index.js";
 import { miscAtom, UnknownLogSerialization } from "./log-reader.js";
-import { MIGRATIONS, TOKEN_METADATA_SCHEMA, TOKEN_METADATA_STATE_ITEM } from "./schema.js";
-import { databaseStart, earlierNamedLogs, earlierUnresolvedSite, providerRevisions } from "./sql.js";
+import { TOKEN_METADATA_SCHEMA, TOKEN_METADATA_STATE_ITEM } from "./schema.js";
+import { databaseStart, earlierNamedLogs, earlierUnresolvedSite, MIGRATIONS, providerRevisions } from "./sql.js";
 
 
 /** The module's id. */

@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { STORED_DUST_COMMITMENT_ROWS } from "../../../src/features/mod-dust-paths/rows.js";
+import { STORED_DUST_COMMITMENT_ROWS } from "../../../src/features/mod-dust-paths/sql.js";
 import { GROUP_SIZE, groupRootOf, NODE_BYTES, type TreeHash, UpperMemo } from "../../../src/private-sync/merkle/index.js";
 import { AppendOnlyFile } from "../../../src/private-sync/tables/files/index.js";
 import { IPIR_SP_1, type Manifest, masksToDownload } from "../../../src/private-sync/tables/index.js";

@@ -47,6 +47,8 @@ import type { DeclarationSet } from "../modules/validation.js";
 import { Heartbeat, tickAgeMs } from "../runner/heartbeat.js";
 import type { ProcessStatus } from "../runner/process.js";
 import { readStartHash } from "../backbone/core-block-commit/sql.js";
+import { readDigestRows } from "../backbone/core-digest/sql.js";
+import { serverVersion } from "../db/sql.js";
 import type { HistoryCheck, HistoryRow } from "../config/history.js";
 import { type ConfigFacts, configOf, type NetworkShown, type OpenedConfig, UNVALIDATED_CONFIG, withNetwork } from "./configuration.js";
 import { earlyRedactor } from "./redaction.js";
@@ -143,12 +145,6 @@ export function recordedHistory(read: readonly HistoryRow[], writes: readonly Hi
   const known = new Set(read.map(key));
   return Object.freeze([...kept, ...writes.filter((row) => !known.has(key(row)))]);
 }
-
-/** The digest rows: one per module table that has changed. */
-export const DIGESTS_SQL = 'SELECT "schema", "table", height, digest FROM core_digest.tables';
-
-/** The server's version, which `/config` shows. */
-export const VERSION_SQL = "SELECT current_setting('server_version') AS version";
 
 /**
  * Whether the process holds its writer lock, as it knows it. It does from startup's writer start on (`opened`), but not
@@ -337,17 +333,14 @@ export class ProcessAdmin {
         () => undefined,
       );
     void (async () => {
-      const server = version ? await attempt(async (read) => (await read.query(VERSION_SQL))[0]?.version as string) : undefined;
+      const server = version ? await attempt((read) => serverVersion(read)) : undefined;
       const startHash = start ? await attempt((read) => readStartHash(read)) : undefined;
-      const rows = digests ? await attempt((read) => read.query(DIGESTS_SQL)) : undefined;
+      const rows = digests ? await attempt((read) => readDigestRows(read)) : undefined;
       // The fact-read tests' hold: a commit lands here, after the queries and before the read ends.
       await this.#seams.factsRead?.().catch(() => undefined);
       if (rows !== undefined) {
         this.#digests = new Map(
-          rows.map((row) => {
-            const digest = { schema: row.schema as string, table: row.table as string, height: row.height as bigint, digest: row.digest as Uint8Array };
-            return [tableKey(digest), Object.freeze(digest)] as const;
-          }),
+          rows.map((digest) => [tableKey(digest), Object.freeze(digest)] as const),
         );
       }
       if (this.#opened !== null && (startHash !== undefined || server !== undefined)) {

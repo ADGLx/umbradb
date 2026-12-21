@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { STORED_FIRST_COIN_ROWS } from "../../../src/features/mod-dust-first-coins/rows.js";
+import { STORED_FIRST_COIN_ROWS } from "../../../src/features/mod-dust-first-coins/sql.js";
 import { GENERATION_PATHS_NAME } from "../../../src/features/mod-dust-generation-paths/mod-dust-generation-paths.js";
-import { STORED_GENERATION_ROWS } from "../../../src/features/mod-dust-generation-paths/rows.js";
+import { STORED_GENERATION_ROWS } from "../../../src/features/mod-dust-generation-paths/sql.js";
 import { GROUP_SIZE, NODE_BYTES } from "../../../src/private-sync/merkle/index.js";
 import { instantiateIpirClient, type IpirRequest } from "../../../src/private-sync/ipir-sp/client/index.js";
 import { IPIR_SP_1, type Manifest, pathOf } from "../../../src/private-sync/tables/index.js";
