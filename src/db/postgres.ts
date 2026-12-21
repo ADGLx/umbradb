@@ -289,6 +289,9 @@ function copyCommand(text: string): string {
   return text.replace(/^--.*$/gm, "").trim().slice(0, 200).replace(/;$/, "");
 }
 
+/** How long a session's end waits for its statement in flight and the server's close before closing the socket. */
+const END_GRACE_SECONDS = 5;
+
 /** One connection, used until it is lost or ended (see the module comment). */
 class Session {
   private readonly sql: Sql;
@@ -552,10 +555,14 @@ class Session {
     }
   }
 
-  /** Ends the session's connection; later statements fail with `handle-closed`. */
+  /**
+   * Ends the session's connection; later statements fail with `handle-closed`. The driver sends `Terminate` once the
+   * statement in flight, if any, has answered, and closes the socket outright only after {@link END_GRACE_SECONDS}:
+   * a socket it closes outright, before the server read `Terminate`, is a session PostgreSQL counts as abandoned.
+   */
   async end(): Promise<void> {
     this.state = "ended";
-    await this.sql.end({ timeout: 0 }).catch(() => undefined);
+    await this.sql.end({ timeout: END_GRACE_SECONDS }).catch(() => undefined);
   }
 }
 

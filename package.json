@@ -63,7 +63,7 @@
     "@electric-sql/pglite": "0.5.10",
     "@scure/base": "2.4.0",
     "ox": "^1.9.3",
-    "postgres": "^3.4.10",
+    "postgres": "^4.2.0",
     "typescript": "^5.9.0",
     "ws": "8.23.0",
     "zod": "^4.6.7"
