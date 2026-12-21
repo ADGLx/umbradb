@@ -15,6 +15,7 @@
  *
  * The types in scope are what the file's directory sees, as for `tsc` run there: the program's current directory is
  * the file's, so `node_modules/@types` (for `process.env`, `@types/node`) is looked up from it.
+ * `types: ["*"]` keeps every package there in scope, as TypeScript 5 did by default (TypeScript 6's default is none).
  *
  * **ES module or CommonJS.** The compiler decides a `.ts` file's format from the nearest `package.json`: `"type":
  * "module"` means an ES module, anything else CommonJS. Node.js does the same for `"module"` and `"commonjs"`. But where
@@ -62,6 +63,7 @@ export function configCompilerOptions(ts: Ts): TypeScript.CompilerOptions {
     erasableSyntaxOnly: true,
     verbatimModuleSyntax: true,
     skipLibCheck: true,
+    types: ["*"],
   };
 }
 
