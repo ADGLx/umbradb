@@ -378,8 +378,8 @@
         },
         {
           "path": "write-vectors.ts",
-          "bytes": 10901,
-          "sha256": "7820cdb150bd923d521d8da417bf550cdc519dd024daf6e2efde3b6fca210e1b"
+          "bytes": 10900,
+          "sha256": "00558e50ed4b73f46ed795708ef5fce0f5a19ec8fc2b0ba6d8eca435aeb405ab"
         }
       ]
     },
@@ -1143,8 +1143,8 @@
         },
         {
           "path": "write-vectors.ts",
-          "bytes": 5902,
-          "sha256": "1b238109e5b604d67fa25bc1d549b8976e6ae607b01f6380550ca52b5367dc91"
+          "bytes": 5901,
+          "sha256": "117303e20e228f1d85041b60171a159c287c72eac211c2cc8657571992996c04"
         }
       ]
     },
