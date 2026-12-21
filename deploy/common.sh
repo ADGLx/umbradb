@@ -3,6 +3,8 @@
 
 HOST=${UMBRADB_HOST:-umbradb}
 DOMAIN=midnight-tokens.zkdojo.com
+# Each network's module API also answers at <network>.$API_DOMAIN, over https and wss, with no admin endpoints.
+API_DOMAIN=umbradb.zkdojo.com
 NETWORKS=(preview preprod mainnet)
 NODE_VERSION=24.11.1
 PG_VERSION=18

@@ -2,7 +2,9 @@
 
 The demo at https://midnight-tokens.zkdojo.com: one UmbraDB instance per network (`umbradb@<network>`) and the token
 explorer (`umbradb-explorer`), behind nginx. `preview.`, `preprod.` and `mainnet.` subdomains open the explorer on that
-network. Run everything from the laptop, in this repository.
+network. Each instance's API, without its admin endpoints, is also at https://preview.umbradb.zkdojo.com,
+https://preprod.umbradb.zkdojo.com and https://mainnet.umbradb.zkdojo.com, WebSocket included. Run everything from the
+laptop, in this repository.
 
 | Task | Command |
 |---|---|
