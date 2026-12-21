@@ -51,7 +51,7 @@ import type {
   RowRead,
   SubmoduleBuilder,
 } from "../../private-sync/tables/module/index.js";
-import { type StoredSpend, spendsAfter, spendsBefore, spendsBetween } from "./rows.js";
+import { type StoredSpend, spendsAfter, spendsBefore, spendsBetween } from "./sql.js";
 
 /** The name whose file this builder writes. */
 export const SPENDS_NAME = "spends";

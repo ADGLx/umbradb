@@ -17,7 +17,7 @@
  *   is told at each start; its file lives in the era's folder.
  * - **Nothing of its own is served or stored**: no route, no topic, no table, no migration. It registers its builder
  *   (the module library's `InPlacePathsBuilder`, `src/private-sync/tables/module/paths/in-place.ts`, over the rows of
- *   `./rows.ts`) with `mod-dust`'s registry from `on-start-api`; `mod-dust` calls it and serves what it gives.
+ *   `./sql.ts`) with `mod-dust`'s registry from `on-start-api`; `mod-dust` calls it and serves what it gives.
  * - **The hash** is the ledger's, from the vendored `v9` package loaded on the main thread once
  *   (`src/ledger/tree-hash.ts`, shared with the other path modules). {@link modDustGenerationPaths} takes another, so a
  *   test passes a stand-in.
@@ -36,7 +36,7 @@ import { type DefinedModule, defineModule, type ModuleDeclaration } from "../../
 import type { TreeHash } from "../../private-sync/merkle/index.js";
 import { InPlacePathsBuilder, type InPlaceTreeRows } from "../../private-sync/tables/module/index.js";
 import { dustRegistryOf, MOD_DUST_REGISTRY_ITEM } from "../mod-dust/mod-dust.js";
-import { STORED_GENERATION_ROWS } from "./rows.js";
+import { STORED_GENERATION_ROWS } from "./sql.js";
 
 /** The module's id. */
 export const MOD_DUST_GENERATION_PATHS_ID = "mod-dust-generation-paths";

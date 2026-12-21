@@ -35,7 +35,7 @@ import { nodeKeys } from "../../ledger/node-key.js";
 import { childRefKeys } from "../../ledger/node-refs.js";
 import type { ContentDefinition } from "../../modules/declaration.js";
 import { bytesOfKey, hexOfKey, KeyMap, KeySet, type NodeKey, nodeKeyOf } from "./key-collections.js";
-import { NODES_TABLE, REF_COUNTS_TABLE, ROOT_COUNTS_TABLE, UNREFERENCED_TABLE } from "./sql.js";
+import { NODES_TABLE, nodeKeyPage, REF_COUNTS_TABLE, ROOT_COUNTS_TABLE, UNREFERENCED_TABLE } from "./sql.js";
 
 /** A check of the node tables, as `details.check` names it. */
 export type NodeTableCheck = "node-key" | "closure" | "roots" | "counts" | "queue";
@@ -95,10 +95,7 @@ async function* keyOrdered(
 ): AsyncGenerator<Record<string, unknown>> {
   let after: Uint8Array | undefined;
   for (;;) {
-    const rows =
-      after === undefined
-        ? await read.query(`SELECT ${columns} FROM ${table} ORDER BY node_key LIMIT $1`, [pageSize])
-        : await read.query(`SELECT ${columns} FROM ${table} WHERE node_key > $1 ORDER BY node_key LIMIT $2`, [after, pageSize]);
+    const rows = await nodeKeyPage(read, table, columns, pageSize, after);
     yield* rows;
     if (rows.length < pageSize) return;
     after = (rows[rows.length - 1] as Record<string, unknown>).node_key as Uint8Array;

@@ -54,7 +54,7 @@
  * migration and its record commit together, so a retried startup finds either both or neither.
  */
 
-import { quoteIdentifier } from "../deterministic-postgresql/index.js";
+import { keyOrderTerm, quoteIdentifier } from "../deterministic-postgresql/index.js";
 import type { Database, ReadHandle, SchemaWriteHandle, Transaction } from "./api.js";
 import { UmbraError } from "./errors.js";
 import { captureReady, captureTables, finishCapture } from "./change-capture.js";
@@ -134,6 +134,9 @@ const MIGRATIONS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS core_chain.migrations (
 const APPLIED_SQL = `SELECT module, migration_id, encode(checksum, 'hex') AS checksum, position
   FROM core_chain.migrations ORDER BY module, position`;
 const MIGRATIONS_PRESENT_SQL = "SELECT to_regclass('core_chain.migrations') IS NOT NULL AS present";
+/** {@link APPLIED_SQL} with modules in byte order (`keyOrderTerm`), as a backup's manifest records them. */
+const APPLIED_IN_KEY_ORDER_SQL = `SELECT module, migration_id, encode(checksum, 'hex') AS checksum, position
+  FROM core_chain.migrations ORDER BY ${keyOrderTerm("module", "text")}, position`;
 const FIRST_APPLIED_SQL = `SELECT module, migration_id, encode(checksum, 'hex') AS checksum, position
   FROM core_chain.migrations WHERE module = $1 AND position = 1`;
 
@@ -176,6 +179,16 @@ function runnable(part: MigrationPart, plan: SchemaPlan): Runnable {
     return { part, name: item, label: `the shared item ${item} (provided by ${part.id})`, underRole: true };
   }
   return { part, name: part.id, label: `module ${part.id}`, underRole: true };
+}
+
+/**
+ * Every row of `core_chain.migrations`, by module (in UTF-8 byte order) and position; none while the table does not
+ * exist. Takes any handle that reads.
+ */
+export async function readAppliedRows(read: Pick<ReadHandle, "query">): Promise<AppliedRow[]> {
+  const [table] = await read.query(MIGRATIONS_PRESENT_SQL);
+  if (table?.present !== true) return [];
+  return (await read.query(APPLIED_IN_KEY_ORDER_SQL)) as unknown as AppliedRow[];
 }
 
 /**

@@ -10,7 +10,7 @@
  * order.
  */
 
-import type { BlockWriteHandle } from "../../db/api.js";
+import type { BlockWriteHandle, ReadHandle } from "../../db/api.js";
 import { checkedPositions } from "../positions.js";
 
 /** Its table: one row per contract and touching transaction. */
@@ -52,4 +52,46 @@ export async function insertTxStateRows(
 ): Promise<void> {
   const txIndexes = checkedPositions(`${TX_STATES_TABLE}.tx_index`, rows.map((row) => row.txIndex));
   await w.execute(INSERT_SQL, [height, rows.map((row) => row.address), txIndexes, rows.map((row) => row.stateKey)]);
+}
+
+/**
+ * Whether the module `$2` recorded `$1`, and the ledger version in force at it (the runtimes row at or below it), in
+ * one statement. The revision in force at `$1` is the entry's one with the latest start at or below it, since a later
+ * revision replaces an earlier one from its start whatever the earlier's own stop; the primary key `(entry_id, start)`
+ * serves the read. The table's presence is read from the catalog, so a database without it answers instead of failing.
+ */
+const RECORDED_SQL = `SELECT
+    (SELECT c.stop IS NULL OR $1 <= c.stop FROM core_chain.config c
+      WHERE c.entry_id = $2 AND c.start <= $1 ORDER BY c.start DESC LIMIT 1) AS active,
+    to_regclass('${TX_STATES_TABLE}') IS NOT NULL AS present,
+    (SELECT r.ledger_version FROM core_block_commit.runtimes r WHERE r.height <= $1 ORDER BY r.height DESC LIMIT 1)
+      AS ledger_version`;
+
+/** One contract's rows at one height, in transaction order: its primary key serves it. */
+const STEPS_SQL = `SELECT tx_index, state_key FROM ${TX_STATES_TABLE}
+  WHERE contract_address = $1 AND height = $2 ORDER BY tx_index`;
+
+/** What {@link recordedAt} reads of a height. */
+export interface RecordedAt {
+  /** Whether the module's revision in force at the height has no stop or a stop at or above it. */
+  readonly active: boolean;
+  /** Whether the module's table exists. */
+  readonly present: boolean;
+  /** The ledger version in force at the height, or null when no runtimes row is at or below it. */
+  readonly ledgerVersion: string | null;
+}
+
+/** Whether the module `entryId` recorded `height`, and the ledger version in force there (see {@link RECORDED_SQL}). */
+export async function recordedAt(read: Pick<ReadHandle, "query">, entryId: string, height: bigint): Promise<RecordedAt> {
+  const [row] = await read.query(RECORDED_SQL, [height, entryId]);
+  return {
+    active: row?.active === true,
+    present: row?.present === true,
+    ledgerVersion: row?.ledger_version === null || row?.ledger_version === undefined ? null : (row.ledger_version as string),
+  };
+}
+
+/** The contract at `address`'s rows at `height`, in transaction order, as `tx_index` and `state_key`. */
+export function txStateRows(read: Pick<ReadHandle, "query">, address: Uint8Array, height: bigint): Promise<Record<string, unknown>[]> {
+  return read.query(STEPS_SQL, [address, height]);
 }

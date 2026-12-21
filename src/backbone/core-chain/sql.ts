@@ -89,6 +89,9 @@ const PRESENT_SQL = "SELECT to_regclass('core_chain.config') IS NOT NULL AS pres
  */
 const ROWS_SQL = `SELECT entry_id, start, stop, version, data, data_hash FROM core_chain.config
   ORDER BY ${keyOrderTerm("entry_id", "text")}, ${keyOrderTerm("start", "bigint")}`;
+/** {@link ROWS_SQL} with each row's `provides`, as a backup's manifest records them. */
+const ROWS_PROVIDES_SQL = `SELECT entry_id, start, stop, version, data, data_hash, provides FROM core_chain.config
+  ORDER BY ${keyOrderTerm("entry_id", "text")}, ${keyOrderTerm("start", "bigint")}`;
 
 const DELETE_SQL = "DELETE FROM core_chain.config WHERE entry_id = $1 AND start = $2";
 
@@ -158,6 +161,32 @@ export async function readHistory(read: Pick<ReadHandle, "query">): Promise<Hist
       version: row.version as string,
       data: row.data as PlainObject | null,
       dataHash: row.data_hash === null ? null : new Uint8Array(row.data_hash as Uint8Array),
+    }),
+  );
+}
+
+/** A row of `core_chain.config` with the `table` items its revision provides. */
+export interface ProvidingHistoryRow extends HistoryRow {
+  readonly provides: readonly string[];
+}
+
+/**
+ * {@link readHistory}'s rows, each with its `provides`, in the same order; none while the table does not exist. Takes
+ * any handle that reads.
+ */
+export async function readHistoryProvides(read: Pick<ReadHandle, "query">): Promise<ProvidingHistoryRow[]> {
+  const [{ present }] = (await read.query(PRESENT_SQL)) as [{ present: boolean }];
+  if (!present) return [];
+  const rows = await read.query(ROWS_PROVIDES_SQL);
+  return rows.map((row) =>
+    Object.freeze({
+      id: row.entry_id as string,
+      start: row.start as bigint,
+      stop: row.stop as bigint | null,
+      version: row.version as string,
+      data: row.data as PlainObject | null,
+      dataHash: row.data_hash === null ? null : new Uint8Array(row.data_hash as Uint8Array),
+      provides: Object.freeze([...((row.provides as string[] | null) ?? [])]),
     }),
   );
 }

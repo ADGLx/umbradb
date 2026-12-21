@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { STORED_ZSWAP_ROWS } from "../../../src/features/mod-shielded-paths/rows.js";
+import { STORED_ZSWAP_ROWS } from "../../../src/features/mod-shielded-paths/sql.js";
 import { GROUP_SIZE, GroupedTree, merklePath } from "../../../src/private-sync/merkle/index.js";
 import { hex } from "../../private-sync/merkle/fake-hash.js";
 import { ROWS_BACKENDS, type RowsDatabase } from "./databases.js";

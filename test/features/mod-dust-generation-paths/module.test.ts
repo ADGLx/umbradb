@@ -77,10 +77,10 @@ describe("mod-dust-generation-paths: the declaration and its files", () => {
 
   it("import no feature module but mod-dust", () => {
     const files = readdirSync(FOLDER).filter((file) => file.endsWith(".ts"));
-    expect(files.sort()).toEqual(["mod-dust-generation-paths.ts", "rows.ts"]);
+    expect(files.sort()).toEqual(["mod-dust-generation-paths.ts", "sql.ts"]);
     for (const file of files) {
       const imported = [...readFileSync(join(FOLDER, file), "utf8").matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]!);
-      expect(imported.filter((path) => path.startsWith("../") && !path.startsWith("../../")), file).toEqual(file === "rows.ts" ? [] : ["../mod-dust/mod-dust.js"]);
+      expect(imported.filter((path) => path.startsWith("../") && !path.startsWith("../../")), file).toEqual(file === "sql.ts" ? [] : ["../mod-dust/mod-dust.js"]);
     }
   });
 

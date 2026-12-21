@@ -7,8 +7,8 @@ import {
   bridgeStore,
   decodeNodes,
   encodeNodes,
-  NODES_SQL,
 } from "../../src/ledger/worker/node-bridge.js";
+import { NODES_BY_KEY_SQL as NODES_SQL } from "../../src/backbone/core-ledger-state/sql.js";
 import { encodeChildren, hex } from "./node-format.js";
 
 // The node-store bridge's two sides in one thread:

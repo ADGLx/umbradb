@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { STORED_ZSWAP_ROWS } from "../../../src/features/mod-shielded-paths/rows.js";
+import { STORED_ZSWAP_ROWS } from "../../../src/features/mod-shielded-paths/sql.js";
 import { instantiateIpirClient, type IpirRequest } from "../../../src/private-sync/ipir-sp/client/index.js";
 import { GROUP_SIZE } from "../../../src/private-sync/merkle/index.js";
 import { IPIR_SP_1, type Manifest } from "../../../src/private-sync/tables/index.js";

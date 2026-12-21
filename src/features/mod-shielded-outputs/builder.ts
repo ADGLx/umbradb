@@ -22,7 +22,7 @@ import type {
   BuilderStarted,
   SubmoduleBuilder,
 } from "../../private-sync/tables/module/index.js";
-import { outputsBefore, outputsBetween, treeSizeAfter } from "./rows.js";
+import { outputsBefore, outputsBetween, treeSizeAfter } from "./sql.js";
 import { outputSource, type OutputSourceOptions, recordsOf } from "./source.js";
 
 /** The name whose table this builder gives. */

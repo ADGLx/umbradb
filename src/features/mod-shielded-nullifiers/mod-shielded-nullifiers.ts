@@ -14,7 +14,7 @@
  * It has no table in the database, no route, no topic and no setting of its own: it registers a builder with
  * `mod-shielded`'s registry from its `on-start-api`, and `mod-shielded` calls it, serves the file, follows the table
  * (its chunk is `mod-shielded`'s `chunks.nullifiers`) and publishes the name. It reads the `zswap-input` rows
- * `core-ledger-state` stores (`./rows.ts`) through `mod-shielded`'s reads. The client documents are
+ * `core-ledger-state` stores (`./sql.ts`) through `mod-shielded`'s reads. The client documents are
  * `docs/private-sync/shielded/nullifier-file.md` and `nullifier-record.md`.
  */
 

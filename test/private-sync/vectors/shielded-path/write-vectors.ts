@@ -14,7 +14,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { STORED_ZSWAP_ROWS } from "../../../../src/features/mod-shielded-paths/rows.js";
+import { STORED_ZSWAP_ROWS } from "../../../../src/features/mod-shielded-paths/sql.js";
 import { GROUP_SIZE, merklePath, NODE_BYTES } from "../../../../src/private-sync/merkle/index.js";
 import { IPIR_SP_1, pathOf, recordOfRow, treeSize } from "../../../../src/private-sync/tables/index.js";
 import type { StandInTable } from "../../tables/follow/stand-in-engine.js";

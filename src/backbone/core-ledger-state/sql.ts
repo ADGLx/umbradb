@@ -27,6 +27,7 @@
 
 import { checkedPositions } from "../positions.js";
 import type { BlockWriteHandle, ReadHandle } from "../../db/api.js";
+import type { ConsistentRead } from "../../deterministic-postgresql/catalog.js";
 import type { LedgerName, NodeBatch, ZswapEvidence } from "../../ledger/types.js";
 import { ZSWAP_CIPHERTEXT_BYTES } from "../../ledger/types.js";
 import { repeatedStatement } from "../../db/repeated-statements.js";
@@ -156,6 +157,10 @@ CREATE TABLE ${UNREFERENCED_TABLE} (
 
 const PARENT_TIME_SQL =
   `SELECT (extract(epoch FROM block_time) * 1000)::bigint AS ms FROM ${BLOCKS_TABLE} WHERE height = $1`;
+/** The stored nodes among `$1`, each with its `data` and `children`, in no order. */
+export const NODES_BY_KEY_SQL = `SELECT node_key, data, children FROM ${NODES_TABLE} WHERE node_key = ANY($1::bytea[])`;
+const STATES_PRESENT_SQL = `SELECT to_regclass('${STATES_TABLE}') IS NOT NULL AS present`;
+const STATE_ROOT_SQL = `SELECT state_root FROM ${STATES_TABLE} WHERE height = $1`;
 /** The state stored after a block, with the block's hash and the ledger version in force there (its runtimes row). */
 const STATE_AT_SQL = `SELECT s.state_key, s.state_root, b.hash,
     (SELECT r.ledger_version FROM ${RUNTIMES_TABLE} r WHERE r.height <= s.height ORDER BY r.height DESC LIMIT 1)
@@ -248,6 +253,42 @@ export interface StoredState {
   readonly stateRoot: Uint8Array;
   readonly hash: Uint8Array;
   readonly ledger: LedgerName;
+}
+
+/**
+ * The rows of the nodes table whose keys are among `keys` (`node_key`, `data`, `children`), in no order; a key not
+ * stored has no row. Takes any handle that reads.
+ */
+export function nodesByKey(read: Pick<ReadHandle, "query">, keys: readonly Uint8Array[]): Promise<Record<string, unknown>[]> {
+  return read.query(NODES_BY_KEY_SQL, [[...keys]]);
+}
+
+/**
+ * A page of `table`, one of the tables keyed by `node_key`, in key order: the `columns` of the first `limit` rows whose
+ * key is above `after`, or of the table's first rows when `after` is undefined. The limit and the key are bound
+ * parameters; `table` and `columns` are the caller's own names, never input.
+ */
+export function nodeKeyPage(
+  read: ConsistentRead,
+  table: string,
+  columns: string,
+  limit: number,
+  after?: Uint8Array,
+): Promise<Record<string, unknown>[]> {
+  return after === undefined
+    ? read.query(`SELECT ${columns} FROM ${table} ORDER BY node_key LIMIT $1`, [limit])
+    : read.query(`SELECT ${columns} FROM ${table} WHERE node_key > $1 ORDER BY node_key LIMIT $2`, [after, limit]);
+}
+
+/**
+ * The ledger state root stored for `height`, or null when the states table does not exist or holds no row for it.
+ * Takes any handle that reads.
+ */
+export async function storedStateRoot(read: Pick<ReadHandle, "query">, height: bigint): Promise<Uint8Array | null> {
+  const [states] = await read.query(STATES_PRESENT_SQL);
+  if (states?.present !== true) return null;
+  const [row] = await read.query(STATE_ROOT_SQL, [height]);
+  return row === undefined ? null : (row.state_root as Uint8Array);
 }
 
 /** The state stored after block `height` (see {@link STATE_AT_SQL}); throws naming the height when none is. */

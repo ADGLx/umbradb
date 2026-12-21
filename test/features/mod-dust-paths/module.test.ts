@@ -56,7 +56,7 @@ describe("mod-dust-paths: the declaration and its files", () => {
 
   it("import nothing of mod-shielded nor its submodules", () => {
     const files = readdirSync(FOLDER).filter((file) => file.endsWith(".ts"));
-    expect(files.sort()).toEqual(["mod-dust-paths.ts", "rows.ts"]);
+    expect(files.sort()).toEqual(["mod-dust-paths.ts", "sql.ts"]);
     for (const file of files) {
       const imported = [...readFileSync(join(FOLDER, file), "utf8").matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]!);
       expect(imported.filter((path) => path.includes("mod-shielded")), file).toEqual([]);

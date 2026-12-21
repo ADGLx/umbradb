@@ -12,7 +12,8 @@ import type { ReadHandle } from "../../db/api.js";
 import { childRefKeys } from "../../ledger/node-refs.js";
 import type { LedgerName, StoredNode } from "../../ledger/types.js";
 import { typeScriptEntry } from "../../ledger/worker/host.js";
-import { STATES_TABLE } from "./sql.js";
+import { nodesByKey } from "../core-ledger-state/sql.js";
+import { lastStateRow } from "./sql.js";
 
 /** Where a contract's state as of a height is stored: what {@link ContractStateReader.load} reads. */
 export interface ContractStateRef {
@@ -51,16 +52,6 @@ export interface StateRequest {
 export type StateAnswer =
   | { readonly id: number; readonly bytes: Uint8Array }
   | { readonly id: number; readonly error: string; readonly fatal: boolean };
-
-/**
- * The contract's last state at or below `$2`, with the ledger version in force at its height (the runtimes row at or
- * below it).
- */
-const STATE_SQL = `SELECT s.height, s.state_key,
-    (SELECT r.ledger_version FROM core_block_commit.runtimes r WHERE r.height <= s.height ORDER BY r.height DESC LIMIT 1)
-      AS ledger_version
-  FROM ${STATES_TABLE} s WHERE s.contract_address = $1 AND s.height <= $2 ORDER BY s.height DESC LIMIT 1`;
-const NODES_SQL = "SELECT node_key, data, children FROM core_ledger_state.nodes WHERE node_key = ANY($1::bytea[])";
 
 const DEFAULT_MAX_BYTES = 16 * 1024 * 1024;
 
@@ -104,7 +95,7 @@ export class ContractStateReader {
   async locate(read: ReadHandle, address: Uint8Array, height: bigint | null = read.height): Promise<ContractStateRef | null> {
     if (address.length !== 32) throw new RangeError(`a contract address is 32 bytes, not ${address.length}`);
     if (height === null) return null;
-    const [row] = await read.query(STATE_SQL, [address, height]);
+    const row = await lastStateRow(read, address, height);
     if (row === undefined) return null;
     if (row.ledger_version === null) {
       throw new Error(
@@ -135,7 +126,7 @@ export class ContractStateReader {
     let level = [key];
     let bytes = 0;
     while (level.length > 0) {
-      const rows = await read.query(NODES_SQL, [level]);
+      const rows = await nodesByKey(read, level);
       if (rows.length !== level.length) {
         const found = new Set(rows.map((row) => hex(row.node_key as Uint8Array)));
         const missing = level.find((asked) => !found.has(hex(asked))) as Uint8Array;

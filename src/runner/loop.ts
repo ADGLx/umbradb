@@ -150,7 +150,7 @@
  * One window is open at a time: the loop awaits them in series.
  */
 
-import { BLOCKS_TABLE } from "../backbone/core-block-commit/sql.js";
+import { BLOCKS_TABLE, hashAt } from "../backbone/core-block-commit/sql.js";
 import type { Database, ReadHandle, Transaction } from "../db/api.js";
 import { UmbraError } from "../db/errors.js";
 import type { SchemaPlan } from "../db/roles.js";
@@ -1306,10 +1306,7 @@ export class FinalizedLoop {
         });
       },
       storedHash: (height: bigint) =>
-        db.read(async (read) => {
-          const [row] = await read.query(`SELECT hash FROM ${BLOCKS_TABLE} WHERE height = $1`, [height]);
-          return row === undefined ? null : (row.hash as Uint8Array);
-        }),
+        db.read(async (read) => (await hashAt(read, height)) ?? null),
     });
   }
 

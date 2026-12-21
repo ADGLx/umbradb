@@ -10,7 +10,7 @@
  * - **Metadata**: where `token-metadata` runs (`mayUse`), a ledger token's name, symbol and decimals its source left
  *   null come from its MIP-0018 metadata.
  * - **Sessions** are served from memory (`./hub.ts`), so a restart closes them unless `persistSessions` is set. Then
- *   each change is also stored before its request is answered (`./sessions-table.ts`).
+ *   each change is also stored before its request is answered (`./sql.ts`).
  */
 
 import { z } from "zod";
@@ -18,7 +18,7 @@ import { UMBRADB_VERSION } from "../../config/build.js";
 import { defineModule, type ProcessContext } from "../../modules/declaration.js";
 import { TOKEN_METADATA_LOOKUP_ITEM, type TokenMetadataLookup } from "../token-metadata-lookup/lookup.js";
 import { HoldingsHub } from "./hub.js";
-import { deleteSessions, loadSessions, SESSIONS_MIGRATIONS, SESSIONS_SCHEMA, SESSIONS_TABLE } from "./sessions-table.js";
+import { deleteSessions, loadSessions, SESSIONS_MIGRATIONS, SESSIONS_SCHEMA, SESSIONS_TABLE } from "./sql.js";
 
 export const CONFIDENTIAL_HOLDINGS_ID = "confidential-holdings";
 

@@ -10,7 +10,7 @@
  *   tree's size, is published too.
  * - **Nothing of its own is served or stored**: no route, no topic, no table, no migration. It registers its builder
  *   (the module library's `PathsBuilder`, `src/private-sync/tables/module/paths/`, over the Zswap tree's rows of
- *   `./rows.ts`) with `mod-shielded`'s registry from `on-start-api`; `mod-shielded` calls it and serves what it gives.
+ *   `./sql.ts`) with `mod-shielded`'s registry from `on-start-api`; `mod-shielded` calls it and serves what it gives.
  *   Its state is its file in `mod-shielded`'s folder and the tree in memory, restored at each start.
  * - **The hash** is the ledger's, from the vendored `v9` package loaded on the main thread at its first start
  *   (`src/ledger/tree-hash.ts`, shared with `mod-dust-paths`). {@link modShieldedPaths} takes another, so a test
@@ -31,7 +31,7 @@ import { type DefinedModule, defineModule, type ModuleDeclaration } from "../../
 import type { TreeHash } from "../../private-sync/merkle/index.js";
 import { PathsBuilder, type TreeRows } from "../../private-sync/tables/module/index.js";
 import { MOD_SHIELDED_REGISTRY_ITEM, shieldedRegistryOf } from "../mod-shielded/mod-shielded.js";
-import { STORED_ZSWAP_ROWS } from "./rows.js";
+import { STORED_ZSWAP_ROWS } from "./sql.js";
 
 /** The module's id. */
 export const MOD_SHIELDED_PATHS_ID = "mod-shielded-paths";

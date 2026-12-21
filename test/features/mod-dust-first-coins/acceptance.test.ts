@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { STORED_FIRST_COIN_ROWS } from "../../../src/features/mod-dust-first-coins/rows.js";
+import { STORED_FIRST_COIN_ROWS } from "../../../src/features/mod-dust-first-coins/sql.js";
 import { firstCoinRecordParts, masksToDownload, placeKey } from "../../../src/private-sync/tables/index.js";
 import type { StandInTable } from "../../private-sync/tables/follow/stand-in-engine.js";
 import { follow, tempFolder } from "../../private-sync/tables/module/harness.js";

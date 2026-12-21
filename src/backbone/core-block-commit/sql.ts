@@ -130,9 +130,48 @@ export async function runtimeAt(read: Pick<ReadHandle, "query">, height: bigint)
   });
 }
 
-/** The hash of the block stored at `height`, or `undefined` if none is. */
-export async function hashAt(w: Pick<BlockWriteHandle, "query">, height: bigint): Promise<Uint8Array | undefined> {
-  const [row] = await w.query(PARENT_SQL, [height]);
+const BOUNDS_SQL = `SELECT min(height) AS low, max(height) AS high FROM ${BLOCKS_TABLE} WHERE height <= $1::bigint`;
+const ALL_BOUNDS_SQL = `SELECT min(height) AS low, max(height) AS high FROM ${BLOCKS_TABLE}`;
+const RUNTIMES_UP_TO_SQL = `SELECT height, ledger_version FROM ${RUNTIMES_TABLE} WHERE height <= $1::bigint ORDER BY height`;
+
+/**
+ * The lowest and highest heights the blocks table holds, up to `upTo` when given; both null when it holds none. Takes
+ * any handle that reads.
+ */
+export async function blockBounds(
+  read: Pick<ReadHandle, "query">,
+  upTo?: bigint,
+): Promise<{ readonly low: bigint | null; readonly high: bigint | null }> {
+  const [bounds] = upTo === undefined ? await read.query(ALL_BOUNDS_SQL) : await read.query(BOUNDS_SQL, [upTo]);
+  const heightOf = (value: unknown): bigint | null =>
+    value === null || value === undefined ? null : BigInt(value as bigint | number | string);
+  return { low: heightOf(bounds?.low), high: heightOf(bounds?.high) };
+}
+
+/** The runtimes rows at or below `height`, in height order, as `height` and `ledger_version`. Takes any handle that reads. */
+export function runtimeRowsUpTo(read: Pick<ReadHandle, "query">, height: bigint): Promise<Record<string, unknown>[]> {
+  return read.query(RUNTIMES_UP_TO_SQL, [height]);
+}
+
+const BLOCK_SECONDS_SQL = `SELECT hash, floor(extract(epoch FROM block_time))::bigint AS seconds FROM ${BLOCKS_TABLE}
+  WHERE height = $1::bigint`;
+
+/**
+ * The hash of the block stored at `height` and its time in whole seconds since 1970, rounded down; null when no block
+ * of that height is stored. Takes any handle that reads.
+ */
+export async function blockHashAndSeconds(
+  read: Pick<ReadHandle, "query">,
+  height: bigint | number,
+): Promise<{ readonly hash: Uint8Array; readonly seconds: bigint } | null> {
+  const [row] = await read.query(BLOCK_SECONDS_SQL, [height]);
+  if (row === undefined) return null;
+  return { hash: row.hash as Uint8Array, seconds: BigInt(row.seconds as bigint | number | string) };
+}
+
+/** The hash of the block stored at `height`, or `undefined` if none is. Takes any handle that reads. */
+export async function hashAt(read: Pick<ReadHandle, "query">, height: bigint): Promise<Uint8Array | undefined> {
+  const [row] = await read.query(PARENT_SQL, [height]);
   return row?.hash as Uint8Array | undefined;
 }
 

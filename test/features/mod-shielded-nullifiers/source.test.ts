@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { MarkError, NullifierMarks } from "../../../src/features/mod-shielded-nullifiers/marks.js";
-import { PAGE_ROWS } from "../../../src/features/mod-shielded-nullifiers/rows.js";
+import { PAGE_ROWS } from "../../../src/features/mod-shielded-nullifiers/sql.js";
 import { entriesBefore, type NullifierRun, nullifierSource } from "../../../src/features/mod-shielded-nullifiers/source.js";
 import type { FileState } from "../../../src/private-sync/tables/files/index.js";
 import type { RecordSource } from "../../../src/private-sync/tables/follow/index.js";

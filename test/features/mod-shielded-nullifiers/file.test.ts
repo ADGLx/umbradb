@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { NULLIFIERS, NullifierBuilder } from "../../../src/features/mod-shielded-nullifiers/builder.js";
-import { PAGE_ROWS } from "../../../src/features/mod-shielded-nullifiers/rows.js";
+import { PAGE_ROWS } from "../../../src/features/mod-shielded-nullifiers/sql.js";
 import { AppendOnlyFile, type PublicFile } from "../../../src/private-sync/tables/files/index.js";
 import { nullifierRecord } from "../../../src/private-sync/tables/index.js";
 import type { BuilderStart, BuilderStarted } from "../../../src/private-sync/tables/module/index.js";

@@ -4,7 +4,7 @@ import { CORE_LEDGER_STATE_MIGRATIONS } from "../../../src/backbone/core-ledger-
 import { writeLedgerEvents } from "../../../src/backbone/core-ledger-state/events.js";
 import type { Database } from "../../../src/db/api.js";
 import type { LedgerEvent } from "../../../src/ledger/types.js";
-import { NULLIFIER_COUNTS, NULLIFIERS_AFTER, NULLIFIERS_OF_HEIGHT, type NullifierRow } from "../../../src/features/mod-shielded-nullifiers/rows.js";
+import { NULLIFIER_COUNTS, NULLIFIERS_AFTER, NULLIFIERS_OF_HEIGHT, type NullifierRow } from "../../../src/features/mod-shielded-nullifiers/sql.js";
 import { nullifierEntry, nullifierRecord } from "../../../src/private-sync/tables/index.js";
 import type { ReadSource, RowRead } from "../../../src/private-sync/tables/module/index.js";
 

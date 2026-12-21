@@ -13,7 +13,7 @@
  * `core_chain`).
  */
 
-import type { BlockWriteHandle } from "../../db/api.js";
+import type { BlockWriteHandle, ReadHandle } from "../../db/api.js";
 import { SHADOW_SCHEMA } from "../../db/change-capture.js";
 import { repeatedStatement } from "../../db/repeated-statements.js";
 
@@ -46,6 +46,9 @@ CREATE TABLE core_digest.checkpoints (
 /** The digest read, at every block: prepared on PostgreSQL (`../../db/repeated-statements.ts`). */
 const DIGESTS_SQL = repeatedStatement(`SELECT "schema", "table", digest FROM core_digest.tables`);
 
+/** The digest rows with the height that set each, as `/status` shows them. */
+export const DIGEST_ROWS_SQL = 'SELECT "schema", "table", height, digest FROM core_digest.tables';
+
 const SET_DIGEST_SQL = `INSERT INTO core_digest.tables ("schema", "table", height, digest) VALUES ($1, $2, $3, $4)
   ON CONFLICT ("schema", "table") DO UPDATE SET height = EXCLUDED.height, digest = EXCLUDED.digest`;
 
@@ -70,6 +73,17 @@ export async function readDigests(w: Pick<BlockWriteHandle, "query">): Promise<T
   return rows.map((row) => ({
     schema: row.schema as string,
     table: row.table as string,
+    digest: row.digest as Uint8Array,
+  }));
+}
+
+/** Every row of `core_digest.tables` with the height that set it, in no order. Takes any handle that reads. */
+export async function readDigestRows(read: Pick<ReadHandle, "query">): Promise<TableDigestRow[]> {
+  const rows = await read.query(DIGEST_ROWS_SQL);
+  return rows.map((row) => ({
+    schema: row.schema as string,
+    table: row.table as string,
+    height: row.height as bigint,
     digest: row.digest as Uint8Array,
   }));
 }

@@ -28,6 +28,7 @@
  * worker reports it along with the request's own failure ({@link BridgeStore.lastError}).
  */
 
+import { nodesByKey } from "../../backbone/core-ledger-state/sql.js";
 import type { ReadHandle } from "../../db/api.js";
 import { nodeAsked, nodeGot, nodeWaited, nodeWaitFrom } from "../../trace/worker-trace.js";
 import { childRefKeys } from "../node-refs.js";
@@ -54,9 +55,6 @@ export const BRIDGE_INITIAL_BYTES = 1 << 20;
 
 /** The largest the shared memory grows to: 256 MiB. */
 export const BRIDGE_MAX_BYTES = 256 << 20;
-
-/** The statement reading stored nodes by key from `core_ledger_state.nodes`. */
-export const NODES_SQL = "SELECT node_key, data, children FROM core_ledger_state.nodes WHERE node_key = ANY($1::bytea[])";
 
 /** What the main thread reads nodes through: a read handle's `query`. */
 export type NodeReader = Pick<ReadHandle, "query">;
@@ -172,13 +170,13 @@ export class BridgeServer {
       if (reader === null) {
         throw new Error(`no read is open for the ledger worker's request: node ${hexOf(key)} cannot be read`);
       }
-      const nodes = (await reader.query(NODES_SQL, [[key]])).map(rowNode);
+      const nodes = (await nodesByKey(reader, [key])).map(rowNode);
       const found = nodes.find((node) => hexOf(node.key) === hexOf(key));
       const answer: StoredNode[] = found === undefined ? [] : [found];
       if (found !== undefined) {
         const refs = [...new Map(childRefKeys(found.children).map((ref) => [hexOf(ref), ref])).values()];
         if (refs.length > 0) {
-          const byKey = new Map((await reader.query(NODES_SQL, [refs])).map((row) => {
+          const byKey = new Map((await nodesByKey(reader, refs)).map((row) => {
             const node = rowNode(row);
             return [hexOf(node.key), node] as const;
           }));

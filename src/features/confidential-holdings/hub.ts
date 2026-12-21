@@ -2,14 +2,14 @@
  * The hub: the registered sources and the open sessions. A session stays open until it is closed: it keeps, for each
  * credential it opened with, the account its source opened. Each account's cache is kept apart and dropped when it is
  * unused for `cacheIdleSeconds` or more than `maxCachedAccounts` are kept; a client never sees that. A token is kept by
- * its SHA-256. Sessions are served from memory. A hub that saves them also stores each change (`./sessions-table.ts`)
+ * its SHA-256. Sessions are served from memory. A hub that saves them also stores each change (`./sql.ts`)
  * with the writes of the request that made it, so before its answer is sent, and takes them back at the next start.
  */
 
 import { createHash, randomBytes } from "node:crypto";
 import type { ReadHandle, RequestWrites } from "../../db/api.js";
 import type { LedgerToken, TokenMetadataLookup } from "../token-metadata-lookup/lookup.js";
-import { closeStored, isStored, openStored, type SavedSession, saveStored } from "./sessions-table.js";
+import { closeStored, isStored, openStored, type SavedSession, saveStored } from "./sql.js";
 import { type AnyHoldingsSource, type AssetMetadata, type Holding, HoldingsRefusal, type JsonValue } from "./source.js";
 
 const SOURCE_NAME = /^[a-z0-9][a-z0-9-]*$/;

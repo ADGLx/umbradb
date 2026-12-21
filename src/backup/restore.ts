@@ -44,6 +44,7 @@
 import { createReadStream } from "node:fs";
 import { isBlockLedgerSource } from "../backbone/core-block-fetch/ledger-source.js";
 import { CORE_LEDGER_STATE_ID } from "../backbone/core-ledger-state/core-ledger-state.js";
+import { storedStateRoot } from "../backbone/core-ledger-state/sql.js";
 import { checkHistory, graphInputOf, type HistoryRow } from "../config/history.js";
 import type { PlainObject } from "../config/plain-data.js";
 import type { CheckedConfig, CheckedEntry } from "../config/validate.js";
@@ -301,9 +302,6 @@ async function checkBeforeLoading(input: RestoreInput): Promise<Checked> {
   return { manifest, plan, nodeRoot };
 }
 
-const STORED_ROOT_SQL = `SELECT CASE WHEN to_regclass('core_ledger_state.states') IS NULL THEN NULL
-  ELSE (SELECT state_root FROM core_ledger_state.states WHERE height = $1) END AS root`;
-
 /**
  * The dump's statements as steps to run in a transaction, in order: a `COPY … FROM stdin` is one step with its data.
  * Each step must run before the next is asked for, since a `COPY`'s step reads its data from the same pieces.
@@ -340,8 +338,8 @@ async function load(tx: Transaction, input: RestoreInput, checked: Checked, seam
   await restoreGrants(tx, checked.plan);
   const { manifest } = checked;
   if (checked.nodeRoot !== null && seams.skip?.stateRoot !== true) {
-    const [row] = await tx.query(STORED_ROOT_SQL, [manifest.height]);
-    const stored = row?.root === null || row?.root === undefined ? null : hex(row.root as Uint8Array);
+    const root = await storedStateRoot(tx, BigInt(manifest.height));
+    const stored = root === null ? null : hex(root);
     if (stored !== hex(checked.nodeRoot)) {
       throw new UmbraError(
         "backup-root-mismatch",

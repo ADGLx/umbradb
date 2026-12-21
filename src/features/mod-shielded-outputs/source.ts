@@ -19,7 +19,7 @@
 import type { RecordSource, SourcePiece } from "../../private-sync/tables/follow/index.js";
 import { readRecord } from "../../private-sync/tables/index.js";
 import type { ReadSource, RowRead } from "../../private-sync/tables/module/index.js";
-import { heightHolding, outputsBetween, type StoredOutput, treeSizeAfter } from "./rows.js";
+import { heightHolding, outputsBetween, type StoredOutput, treeSizeAfter } from "./sql.js";
 
 /** The most positions one piece of a range holds: one short read, about 15 MB of rows. */
 export const PIECE_POSITIONS = 65_536;

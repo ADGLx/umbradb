@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { NULLIFIERS, NullifierBuilder } from "../../../src/features/mod-shielded-nullifiers/builder.js";
-import { NULLIFIER_COUNTS, NULLIFIERS_AFTER, NULLIFIERS_OF_HEIGHT } from "../../../src/features/mod-shielded-nullifiers/rows.js";
+import { NULLIFIER_COUNTS, NULLIFIERS_AFTER, NULLIFIERS_OF_HEIGHT } from "../../../src/features/mod-shielded-nullifiers/sql.js";
 import type { Database } from "../../../src/db/api.js";
 import { BACKENDS } from "../../db/backends.js";
 import { tempFolder } from "../../private-sync/tables/module/harness.js";
