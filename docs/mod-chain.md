@@ -14,40 +14,27 @@ stored, then reads its block, outcome and segment results. A sync reads a range 
   | `getBlocks` | `GET /chain/blocks?from=<digits>&to=<digits>&include=<parts>&contract=<0x…,…>&skip=empty` |
   | `getHead` | `GET /chain/head` |
 
-  They are listed in `/openapi.json` (with `apiDocs` on). Implementation: `src/features/mod-chain/`.
+  They are listed in `/openapi.json` (with `apiDocs` on).
 - **The GraphQL path**, `POST` and `GET /api/<version>/graphql`: a GraphQL client pointed at UmbraDB fails at once with
   a plain message ([below](#a-graphql-client)).
-- **A feature module:** it owns no table and may start at any height. It reads the core's tables:
+- **A feature module:** it owns no table and may start at any height. What it serves depends on the core modules the
+  instance runs:
 
-  | Item it requires | Core module | What each answer reads |
-  |---|---|---|
-  | `blocks` | `core-block-commit` (always on) | `core_block_commit.blocks` (hash, time) and `runtimes` (protocol version) |
-  | `chain-identity` | `core-chain` (always on) | block S's parent hash |
-  | `config` | the core | the network, for unshielded addresses |
-  | `chain-events` | `core-chain-events` (off by default) | required by `block-parsed` too |
-  | `block-parsed` | `core-block-parsed` (off by default) | `core_block_parsed.transactions`: hash, kind, size, outcome |
-  | `segment-results`, if a part provides it | `core-ledger-state` (off by default) | `core_ledger_state.segment_results` |
-  | `ledger-state`, `ledger-events`, if a part provides them | `core-ledger-state` | `getBlocks`' parts `zswap-root` and `zswap` |
-  | `unshielded-outputs`, if a part provides it | `core-unshielded` (off by default) | `getBlocks`' part `unshielded` |
-  | `contract-states`, if a part provides it | `core-contract-states` (off by default) | `getBlocks`' part `contracts` |
-  | `contract-tx-states`, if a part provides it | `core-contract-tx-states` (off by default) | `getBlocks`' part `contracts`: the states after each transaction |
-  | `tx-identifiers`, if a part provides it | `core-tx-identifiers` (off by default) | `core_tx_identifiers.identifiers`: `getTransaction` by identifier, and each transaction's `identifiers` in every route |
+  | Core module | Serves |
+  |---|---|
+  | `core-block-commit`, `core-chain` (always on) | block hashes, times, protocol versions and parent hashes |
+  | `core-chain-events`, `core-block-parsed` (required) | the transactions: hash, kind, size, outcome |
+  | `core-ledger-state` | each transaction's `segments`; `getBlocks`' parts `zswap` and `zswap-root` |
+  | `core-unshielded` | `getBlocks`' part `unshielded` |
+  | `core-contract-states` | `getBlocks`' part `contracts` |
+  | `core-contract-tx-states` | `getBlocks`' part `contracts`: the states after each transaction |
+  | `core-tx-identifiers` | `getTransaction` by identifier, and each transaction's `identifiers` in every route |
 
   Without `core-ledger-state`, every `segments` is `null`; the outcome is still given. Without `core-tx-identifiers`,
   every `identifiers` is `null` and a lookup by identifier is refused.
 - **One setting**, `networkId` (operational): the network identifier of the unshielded addresses `getBlocks` writes
   (`mn_addr_<networkId>1…`), required on a `custom` network that runs `core-unshielded` and refused on a known network,
   whose addresses carry its own identifier (`mn_addr1…` on Mainnet, `mn_addr_preprod1…` on Preprod).
-- **Indexes** on core tables, which the module declares and UmbraDB builds at startup under the table's owner
-  (module guide §7, `tableIndexes`), each only where the module that provides its table runs:
-
-  | Index | Serves |
-  |---|---|
-  | `core_block_parsed.transactions (tx_hash)` | `getTransaction`; not unique: one transaction can be stored at two heights |
-  | `core_unshielded.outputs (height, tx_index, seq)` | `getBlocks`: the outputs a range created |
-  | `core_unshielded.outputs (spent_height, spent_tx_index) WHERE spent_height IS NOT NULL` | `getBlocks`: the outputs a range spent |
-  | `core_contract_states.states (height, contract_address)` | `getBlocks`: the contracts a range touched |
-  | `core_contract_tx_states.states (height)` | `getBlocks`: the states after each transaction a range recorded |
 - **Start it with `core-block-parsed`.** A configuration enables the module with the core modules it needs, from the
   same height:
 
@@ -64,14 +51,11 @@ stored, then reads its block, outcome and segment results. A sync reads a range 
   Below `mod-chain`'s own first height a block may not have been parsed, if `core-block-parsed` started above it, and
   the module cannot tell such a block from an empty one: started at `core-block-parsed`'s first height, `mod-chain`
   never has to say "unknown" (`transactions: null`, below).
-- **Values:** hashes are `0x` and 64 lowercase hex digits, in a request and in an answer. A hash in another case or
-  without the prefix is refused: Midnight writes hashes as plain hex, so a client adds `0x`. Heights are digits in a
-  string; a transaction's index, its size, a segment's number and a protocol version are JSON numbers. A block time is
-  RFC 3339 in UTC, with milliseconds when it has any. The protocol version is the spec version of the runtime in force
-  at the block's height, the official indexer's `protocolVersion`.
-- **One read per answer.** Each answer is read at the latest committed height; nothing above that height is shown.
-  Every answer's headers give that height and its block hash, `X-Umbra-Height` and `X-Umbra-Hash` (module guide §7).
-  Only `getHead`, whose answer they are, gives them in the body.
+- **Shared rules:** the error envelope, the module API's own status codes, value formats and the `X-Umbra-…`
+  headers are the same for every route (module guide §7 and Appendix A.5).
+- **Hashes need `0x`.** Midnight writes hashes as plain hex, so a client adds `0x`; a hash without it, or in upper
+  case, is refused. The protocol version is the spec version of the runtime in force at the block's height, the
+  official indexer's `protocolVersion`.
 
 ## `getTransaction`
 
@@ -139,8 +123,7 @@ without the block's own fields. By height and by its hash, the answer is the sam
 }
 ```
 
-- `parentHash`: the hash stored at the height below; for block S, the parent hash stored with it
-  (`core_chain.identity.start_parent_hash`).
+- `parentHash`: the hash of the block below; for the instance's first block S, the parent hash stored with it.
 - `transactions`: a list, empty for a block without a transaction, or `null` for a block below `mod-chain`'s own first
   height with no transaction row: not parsed, or empty.
 - `identifiers`: as in `getTransaction`, so a client following blocks can match a pending transaction without a
@@ -194,12 +177,12 @@ range at a time and continues from `next`.
   cut there, as the byte bound cuts it, and `next` says where to continue.
 - **A part this build does not serve:** `mints` is refused `part-unavailable`.
 
-| Part (`include`) | Field of each block | Read from | Core module it needs |
-|---|---|---|---|
-| `contracts` | `contracts`: `perTransaction`, `actions` (each chain event naming a transaction that called, maintained or deployed a contract: `txIndex`, `eventIndex`, `kind`, `address`, by transaction then event) and `states` (by contract address: the state after the block, or, where `core-contract-tx-states` was active at the block, after each transaction that touched the contract, in transaction order) | `core_chain_events.contract_actions` with `core_block_parsed.transactions`; `core_contract_states.states`; `core_contract_tx_states.states`; the stored nodes | `core-contract-states` (`core-contract-tx-states` for the states after each transaction) |
-| `zswap` | `zswap`: `inputs` (nullifiers) and `outputs` (commitments with their tree index), each with `txIndex`, `eventIndex`, `logicalSegment`, `physicalSegment` and `contract` (the owning contract, or `null` for a user's coin), by transaction then event | `core_ledger_state.zswap_inputs`, `zswap_outputs` | `core-ledger-state` |
-| `zswap-root` | `zswapRoot`: `root` and `firstFree` (the tree's size) of the zswap commitment tree after the block | `core_ledger_state.zswap_tree`, its last row at or below the block | `core-ledger-state` |
-| `unshielded` | `unshielded`: `created` (by transaction and position) and `spent` (by spending transaction, intent hash and output number, with `createdHeight` and `createdTxIndex`), each with `txIndex`, `intentHash`, `outputNo`, `owner`, `tokenType` and `value`, every address | `core_unshielded.outputs`, by `height` and by `spent_height` | `core-unshielded` |
+| Part (`include`) | Field of each block | Core module it needs |
+|---|---|---|
+| `contracts` | `contracts`: `perTransaction`, `actions` (each chain event naming a transaction that called, maintained or deployed a contract: `txIndex`, `eventIndex`, `kind`, `address`, by transaction then event) and `states` (by contract address: the state after the block, or, where `core-contract-tx-states` was active at the block, after each transaction that touched the contract, in transaction order) | `core-contract-states` (`core-contract-tx-states` for the states after each transaction) |
+| `zswap` | `zswap`: `inputs` (nullifiers) and `outputs` (commitments with their tree index), each with `txIndex`, `eventIndex`, `logicalSegment`, `physicalSegment` and `contract` (the owning contract, or `null` for a user's coin), by transaction then event | `core-ledger-state` |
+| `zswap-root` | `zswapRoot`: `root` and `firstFree` (the tree's size) of the zswap commitment tree after the block | `core-ledger-state` |
+| `unshielded` | `unshielded`: `created` (by transaction and position) and `spent` (by spending transaction, intent hash and output number, with `createdHeight` and `createdTxIndex`), each with `txIndex`, `intentHash`, `outputNo`, `owner`, `tokenType` and `value`, every address | `core-unshielded` |
 
 ```jsonc
 // GET /chain/blocks?from=3672993&to=3672993&include=zswap,zswap-root,unshielded  (one block's parts)
@@ -233,10 +216,9 @@ range at a time and continues from `next`.
     { "address": "0x3f7a…c2", "txIndex": 2, "ledger": "v9", "state": "0x…" } ]
 ```
 
-- **`contracts`, actions.** Each `contract_actions` row of the block, with the regular transaction at the same height
-  and phase; its stored hash must be the event's, or the request fails as a defect. These are the node's events: a
-  call whose own segment failed is not among them, even when its guaranteed transcript ran.
-- **`contracts`, states.** One entry per contract `core_contract_states` has a row for at the block, `txIndex` null,
+- **`contracts`, actions.** The node's contract events of the block: a call whose own segment failed is not among
+  them, even when its guaranteed transcript ran.
+- **`contracts`, states.** One entry per contract whose state the block recorded, `txIndex` null,
   where `core-contract-tx-states` was not active at the block (`perTransaction` false). Where it was, by the
   configuration history with each revision ended at the next revision of its entry, the module's rows in transaction
   order, each with its `txIndex` (`perTransaction` true); a contract the module has no row for there (only actions
@@ -244,7 +226,7 @@ range at a time and continues from `next`.
   module does not cut a range: a block where it was not active gets the states after the block.
 - **Only while `core-contract-tx-states` is in the build.** The states after each transaction are served only while
   the instance's build runs that module. Once it is removed, the blocks it recorded earlier are answered with their
-  states after the block (`perTransaction` false), though its rows stay in the database. At the ledger 8 → 9 conversion block every contract
+  states after the block (`perTransaction` false). At the ledger 8 → 9 conversion block every contract
   has a state and most have no action.
 - **A state entry** gives `address`, `txIndex`, `ledger` (the ledger version its bytes decode with) and `state`, the
   state's tagged serialization as `ContractState.serialize` gives it, in `0x` hex, as `mod-contracts`' `getState`
@@ -252,7 +234,7 @@ range at a time and continues from `next`.
   loaded), `too-large` (over the state reader's bound, 16 MiB of nodes), `answer-full` (the answer reached
   `apiRangeBytes` before it, in the answer's first block only). `mod-contracts`' `getState` serves the state after a block only: a refused entry's
   state after the block (`txIndex` null, or the block's last transaction for the contract) is read through `getState`
-  at the block's height; a refused state after an earlier transaction of the block has no other route yet.
+  at the block's height.
 - **`contract`** keeps only the actions and states of the contracts it names.
 - **Values:** an unshielded owner is its Bech32m address of the instance's network (`networkId` on a `custom`
   network); contract addresses, nullifiers, commitments, roots, intent hashes and token types are `0x` and lowercase
@@ -262,8 +244,7 @@ range at a time and continues from `next`.
   for `zswap-root`, a block has something only where the tree changed at it; for `contracts`, where it has an action or
   a state (the conversion block has states and no transaction).
 - **An output created and spent in one block** is in that block's `created` and `spent`. Spent outputs of one
-  transaction are listed by intent hash and output number, not in the order the ledger spent them: no column holds
-  that order.
+  transaction are listed by intent hash and output number, not in the order the ledger spent them.
 
 ## `getHead`
 
@@ -292,23 +273,13 @@ WebSocket. UmbraDB serves no part of that API.
     "extensions": { "code": "UMBRADB_GRAPHQL_NOT_IMPLEMENTED" } } ] }
 ```
 
-- **Status 200, on purpose.** Apollo's `RetryLink`, which midnight-js uses, sends a request that got 300 or more four
-  more times, up to 10 s apart, before the dApp sees an error. A 200 answer's errors reach it after one request:
-  `queryLatestProtocolVersion` rejects with Apollo's `CombinedGraphQLErrors`, whose message is the text.
-- **Code 4400.** `graphql-ws` does not reconnect after it, and keeps the reason, which is 102 bytes. midnight-js offers
-  `graphql-transport-ws+deflate, graphql-transport-ws`; the answer is `graphql-transport-ws`. An upgrade with no
-  GraphQL subprotocol is UmbraDB's own subscription protocol, as before.
+- **Status 200** so that midnight-js shows the error after one request instead of retrying it four times.
 - **The URLs a wallet reports** for an UmbraDB instance, in the official indexer's layout: `indexerUri`
   `<UmbraDB API base>/api/v4/graphql` and `indexerWsUri` `<UmbraDB API base, ws or wss>/api/v4/graphql/ws`.
 - **An instance a wallet reports as its `indexerUri` runs `mod-chain`.** Without it the GraphQL path answers 404 and a
   dApp sees no explanation; the WebSocket close is the core's and needs no module.
-- A body that is not JSON, or over the 1 MiB limit, gets the module API's own 400 or 413 before the handler runs, as on
-  every path.
 
 ## Errors
-
-Every error is `{ "error": { "code": <string>, "message": <string> } }`, the module API's envelope; a message never
-echoes the input.
 
 | Status | Code | When |
 |---|---|---|
@@ -320,13 +291,3 @@ echoes the input.
 | 400 | `part-unavailable` | `getBlocks` with a part whose core module this instance does not run at the committed height, or which this build does not serve (`mints`) |
 | 400 | `invalid-request` (`getBlocks`) | a `from` above `to`, an unknown or repeated part, a `contract` without `include=contracts`, more than 100 contracts, a malformed value |
 | 404 | `no-block` | `getBlock` with a height below the first stored block, or a hash no stored block has |
-
-The module API's own answers apply as for every route: 404 for a path the module has no route for, 405 for a method
-other than `GET`, 503 `no-committed-height` before block S commits (the head included), 504 `query-timeout` for a
-read past `apiReadTimeoutMs`, 500 `internal-error` for anything else.
-
-## Not served
-
-- Raw transaction bytes, fees and block authors.
-- A topic of transactions by hash or of ranges, and the transactions of a contract. A client follows the head with
-  `getHead`.
