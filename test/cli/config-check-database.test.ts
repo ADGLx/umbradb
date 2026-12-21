@@ -109,7 +109,7 @@ describe.each(CLI_BACKENDS.map((make) => make()))("with --database on $name", (b
     const file = fileOf("changed.config.ts", [core(0, { retainStates: 5 }, pglite), core(100, { retainStates: 2 }, pglite)]);
     const result = await check(file);
     expect(result.code).toBe(EXIT.failed);
-    expect(result.stdout).toMatch(/^type check \(TypeScript 5\.9\.\d+, noEmit\): passed$/m);
+    expect(result.stdout).toMatch(/^type check \(TypeScript 6\.0\.\d+, noEmit\): passed$/m);
     expect(result.stdout).toMatch(/^configuration \(evaluation, validation\): passed$/m);
     expect(result.stdout).toMatch(
       /^history \(versionEntry revisions, revisions by \(id, start\), changes only to the future, one version per build\): 1 finding — read-only, from the configuration's database at the cursor 20, 2 recorded revisions$/m,

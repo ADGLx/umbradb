@@ -34,8 +34,8 @@ import { IPIR_CLIENT_WASM_SHA256 } from "./wasm-digest.js";
 
 export { IPIR_CLIENT_WASM_SHA256 };
 
-/** Fills `target` with random bytes. */
-export type RandomSource = (target: Uint8Array) => void;
+/** Fills `target`, a view of the WebAssembly's memory, with random bytes. */
+export type RandomSource = (target: Uint8Array<ArrayBuffer>) => void;
 
 /** How an instance is made. */
 export interface IpirClientOptions {

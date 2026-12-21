@@ -120,7 +120,7 @@ describe("umbradb config check without --database", () => {
     project.write("plain-package/package.json", "{}\n");
     const file = project.write("plain-package/umbradb.config.ts", coreOnly(UNREACHED));
     const result = await inChild(project, ["config", "check", file]);
-    expect(result.stdout).toMatch(/^type check \(TypeScript 5\.9\.\d+, noEmit\): passed$/m);
+    expect(result.stdout).toMatch(/^type check \(TypeScript 6\.0\.\d+, noEmit\): passed$/m);
     expect(result.stdout).toMatch(/^configuration \(evaluation, validation\): passed$/m);
     expect(result.code).toBe(EXIT.ok);
   });

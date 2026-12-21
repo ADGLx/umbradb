@@ -92,7 +92,7 @@ describe("a valid file", () => {
     expect(result.stderr).toBe("");
     expect(result.code).toBe(EXIT.ok);
     expect(result.stdout).toContain(`umbradb config check ${file}`);
-    expect(result.stdout).toMatch(/^type check \(TypeScript 5\.9\.\d+, noEmit\): passed$/m);
+    expect(result.stdout).toMatch(/^type check \(TypeScript 6\.0\.\d+, noEmit\): passed$/m);
     expect(result.stdout).toMatch(/^configuration \(evaluation, validation\): passed$/m);
     expect(result.stdout).toContain(HISTORY_NOT_RUN);
     expect(HISTORY_NOT_RUN).toBe(
@@ -126,7 +126,7 @@ describe("one type error and one schema error", () => {
     expect(result.code).toBe(EXIT.failed);
     const typeLine = lineOf(text, "const label");
     expect(printsBoth(result.stdout, file, typeLine)).toBe(true);
-    expect(result.stdout).toMatch(/^type check \(TypeScript 5\.9\.\d+, noEmit\): 1 finding$/m);
+    expect(result.stdout).toMatch(/^type check \(TypeScript 6\.0\.\d+, noEmit\): 1 finding$/m);
     expect(result.stdout).toMatch(/^configuration \(evaluation, validation\): 1 finding$/m);
     expect(result.stdout).toContain(HISTORY_NOT_RUN);
     expect(result.stdout).toMatch(/^failed: 2 findings$/m);
