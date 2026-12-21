@@ -8,14 +8,11 @@ each event to the subscribers of its contract.
 - **Routes:** `contracts.getState`, `contracts.getDeploy`, `contracts.getStates` and
   `contracts.getEvents`, registered with the core (module guide §7), which serves them over HTTP at
   `GET /contracts/state`, `GET /contracts/deploy`, `GET /contracts/states` and
-  `GET /contracts/events` on the module API (`listen.api`). Implementation: `src/features/mod-contracts/`.
+  `GET /contracts/events` on the module API (`listen.api`).
 - **Topics:** `contracts.states` and `contracts.events`, filtered by contract address (and the events by type),
   on the module API's subscriptions (module guide §7, topic filters); described in `/asyncapi.json` and at
   `/docs/events`.
-- **One index** on a core table, `contract_logs.logs (contract_address, height, tx_index, log_index)`, which UmbraDB
-  builds at startup (module guide, table indexes).
-- **A feature module:** it owns no table, has no migration, and may be added at any height. It emits at every block it
-  writes, whether or not anyone subscribes, and reads nothing from a table to emit. It needs the core modules
+- **A feature module:** it owns no table, has no migration, and may be added at any height. It needs the core modules
   that store contracts, each from genesis: `core-ledger-state` (the stored nodes, the deploys), `core-ledger-parameters`,
   `core-contract-states` and `core-contract-logs`, with what they need. A configuration enables them together:
 
@@ -32,15 +29,10 @@ each event to the subscribers of its contract.
   startup refuses the module and names the item it misses (`item-no-provider`).
 - **One setting**, `maxStateBytes` (operational): the most bytes of stored nodes one state read may take; 16,777,216
   (16 MiB) by default, at least 1. A larger state is refused `state-too-large`.
-- **Bytes and integers:** a contract address, a block hash and a transaction hash are 32 bytes, `0x` and 64 lowercase
-  hex digits, in a request and in an answer; a state and the parameters are `0x` hex of any length. Midnight writes
-  these values as hex, never Bech32m. A height is digits in a string, which no JSON reader rounds; a transaction's
-  index, a log's index, a segment, a log version and a protocol version are JSON integers; an amount in an event's
-  fields is digits in a string.
-- **One state per answer:** each answer is one read at the latest committed height. Every answer's headers give that
-  height and its block hash, `X-Umbra-Height` and `X-Umbra-Hash` (module guide §7). `getStates` and `getEvents` give
-  them in the body too, as `height` and `hash`, because a client continues from them; `getState` and `getDeploy` do
-  not repeat them.
+- **Shared rules:** the error envelope, the module API's own status codes, value formats and the `X-Umbra-…`
+  headers are the same for every route (module guide §7 and Appendix A.5).
+- **Contract addresses are hex**, `0x` and 64 lowercase hex digits, never Bech32m. `getStates` and `getEvents` give the
+  committed height they read at in the body too, as `height` and `hash`, because a client continues from them.
 
 ## `getState`
 
@@ -291,10 +283,6 @@ GET /contracts/events?address=0x5c1f…e2a0&cursor=<nextCursor>&limit=2
 event above it, however many blocks commit meanwhile, while each answer's `height` and `hash` are its own read. Start
 the next pass with `fromHeight` above that height.
 
-**A `types` filter** reads the contract's events in order until the page is full: the index holds no type, so a
-filter that matches few of a contract's many events reads more rows for a page, and one past `apiReadTimeoutMs` ends
-`query-timeout`.
-
 ### Fields
 
 Each event type is a struct that Compact logs as one cell holding one atom of the type's size, its trailing zero
@@ -332,9 +320,6 @@ bytes dropped by the ledger. The atom is padded with zero bytes to the size and 
 
 ## Errors
 
-Every error is `{ "error": { "code": <string>, "message": <string> } }`, the module API's envelope; a message never
-echoes the input.
-
 | Kind | Code | When |
 |---|---|---|
 | `invalid-argument` (400) | `invalid-request` | the core's input check: a missing `address`, one that is not 32 bytes of `0x` and lowercase hex, a malformed `height`, `since`, `fromHeight`, `toHeight` or `cursor`, `types` empty, repeated or naming no event type, a `limit` outside 1 to 1,000, a parameter the route does not declare; `getStates` with neither `since` nor `cursor` |
@@ -346,15 +331,3 @@ echoes the input.
 | `not-found` (404) | `height-not-stored` | `getState` at a height whose block or ledger parameters this database does not hold |
 | `unimplemented` (501) | `ledger-8-state` | `getState` of a state recorded under ledger 8 (below the ledger 9 conversion block, where every contract got a state) |
 | `resource-exhausted` (429) | `state-too-large` | `getState` of a state whose stored nodes pass `maxStateBytes` |
-
-The module API's own answers apply as for every route: 404 for a path the module has no route for, 405 for a method
-other than `GET`, 503 `no-committed-height` before the first block commits, 504 `query-timeout` for a read past
-`apiReadTimeoutMs`, 500 `internal-error` for anything else (a stored state missing a node is one).
-
-## Not served
-
-- A state after one transaction of a block: the route serves the state at the end of a block.
-- A contract's zswap state, its initial state at deploy, transaction bytes, fees and block authors.
-- Looking a state up by block hash: read the block's height first.
-- Unshielded balances held in the state.
-- Events by transaction hash, by a field's prefix, or across contracts.

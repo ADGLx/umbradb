@@ -4,15 +4,9 @@ The JSON API of the `token-metadata-api` module over `token-metadata`'s tables: 
 
 - **Route:** `token-metadata.getTokens`, a route registered with the core (module guide §7), which serves it over
   HTTP at `GET /token-metadata/tokens`, in the area `token-metadata`, on the module API (`listen.api`, or
-  the page's worker in the browser build). Implementation: `src/features/token-metadata-api/`.
-- **Schemas:** the input and the output are zod schemas (`schemas.ts`), which the core keeps as JSON Schema. Every
-  input is checked against its schema before the handler runs, and every output is written with its schema before it
-  is sent.
-- **Bytes and integers:** bytes are `0x` and lowercase hex, in a request and in an answer. A height and a `UInt`
-  value are digits in a string, which no JSON reader rounds.
-- **One state per answer:** each answer is one read at the latest committed height, and carries the core's
-  `X-Umbra-View`, `X-Umbra-Height` and `X-Umbra-Hash`. Before block S commits, the route answers 503
-  `no-committed-height`.
+  the page's worker in the browser build).
+- **Shared rules:** the error envelope, the module API's own status codes, value formats and the `X-Umbra-…`
+  headers are the same for every route (module guide §7 and Appendix A.5).
 - **Untrusted:** names, symbols, URIs and every other value are what a contract published. Show text as text, never
   as markup; never follow a URI without your own checks. The module fetches nothing.
 
@@ -94,31 +88,11 @@ set: `height` is a decimal string, and `eventIndex` is the event's position amon
 | Lengths | `name` and `symbol` are served as their first 64 and 12 characters (grapheme clusters, UAX #29); they are stored whole. |
 | No verdict | An answer gives a token's fields and says nothing about them: a client decides what a missing or unusable field means. A rejected event of the token's contract changes nothing in the answer. |
 | Hostile text | The answer's body is pure ASCII: every non-ASCII character and `<`, `>`, `&` are `\uXXXX` escapes; parsing gives the exact text back. |
-| Bounded cost | Each answer reads through the indexer's indexes in three statements, whatever the page's size: its tokens, their fields, and one count of all the page's symbols. A symbol that two or more tokens share takes one more read, for its members. One accepted exception: the group of a served 12-character symbol reads every symbol of its contract starting with it (`apiReadTimeoutMs` bounds the request). |
 
 ## Errors
-
-Every error is `{ "error": { "code": <string>, "message": <string> } }`, the module API's envelope; a message never
-echoes the input. The core serves the route (module guide §7), so its codes are the module API's.
 
 | Status | Code | When |
 |---|---|---|
 | 400 | `invalid-request` | the parameters are no selector (the message names the input's path and rule), or a cursor this route did not give for that contract |
-| 404 | `not-found` | a path the module has no route for (the module API's answer) |
-| 405 | `method-not-allowed` | a method other than `GET` (`Allow: GET`) |
-| 503 | `no-committed-height` | before block S commits |
-| 504 | `query-timeout` | a read past `apiReadTimeoutMs` |
-| 500 | `internal-error` | anything else, with a fixed message |
-
-Every answer carries `Content-Type: application/json; charset=utf-8`, `Cache-Control: no-store`,
-`X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` and
-`Referrer-Policy: no-referrer`.
-
-## Not served yet
-
-| What | Now | Later | Comes with |
-|---|---|---|---|
-| A color of a minted but undescribed token | not in `colors` answers | answered through the color table filled from native mints | the color table |
-| Mints and activity (`minted`, first seen, evidence) | not served | served | the activity change |
 
 MIP-0018 is pinned at commit `eb94bc182221cd937a84ed66a5f903b060f165ab`.

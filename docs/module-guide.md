@@ -879,6 +879,13 @@ counts and queue (after a restart, for one).
   - **Startup refuses** a filter on a topic whose message schema is not a plain object, a filter field that is not in
     the schema or does not hold values, a `max` that is not a positive integer, a filter with no `indexBy`, and an
     `indexBy` that is not a filter field.
+- **Documenting a module's API.** A module that serves routes or topics has one page in `docs/`, for the client
+  developer (`docs/mod-chain.md` is one). It holds what is the module's own: what it serves, the core modules and
+  settings it needs, each route's parameters and answer with an example, each topic's messages, the rules a client
+  must follow to read it right, and the module's own error codes. It leaves out what every route shares (the error
+  envelope, the module API's own status codes, value formats, headers, input checking: link here and to Appendix A.5),
+  how the module is built (source paths, the tables it reads, its indexes and query costs), and what it does not
+  serve yet.
 
 ## 8. Settings
 

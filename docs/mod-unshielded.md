@@ -5,7 +5,7 @@ that syncs by address. Two routes and one topic.
 
 - **Routes:** `unshielded.getOutputs` and `unshielded.getChanges`, registered with the core (module guide §7),
   which serves them over HTTP at `GET /unshielded/outputs` and `GET /unshielded/changes` on the module
-  API (`listen.api`). Implementation: `src/features/mod-unshielded/`.
+  API (`listen.api`).
 - **Topic:** `unshielded.changes`, on the module API's WebSocket: each block's changes of the addresses a
   subscription names (module guide §7, topic filters).
 - **A feature module:** it owns no table. It needs the core module `core-unshielded`, which stores the
@@ -16,8 +16,6 @@ that syncs by address. Two routes and one topic.
   MOD_UNSHIELDED.entry({ start: 0, config: {} }),
   ```
 
-- **Schemas:** inputs, outputs and the topic's message are zod schemas (`schemas.ts`), which the core keeps as JSON
-  Schema. Every input is checked before the handler runs, and every output and message is written with its schema.
 - **An address** is the unshielded address as Midnight wallets, the DApp connector and the official indexer write
   it: Bech32m text over the owner's 32 bytes, `mn_addr1…` on Mainnet and `mn_addr_<network>1…` on any other network
   (`mn_addr_preprod1…`, `mn_addr_preview1…`, `mn_addr_undeployed1…`), in lowercase. A request's `address`, a
@@ -26,8 +24,8 @@ that syncs by address. Two routes and one topic.
 - **The network** is the core's `network` setting. On a `custom` network the module's one setting, `networkId`,
   names it (`MOD_UNSHIELDED.entry({ start: 0, config: { networkId: "dev" } })` gives `mn_addr_dev1…`); it is
   required there and refused on a known network.
-- **Other bytes and integers:** an intent hash, a token type and a block hash are `0x` and lowercase hex. A height and a value are
-  digits in a string, which no JSON reader rounds; an output number and a transaction's index are JSON numbers.
+- **Shared rules:** the error envelope, the module API's own status codes, value formats and the `X-Umbra-…`
+  headers are the same for every route (module guide §7 and Appendix A.5).
 - **Public data:** an address and its outputs are public on chain. The server sees which address a request names.
 
 ## A wallet's sync
@@ -116,8 +114,8 @@ Both routes answer the same shape.
   generation record for it (`core-dust-generations` stored a first coin whose initial nonce is the output's,
   `dustInitialNonce(outputNo, intentHash)`). Only a NIGHT output can be `true`, and an output created under ledger 8 is
   `false`, as on midnight-indexer. A fork that wipes the Dust state stops every earlier record generating: after it,
-  an output created before it is `false`, as it is on midnight-indexer. It is `null` on a server that does not run `core-dust-generations`. With that
-  module, `mod-unshielded` adds an index on `core_dust_generations.first_coins (initial_nonce)`.
+  an output created before it is `false`, as it is on midnight-indexer. It is `null` on a server that does not run
+  `core-dust-generations`.
 - `nextCursor`: opaque text to send as `cursor` for the next page; `null` on the last page. An address with no row
   answers an empty `outputs`.
 
@@ -130,7 +128,6 @@ Both routes answer the same shape.
 | Claims | A claim of block rewards or of bridged NIGHT gives one NIGHT output with output number 0. |
 | Rows are replaced, never removed | A row a wallet holds is returned again to say it is now spent. No row a wallet holds ever becomes invalid: the database holds finalized blocks only. |
 | Repeats in `getChanges` | A pass of `getChanges` returns an output created and spent above `since` twice, the same row both times. A client drops repeats by `intentHash` and `outputNo`. |
-| Bounded cost | Each page reads its rows from one index of the table in its order (a `getChanges` page that crosses from the first part to the second, from each of the two), `limit` rows and one or two more; no request reads all the rows of an address and none skips rows. |
 
 ## The topic `unshielded.changes`
 
@@ -169,21 +166,8 @@ another form is accepted and matches no message.
 
 ## Errors
 
-Every error is `{ "error": { "code": <string>, "message": <string> } }`, the module API's envelope; a message never
-echoes the input.
-
 | Kind | Code | When |
 |---|---|---|
 | `invalid-argument` (400) | `invalid-request` | a missing `address` or one that is not an unshielded address of this network, a malformed `since`, `limit` or `cursor`, a parameter the route does not declare, or a cursor this route did not give for that address (and, for `getChanges`, that `since`) |
 | `out-of-range` | `since-above-height` | `getChanges` with a `since` above the committed height |
 | `out-of-range` | `height-not-committed` | a cursor whose pass read at a height this database has not committed (a cursor of another server) |
-
-The module API's own answers apply as for every route: 404 for a path the module has no route for, 405 for a method
-other than `GET`, 503 `no-committed-height` before the first block commits, 504 `query-timeout` for a read past
-`apiReadTimeoutMs`, 500 `internal-error` for anything else.
-
-## Not served
-
-- Balances by token: a wallet sums its unspent rows.
-- Transaction identifiers, paid fees and a transaction's outcome.
-- Private reads by address.
