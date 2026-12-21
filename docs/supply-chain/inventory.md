@@ -36,7 +36,7 @@ and `ws` are pinned exactly, at the versions their characterization tests in
 |---|---|---|---|---|---|---|---|
 | `@electric-sql/pglite` | **0.5.10** | exact (no caret) | registry.npmjs.org | `sha512-tXc/25U3…hCOBYw==` | Apache-2.0 | PostgreSQL compiled to WASM — the in-process database backend (Node.js and browser) | PGlite releases / advisories |
 | `postgres` | `^4.2.0` → **4.2.0** | range → locked | registry.npmjs.org | `sha512-9/HKJPaD…6JbntQ==` | Unlicense | The Postgres client driver | GH advisories / `npm audit` on `postgres` |
-| `typescript` | `^5.9.0` → **5.9.3** | range → locked | registry.npmjs.org | `sha512-jl1vZzPD…M5TgSw==` | Apache-2.0 | Compiler API for `umbradb config check`; also typechecking (`tsc --noEmit`), `.d.ts` | TS releases / advisories |
+| `typescript` | `^6.0.3` → **6.0.3** | range → locked | registry.npmjs.org | `sha512-y2TvuxSZ…qWcdBw==` | Apache-2.0 | Compiler API for `umbradb config check`; also typechecking (`tsc --noEmit`), `.d.ts` | TS releases / advisories |
 | `ws` | **8.23.0** | exact (no caret) | registry.npmjs.org | `sha512-wCkmX8QM…qjVnoQ==` | MIT | WebSocket server of the process transport, with opt-in mutual TLS | ws releases / advisories |
 | `zod` | `^4.6.7` → **4.6.7** | range → locked | registry.npmjs.org | `sha512-g8W2D2kU…+3CGwg==` | MIT | Runtime schema validation (settings schemas, messages, stored/loaded state) | advisories / `npm audit` on `zod` |
 
