@@ -41,7 +41,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit && tsc -p examples/stats-module && tsc -p examples/try-module",
+    "typecheck": "tsc --noEmit && tsc -p examples/stats-module && tsc -p examples/try-module && tsc -p examples/dominion",
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json",
     "build:browser": "node browser/build.ts",
     "build:native": "bash native/ipir-sp/build.sh native",
@@ -51,6 +51,7 @@
     "vendor:web-ui": "node scripts/vendor-web-ui.mjs",
     "vendor:web-ui:check": "node scripts/vendor-web-ui.mjs --check",
     "test": "vitest run",
+    "test:dominion": "npm run build && node examples/dominion/check.mjs",
     "test:conformance": "node scripts/conformance-gate.mjs",
     "test:coverage": "vitest run --coverage",
     "test:smoke": "npm run build && node test/smoke/pack-install.mjs",

@@ -612,6 +612,8 @@ $ curl http://127.0.0.1:18080/stats/blocks/abc
 stopped, `umbradb config check umbradb.config.ts --database` reports `changes-past`). Add a revision from a future
 height instead: `statsModule.entry({ start: 10001, config: { countSystem: false } })`.
 
+The [Dominion example](examples/dominion/README.md) uses a contract-specific module, identifier-filtered transaction notifications and a read-only Preprod benchmark.
+
 ## Project status, development and links
 
 **Status.** Pre-1.0: version `0.10.0`. Under SemVer a `0.y.z` release makes no compatibility promise.
