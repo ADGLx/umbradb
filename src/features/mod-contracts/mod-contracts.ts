@@ -59,6 +59,7 @@ import { type BlockContext, defineModule, type ProcessContext } from "../../modu
 import { defineTopic } from "../../modules/topic.js";
 import { eventJson, hex0x } from "./handlers.js";
 import { routesOf } from "./routes.js";
+import { hotState } from "./hot-state.js";
 import { EventMessage, MAX_FILTER_ADDRESSES, StateMessage } from "./schemas.js";
 
 /** The module's id. */
@@ -156,7 +157,7 @@ export const MOD_CONTRACTS = defineModule({
     async "on-start-api"(p, api) {
       const states = new ContractStateReader({ maxBytes: settingsOf(p).maxStateBytes });
       const { getState, getDeploy, getStates, getEvents } = routesOf({
-        states,
+        states: hotState(states),
         parametersAt: (height, read) => ledgerParameterReaderOf(p).at(height, read),
       });
       api.route(getState);

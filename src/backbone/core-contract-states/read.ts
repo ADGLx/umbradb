@@ -152,6 +152,7 @@ export class ContractStateReader {
 
   #decode(request: StateRequest): Promise<Uint8Array> {
     const worker = this.#thread();
+    worker.ref();
     return new Promise((resolve, reject) => {
       this.#pending.set(request.id, { resolve, reject });
       worker.postMessage(request);
@@ -161,11 +162,12 @@ export class ContractStateReader {
   #thread(): Worker {
     if (this.#worker !== null) return this.#worker;
     const worker = new Worker(workerEntry());
-    worker.unref();
     worker.on("message", (answer: StateAnswer) => {
       const pending = this.#pending.get(answer.id);
       if (pending === undefined) return;
       this.#pending.delete(answer.id);
+      // A message listener refs the port, so release it after the last reply.
+      if (this.#pending.size === 0) worker.unref();
       if ("bytes" in answer) {
         pending.resolve(answer.bytes);
         return;
