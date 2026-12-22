@@ -5,7 +5,7 @@ const identifier = /^0x[0-9a-f]{66}$/;
 export const TTL = 30000;
 
 export type Candidate = {hash: string; ids: string[]; outcome: string; world: boolean};
-type Block = {key: string; parent: string; expires: number; matches?: Map<string, Candidate | null>};
+type Block = {height: number; key: string; parent: string; expires: number; matches?: Map<string, Candidate | null>};
 type Event = {kind: string; height: number; hash: string; parent?: string; tx?: Candidate[]};
 export function preview() {
   const queue = new Map<number, Block>();
@@ -44,7 +44,7 @@ export function preview() {
       // Never keep a hint across a fork, missing parent or long finality stall.
       if (queue.size >= 12 || (last !== undefined &&
           (height !== last + 1 || queue.get(last)!.key !== event.parent))) queue.clear();
-      queue.set(height, { key, parent: event.parent, expires: now + TTL });
+      queue.set(height, { height, key, parent: event.parent, expires: now + TTL });
       return;
     }
     // on-parse also fires for historical catch-up, retries and orphan branches.
@@ -71,5 +71,6 @@ export function preview() {
     }
     return hint;
   }
-  return { receive, display, close };
+  const worldBlocks = () => [...queue.values()].filter(b => b.matches && [...b.matches.values()].some(t => t?.world));
+  return { receive, display, close, worldBlocks };
 }

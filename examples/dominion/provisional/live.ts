@@ -1,3 +1,4 @@
+import { openingRoute } from "./opening.ts";
 import { defineRoute, type Area, type BlockContext, type ParsedTransaction, type ProcessContext, uintText } from "umbradb";
 import { z } from "zod";
 import { preview } from "./preview.ts";
@@ -59,4 +60,8 @@ export function previewRoute(area: Area, p: ProcessContext, address: string) {
       } : null };
     },
   });
+}
+
+export function openingPreview(area: Area, p: ProcessContext, address: string) {
+  return openingRoute(area, address, view(p).worldBlocks);
 }

@@ -46,3 +46,23 @@ In four minutes the probe found 18 eligible transactions. Of those, 17 across 13
 [Per-transaction timings](preprod-timings.json) are in milliseconds. Transactions in one block share observations. This is a small sample and p95 is the maximum by nearest rank. No live transaction called the configured world. A separate replay of an actual Base Command call at height 3,948,307 matched the transaction and exercised both simulated rollback and simulated finalization. It contributes no live timings.
 
 The five-second target is credible for earlier feedback. Settlement, wallet readiness and construction remain unchanged. For end-to-end validation, watch a known order from submission on a controlled Preprod playthrough and measure the hint at the browser. Retain the original confirmation path regardless of the experiment's availability.
+
+## Opening receipt preview
+
+`GET /dominion/opening?receipt=0x…` takes a 32-byte receipt. On local Preprod,
+a successful parsed world call makes that best block eligible for a pinned
+`midnight_contractState` read. The node takes the unprefixed contract address
+and the exact 0x-prefixed block hash. A single in-memory read is shared across
+receipts per candidate. The route checks block membership again after the RPC.
+A missing or incompatible state yields no preview. Finalized reads stay separate.
+
+An account and deposit can persist across many blocks. The returned height
+identifies the snapshot containing the receipt, not necessarily its first
+appearance. Validate the receipt against the pending order and check the
+finalized ledger independently before using any elapsed time.
+
+On December 22, historical replay of the two one-Worker deposits at Preprod
+heights 3949587 and 3949687 took 855 and 854 ms respectively for a cold
+route read. Those timings exclude block delivery, polling and UI rendering.
+Only the first deposit was at account revision 3. Neither replay measured
+live player savings.

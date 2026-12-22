@@ -1,3 +1,4 @@
+import { openingRoute } from "./opening.ts";
 import { expect, test } from "vitest";
 import { defineArea } from "umbradb";
 import { previewHooks as hooks, previewRoute } from "./live.ts";
@@ -27,4 +28,27 @@ test("only a live world transaction above the reader floor gives a reversible hi
   await hooks["on-best-block"](p,b);
   await hooks["on-parse"](p,{...b,settings:{bases:hex(bytes(3))}});
   expect(await get()).toBeNull();
+});
+
+test("receipt lookup is pinned, reused and discarded on rollback during RPC", async () => {
+  const address = "0x" + "11".repeat(32), receipt = "0x" + "22".repeat(32);
+  const b = { key:"0x" + "33".repeat(32), height:12, expires:performance.now()+30000 };
+  const blocks = [b];
+  let calls = 0;
+  const route = openingRoute(defineArea({name:"dominion",description:"test"}), address, () => blocks,
+    async key => {
+      calls++;
+      expect(key).toBe(b.key);
+      return kind => ({
+        receipt:{binding:address}, account:{home:"3",revision:"3",opened:"1",payout:address},
+        deposit:{commander:address,asset:"1",amount:"1"},
+      })[kind];
+    });
+  const get = (height=11n) => route.handle({receipt},{height});
+  expect((await get()).hint).toMatchObject({blockHash:b.key,deposit:{asset:"1",amount:"1"}});
+  expect((await get(12n)).hint).toBeNull();
+  const pending = get();
+  blocks.pop();
+  expect((await pending).hint).toBeNull();
+  expect(calls).toBe(1);
 });

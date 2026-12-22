@@ -1,4 +1,4 @@
-import { previewHooks, previewRoute } from "./provisional/live.ts";
+import { previewHooks, previewRoute, openingPreview } from "./provisional/live.ts";
 import { z } from "zod";
 import { defineArea, defineModule, defineRoute, defineTopic, RouteError, sharedContractStateReader, uintText } from "umbradb";
 import { decoder } from "./decoder.ts";
@@ -50,6 +50,7 @@ export const MOD_DOMINION = defineModule({
       const address = settings.parse(p.revisions.at(-1)?.settings).bases;
       api.route(worldRoute(address));
       api.route(previewRoute(area, p, address));
+      api.route(openingPreview(area, p, address));
     },
     async "on-db-write"(_p, b, _w, topics) {
       const rows = b.items.get("contract-states") as readonly { address: Uint8Array; stateKey: Uint8Array }[];
