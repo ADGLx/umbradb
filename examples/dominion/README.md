@@ -106,3 +106,5 @@ bash examples/dominion/resume.sh
 ```
 
 Stop the indexer with Ctrl+C, then run `docker stop umbra-dominion-3940578`. Its named volume retains the database.
+
+[Provisional inclusion](provisional/README.md) provides a reversible status message through `GET /dominion/preview` and documents the local benchmark.

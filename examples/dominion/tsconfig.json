@@ -4,5 +4,5 @@
     "allowImportingTsExtensions": true,
     "paths": { "umbradb": ["../../src/index.ts"] }
   },
-  "include": ["*.ts"]
+  "include": ["**/*.ts"]
 }

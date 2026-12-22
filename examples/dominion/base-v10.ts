@@ -27,7 +27,7 @@ function decode(cell: AlignedValue, fields: Record<string, number>) {
 
 export function baseV10(bytes: Uint8Array) {
   const slots = ContractState.deserialize(bytes).data.state.asArray();
-  if (slots?.map(v => v.type()).join() !== "cell,map,map,map,map,cell,cell,cell,cell,cell,map,map")
+  if (slots?.map(v => v.type()).join() !== "cell,map,map,map,map,cell,cell,cell,cell,cell,map,map,map")
     throw Error("Unsupported Base Command layout");
   return (kind: Kind, id = ""): Record<string, string> | null => {
     if (kind === "economy") {

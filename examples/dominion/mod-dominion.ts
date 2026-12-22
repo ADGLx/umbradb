@@ -1,3 +1,4 @@
+import { previewHooks, previewRoute } from "./provisional/live.ts";
 import { z } from "zod";
 import { defineArea, defineModule, defineRoute, defineTopic, RouteError, sharedContractStateReader, uintText } from "umbradb";
 import { decoder } from "./decoder.ts";
@@ -41,11 +42,14 @@ export function worldRoute(address: string, reader = sharedContractStateReader()
 
 export const MOD_DOMINION = defineModule({
   id: "mod-dominion", version: "1.0.0",
-  requires: ["contract-states", "ledger-state", "blocks"],
+  requires: ["contract-states", "ledger-state", "blocks", "block-parsed"],
   startsMidChain: true, provides: [], configSchema: settings, migrations: [], topics: [changes],
   points: {
+    ...previewHooks,
     async "on-start-api"(p, api) {
-      api.route(worldRoute(settings.parse(p.revisions.at(-1)?.settings).bases));
+      const address = settings.parse(p.revisions.at(-1)?.settings).bases;
+      api.route(worldRoute(address));
+      api.route(previewRoute(area, p, address));
     },
     async "on-db-write"(_p, b, _w, topics) {
       const rows = b.items.get("contract-states") as readonly { address: Uint8Array; stateKey: Uint8Array }[];

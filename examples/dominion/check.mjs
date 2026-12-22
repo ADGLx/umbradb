@@ -15,7 +15,7 @@ function world(n) {
     value: [Uint8Array.of(n)], alignment: [{ tag: "atom", value: { tag: "bytes", length: 8 } }],
   });
   const receipts = StateValue.newMap(new StateMap().insert(mapKey(false,id), cell));
-  const slots = [cell,empty,receipts,empty,empty,cell,cell,balances,balances,balances,empty,empty];
+  const slots = [cell,empty,receipts,empty,empty,cell,cell,balances,balances,balances,empty,empty,empty];
   state.data = new ChargedState(slots.reduce((s,v)=>s.arrayPush(v), StateValue.newArray()));
   return state.serialize();
 }

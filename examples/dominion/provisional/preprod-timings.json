@@ -1,0 +1,121 @@
+[
+  {
+    "height": 3949136,
+    "parseMs": 465,
+    "finalMs": 19468,
+    "commitMs": 19504,
+    "graphqlMs": 19615
+  },
+  {
+    "height": 3949137,
+    "parseMs": 146,
+    "finalMs": 19436,
+    "commitMs": 19464,
+    "graphqlMs": 19589
+  },
+  {
+    "height": 3949138,
+    "parseMs": 162,
+    "finalMs": 12610,
+    "commitMs": 12639,
+    "graphqlMs": 12711
+  },
+  {
+    "height": 3949140,
+    "parseMs": 148,
+    "finalMs": 13104,
+    "commitMs": 13140,
+    "graphqlMs": 13218
+  },
+  {
+    "height": 3949142,
+    "parseMs": 246,
+    "finalMs": 18585,
+    "commitMs": 18601,
+    "graphqlMs": 18751
+  },
+  {
+    "height": 3949143,
+    "parseMs": 238,
+    "finalMs": 13198,
+    "commitMs": 13226,
+    "graphqlMs": 13429
+  },
+  {
+    "height": 3949146,
+    "parseMs": 237,
+    "finalMs": 12673,
+    "commitMs": 12702,
+    "graphqlMs": 12907
+  },
+  {
+    "height": 3949146,
+    "parseMs": 237,
+    "finalMs": 12673,
+    "commitMs": 12702,
+    "graphqlMs": 12907
+  },
+  {
+    "height": 3949149,
+    "parseMs": 340,
+    "finalMs": 12138,
+    "commitMs": 12155,
+    "graphqlMs": 12461
+  },
+  {
+    "height": 3949151,
+    "parseMs": 248,
+    "finalMs": 12924,
+    "commitMs": 12957,
+    "graphqlMs": 13206
+  },
+  {
+    "height": 3949151,
+    "parseMs": 248,
+    "finalMs": 12924,
+    "commitMs": 12957,
+    "graphqlMs": 13206
+  },
+  {
+    "height": 3949151,
+    "parseMs": 248,
+    "finalMs": 12924,
+    "commitMs": 12957,
+    "graphqlMs": 13206
+  },
+  {
+    "height": 3949155,
+    "parseMs": 141,
+    "finalMs": 13605,
+    "commitMs": 13632,
+    "graphqlMs": 13725
+  },
+  {
+    "height": 3949156,
+    "parseMs": 236,
+    "finalMs": 8864,
+    "commitMs": 8892,
+    "graphqlMs": 9093
+  },
+  {
+    "height": 3949161,
+    "parseMs": 244,
+    "finalMs": 13450,
+    "commitMs": 13480,
+    "graphqlMs": 13647
+  },
+  {
+    "height": 3949161,
+    "parseMs": 244,
+    "finalMs": 13450,
+    "commitMs": 13480,
+    "graphqlMs": 13647
+  },
+  {
+    "height": 3949165,
+    "parseMs": 140,
+    "finalMs": 12942,
+    "commitMs": 12971,
+    "graphqlMs": 13090
+  }
+]
