@@ -153,8 +153,7 @@ export default defineConfig({
     CORE_TX_RESULTS.entry({ start: 0, config: {} }),
     CORE_LEDGER_STATE.entry({ start: 0, config: {} }),
     CORE_CONTRACT_STATES.entry({ start: 0, config: {} }),
-    // The host's Preview and Preprod databases record core-contract-tx-states from genesis; Mainnet's does not.
-    ...(network === "mainnet" ? [] : [CORE_CONTRACT_TX_STATES.entry({ start: 0, config: {} })]),
+    CORE_CONTRACT_TX_STATES.entry({ start: 0, config: {} }),
     CORE_CONTRACT_LOGS.entry({ start: 0, config: {} }),
     CORE_DUST_SPENDS.entry({ start: 0, config: {} }),
     CORE_DUST_GENERATIONS.entry({ start: 0, config: {} }),
