@@ -7,7 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.20.0] - 2026-12-24
+## [0.20.0] - 2026-12-27
 
 The changes since the `v0.10.0-rc.2` pre-release. Moving to 0.20.0 changes no stored data: a database synced by the
 current `main` starts on 0.20.0 as it is.
