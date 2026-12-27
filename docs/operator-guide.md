@@ -52,8 +52,9 @@ database: { kind: "pglite", memory: true },
 - A PGlite `path` is a directory, a relative one read from the process's working directory (a host program's
   `startUmbraDB` reads it from its `cwd`).
 - Only `password` is secret: `/config` shows it as `[redacted]`, and every log line and error hides it wherever it
-  appears. The host, port, user, name, `ssl` and a PGlite `path` are shown in `/config` and in the log, so a mistyped
-  host or directory can be seen.
+  appears. So choose one that is no word of the logs: `umbradb` would be hidden in their file paths too. The host, port,
+  user, name, `ssl` and a PGlite `path` are shown in `/config` and in the log, so a mistyped host or directory can be
+  seen.
 
 ### TLS to PostgreSQL: `ssl`
 

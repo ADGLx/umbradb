@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- `deploy/docker/compose.yaml`'s default database password is `change-me`, not `umbradb`. The logs hide the password
+  wherever it appears, so with the old default every "umbradb" in them read `[redacted]`, file paths included. A volume
+  created with the old default keeps that password: change it in the database, or set `POSTGRES_PASSWORD=umbradb`
+  ([how](deploy/docker/README.md#the-databases-password)).
+
 ## [0.20.0] - 2026-12-27
 
 The changes since the `v0.10.0-rc.2` pre-release. Moving to 0.20.0 changes no stored data: a database synced by the

@@ -5,6 +5,8 @@
 # Restores the network's newest snapshot into the new database first, and does not start UmbraDB without it. Set
 # UMBRADB_RESTORE_SNAPSHOT=false to sync from 0, as stagenet and undeployed need: they have no snapshot.
 # For private shielded and Dust sync, set UMBRADB_IMAGE=ghcr.io/midnightntwrk/umbradb-pir:latest.
+# POSTGRES_PASSWORD (default change-me) is the database's password. PostgreSQL keeps the one its volume was created with:
+# up to 0.20.0 the default was umbradb (deploy/docker/README.md, "The database's password").
 name: umbradb
 
 services:
@@ -13,7 +15,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: umbradb
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-umbradb}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
       POSTGRES_DB: umbradb_${UMBRADB_NETWORK:?set UMBRADB_NETWORK}
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "umbradb"]
@@ -34,7 +36,7 @@ services:
       UMBRADB_NETWORK: ${UMBRADB_NETWORK:?set UMBRADB_NETWORK}
       UMBRADB_NODE_URL: ${UMBRADB_NODE_URL:?set UMBRADB_NODE_URL to the node's wss:// URL}
       UMBRADB_DB_HOST: postgres
-      UMBRADB_DB_PASSWORD: ${POSTGRES_PASSWORD:-umbradb}
+      UMBRADB_DB_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
       UMBRADB_DB_SSL: disable
       UMBRADB_API_DOCS: ui
       UMBRADB_RESTORE_SNAPSHOT: ${UMBRADB_RESTORE_SNAPSHOT:-true}
