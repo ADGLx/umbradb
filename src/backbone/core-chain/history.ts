@@ -18,7 +18,7 @@
  *    omitted rows above the cursor and records the check's writes ({@link recordHistory}), each with its `provides`.
  * 4. It then gives every other revision above the cursor this build's `provides` where its row's differ (for example,
  *    a scheduled revision recorded by an earlier build). A revision at or below the cursor keeps its row as recorded,
- *    `provides` included.
+ *    `provides` included. So does a skipped module's whose stop is recorded anew: the build may not have the module.
  */
 
 import {
@@ -34,7 +34,7 @@ import type { ReadHandle, Transaction } from "../../db/api.js";
 import type { ModuleDeclaration } from "../../modules/declaration.js";
 import { utf8Order } from "../../modules/graph.js";
 import type { DeclarationSet } from "../../modules/validation.js";
-import { deleteConfigRow, readConfigRows, readHistory, updateProvides, writeConfigRow } from "./sql.js";
+import { deleteConfigRow, readConfigRows, readHistoryProvides, updateProvides, writeConfigRow } from "./sql.js";
 
 /**
  * What `core_chain.config.provides` records for a revision of `id` in a build of `declarations`: the names of the
@@ -83,12 +83,17 @@ export async function recordHistory(
   input: Omit<HistoryInput, "history">,
   options: HistoryOptions = {},
 ): Promise<HistoryCheck> {
-  const check = checkHistory({ ...input, history: await readHistory(tx) }, options);
+  const history = await readHistoryProvides(tx);
+  const check = checkHistory({ ...input, history }, options);
   for (const row of check.deletes) await deleteConfigRow(tx, row.id, row.start);
   const written = new Set<string>();
+  const skipped = new Set(check.entries.filter((entry) => entry.skipped === true).map((entry) => entry.id));
   for (const row of check.writes) {
     const data = row.data === null ? null : canonicalJson(row.data);
-    const provides = tableItemsOf(input.declarations, row.id);
+    const recorded = skipped.has(row.id)
+      ? history.find((other) => other.id === row.id && other.start === row.start)?.provides
+      : undefined;
+    const provides = recorded ?? tableItemsOf(input.declarations, row.id);
     await writeConfigRow(tx, { ...row, data, provides });
     written.add(`${row.id}\u0000${row.start}`);
   }

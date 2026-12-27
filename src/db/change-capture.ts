@@ -160,6 +160,7 @@ export async function captureTables(tx: Transaction, plan: SchemaPlan, schemas: 
  * At the end of startup, before any block: drops the shadow tables and functions no module table of the plan uses any
  * more (a table dropped or renamed, declared `deterministic: false` or content-defined), and empties the others: the
  * rows a part's `on-start-db` wrote are no block's changes, and the shadow tables are empty whenever no block is open.
+ * A captured table outside the plan is a skipped module's: its capture stays, for a start that enables the module.
  * A no-op before `core-digest`'s migrations created the shadow schema.
  */
 export async function finishCapture(tx: Transaction, plan: SchemaPlan): Promise<void> {
@@ -168,6 +169,10 @@ export async function finishCapture(tx: Transaction, plan: SchemaPlan): Promise<
   const kept = new Set<string>();
   for (const table of await describeTables(tx, plan.schemas.map((schema) => schema.name))) {
     if (!out.covers({ schema: table.schema, table: table.name })) kept.add(shadowDigits(table.schema, table.name));
+  }
+  const planned = new Set(plan.schemas.map((schema) => schema.name));
+  for (const row of await tx.query(CAPTURED_SQL)) {
+    if (!planned.has(row.schema as string)) kept.add(shadowDigits(row.schema as string, row.table as string));
   }
   const objects = await tx.query(SHADOW_OBJECTS_SQL);
   for (const row of objects) {

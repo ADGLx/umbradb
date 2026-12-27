@@ -22,9 +22,9 @@
  *    checksum `core-chain`'s first migration was recorded with against the build's (`checkFirstApplied`), before
  *    anything else is read: a database whose tables an earlier build created is refused with
  *    `migration-checksum-changed` before a read names a column it lacks.
- * 5. In one read, read the cursor (the block source's), the configuration history (`readHistory`) and the chain's
- *    identity (`readIdentity`). Check the history against the configuration (`checkHistory`), so that every refusal
- *    comes before any migration.
+ * 5. In one read, read the cursor (the block source's), the configuration history (`readHistoryProvides`) and the
+ *    chain's identity (`readIdentity`). Check the history against the configuration (`checkHistory`), so that every
+ *    refusal comes before any migration.
  * 6. Run `core-chain`'s startup checks against the node, through the block source (`checkChain`), also before any
  *    migration. At every start, the genesis hash is checked against the configured network's (`configuredGenesisOf`
  *    of the `core` revision). On a database with a cursor, the checks also compare the stored genesis hash
@@ -261,7 +261,7 @@ import {
   type NodeWait,
   nodeOptionsOf,
   readConfigHash,
-  readHistory,
+  readHistoryProvides,
   readIdentity,
   waitForNode,
 } from "../backbone/core-chain/index.js";
@@ -270,10 +270,10 @@ import { buildCoreVersion, type CoreVersion } from "../config/build.js";
 import { openConfiguredDatabase } from "../config/database.js";
 import { type DatabaseParts, databaseText } from "../config/database-parts.js";
 import { CORE_ENTRY_ID } from "../config/entries.js";
-import { checkHistory, graphInputOf, type HistoryCheck, versionText } from "../config/history.js";
+import { checkHistory, graphInputOf, type HistoryCheck, runEntries, versionText } from "../config/history.js";
 import { configModules, configModuleUrl, configPath, importConfig, loadModuleList } from "../config/load.js";
 import { resolve } from "node:path";
-import type { RecordedHistory } from "../config/recorded-history.js";
+import { type RecordedHistory, skippedText } from "../config/recorded-history.js";
 import type { PlainObject } from "../config/plain-data.js";
 import { configRedactor, type Redactor, redactor } from "../config/redact.js";
 import type { CheckedConfig, CheckedEntry } from "../config/validate.js";
@@ -287,7 +287,7 @@ import { bindLedgerTasks, hasLedgerTasks, withLedgerTaskPoints } from "../ledger
 import { type LedgerHost, startLedgerWorker } from "../ledger/worker/host.js";
 import { NODE_CACHE_BYTES } from "../ledger/worker/node-cache.js";
 import type { WorkerOutput } from "./worker-output.js";
-import { schemaPlan, tableIndexRequests } from "../modules/adapters.js";
+import { schemaPlan, skippedModules, tableIndexRequests } from "../modules/adapters.js";
 import type { ModuleDeclaration, PointName, Revision } from "../modules/declaration.js";
 import { backoffDelay } from "../node/backoff.js";
 import type { NetworkShown } from "../admin/configuration.js";
@@ -835,8 +835,7 @@ function revisionOf(entry: CheckedEntry, stop: bigint | null, settings: PlainObj
  */
 export function processRevisions(check: HistoryCheck, process: CheckedEntry): (id: string) => readonly Revision[] {
   const byId = new Map<string, Revision[]>();
-  const modules = check.entries.filter((entry) => entry.id !== CORE_ENTRY_ID);
-  modules.forEach((entry, index) => {
+  runEntries(check.entries).forEach((entry, index) => {
     // `graphEntries` keeps the module revisions in the configuration's order.
     const { stop } = check.graphEntries[index] as { readonly stop: bigint | null };
     byId.set(entry.id, [...(byId.get(entry.id) ?? []), revisionOf(entry, stop, entry.settings ?? {})]);
@@ -1705,6 +1704,8 @@ class Process implements ProcessHandle {
             "(its latestStarts), so the entries starting with the database start there",
         );
       }
+      const skipping = skippedText(resolved.skipped);
+      if (skipping !== null) this.#log(skipping);
       this.#refuseObjectTasks(resolved);
       // The network plan: a request at odds with the written addresses refuses here, before anything opens.
       const planned = planNetwork(resolved, input.network, input.networkRules);
@@ -1816,7 +1817,7 @@ class Process implements ProcessHandle {
     if (chain !== undefined) await db.read((read) => checkFirstApplied(read, chain));
     const { cursor, history, identity } = await db.read(async (read) => ({
       cursor: await source.cursor(read),
-      history: await readHistory(read),
+      history: await readHistoryProvides(read),
       identity: await readIdentity(read),
     }));
     this.#step();
@@ -1890,6 +1891,7 @@ class Process implements ProcessHandle {
         namedStartDb({ ...contexts.startDbPart(part), tableIndexes: tableIndexRequests(part, graph.modules) }),
       ),
       committedVersions: check.committedVersions,
+      skipped: skippedModules(check.entries, history),
       handles: { height: this.#cursor },
     });
     this.#step();

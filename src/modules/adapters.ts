@@ -8,7 +8,7 @@
 import type { SchemaWriteHandle } from "../db/api.js";
 import { UmbraError } from "../db/errors.js";
 import { type MigrationPart, OWN_PARTS } from "../db/migrate.js";
-import { planSchemas, type SchemaItem, type SchemaModule, type SchemaPlan } from "../db/roles.js";
+import { planSchemas, type SchemaItem, type SchemaModule, type SchemaPlan, type SkippedModule } from "../db/roles.js";
 import type { TableIndexRequest } from "../db/table-indexes.js";
 import type { ContentDefinedTables } from "../determinism/contents-hash.js";
 import { type ItemDeclaration, type ModuleDeclaration, type ProcessContext, requirementsOf } from "./declaration.js";
@@ -77,6 +77,21 @@ export function schemaPlan(declarations: readonly ModuleDeclaration[]): SchemaPl
     .filter((declaration) => OWN_PARTS.includes(declaration.id))
     .map(({ id, provides }) => ({ id, provides: provides.map(({ name }) => ({ name })) }));
   return planSchemas(schemaModules(declarations), own);
+}
+
+/**
+ * The modules of `entries` the configuration does not enable (`skipped`, `src/config/validate.ts`), each with the
+ * `table` items `rows`, the recorded history, says its revisions provide: the build may have no declaration to ask.
+ */
+export function skippedModules(
+  entries: readonly { readonly id: string; readonly skipped?: true }[],
+  rows: readonly { readonly id: string; readonly provides: readonly string[] }[],
+): SkippedModule[] {
+  const ids = new Set(entries.filter((entry) => entry.skipped === true).map((entry) => entry.id));
+  return [...ids].map((id) => ({
+    id,
+    items: [...new Set(rows.filter((row) => row.id === id).flatMap((row) => row.provides))],
+  }));
 }
 
 /**

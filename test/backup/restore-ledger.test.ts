@@ -5,12 +5,14 @@ import { isEmptyDatabase } from "../../src/backup/restore.js";
 import { InMemoryBlockSource } from "../../src/runner/in-memory-source.js";
 import { hex } from "../backbone/fetch-fixtures.js";
 import { BACKUP_BACKENDS, type BackupBackend, pathOf } from "./backup-fixtures.js";
-import { disagreeingNode, ledgerBackup, ledgerChain, restoreLedger } from "./restore-ledger.js";
+import { entryOf } from "../runner/process-build.js";
+import { disagreeingNode, LEDGER_CORE, ledgerBackup, ledgerChain, restoreLedger } from "./restore-ledger.js";
 
 /**
  * The restore's `backup-root-mismatch` refusal, on PostgreSQL 18.6 and PGlite 0.5.10: a backup with `core-ledger-state`
  * in its history restores against a node whose ledger state root at the backup's height is the one it stores, and is
  * refused — after loading, its transaction rolled back, the target empty — against a node whose root there is another.
+ * A backup whose `core-ledger-state` stopped below its height stores no root there, and none is asked for.
  * The chain and the restore: `./restore-ledger.ts`.
  */
 
@@ -64,6 +66,26 @@ describe.each(BACKUP_BACKENDS)("the ledger state root's check on $name", (backen
         (caught: unknown) => caught,
       );
       expect((unchecked as Error).message).toContain("the block source gives no root");
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  it(
+    "with core-ledger-state stopped below the backup's height, there is no root to check: the backup restores",
+    async () => {
+      const scenario = await ledgerChain();
+      const stop = 2;
+      const stopped = ["core-ledger-state", "core-tx-results"];
+      const backup = await ledgerBackup(await backend.database(), scenario, {
+        stopOf: (id) => (stopped.includes(id) ? stop : undefined),
+      });
+      expect(backup.manifest).toMatchObject({ height: String(scenario.head), stateRoot: null });
+      const target = await backend.database();
+      const restored = await restoreLedger(backend, target, backup, disagreeingNode(scenario), {}, undefined, {
+        core: LEDGER_CORE,
+        entry: (module) => entryOf(module, 0, {}, stopped.includes(module.id) ? stop : undefined),
+      });
+      expect(restored.manifest.height).toBe(String(scenario.head));
     },
     TEST_TIMEOUT_MS,
   );

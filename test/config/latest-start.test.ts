@@ -42,6 +42,7 @@ describe("withLatestStarts", () => {
       ["at the latest start", config(1_200, [entry(0, "core", 1_200, { network: "mainnet" }), entry(1, "token-metadata", 1_200)]), [indexer]],
       ["below the latest start", config(0, [entry(0, "core", 0, { network: "mainnet" }), entry(1, "token-metadata", 0)]), [indexer]],
       ["not enabled", config(S, [entry(0, "core", S, { network: "mainnet" })]), [indexer]],
+      ["recorded and skipped", config(S, [entry(0, "core", S, { network: "mainnet" }), { ...entry(1, "token-metadata", S), skipped: true }]), [indexer]],
       ["no latest starts", base(), [{ id: "token-metadata" }]],
     ] as const) {
       const { config: got, lowered } = withLatestStarts(cfg, declarations);
