@@ -118,6 +118,16 @@ export interface SchemaItem {
   readonly table?: SchemaTable;
 }
 
+/**
+ * A module the database's history records and the configuration does not enable. It is in no schema plan: its schemas,
+ * tables and recorded migrations stay as they are, and the build need not have it.
+ */
+export interface SkippedModule {
+  readonly id: string;
+  /** The `table` items its recorded revisions provide (`core_chain.config.provides`). */
+  readonly items: readonly string[];
+}
+
 /** A migration, as a module declares it. */
 export interface SchemaMigration {
   readonly id: string;
@@ -517,6 +527,29 @@ async function grantAsOwner(tx: Transaction, plan: SchemaPlan, schema: PlannedSc
   await tx.execute("RESET ROLE");
 }
 
+/**
+ * The schemas of the `skipped` modules the database holds, with the role each belongs to: a module's own, and a shared
+ * item's, that no module of the plan has.
+ */
+export async function skippedSchemas(
+  tx: Pick<Transaction, "query">,
+  plan: SchemaPlan,
+  skipped: readonly SkippedModule[],
+): Promise<PlannedSchema[]> {
+  const planned = new Set(plan.schemas.map((schema) => schema.name));
+  const candidates = new Map<string, PlannedSchema>();
+  for (const { id } of skipped) {
+    const name = schemaName(id);
+    candidates.set(name, { name, role: moduleRoleName(name), of: { module: id } });
+  }
+  for (const item of skipped.flatMap(({ items }) => items)) {
+    const name = schemaName(item);
+    if (!candidates.has(name)) candidates.set(name, { name, role: itemRoleName(name), of: { item } });
+  }
+  const held = new Set((await tx.query(SCHEMA_OWNERS, [[...candidates.keys()]])).map((row) => row.schema as string));
+  return [...candidates.values()].filter(({ name }) => held.has(name) && !planned.has(name) && !isReserved(name));
+}
+
 /** The relations of a schema whose owner a restore sets: tables, partitions, views, sequences no column owns. */
 const RESTORED_RELATIONS = `SELECT c.relname AS name, c.relkind AS kind FROM pg_class c
   JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -547,23 +580,26 @@ const ALTER_BY_KIND: Readonly<Record<string, string>> = {
 /**
  * Sets ownership after a restore ran a backup's SQL as the writer's login. The dump was written with `--no-owner`, so
  * the login owns everything it created. This:
- * 1. creates the roles of the plan the server lacks, as {@link prepareSchemas} would create them, and lets a login
+ * 1. creates the roles of `schemas` the server lacks, as {@link prepareSchemas} would create them, and lets a login
  *    that is not a superuser use them;
- * 2. gives each schema of the plan to the schema's role, together with every table, partition, view, sequence no
+ * 2. gives each of `schemas` to the schema's role, together with every table, partition, view, sequence no
  *    column owns (a column's follows its table), routine, enum, domain and range in it. This matches what the module's
  *    migrations, run under its role, made on a database built by migrations.
+ *
+ * `schemas` are the plan's, and the skipped modules' ({@link skippedSchemas}), so that a module enabled later finds its
+ * tables its own.
  *
  * UmbraDB's own schemas (`core_chain`, `core_digest`, `core_digest_shadow`) stay the login's, as on a migrated
  * database. Before changing anything, it rejects a login that cannot create a missing role or use one
  * (`invalid-configuration`, `reason: writer-privileges`), as {@link prepareSchemas} does.
  */
-export async function restoreOwnership(tx: Transaction, plan: SchemaPlan): Promise<void> {
+export async function restoreOwnership(tx: Transaction, schemas: readonly PlannedSchema[]): Promise<void> {
   const [facts] = await tx.query(LOGIN_FACTS);
   const login = facts?.login as string;
   const superuser = facts?.superuser === true;
-  const roleRows = await tx.query(ROLE_FACTS, [plan.schemas.map((schema) => schema.role)]);
+  const roleRows = await tx.query(ROLE_FACTS, [schemas.map((schema) => schema.role)]);
   const roles = new Map(roleRows.map((row) => [row.role as string, row]));
-  const missingRoles = [...new Set(plan.schemas.filter((schema) => !roles.has(schema.role)).map((schema) => schema.role))];
+  const missingRoles = [...new Set(schemas.filter((schema) => !roles.has(schema.role)).map((schema) => schema.role))];
   if (!superuser && missingRoles.length > 0 && facts?.createrole !== true) {
     throw new UmbraError(
       "invalid-configuration",
@@ -574,19 +610,19 @@ export async function restoreOwnership(tx: Transaction, plan: SchemaPlan): Promi
   }
   for (const role of missingRoles) await tx.execute(`CREATE ROLE ${quoteIdentifier(role)} NOLOGIN`);
   if (!superuser) {
-    for (const role of new Set(plan.schemas.map((schema) => schema.role))) {
+    for (const role of new Set(schemas.map((schema) => schema.role))) {
       const row = roles.get(role);
       if (row?.can_set === true && row.inherits === true) continue;
       await tx.execute(`GRANT ${quoteIdentifier(role)} TO CURRENT_USER WITH INHERIT TRUE, SET TRUE`);
     }
   }
   const owners = new Map(
-    (await tx.query(SCHEMA_OWNERS, [plan.schemas.map((schema) => schema.name)])).map((row) => [
+    (await tx.query(SCHEMA_OWNERS, [schemas.map((schema) => schema.name)])).map((row) => [
       row.schema as string,
       row.owner as string,
     ]),
   );
-  for (const schema of plan.schemas) {
+  for (const schema of schemas) {
     const owner = owners.get(schema.name);
     if (owner === undefined) continue;
     const name = quoteIdentifier(schema.name);

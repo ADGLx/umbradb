@@ -13,6 +13,12 @@ adheres to [Semantic Versioning](https://semver.org/).
   until a second signal, so `docker stop` waited out its timeout and killed the container. The stop now ends that thread,
   in a host program too.
 
+- `umbradb restore` and `umbradb run` check only the modules the configuration enables. With a `history` file, a module
+  the database or the backup records and the configuration has no entry for is skipped: the build need not have it, its
+  settings and native add-on are not needed, and its tables stay as they are. Both commands name the skipped modules. A
+  short configuration now restores a public snapshot, with no stand-in modules for private sync
+  ([Starting from a public snapshot](docs/operator-guide.md#starting-from-a-public-snapshot)).
+
 ## [0.20.0] - 2026-12-27
 
 The changes since the `v0.10.0-rc.2` pre-release. Moving to 0.20.0 changes no stored data: a database synced by the

@@ -8,6 +8,7 @@ import { CHECK_STEPS, type CheckStep, configCheck, type ConfigCheckReport, HISTO
 import { resolveDeclarations } from "../../src/runner/resolve.js";
 import { EXIT } from "../../src/cli/command.js";
 import { buildCoreVersion } from "../../src/config/build.js";
+import { historyFileText, skippedText } from "../../src/config/recorded-history.js";
 import { defineModule } from "../../src/modules/declaration.js";
 import { validateDeclarations } from "../../src/modules/validation.js";
 import type { PostgresParts } from "../../src/config/database-parts.js";
@@ -380,6 +381,18 @@ describe("the core's settings", () => {
     const file = project.write("unknown-setting.config.ts", coreOnly(settings));
     const report = await configCheck({ file, cwd: project.dir });
     expect(codesOf(report, "configuration")).toEqual(["invalid-configuration settings-unknown entries[0].config.instanceId"]);
+  });
+});
+
+describe("a history file", () => {
+  it("a module it records and the file does not enable is named in the configuration's note, not refused", async () => {
+    const revision = { id: "gone", start: "0", stop: null, version: "1.0.0", data: {} };
+    project.write("skipped.history.json", historyFileText({ height: "50", revisions: [revision] }));
+    const text = coreOnly(coreSettings(unanswered)).replace("defineConfig({", 'defineConfig({\n  history: "./skipped.history.json",');
+    const report = await configCheck({ file: project.write("skipped.config.ts", text), cwd: project.dir });
+    const step = report.steps.find(({ name }) => name === "configuration");
+    expect(step).toMatchObject({ status: "passed", findings: [], note: skippedText(["gone"]) });
+    expect(report.text).toContain(skippedText(["gone"]));
   });
 });
 

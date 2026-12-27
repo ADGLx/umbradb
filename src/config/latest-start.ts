@@ -41,7 +41,7 @@ export function withLatestStarts(
   const core = config.entries.find((entry) => entry.id === CORE_ENTRY_ID && entry.start === config.start && entry.buildVersion);
   const network = core?.settings?.network;
   if (typeof network !== "string") return { config, lowered: null };
-  const enabled = new Set(config.entries.map((entry) => entry.id));
+  const enabled = new Set(config.entries.filter((entry) => entry.skipped !== true).map((entry) => entry.id));
   let latest: { height: number; module: string } | null = null;
   for (const declaration of declarations) {
     const height = declaration.latestStarts?.[network];

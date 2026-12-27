@@ -86,9 +86,9 @@ wallets (`docs/private-sync/README.md`). The add-on is built without its GPU bac
 - **Starting.** The modules start once the database is within 100 heights of the chain's head, and their routes answer
   `503 not-ready` until then. They need a database synced from height 0, which a restored snapshot is.
 
-The plain image loads stand-ins for these ten modules instead, with the same ids. Preprod's snapshot records them, and a
-restore needs every module its history names. The stand-ins serve nothing. Either image can run a database the other
-ran: modules the image does not run stop, and modules it adds start from the next height.
+The plain image does not run these ten modules. Preprod's snapshot records them, so there a restore and each start skip
+them and say so in the log. Either image can run a database the other ran: modules the image does not run stop, and
+modules it adds start from the next height.
 
 The configuration runs the same set on every network, `core-contract-tx-states` included. Every published snapshot
 records it from genesis, so a restored database has each contract's state after every transaction.
@@ -108,8 +108,8 @@ There are two ways to restore.
 
 If the restore fails, the container exits with the reason in its log, and UmbraDB does not start. It never syncs from
 block 0 instead. That covers an index or a download that cannot be reached, a network without a snapshot (stagenet and
-undeployed have none), and a restore that `umbradb restore` refuses, for example because a mounted configuration lacks a
-module the snapshot names. The database stays empty, so fix the cause and start the container again. With a restart
+undeployed have none), and a restore that `umbradb restore` refuses, for example because a mounted configuration starts
+above block 0. The database stays empty, so fix the cause and start the container again. With a restart
 policy, as in `compose.yaml`, Docker keeps trying until then. To sync from block 0, set `UMBRADB_RESTORE_SNAPSHOT=false`.
 
 Give `UMBRADB_SNAPSHOT_DIR` (default `/snapshot`) a volume with room: Preprod's backup is 4.7 GB compressed and about 33

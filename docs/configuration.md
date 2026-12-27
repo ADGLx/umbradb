@@ -42,8 +42,8 @@ export default defineConfig({
 - **The file is code.** It is an ES module and holds erasable TypeScript only (no `enum`, `namespace` or parameter
   properties). It may import module packages, and read environment variables, for secrets for example: the check of a
   file that uses `process.env` needs Node.js's types (`npm install --save-dev @types/node`).
-- **A history file** (`defineConfig({ history, entries })`) lets the file list only what it runs now:
-  [Recorded history](operator-guide.md#recorded-history).
+- **A history file** (`defineConfig({ history, entries })`) lets the file list only the modules it enables now. The
+  other modules the database records are skipped: [Recorded history](operator-guide.md#recorded-history).
 
 ## The `core` entry's settings
 

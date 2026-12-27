@@ -52,11 +52,11 @@ export const PATIENCE_MS = Number(process.env.UMBRADB_TEST_PATIENCE_MS ?? 300_00
 
 /**
  * The module `ticker`, as a module package's file declares it, importing `defineModule` from `builders`; `variant`
- * gives another version, or another text of its migration (a build that changed it).
+ * gives another version, another text of its migration (a build that changed it), or a required operational setting.
  */
 export function tickerModule(
   builders: string,
-  variant: { readonly version?: string; readonly migrationComment?: string } = {},
+  variant: { readonly version?: string; readonly migrationComment?: string; readonly requiredSetting?: string } = {},
 ): string {
   return [
     'import { z } from "zod";',
@@ -71,7 +71,7 @@ export function tickerModule(
     '    { name: "ticker-log", lifetimes: ["table"], table: { schema: "ticker", tables: ["log"], kind: "append-only", deterministic: false } },',
     "  ],",
     "  startsMidChain: true,",
-    "  configSchema: z.object({}),",
+    `  configSchema: z.object({${variant.requiredSetting === undefined ? "" : ` ${variant.requiredSetting}: z.string().meta({ kind: "operational" }) `}}),`,
     "  migrations: [{",
     '    id: "001",',
     "    sql: `CREATE TABLE ticker.rows (height bigint PRIMARY KEY, note text NOT NULL);",
@@ -112,6 +112,8 @@ export interface TickerConfig {
   readonly start?: number;
   /** The configuration's history file, relative to it; none unless given. */
   readonly history?: string;
+  /** False for a build without `ticker`: the file neither imports nor exports it (its `entry` is then null). */
+  readonly carried?: false;
 }
 
 let files = 0;
@@ -128,9 +130,9 @@ export function writeTickerConfig(project: CliProject, options: TickerConfig): s
     `backup-${files}.config.ts`,
     [
       `import { coreEntry, defineConfig, versionEntry } from ${JSON.stringify(project.builders)};`,
-      `import { ticker } from ${JSON.stringify(options.module ?? "./ticker.ts")};`,
+      ...(options.carried === false ? [] : [`import { ticker } from ${JSON.stringify(options.module ?? "./ticker.ts")};`]),
       "void versionEntry;",
-      "export const modules = [ticker];",
+      `export const modules = [${options.carried === false ? "" : "ticker"}];`,
       "export default defineConfig({",
       ...(options.history === undefined ? [] : [`  history: ${JSON.stringify(options.history)},`]),
       "  entries: [",

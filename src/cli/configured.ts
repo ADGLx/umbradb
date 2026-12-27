@@ -55,6 +55,8 @@ export interface CommandConfig {
   readonly historyFile: string | null;
   /** The history file's contents, read before the command: null when the file is not there. */
   readonly existingHistory: RecordedHistory | null;
+  /** The modules the history names and the configuration does not enable (`ResolvedConfig.skipped`). */
+  readonly skipped: readonly string[];
 }
 
 /** A refusal of the configuration file itself, with its findings in its message, each with its path. */
@@ -105,6 +107,7 @@ export async function readCommandConfig(options: {
     redact,
     historyFile: loaded.historyFile,
     existingHistory: loaded.history,
+    skipped: resolved.skipped,
   });
 }
 

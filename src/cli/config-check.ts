@@ -42,6 +42,7 @@ import { resolve } from "node:path";
 import { type DatabaseParts, isMemoryDatabase } from "../config/database-parts.js";
 import { historyFindings, type HistoryRow } from "../config/history.js";
 import { type ConfigFinding, findingText, refusalFindings } from "../config/findings.js";
+import { skippedText } from "../config/recorded-history.js";
 import { type LoadedConfig, loadConfig, MODULES_EXPORT } from "../config/load.js";
 import { type Redactor, redactor } from "../config/redact.js";
 import { type CheckedConfig, type CheckedEntry, configSecrets, type Finding } from "../config/validate.js";
@@ -257,11 +258,14 @@ const CONFIGURATION: CheckStep = {
       });
       state.checked = resolved.checked;
       state.process = resolved.core;
+      const notes: string[] = [];
       if (resolved.lowered !== null) {
         const { from, to, module, network } = resolved.lowered;
-        const note = `the database starts at ${to}, not ${from} (${module}'s latest start on ${network})`;
-        return stepReport("configuration", CONFIGURATION_TITLE, [], note);
+        notes.push(`the database starts at ${to}, not ${from} (${module}'s latest start on ${network})`);
       }
+      const skipping = skippedText(resolved.skipped);
+      if (skipping !== null) notes.push(skipping);
+      if (notes.length > 0) return stepReport("configuration", CONFIGURATION_TITLE, [], notes.join("; "));
     } catch (error) {
       return stepReport("configuration", CONFIGURATION_TITLE, refusalFindings(error, state.file));
     }

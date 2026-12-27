@@ -40,7 +40,6 @@ import {
   CORE_UNSHIELDED,
   coreEntry,
   defineConfig,
-  defineModule,
   HOLDINGS_EVM_RPC,
   HOLDINGS_OZ_CFT,
   HOLDINGS_PASSPORT,
@@ -187,21 +186,6 @@ const pirEntries = !PIR
       MOD_DUST_GENERATION_PATHS.entry({ start: 0, config: {} }),
     ];
 
-// Without the add-on: Preprod's snapshot records the private-sync modules, stopped. A restore must load every module
-// its history names, and the real ones need the add-on, so these stand in: same ids and version, no state.
-const pirStandIns = PIR_MODULES.map(({ id }) =>
-  defineModule({
-    id,
-    version: "0.10.0", // as the snapshot recorded it
-    requires: ["blocks"],
-    provides: [],
-    startsMidChain: true,
-    configSchema: CORE_DUST_SPENDS.configSchema, // an empty settings object
-    migrations: [],
-    points: {},
-  }),
-);
-
 export const modules = [
   MOD_CHAIN,
   MOD_CONTRACTS,
@@ -213,10 +197,12 @@ export const modules = [
   HOLDINGS_REST_API,
   HOLDINGS_PASSPORT,
   HOLDINGS_EVM_RPC,
-  ...(PIR ? PIR_MODULES : pirStandIns),
+  ...PIR_MODULES,
 ];
 
 export default defineConfig({
+  // A module the history names and this file does not enable is skipped, such as the private-sync modules Preprod's
+  // snapshot records, in the image without the add-on.
   history: optional("UMBRADB_HISTORY_FILE") ?? "/tmp/umbradb.history.json",
   entries: [
     coreEntry({ start: 0, config: core }),

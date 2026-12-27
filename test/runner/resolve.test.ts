@@ -3,12 +3,15 @@ import { describe, expect, it } from "vitest";
 import { commandBuild, CORE_MODULES, BACKBONE } from "../../src/cli/build-modules.js";
 import { buildCoreVersion } from "../../src/config/build.js";
 import { coreEntry, versionEntry } from "../../src/config/entries.js";
-import { plainData } from "../../src/config/plain-data.js";
+import { canonicalJson, checkHistory, dataHash, graphInputOf, type HistoryRow } from "../../src/config/history.js";
+import { plainData, type PlainObject } from "../../src/config/plain-data.js";
 import { processCoreEntry } from "../../src/config/process.js";
+import { type RecordedHistory, skippedText } from "../../src/config/recorded-history.js";
 import { redactor } from "../../src/config/redact.js";
 import { configSecrets, validateConfig } from "../../src/config/validate.js";
 import { UmbraError } from "../../src/db/errors.js";
 import { defineModule, type ModuleDeclaration } from "../../src/modules/declaration.js";
+import { resolveGraph } from "../../src/modules/graph.js";
 import { validateDeclarations } from "../../src/modules/validation.js";
 import { knownSecrets, refusalSecrets, resolve, resolveConfig, resolveDeclarations } from "../../src/runner/resolve.js";
 import { coreSettings } from "./process-build.js";
@@ -172,6 +175,118 @@ describe("resolveConfig: plain data, validation, the process's core revision and
   it("a value thrown that is not an object carries no secrets; neither does a refusal the resolver did not throw", () => {
     expect(refusalSecrets("a string")).toEqual([]);
     expect(refusalSecrets(new Error("other"))).toEqual([]);
+  });
+});
+
+describe("resolveConfig with a recorded history: the modules the configuration does not enable are skipped", () => {
+  /** A module with a data setting, and a required operational one, which no history records. */
+  const needy = (id: string): ModuleDeclaration =>
+    defineModule({
+      id,
+      version: "1.0.0",
+      requires: ["block-header"],
+      provides: [],
+      startsMidChain: true,
+      migrations: [],
+      points: {},
+      configSchema: z.object({
+        limit: z.number().int().default(10).meta({ kind: "data" }),
+        folder: z.string().meta({ kind: "operational" }),
+      }),
+    });
+  const HEIGHT = 50n;
+  const DATA = { limit: 10 };
+  /** What a database records at {@link HEIGHT}: the core from 1 and `gone` from 1, still running unless stopped. */
+  const rowsOf = (stop: bigint | null = null): HistoryRow[] => {
+    const own = resolveConfig({ data: publicData(), file: null, declarations: resolveDeclarations({ userModules: [] }) });
+    const core = own.core.data as PlainObject;
+    return [
+      { id: "core", start: 1n, stop: null, version: canonicalJson(buildCoreVersion()), data: core, dataHash: dataHash(core) },
+      { id: "gone", start: 1n, stop, version: "1.0.0", data: DATA, dataHash: dataHash(DATA) },
+    ];
+  };
+  const fileOf = (rows: readonly HistoryRow[], height: bigint = HEIGHT): RecordedHistory => ({
+    height: String(height),
+    revisions: rows.map(({ id, start, stop, version, data }) => ({
+      id,
+      start: String(start),
+      stop: stop === null ? null : String(stop),
+      version,
+      data,
+    })),
+  });
+  /** The configuration of `entries` (and the core) resolved with `history` by a build of `userModules`. */
+  const resolved = (history: RecordedHistory | null, userModules: readonly ModuleDeclaration[] = [], entries: readonly unknown[] = []) => {
+    const declarations = resolveDeclarations({ userModules });
+    const result = resolveConfig({ data: publicData({}, entries), file: null, declarations, history });
+    const check = (cursor: bigint | null, rows: readonly HistoryRow[]) =>
+      checkHistory({ config: result.checked, cursor, declarations, history: rows, process: result.core });
+    return { ...result, check, declarations, revisions: (id: string) => result.checked.entries.filter((entry) => entry.id === id) };
+  };
+
+  it.each([
+    ["one the build lacks", []],
+    ["one the build has, whose required operational setting nobody gave", [needy("gone")]],
+    ["one the build has at another version", [{ ...needy("gone"), version: "2.0.0" }]],
+  ])("%s: kept in the history, stopped at its height, and not in the graph", (_what, userModules) => {
+    const got = resolved(fileOf(rowsOf()), userModules);
+    expect(got.skipped).toEqual(["gone"]);
+    expect(got.revisions("gone")).toMatchObject([{ start: 1, stop: 50, buildVersion: false, skipped: true, settings: DATA }]);
+    const check = got.check(HEIGHT, rowsOf());
+    expect(check.writes.map(({ id, stop }) => [id, stop])).toEqual([["gone", 50n]]);
+    expect(check.deletes).toEqual([]);
+    expect(check.graphEntries).toEqual([]);
+    expect(() => resolveGraph(graphInputOf(check, got.declarations))).not.toThrow();
+    // Started again with the same file, higher up: the stop is recorded, and nothing changes.
+    expect(got.check(80n, rowsOf(50n)).writes).toEqual([]);
+  });
+
+  it("an enabled module the build lacks is refused, by the entry's place in the file", () => {
+    const error = thrown(() => resolved(fileOf(rowsOf()), [], [{ id: "gone", start: 0, version: "1.0.0", config: { limit: 10 } }]));
+    expect(error).toMatchObject({ code: "invalid-configuration" });
+    expect((error as UmbraError).message).toContain("entries[1].id");
+    expect((error as UmbraError).message).toContain("this build has no module gone");
+  });
+
+  it("an enabled module's settings are checked: its missing one is refused", () => {
+    const error = thrown(() => resolved(fileOf(rowsOf()), [needy("gone")], [{ id: "gone", start: 0, version: "1.0.0", config: {} }]));
+    expect((error as UmbraError).message).toMatch(/entries\[1\]\.config\.folder/);
+  });
+
+  it("enabled later, a skipped module runs from the height after the history's, its earlier revision kept", () => {
+    const rows = rowsOf(50n);
+    const gone = needy("gone");
+    const got = resolved(fileOf(rows, 80n), [gone], [{ id: "gone", start: 0, version: "1.0.0", config: { folder: "/data" } }]);
+    expect(got.skipped).toEqual([]);
+    expect(got.revisions("gone").map(({ start, stop, buildVersion }) => [start, stop, buildVersion])).toEqual([[1, 50, true], [81, null, true]]);
+    expect(got.check(80n, rows).writes.map(({ id, start }) => [id, start])).toEqual([["gone", 81n]]);
+  });
+
+  it("without a history file nothing is skipped: the database's record must be listed, or left out by naming one", () => {
+    const got = resolved(null);
+    expect(got.skipped).toEqual([]);
+    const error = thrown(() => got.check(HEIGHT, rowsOf()));
+    expect(error).toMatchObject({ code: "missing-entry" });
+    expect((error as UmbraError).message).toContain("leave it out by naming a history file");
+  });
+
+  it("refuses a history file that is not the database's: newer than it, or older than the stop it recorded", () => {
+    const got = resolved(fileOf(rowsOf()));
+    for (const cursor of [null, 30n]) {
+      const error = thrown(() => got.check(cursor, cursor === null ? [] : rowsOf()));
+      expect(error).toMatchObject({ code: "invalid-configuration" });
+      expect((error as UmbraError).message).toContain("the history file records gone at heights above the cursor");
+    }
+    const older = thrown(() => got.check(80n, rowsOf(70n)));
+    expect(older).toMatchObject({ code: "changes-past" });
+    expect((older as UmbraError).message).toContain("the history file is older than the database");
+  });
+
+  it("names the skipped modules in one line, and none when nothing is skipped", () => {
+    expect(skippedText(["a", "b"])).toBe(
+      "skipping recorded modules the configuration does not enable (their tables stay as they are): a, b",
+    );
+    expect(skippedText([])).toBeNull();
   });
 });
 

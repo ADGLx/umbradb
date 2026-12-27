@@ -10,7 +10,8 @@
  * - **The configuration file** (`--config`, or `umbradb.config.ts` in the working directory, as for `umbradb run`)
  *   gives the database and the opt-in (from its process's `core` revision); the history, which the backup's must equal
  *   up to its height; and the build, which must carry the backup's versions and migrations (the command's build with
- *   the file's user modules).
+ *   the file's user modules). With a `history` file, a module the backup records and the file does not enable is
+ *   skipped, and a line names it: the build need not have it, and its tables are restored as they are.
  * - **The chain** the checks read is the configuration's node (`core-block-fetch`'s node source on one node client, as
  *   `umbradb run` reads it): its genesis hash, its finalized block at the backup's height and, with `core-ledger-state`
  *   in the history, its ledger state root there. The node client retries an unreachable node as a process does, each
@@ -27,7 +28,7 @@ import { nodeOptionsOf } from "../backbone/core-chain/core-chain.js";
 import { firstLine } from "../backup/backup.js";
 import { readManifestLine } from "../backup/manifest.js";
 import { type RestoreChain, type RestoreSeams, restoreBackup } from "../backup/restore.js";
-import { type RecordedHistory, sameHistory } from "../config/recorded-history.js";
+import { type RecordedHistory, sameHistory, skippedText } from "../config/recorded-history.js";
 import type { PlainObject } from "../config/plain-data.js";
 import { redactor } from "../config/redact.js";
 import { UmbraError } from "../db/errors.js";
@@ -95,7 +96,7 @@ export interface RestoreCommandOptions {
   readonly cwd: string;
   /** Where the node client's retries are told. */
   readonly log?: (line: string) => void;
-  /** Where what the restore did besides restoring is told: a PGlite directory it created. */
+  /** Where what the restore did besides restoring is told: the modules it skips, a PGlite directory it created. */
   readonly say?: (line: string) => void;
   /** Replaces a history file that holds another history than the backup's. */
   readonly overwriteHistory?: boolean;
@@ -155,6 +156,9 @@ export async function runRestore(options: RestoreCommandOptions, seams: RestoreC
       );
     }
     const log = (line: string) => options.log?.(redact.text(`umbradb restore: ${line}`));
+    const say = (line: string) => options.say?.(redact.text(`umbradb restore: ${line}`));
+    const skipping = skippedText(config.skipped);
+    if (skipping !== null) say(skipping);
     const target = commandTarget(config, options.cwd);
     const { chain, close: closeChain } = chainOf(config, seams, log);
     close = closeChain;
@@ -162,7 +166,7 @@ export async function runRestore(options: RestoreCommandOptions, seams: RestoreC
       {
         file,
         target: target.backend === "postgres" ? { backend: "postgres" } : { backend: "pglite", exists: target.exists },
-        open: () => openRestoreTarget(target, config, (line) => options.say?.(redact.text(`umbradb restore: ${line}`))),
+        open: () => openRestoreTarget(target, config, say),
         config: config.checked,
         declarations: config.declarations,
         core: config.core,
