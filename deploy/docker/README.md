@@ -58,6 +58,26 @@ UMBRADB_NETWORK=… UMBRADB_NODE_URL=wss://… docker compose -f deploy/docker/c
 - **Stopping.** SIGTERM lets the height in progress finish. Allow about 60 seconds.
 - **Your own modules.** Mount a configuration over `/app/umbradb.config.ts`. It imports from `"umbradb"`.
 
+### The database's password
+
+`compose.yaml` takes it from `POSTGRES_PASSWORD`, and uses `change-me` without it. The logs show `[redacted]` wherever
+the password appears, so choose one that is no word of the logs, as `umbradb` is.
+
+PostgreSQL reads `POSTGRES_PASSWORD` only when it creates its volume. Up to 0.20.0 the default was `umbradb`. With a
+volume from then and no `POSTGRES_PASSWORD`, UmbraDB cannot sign in, and its log says
+`password authentication failed for user "umbradb"`. There are two ways out:
+
+- **Change the password in the database**, once, with the containers up. UmbraDB then signs in by itself. With
+  `UMBRADB_RESTORE_SNAPSHOT=false` it does not try again, so restart its container.
+
+  ```sh
+  UMBRADB_NETWORK=… UMBRADB_NODE_URL=wss://… docker compose -f deploy/docker/compose.yaml exec postgres \
+    psql -U umbradb -d postgres -c "ALTER ROLE umbradb PASSWORD 'change-me'"
+  ```
+
+- **Keep the old password**: set `POSTGRES_PASSWORD=umbradb` whenever you run `docker compose up`. The logs go on hiding
+  the word "umbradb".
+
 ## Modules
 
 - **The core modules:** blocks, transactions and their results, ledger state and parameters, contract states and logs,
