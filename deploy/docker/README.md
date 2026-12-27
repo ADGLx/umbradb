@@ -90,9 +90,8 @@ The plain image loads stand-ins for these ten modules instead, with the same ids
 restore needs every module its history names. The stand-ins serve nothing. Either image can run a database the other
 ran: modules the image does not run stop, and modules it adds start from the next height.
 
-The configuration runs the same set on every network, so `core-contract-tx-states` runs everywhere. Today only
-Preprod's snapshot records it from genesis. A Preview or Mainnet snapshot is fine for a new database, but restoring one
-of them needs a snapshot that records this module.
+The configuration runs the same set on every network, `core-contract-tx-states` included. Every published snapshot
+records it from genesis, so a restored database has each contract's state after every transaction.
 
 ## Starting from a snapshot
 

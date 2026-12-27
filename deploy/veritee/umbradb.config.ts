@@ -209,8 +209,7 @@ export default defineConfig({
     CORE_TX_RESULTS.entry({ start: 0, config: {} }),
     CORE_LEDGER_STATE.entry({ start: 0, config: {} }),
     CORE_CONTRACT_STATES.entry({ start: 0, config: {} }),
-    // As deploy/umbradb.config.ts: only the host's Preprod database records core-contract-tx-states from genesis.
-    ...(network === "preprod" ? [CORE_CONTRACT_TX_STATES.entry({ start: 0, config: {} })] : []),
+    CORE_CONTRACT_TX_STATES.entry({ start: 0, config: {} }),
     CORE_CONTRACT_LOGS.entry({ start: 0, config: {} }),
     CORE_DUST_SPENDS.entry({ start: 0, config: {} }),
     CORE_DUST_GENERATIONS.entry({ start: 0, config: {} }),
