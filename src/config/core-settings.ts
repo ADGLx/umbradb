@@ -309,7 +309,7 @@ export const CORE_SCHEMA = z
 const SEMVER_TEXT = z.string().regex(SEMVER, { error: 'expected a semver version such as "1.0.0"' });
 
 /**
- * The core version (`./build.ts`'s `CoreVersion`): the UmbraDB version and, per ledger version, its release name and
+ * The core version (`./build.ts`'s `CoreVersion`): the core's own version and, per ledger version, its release name and
  * packages, each package's `sha256` a 32-byte hash as a byte value. A `core` entry's `version` must have this shape.
  */
 export const CORE_VERSION_SCHEMA = z.strictObject({

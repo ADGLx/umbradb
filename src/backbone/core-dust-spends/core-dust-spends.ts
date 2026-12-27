@@ -19,7 +19,6 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import type { BlockWriteHandle } from "../../db/api.js";
 import type { DustSpend } from "../../ledger/types.js";
 import { type BlockContext, type DefinedModule, defineModule, type ModuleDeclaration } from "../../modules/declaration.js";
@@ -69,7 +68,7 @@ export interface CoreDustSpendsOptions {
 export function coreDustSpends(options: CoreDustSpendsOptions = {}): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: CORE_DUST_SPENDS_ID,
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: [LEDGER_EVENTS_ITEM, "ledger-version"],
     provides: [
       {

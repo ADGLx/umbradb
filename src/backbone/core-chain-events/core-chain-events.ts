@@ -26,7 +26,6 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import type { BlockWriteHandle } from "../../db/api.js";
 import type { RuntimeMetadataEntry } from "../../ledger/metadata.js";
 import { type BlockContext, defineModule, type ItemSink, type ProcessContext } from "../../modules/declaration.js";
@@ -139,7 +138,7 @@ export async function writeEventRows(w: Pick<BlockWriteHandle, "execute">, b: Bl
  */
 export const CORE_CHAIN_EVENTS = defineModule({
   id: CORE_CHAIN_EVENTS_ID,
-  version: UMBRADB_VERSION,
+  version: "0.10.0",
   requires: ["block-header", "runtime-metadata"],
   provides: [
     {

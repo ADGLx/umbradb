@@ -11,7 +11,6 @@ import {
   writeUnresolvedRows,
 } from "../../../src/backbone/contract-logs/contract-logs.js";
 import { cursorHeight } from "../../../src/backbone/core-block-commit/sql.js";
-import { UMBRADB_VERSION } from "../../../src/config/build.js";
 import type { PostgresParts } from "../../../src/config/database-parts.js";
 import type { ReadHandle } from "../../../src/db/api.js";
 import type { BlockRef } from "../../../src/runner/block-source.js";
@@ -169,7 +168,7 @@ export interface RunOptions {
 /** The configuration data of a run: the `core` entry from S, the provider and the modules from their starts. */
 function runData(db: ProcessDatabase, modules: readonly ModuleDeclaration[], options: RunOptions) {
   const data = libraryData(db.setting, [], options.network === undefined ? {} : { network: options.network }, options.start);
-  const core = options.transcripts === true ? TRANSCRIPT_CORE.map((id) => ({ id, start: options.start, version: UMBRADB_VERSION, config: {} })) : [];
+  const core = options.transcripts === true ? TRANSCRIPT_CORE.map((id) => ({ id, start: options.start, version: "0.10.0", config: {} })) : [];
   return {
     entries: [
       ...data.entries,

@@ -181,7 +181,6 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { latestBuildCoreEntry } from "../../config/process.js";
 import type { CheckedConfig } from "../../config/validate.js";
 import type { BlockWriteHandle, ReadHandle } from "../../db/api.js";
@@ -1342,7 +1341,7 @@ export function retainedStatesOf(p: ProcessContext): RetainedStates {
 export function coreLedgerState(options: CoreLedgerStateOptions = {}): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: CORE_LEDGER_STATE_ID,
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: ["block-header", "ledger-version", "chain-events", "block-parsed", "tx-results", "config"],
     provides: [
       {

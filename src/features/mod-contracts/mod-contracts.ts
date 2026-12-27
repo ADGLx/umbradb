@@ -62,7 +62,6 @@ import { ContractStateReader, DEFAULT_CACHE_BYTES } from "../../backbone/core-co
 import { readStateFields } from "../../backbone/core-contract-states/fields.js";
 import { LEDGER_PARAMETERS_ITEM, ledgerParameterReaderOf } from "../../backbone/core-ledger-parameters/core-ledger-parameters.js";
 import { LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import type { ReadOnlyDatabase } from "../../db/api.js";
 import { type BlockContext, defineModule, type ProcessContext } from "../../modules/declaration.js";
 import { defineTopic } from "../../modules/topic.js";
@@ -158,7 +157,7 @@ export function eventMessageOf(block: EventBlock, log: ContractLog): EventMessag
 /** The `mod-contracts` module. */
 export const MOD_CONTRACTS = defineModule({
   id: MOD_CONTRACTS_ID,
-  version: UMBRADB_VERSION,
+  version: "0.10.0",
   requires: [CONTRACT_STATES_ITEM, LEDGER_STATE_ITEM, LEDGER_PARAMETERS_ITEM, LEDGER_EVENTS_ITEM, CONTRACT_LOGS_ITEM, BLOCK_PARSED_ITEM, "block-header", "blocks", "db"],
   provides: [],
   startsMidChain: true,

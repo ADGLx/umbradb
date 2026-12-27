@@ -1,6 +1,6 @@
 {
   "name": "umbradb",
-  "version": "0.10.0",
+  "version": "0.20.0",
   "description": "A standalone Midnight indexer that reads finalized blocks from a Midnight node into PostgreSQL or PGlite, with modules attached to one runner.",
   "license": "Apache-2.0",
   "type": "module",

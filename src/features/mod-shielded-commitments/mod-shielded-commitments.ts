@@ -17,7 +17,6 @@
 
 import { z } from "zod";
 import { LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { type DefinedModule, defineModule, type ModuleDeclaration } from "../../modules/declaration.js";
 import { MOD_SHIELDED_REGISTRY_ITEM, shieldedRegistryOf } from "../mod-shielded/mod-shielded.js";
 import { COMMITMENTS_NAME, CommitmentsBuilder, type CommitmentsBuilderOptions } from "./builder.js";
@@ -29,7 +28,7 @@ export const MOD_SHIELDED_COMMITMENTS_ID = "mod-shielded-commitments";
 export function modShieldedCommitments(options: CommitmentsBuilderOptions = {}): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: MOD_SHIELDED_COMMITMENTS_ID,
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: [MOD_SHIELDED_REGISTRY_ITEM, LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM],
     provides: [],
     startsMidChain: true,

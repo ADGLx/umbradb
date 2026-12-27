@@ -1,13 +1,15 @@
 /**
- * The build's own version: the core version that `coreEntry` fills in. The configuration history records it for every
- * `core` revision, and the version check compares it. A build carries one version of UmbraDB and of each ledger
- * package.
+ * The build's versions. `UMBRADB_VERSION` is the release (`package.json`'s `version`): answers, backups and the API
+ * documents carry it, and no database records it. The core version is what `coreEntry` fills in: the configuration
+ * history records it for every `core` revision, and the version check compares it. It is `CORE_VERSION` and each ledger
+ * package, so a release that changes neither leaves every synced database as it is. Each module has its own version
+ * too, for the same reason.
  *
- * The UmbraDB version is a constant, not read from `package.json` at run time, because `coreEntry` also runs where no
- * file can be read: in the browser build, the configuration is bundled into the page. `test/config/builders.test.ts`
- * keeps it equal to `package.json`'s `version`. The ledger versions are the releases of `../ledger/releases.ts`,
- * constants for the same reason. Each package is identified by the SHA-256 of its manifest, and `../ledger/identity.ts`
- * checks the files against it at startup.
+ * The versions are constants, not read from `package.json` at run time, because `coreEntry` also runs where no file can
+ * be read: in the browser build, the configuration is bundled into the page. `test/config/builders.test.ts` keeps
+ * `UMBRADB_VERSION` equal to `package.json`'s `version`. The ledger versions are the releases of
+ * `../ledger/releases.ts`, constants for the same reason. Each package is identified by the SHA-256 of its manifest, and
+ * `../ledger/identity.ts` checks the files against it at startup.
  */
 
 import { LEDGER_RELEASES } from "../ledger/releases.js";
@@ -36,16 +38,23 @@ export type CoreLedgerVersion = {
 };
 
 /**
- * The core version, which is the `core` entry's `version`: the UmbraDB version and, for each ledger version the build
+ * The core version, which is the `core` entry's `version`: `CORE_VERSION` and, for each ledger version the build
  * carries, its release name and packages.
  */
 export type CoreVersion = {
+  /** `CORE_VERSION`, under the name the configuration history records it with. */
   readonly umbradb: string;
   readonly ledgers: readonly CoreLedgerVersion[];
 };
 
-/** This build's UmbraDB version: `package.json`'s `version`. */
-export const UMBRADB_VERSION = "0.10.0";
+/** This build's UmbraDB version: `package.json`'s `version`. No database records it. */
+export const UMBRADB_VERSION = "0.20.0";
+
+/**
+ * The core's own version, the core version's `umbradb`. It changes when the core's settings or what it records change
+ * in a way a synced database must be told of, not with `UMBRADB_VERSION`.
+ */
+export const CORE_VERSION = "0.10.0";
 
 /**
  * This build's core version, as a new plain object at every call, so no caller's change reaches another's.
@@ -59,7 +68,7 @@ export const UMBRADB_VERSION = "0.10.0";
  */
 export function buildCoreVersion(): CoreVersion {
   return {
-    umbradb: UMBRADB_VERSION,
+    umbradb: CORE_VERSION,
     ledgers: (Object.keys(LEDGER_RELEASES) as (keyof typeof LEDGER_RELEASES)[]).map((ledger) => ({
       ledger,
       versionName: LEDGER_RELEASES[ledger].versionName,

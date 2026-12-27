@@ -1110,7 +1110,7 @@ describe("what needs the cursor", () => {
         path: "entries[0].config",
         entry: core0,
         field: "config",
-        says: ["core with UmbraDB 0.9.4 is a version this build does not carry", "at or below the cursor 20"],
+        says: ["core 0.9.4 is a version this build does not carry", "at or below the cursor 20"],
       },
     },
     {

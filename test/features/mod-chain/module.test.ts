@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { UMBRADB_VERSION } from "../../../src/config/build.js";
 import { once } from "node:events";
 import { WebSocket } from "ws";
 import { answerGraphql } from "../../../src/features/mod-chain/graphql.js";
@@ -30,7 +29,7 @@ const hex = (bytes: Uint8Array): string => `0x${Buffer.from(bytes).toString("hex
  */
 const context = (start: bigint, provided: boolean, network = "preprod", settings: Record<string, unknown> = {}, items: readonly string[] = []): ProcessContext => ({
   items: new Map([["config", { entries: [{ id: "core", buildVersion: true, settings: { network } }] }]]),
-  revisions: [{ start, stop: null, version: UMBRADB_VERSION, settings }],
+  revisions: [{ start, stop: null, version: MOD_CHAIN.version, settings }],
   publish: () => undefined,
   provided: (item) => (provided && item === "segment-results") || items.includes(item),
 });
@@ -128,7 +127,7 @@ describe.each(PROCESS_BACKENDS)("mod-chain in the process on $name", (backend) =
     const db = await backend.database();
     const modules = [MOD_CHAIN as ModuleDeclaration];
     const data = libraryData(db.setting, [], { apiDocs: "spec", apiRangeHeights: 2 }, S);
-    const core = ["core-chain-events", "core-block-parsed"].map((id) => ({ id, start: S, version: UMBRADB_VERSION, config: {} }));
+    const core = ["core-chain-events", "core-block-parsed"].map((id) => ({ id, start: S, version: "0.10.0", config: {} }));
     const handle = startUmbraDB({
       config: { data: { entries: [...data.entries, ...core, { id: MOD_CHAIN.id, start: S, version: MOD_CHAIN.version, config: {} }] } },
       modules,

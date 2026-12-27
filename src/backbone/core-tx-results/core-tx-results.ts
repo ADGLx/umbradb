@@ -12,7 +12,6 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import type { ChainOutcome } from "../../ledger/types.js";
 import { type BlockContext, defineModule, type ItemSink } from "../../modules/declaration.js";
 import { blockParsedItemOf } from "../core-block-parsed/core-block-parsed.js";
@@ -51,7 +50,7 @@ export function txResultsItemOf(b: BlockContext): readonly ChainOutcome[] {
  */
 export const CORE_TX_RESULTS = defineModule({
   id: CORE_TX_RESULTS_ID,
-  version: UMBRADB_VERSION,
+  version: "0.10.0",
   requires: ["block-parsed"],
   provides: [{ name: TX_RESULTS_ITEM, lifetimes: ["block"] }],
   startsMidChain: true,

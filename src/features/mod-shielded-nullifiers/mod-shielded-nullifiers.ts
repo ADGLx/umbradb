@@ -21,7 +21,6 @@
 import { z } from "zod";
 
 import { LEDGER_EVENTS_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { type DefinedModule, defineModule, type ModuleDeclaration } from "../../modules/declaration.js";
 import { MOD_SHIELDED_REGISTRY_ITEM, shieldedRegistryOf } from "../mod-shielded/mod-shielded.js";
 import { NULLIFIERS, NullifierBuilder } from "./builder.js";
@@ -32,7 +31,7 @@ export const MOD_SHIELDED_NULLIFIERS_ID = "mod-shielded-nullifiers";
 /** `mod-shielded-nullifiers` (see the module comment). */
 export const MOD_SHIELDED_NULLIFIERS: DefinedModule<ModuleDeclaration> = defineModule({
   id: MOD_SHIELDED_NULLIFIERS_ID,
-  version: UMBRADB_VERSION,
+  version: "0.10.0",
   requires: [MOD_SHIELDED_REGISTRY_ITEM, LEDGER_EVENTS_ITEM],
   provides: [],
   startsMidChain: true,

@@ -1,14 +1,14 @@
 /**
- * The release's version, its breaking-change line, and the build's version named in one place.
+ * The release's version, the 0.10.0 breaking-change line, and each module's own version.
  *
- * - **The version.** `package.json`'s `version` is `0.10.0`; the code names it once, as `UMBRADB_VERSION` in
+ * - **The version.** `package.json`'s `version` is the release's; the code names it once, as `UMBRADB_VERSION` in
  *   `src/config/build.ts` (a constant: the browser build reads no file; `test/config/builders.test.ts` holds it equal
  *   to `package.json`, `test/api-surface/package-json-strict.test.ts` the lock's own entry and the changelog's
  *   newest dated heading). No other file of `src/` writes that version as a string ({@link versionLiteralProblems}).
- * - **Every backbone part and core module declares the build's version**: the `version` of each declaration in `src/`
- *   is the binding `UMBRADB_VERSION` imported from `src/config/build.ts` — never a literal, another name, or a local
- *   constant of that name ({@link declarationProblems}). A declaration is the object literal given to `defineModule`,
- *   or one with its own `id` and `startsMidChain` (the admin snapshots copy `part.id` and `part.version`, and have no
+ * - **Every backbone part and core module declares its own version**: the `version` of each declaration in `src/` is
+ *   a string literal, never `UMBRADB_VERSION` or another name ({@link declarationProblems}), so a release that changes
+ *   no module leaves every synced database as it is. A declaration is the object literal given to `defineModule`, or
+ *   one with its own `id` and `startsMidChain` (the admin snapshots copy `part.id` and `part.version`, and have no
  *   `startsMidChain` of their own written beside a literal id); one that spreads another declaration and has no
  *   `version` of its own keeps that declaration's.
  *   The scan must find a declaration for every id of the command's build, so a part written in a form it does not read
@@ -21,11 +21,13 @@
  * Pure functions over repository-relative paths and file texts; `./release-version.test.ts` gives them the tree.
  */
 
-import path from "node:path";
 import ts from "typescript";
 
 /** The release this change makes. */
-export const RELEASE_VERSION = "0.10.0";
+export const RELEASE_VERSION = "0.20.0";
+
+/** The release whose `CHANGELOG.md` section opens with the new-architecture notice. */
+export const NOTICE_VERSION = "0.10.0";
 
 /** The file that names the build's version, and the name it exports. */
 export const BUILD_FILE = "src/config/build.ts";
@@ -65,44 +67,6 @@ function propertyName(property: ts.ObjectLiteralElementLike): string | null {
 
 const property = (object: ts.ObjectLiteralExpression, name: string): ts.ObjectLiteralElementLike | undefined =>
   object.properties.find((p) => propertyName(p) === name);
-
-/** The file a relative import specifier names, from the repository root (`.js` written for a `.ts` file). */
-function importedFile(file: string, specifier: string): string | null {
-  if (!specifier.startsWith(".")) return null;
-  return path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier)).replace(/\.js$/, ".ts");
-}
-
-/** The local names bound to `src/config/build.ts`'s `UMBRADB_VERSION` by the file's value imports (aliases too). */
-function versionBindings(file: string, source: ts.SourceFile): Set<string> {
-  const names = new Set<string>(file === BUILD_FILE ? [VERSION_NAME] : []);
-  for (const statement of source.statements) {
-    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
-    if (importedFile(file, statement.moduleSpecifier.text) !== BUILD_FILE) continue;
-    const clause = statement.importClause;
-    if (clause === undefined || clause.isTypeOnly || clause.namedBindings === undefined) continue;
-    if (!ts.isNamedImports(clause.namedBindings)) continue;
-    for (const element of clause.namedBindings.elements) {
-      const imported = (element.propertyName ?? element.name).text;
-      if (!element.isTypeOnly && imported === VERSION_NAME) names.add(element.name.text);
-    }
-  }
-  return names;
-}
-
-/** The names a file declares itself (variables, parameters, functions, classes), each with its line. */
-function ownNames(source: ts.SourceFile): { readonly name: string; readonly line: number }[] {
-  const found: { name: string; line: number }[] = [];
-  walk(source, (node) => {
-    if (
-      (ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isBindingElement(node) ||
-        ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) &&
-      node.name !== undefined && ts.isIdentifier(node.name)
-    ) {
-      found.push({ name: node.name.text, line: lineOf(source, node) });
-    }
-  });
-  return found;
-}
 
 /**
  * The string constants the files declare (`const NAME = "…"`, at any depth), by name: the ids the parts write as a
@@ -152,16 +116,17 @@ function idOf(object: ts.ObjectLiteralExpression, constants: ReadonlyMap<string,
   return ts.isIdentifier(value) ? (constants.get(value.text) ?? null) : null;
 }
 
-/** One file's module declarations, and its problems: each declaration's version that is not the build's binding. */
+/** The rule a declaration's version keeps, for its problems. */
+export const OWN_VERSION_RULE = `not a string of its own: a module's version is its own, never the build's ${VERSION_NAME}`;
+
+/** One file's module declarations, and its problems: each declaration whose version is not a string literal. */
 export function scanDeclarations(
   given: SourceText,
   constants: ReadonlyMap<string, string | null>,
 ): { readonly declarations: FoundDeclaration[]; readonly problems: string[] } {
   const source = parse(given);
-  const bindings = versionBindings(given.file, source);
   const declarations: FoundDeclaration[] = [];
   const problems: string[] = [];
-  const rule = `not the build's ${VERSION_NAME} imported from ${BUILD_FILE} (task 17.4)`;
   walk(source, (node) => {
     if (!ts.isObjectLiteralExpression(node) || !isDeclaration(node)) return;
     const id = idOf(node, constants);
@@ -170,21 +135,13 @@ export function scanDeclarations(
     const where = `${given.file}:${line}: ${id ?? "a module declaration"}`;
     const version = property(node, "version");
     if (version === undefined) {
-      if (!node.properties.some(ts.isSpreadAssignment)) problems.push(`${where} declares no version, ${rule}`);
+      if (!node.properties.some(ts.isSpreadAssignment)) problems.push(`${where} declares no version, ${OWN_VERSION_RULE}`);
       return;
     }
-    const named = ts.isPropertyAssignment(version) && ts.isIdentifier(version.initializer);
-    if (named && bindings.has((version.initializer as ts.Identifier).text)) return;
+    if (ts.isPropertyAssignment(version) && ts.isStringLiteral(version.initializer)) return;
     const shown = ts.isPropertyAssignment(version) ? version.initializer : version;
-    problems.push(`${where} declares version ${shown.getText(source)}, ${rule}`);
+    problems.push(`${where} declares version ${shown.getText(source)}, ${OWN_VERSION_RULE}`);
   });
-  if (given.file !== BUILD_FILE && bindings.size > 0) {
-    for (const own of ownNames(source)) {
-      if (bindings.has(own.name)) {
-        problems.push(`${given.file}:${own.line}: declares its own ${own.name}, hiding the build's version`);
-      }
-    }
-  }
   return { declarations, problems };
 }
 
@@ -203,7 +160,7 @@ export function declarationProblems(sources: readonly SourceText[], buildIds: re
   }
   for (const id of buildIds) {
     if (!found.has(id)) {
-      problems.push(`no declaration of ${id} found in src/: the scan cannot check its version (task 17.4)`);
+      problems.push(`no declaration of ${id} found in src/: the scan cannot check its version`);
     }
   }
   return problems;
@@ -226,25 +183,15 @@ export function versionLiteralProblems(sources: readonly SourceText[], version: 
         ts.isIdentifier(parent.name) && parent.name.text === VERSION_NAME;
       if (isConstant) constants.push(node.text);
       else if (node.text === version) {
-        problems.push(`${given.file}:${lineOf(source, node)}: writes the build's version "${version}" (task 17.4)`);
+        problems.push(`${given.file}:${lineOf(source, node)}: writes the build's version "${version}"`);
       }
     });
   }
   if (constants.length !== 1 || constants[0] !== version) {
     const named = JSON.stringify(constants);
-    problems.push(`${BUILD_FILE}'s ${VERSION_NAME} is ${named}, not package.json's "${version}" once (task 17.4)`);
+    problems.push(`${BUILD_FILE}'s ${VERSION_NAME} is ${named}, not package.json's "${version}" once`);
   }
   return problems;
-}
-
-/** The declarations of a build (each `{ id, version }`) whose version is not `version`. */
-export function runtimeVersionProblems(
-  declarations: readonly { readonly id: string; readonly version: string }[],
-  version: string,
-): string[] {
-  return declarations
-    .filter((declaration) => declaration.version !== version)
-    .map(({ id, version: own }) => `${id} carries version ${JSON.stringify(own)}, not the build's "${version}"`);
 }
 
 /** `CHANGELOG.md`'s section for `version`: the lines after its `## [version]` heading up to the next `## ` heading. */

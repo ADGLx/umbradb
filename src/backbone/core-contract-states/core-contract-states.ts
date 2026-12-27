@@ -26,7 +26,6 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import type { BlockWriteHandle } from "../../db/api.js";
 import type { ContractKeys } from "../../ledger/worker/engine.js";
 import { type BlockContext, type DefinedModule, defineModule, type ModuleDeclaration } from "../../modules/declaration.js";
@@ -86,7 +85,7 @@ export interface CoreContractStatesOptions {
 export function coreContractStates(options: CoreContractStatesOptions = {}): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: CORE_CONTRACT_STATES_ID,
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: [LEDGER_STATE_ITEM],
     provides: [
       {

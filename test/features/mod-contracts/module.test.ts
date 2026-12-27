@@ -1,7 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { LOG_EVENT_TYPES } from "../../../src/backbone/contract-logs/sql.js";
-import { UMBRADB_VERSION } from "../../../src/config/build.js";
 import { UmbraError } from "../../../src/db/errors.js";
 import { z } from "zod";
 import { decodeEventFields } from "../../../src/features/mod-contracts/decode.js";
@@ -38,7 +37,7 @@ import { DEFAULT_CACHE_BYTES } from "../../../src/backbone/core-contract-states/
 /** A process context of the module with its own `settings`. */
 const context = (settings: Record<string, unknown> = {}): ProcessContext => ({
   items: new Map<string, unknown>(),
-  revisions: [{ start: 0n, stop: null, version: UMBRADB_VERSION, settings }],
+  revisions: [{ start: 0n, stop: null, version: "0.10.0", settings }],
   publish: () => undefined,
   provided: () => false,
 });

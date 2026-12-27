@@ -24,7 +24,6 @@
 import { z } from "zod";
 import { CONTRACT_STATES_ITEM } from "../../backbone/core-contract-states/core-contract-states.js";
 import { LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import type { ReadHandle } from "../../db/api.js";
 import { defineModule } from "../../modules/declaration.js";
 import { encKeyOf, inboxCoins, type OpenedEntries, type PassportState, PassportStateError, readPassportState } from "../../standards/passport/index.js";
@@ -196,7 +195,7 @@ export function passportSource(settings: z.output<typeof settingsSchema>, states
 
 export const HOLDINGS_PASSPORT = defineModule({
   id: HOLDINGS_PASSPORT_ID,
-  version: UMBRADB_VERSION,
+  version: "0.10.0",
   requires: [CONFIDENTIAL_HOLDINGS_ITEM, CONTRACT_STATES_ITEM, LEDGER_STATE_ITEM, LEDGER_EVENTS_ITEM, "blocks"],
   provides: [],
   startsMidChain: true,

@@ -3,7 +3,6 @@ import { z } from "zod";
 import { coreDustSpends, type DustSpendRow } from "../../../src/backbone/core-dust-spends/core-dust-spends.js";
 import { LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM } from "../../../src/backbone/core-ledger-state/core-ledger-state.js";
 import { CORE_LEDGER_STATE_MIGRATIONS } from "../../../src/backbone/core-ledger-state/sql.js";
-import { UMBRADB_VERSION } from "../../../src/config/build.js";
 import type { ModuleDeclaration } from "../../../src/modules/declaration.js";
 import { STATE_ROW_SQL, treeRowSql } from "../../backbone/ledger-state-rows.js";
 import type { StoredDust } from "./stored-spends.js";
@@ -21,7 +20,7 @@ import type { StoredDust } from "./stored-spends.js";
 export function ledgerStateStandIn(chain: StoredDust): ModuleDeclaration {
   return {
     id: "core-ledger-state",
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: ["block-header"],
     provides: [
       { name: LEDGER_EVENTS_ITEM, lifetimes: ["block"] },

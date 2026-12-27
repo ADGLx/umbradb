@@ -91,7 +91,7 @@ describe("core-config's declaration", () => {
   it("is a backbone part with no points, no items and no migrations, after core-status in the order and the build", () => {
     expect(CORE_CONFIG).toMatchObject({
       id: "core-config",
-      version: UMBRADB_VERSION,
+      version: "0.10.0",
       requires: [],
       provides: [],
       startsMidChain: true,

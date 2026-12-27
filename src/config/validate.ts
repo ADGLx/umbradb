@@ -274,10 +274,10 @@ function finding(rule: string, path: string, view: EntryView | null, field: stri
   return Object.freeze({ rule, path, entry: view?.ref ?? null, field, message });
 }
 
-/** A revision's version, for a message: `stats 1.3.0`, or `core with UmbraDB 0.9.4`. */
+/** A revision's version, for a message: `stats 1.3.0`, or `core 0.9.4`. */
 const revisionText = (entry: CheckedEntry): string =>
   entry.id === CORE_ENTRY_ID
-    ? `core with UmbraDB ${(entry.version as CoreVersion).umbradb}`
+    ? `core ${(entry.version as CoreVersion).umbradb}`
     : `${entry.id} ${String(entry.version)}`;
 
 /** One entry, read as the rules need it (nothing refused here: the rules do it). */

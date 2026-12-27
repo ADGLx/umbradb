@@ -3,7 +3,6 @@ import { z } from "zod";
 import { LOG_EVENT_TYPES } from "../../../src/backbone/contract-logs/sql.js";
 import { contractStatesOf } from "../../../src/backbone/core-contract-states/core-contract-states.js";
 import type { ContractStateRow } from "../../../src/backbone/core-contract-states/sql.js";
-import { UMBRADB_VERSION } from "../../../src/config/build.js";
 import type { ReadHandle } from "../../../src/db/api.js";
 import { decodeEventFields } from "../../../src/features/mod-contracts/decode.js";
 import { MOD_CONTRACTS } from "../../../src/features/mod-contracts/mod-contracts.js";
@@ -37,7 +36,7 @@ const db = { read: <T>(body: (r: ReadHandle) => Promise<T>) => body(read) };
 
 const context: ProcessContext = {
   items: new Map(),
-  revisions: [{ start: 0n, stop: null, version: UMBRADB_VERSION, settings: {} }],
+  revisions: [{ start: 0n, stop: null, version: "0.10.0", settings: {} }],
   publish: () => undefined,
   provided: () => false,
 };

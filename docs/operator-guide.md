@@ -2,6 +2,35 @@
 
 For the operator who runs an UmbraDB indexer: the commands it ships and what each needs on the machine.
 
+## The `umbradb` command
+
+- `umbradb run [--config <file>]`: runs the process of the configuration until SIGTERM or SIGINT, which let the height
+  in progress finish.
+- `umbradb config check <file> [--database]`: type-checks and validates the file without starting anything; with
+  `--database`, also checks it against the configuration history of the database the file names, read-only.
+- `umbradb backup --out <file> [--config <file>]`: writes a backup of the configuration's database.
+- `umbradb restore <file> [--config <file>] [--overwrite-history]`: restores a backup into the configuration's
+  database, which must be empty.
+- `umbradb history export [--out <file>] [--config <file>]`: writes the database's recorded history to the
+  configuration's history file ([Recorded history](#recorded-history)).
+- `umbradb --help`: the usage.
+
+`--config` defaults to `umbradb.config.ts` in the working directory: [Configuring UmbraDB](configuration.md) describes
+that file. In a project that installed the package, run the command as `npx umbradb`.
+
+| Exit | `run` | `config check` | `backup` | `restore` |
+|---|---|---|---|---|
+| 0 | Stopped by a signal | Every check passed | Written | Committed |
+| 1 | Startup refused, or processing halted | A finding, or the check could not finish | Refused | Refused |
+| 2 | Wrong argument | Wrong argument | Wrong argument | Wrong argument |
+
+`run` exits 1 at once, without a signal, when the configuration cannot be loaded or fails its schemas, or when
+`UMBRADB_TRACE` names a file it cannot open. A refused backup writes no file, and a refused restore commits nothing.
+No command or an unknown one prints the usage and exits 2; 3 is kept for a command a build does not provide.
+
+`UMBRADB_TRACE` and `UMBRADB_TRACE_STEPS` in `umbradb run`'s environment write a
+[block trace](#measuring-a-sync-the-block-trace).
+
 ## The database
 
 The `core` entry's `database` names where the indexer keeps its data, as parts, never a connection string
@@ -73,6 +102,55 @@ database, write a file that names it. On PostgreSQL the check uses one read conn
 runs beside the process that writes the database; on PGlite it needs the file's development opt-in and the
 directory's lock, so it cannot run while a process has the directory open. A PGlite database in memory cannot be read
 from outside its process, and the check says so.
+
+## Admin endpoints
+
+The admin endpoints listen on `listen.admin` (default `0.0.0.0:8081`: set `127.0.0.1:8081` to keep them local). They
+run in a worker thread of their own, so they answer while a block holds the database.
+
+- `GET /health/live`: 200 while the process's main loop ticks within `livenessTimeoutMs`, in every state; 503 when
+  it is stuck.
+- `GET /health/ready`: 200 when the process should get traffic: `syncing` or `following` within `readinessLag` (if
+  set), or `stopped`; 503 otherwise.
+- `GET /status`: the state, conditions, cursor, node head and lag; the `reason` of a refusal or halt (its code,
+  height, module and point); the node, with the calls the process sent it per method since it started
+  (`node.calls`: calls, tries, frames and failed calls by code, for measuring a provider's request quota, and
+  `node.batches`: the request frames sent and whether the node refused a batch); every module
+  with its tables' digests; the ledger (`ledger.lastRootMatch`: the last height whose ledger state root matched the
+  node's, `ledgerRootInterval`).
+- `GET /config`: the configuration as validated (secrets `[redacted]`), its history, every module's declaration
+  without its callbacks, the chain, the ledger table, the database, and how each surface is served (`network`:
+  `listening`, `connecting`, `mounted`, `channels`, `connect` or `none`).
+
+## Process states and conditions
+
+A process is in one state at a time:
+
+- `starting`: startup (the checks, the migrations, `on-start-db`, `on-start-api`). Wait; a `waiting-for-node`
+  condition says what it waits for.
+- `refused`: startup refused; the process stays up and live. Read `reason` and the log, fix the cause, restart.
+- `syncing`: processing, the lag above `followingThreshold` (3). Wait.
+- `following`: processing, the lag at or below it.
+- `stopped`: at the core's `stop`, or before an upgrade boundary; it serves reads at its height. Raise or remove
+  `stop`, or deploy the build that an `upgrade-required` condition asks for.
+- `halted`: a callback or a check failed, and nothing of that height was stored; the API serves the last committed
+  height. Read `reason` and the log, fix the cause, restart.
+- `stopping`: after SIGTERM or SIGINT, the height in progress finishes. The log names that height when the stop
+  begins, and once processing has ended, the last height the process saw committed; a restart resumes after the cursor
+  the database stored. A second signal ends the process at once.
+
+A configuration that cannot be loaded or fails its schemas is no state: `umbradb run` logs every finding with its path
+and exits 1 at once, without opening the admin listener.
+
+| Condition | Meaning |
+|---|---|
+| `waiting-for-node` | Startup waits for the node's finalized head to reach S (a new database) or the cursor |
+| `node-retrying` | The node is unreachable; retried with back-off up to `backoffCeilingMs`, never a failure |
+| `database-retrying` | The database connection was lost; retried |
+| `finality-stall` | `tipCap` best blocks are queued and none is finalized: the node's finality has stalled |
+| `slow-block` | The height in progress has run longer than `slowBlockMs`; names the point and module |
+| `upgrade-required` | The next height's revision needs a module version this build lacks; it stops before it |
+| `paused` | The loop is paused between two heights, by a host program or for a backup on SIGUSR2 |
 
 ## The node on `/status`
 
@@ -409,7 +487,7 @@ HTTP/1.1 204 No Content
 Access-Control-Allow-Methods: GET
 Access-Control-Allow-Headers: Content-Type, If-Match, If-None-Match, If-Range, Range
 Access-Control-Max-Age: 7200
-X-Umbra-Version: 0.10.0
+X-Umbra-Version: 0.20.0
 X-Umbra-Config-Hash: 0xbe1cfe852fbf5c1ca04b855da86b697bf9d5bba861330d83f9e1834d7a7d12f7
 Access-Control-Allow-Origin: https://wallet.example
 Access-Control-Expose-Headers: Accept-Ranges, Allow, Content-Range, ETag, Retry-After, X-Umbra-Block-Hash, X-Umbra-Block-Height, X-Umbra-Block-Version, X-Umbra-Config-Hash, X-Umbra-Hash, X-Umbra-Height, X-Umbra-State-Hash, X-Umbra-State-Height, X-Umbra-State-Version, X-Umbra-Version, X-Umbra-View
@@ -1102,7 +1180,7 @@ MOD_SHIELDED.entry({ start: 0, config: { folder: "data/mod-shielded" } }),
 - **Added to a database that already runs**, its entries start above the database's cursor, as any added entry:
   each with a start above it, or with `start: 0` and the database's own history file (`umbradb history export`, with
   the process stopped), from which `start: 0` resolves to the height after the file's ([Recorded
-  history](../README.md#recorded-history)). A history file older than the database resolves it to a height the
+  history](#recorded-history)). A history file older than the database resolves it to a height the
   database has passed, and the entry is refused (`changes-past recorded`). Whatever height its entry starts at, the
   module serves from genesis: its files and date map count from block 0, read from what the core stored.
 - **A block's work runs behind the indexer.** The after-commit callback only tells the module the committed height;
@@ -1181,7 +1259,7 @@ MOD_DUST.entry({ start: 0, config: { folder: "data/mod-dust" } }),
   stored, or may not be): it logs the stored blocks' first height and why. Sync the database from height 0 to serve it.
 - **Added to a database that already runs**, its entries start above the database's cursor, as `mod-shielded`'s do
   (above): each with a start above it, or with `start: 0` and the database's own history file, from which `start: 0`
-  resolves to the height after the file's ([Recorded history](../README.md#recorded-history)). Whatever height its
+  resolves to the height after the file's ([Recorded history](#recorded-history)). Whatever height its
   entry starts at, the module serves from the era's first block: its files, tree positions and date map count from
   there, read from what the core stored.
 - **Its settings**, all operational: `folder` (`$HOME/.umbradb-data/mod-dust`), `startWithin` (100), `windowHeights`
@@ -1359,9 +1437,10 @@ wrote (the threat model's [Backups and restore](THREAT_MODEL.md#backups-and-rest
 The command restores into the configuration file's database, which must be empty — a new PostgreSQL database, or a
 PGlite directory with no database in it (the command creates it, with any missing parent directory, once the checks
 before loading have passed: a refused restore creates nothing). The configuration must be the one the backup's indexer
-ran with: the same S and the same entries up to the backup's height (later changes, above it, are allowed), and a
-build that carries their versions and every migration the backup's database applied. The command reads the
-configuration's node to check the chain. It refuses, and leaves the target as it was, when:
+ran with: the same S and the same entries up to the backup's height (later changes, above it, are allowed), unless it
+names a history file ([Recorded history](#recorded-history)). Its build must carry the entries' versions and every
+migration the backup's database applied. The command reads the configuration's node to check the chain. It refuses, and
+leaves the target as it was, when:
 
 | Code | Why |
 |---|---|
@@ -1378,6 +1457,27 @@ which then rolls back. A restore interrupted halfway — a crash, a kill — lea
 The restored database gets UmbraDB's module roles (created on the server if missing: the login needs `CREATEROLE`, as
 for a first start) and the owners and grants a database built by migrations has. Start the indexer on it with the same
 configuration: it keeps the backup's S and resumes from the backup's height + 1.
+
+### Recorded history
+
+A database records every revision it ran, and its configuration must normally list them all, with their versions and
+data. A configuration can instead name a history file and list only what it runs now:
+
+```ts
+export default defineConfig({
+  history: "./umbradb.history.json", // relative to this file
+  entries: [coreEntry({ start: 0, config: { network: "preview", node: "wss://…", database } }), …],
+});
+```
+
+- **`umbradb restore`** writes the backup's history there once the restore commits. It refuses
+  (`backup-history-mismatch`) when a file there holds another history, unless given `--overwrite-history`.
+- **`umbradb history export`** writes the database's own history there. Stop the process first, then export and
+  start the new build.
+- **At startup**, every revision up to the file's height comes from the file. Each entry of the configuration then
+  continues the recorded revision when its version and data are the same, and otherwise starts at the height after
+  the file's. A recorded module the configuration no longer lists stops at that height. Entries starting above it are
+  kept as written.
 
 ## Measuring a sync: the block trace
 

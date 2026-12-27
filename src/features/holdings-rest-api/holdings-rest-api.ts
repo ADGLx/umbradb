@@ -13,7 +13,6 @@
 
 import { HOLDINGS_AREA } from "../../modules/areas.js";
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { uintText } from "../../helpers/bigint-text.js";
 import { defineModule } from "../../modules/declaration.js";
 import { type AnyRoute, defineRoute, RouteError } from "../../modules/route.js";
@@ -91,7 +90,7 @@ function routes(hub: HoldingsHub): AnyRoute[] {
 
 export const HOLDINGS_REST_API = defineModule({
   id: HOLDINGS_REST_API_ID,
-  version: UMBRADB_VERSION,
+  version: "0.10.0",
   requires: [CONFIDENTIAL_HOLDINGS_ITEM],
   provides: [],
   startsMidChain: true,

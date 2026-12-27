@@ -1,7 +1,6 @@
 import { z } from "zod";
 
 import type { LedgerParameterReader } from "../../../src/backbone/core-ledger-parameters/core-ledger-parameters.js";
-import { UMBRADB_VERSION } from "../../../src/config/build.js";
 import { dustRegistryOf, type ModDustOptions, modDust } from "../../../src/features/mod-dust/mod-dust.js";
 import type { DustParameterValues } from "../../../src/ledger/types.js";
 import { startUmbraDB, type UmbraDBHandle } from "../../../src/library/start-umbradb.js";
@@ -127,7 +126,7 @@ export async function startRun(db: ProcessDatabase, options: RunOptions): Promis
     ...modules.map((m) => ({
       id: m.id,
       start,
-      version: m.id === "mod-dust" ? UMBRADB_VERSION : m.version,
+      version: m.version,
       config: m.id === "mod-dust" ? { folder: options.folder, ...options.settings } : {},
     })),
   ];

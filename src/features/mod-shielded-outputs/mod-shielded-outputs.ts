@@ -19,7 +19,6 @@
 
 import { z } from "zod";
 import { LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { type DefinedModule, defineModule, type ModuleDeclaration } from "../../modules/declaration.js";
 import { MOD_SHIELDED_REGISTRY_ITEM, shieldedRegistryOf } from "../mod-shielded/mod-shielded.js";
 import { OUTPUTS_NAME, OutputsBuilder } from "./builder.js";
@@ -32,7 +31,7 @@ export const MOD_SHIELDED_OUTPUTS_ID = "mod-shielded-outputs";
 export function modShieldedOutputs(options: OutputSourceOptions = {}): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: MOD_SHIELDED_OUTPUTS_ID,
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: [MOD_SHIELDED_REGISTRY_ITEM, LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM],
     provides: [],
     startsMidChain: true,

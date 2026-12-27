@@ -9,7 +9,6 @@ import { CORE_CHAIN } from "../../../src/backbone/core-chain/index.js";
 import { CORE_DIGEST } from "../../../src/backbone/core-digest/index.js";
 import { CORE_HEALTH, CORE_HEALTH_ENDPOINTS } from "../../../src/backbone/core-health/index.js";
 import { resolveDeclarations } from "../../../src/runner/resolve.js";
-import { UMBRADB_VERSION } from "../../../src/config/build.js";
 import { BACKBONE_ORDER, resolveGraph } from "../../../src/modules/graph.js";
 import { validateDeclarations } from "../../../src/modules/validation.js";
 import type { ProcessState } from "../../../src/runner/process.js";
@@ -48,7 +47,7 @@ describe("core-health's declaration (no points, requires nothing, provides the e
   it("is a backbone part with no points, no items and no migrations, starting where the core starts", () => {
     expect(CORE_HEALTH).toMatchObject({
       id: "core-health",
-      version: UMBRADB_VERSION,
+      version: "0.10.0",
       requires: [],
       provides: [],
       startsMidChain: true,

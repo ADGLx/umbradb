@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { UMBRADB_VERSION } from "../../../src/config/build.js";
 import { MOD_DUST_FIRST_COINS, modDustFirstCoins } from "../../../src/features/mod-dust-first-coins/mod-dust-first-coins.js";
 import { startUmbraDB } from "../../../src/library/start-umbradb.js";
 import { defineModule, type ModuleDeclaration } from "../../../src/modules/declaration.js";
@@ -68,7 +67,7 @@ describe.each(PROCESS_BACKENDS)("mod-dust-first-coins in the process on $name", 
       ...modules.map((m) => ({
         id: m.id,
         start: 0,
-        version: m.id === "mod-dust" || m.id === "mod-dust-first-coins" ? UMBRADB_VERSION : m.version,
+        version: m.version,
         config: m.id === "mod-dust" ? { folder: folder.path, chunks: CHUNKS, startWithin: 1000 } : {},
       })),
     ];

@@ -38,7 +38,6 @@
 import { DUST_AREA } from "../../modules/areas.js";
 import { z } from "zod";
 import { LEDGER_PARAMETERS_ITEM, ledgerParameterReaderOf } from "../../backbone/core-ledger-parameters/core-ledger-parameters.js";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { type DefinedModule, defineModule, type ModuleDeclaration, type ProcessContext } from "../../modules/declaration.js";
 import { waitForHeight } from "../../modules/middleware.js";
 import { afterRead, RouteError } from "../../modules/route.js";
@@ -158,7 +157,7 @@ const log = (line: string): void => console.warn(line);
 export function modDust(engine: (options: EngineOptions) => TableEngine, options: ModDustOptions = {}): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: MOD_DUST_ID,
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: ["blocks", "chain-identity", "ledger-version", LEDGER_PARAMETERS_ITEM, "db"],
     provides: [{ name: MOD_DUST_REGISTRY_ITEM, lifetimes: ["process"] }],
     startsMidChain: true,

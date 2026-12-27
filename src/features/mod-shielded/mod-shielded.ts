@@ -34,7 +34,6 @@
 import { SHIELDED_AREA } from "../../modules/areas.js";
 import { z } from "zod";
 import { LEDGER_PARAMETERS_ITEM, ledgerParameterReaderOf } from "../../backbone/core-ledger-parameters/core-ledger-parameters.js";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { type DefinedModule, defineModule, type ModuleDeclaration, type ProcessContext } from "../../modules/declaration.js";
 import { waitForHeight } from "../../modules/middleware.js";
 import { afterRead, RouteError } from "../../modules/route.js";
@@ -145,7 +144,7 @@ const log = (line: string): void => console.warn(line);
 export function modShielded(engine: (options: EngineOptions) => TableEngine): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: MOD_SHIELDED_ID,
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: ["blocks", "chain-identity", LEDGER_PARAMETERS_ITEM, "db"],
     provides: [{ name: MOD_SHIELDED_REGISTRY_ITEM, lifetimes: ["process"] }],
     startsMidChain: true,

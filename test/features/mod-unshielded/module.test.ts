@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { CORE_UNSHIELDED_ID, type UnshieldedBlockChange } from "../../../src/backbone/core-unshielded/index.js";
-import { UMBRADB_VERSION } from "../../../src/config/build.js";
 import { dustInitialNonce } from "../../../src/features/mod-unshielded/dust.js";
 import { addressPrefix, addressPrefixOf, changeMessages, MOD_UNSHIELDED, MOD_UNSHIELDED_CHANGES } from "../../../src/features/mod-unshielded/mod-unshielded.js";
 import { ChangesMessage, MAX_MESSAGE_CHANGES } from "../../../src/features/mod-unshielded/schemas.js";
@@ -37,7 +36,7 @@ const addr = (owner: Uint8Array, prefix = PREFIX): string => encodeUnshieldedAdd
 /** A process context of the module on `network`, with its own `settings`. */
 const context = (network: string, settings: Record<string, unknown> = {}): ProcessContext => ({
   items: new Map<string, unknown>([["config", { entries: [{ id: "core", buildVersion: true, settings: { network } }] }]]),
-  revisions: [{ start: 0n, stop: null, version: UMBRADB_VERSION, settings }],
+  revisions: [{ start: 0n, stop: null, version: MOD_UNSHIELDED.version, settings }],
   publish: () => undefined,
   provided: () => false,
 });
@@ -246,7 +245,7 @@ describe.each(PROCESS_BACKENDS)("core-unshielded and mod-unshielded in the proce
         data: {
           entries: [
             ...(data.entries as { id: string }[]).map((entry) => (entry.id === MOD_UNSHIELDED.id ? { ...entry, config: { networkId: "test" } } : entry)),
-            { id: CORE_UNSHIELDED_ID, start: 0, version: UMBRADB_VERSION, config: {} },
+            { id: CORE_UNSHIELDED_ID, start: 0, version: "0.10.0", config: {} },
           ],
         },
       },

@@ -33,7 +33,7 @@ export function processCoreEntry(config: CheckedConfig): CheckedEntry {
   const where = config.file === null ? "the configuration" : `the configuration ${config.file}`;
   throw new UmbraError(
     "invalid-configuration",
-    `${where} has no core revision of this build's version (UmbraDB ${buildCoreVersion().umbradb}): the process ` +
+    `${where} has no core revision of this build's version (core ${buildCoreVersion().umbradb}): the process ` +
       "takes its operational settings — database, node, listen, the timeouts, developmentOptIn — from the latest " +
       "core revision of the build's version, and every core entry here is a versionEntry of " +
       "another version; add coreEntry({ start, config }) for this build",

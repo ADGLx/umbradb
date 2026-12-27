@@ -20,7 +20,6 @@
 import { z } from "zod";
 import { DUST_SPENDS_ITEM } from "../../backbone/core-dust-spends/core-dust-spends.js";
 import { LEDGER_STATE_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { type DefinedModule, defineModule, type ModuleDeclaration } from "../../modules/declaration.js";
 import { dustRegistryOf, MOD_DUST_REGISTRY_ITEM } from "../mod-dust/mod-dust.js";
 import { SPENDS_NAME, SpendsBuilder, type SpendsBuilderOptions } from "./builder.js";
@@ -32,7 +31,7 @@ export const MOD_DUST_SPENDS_ID = "mod-dust-spends";
 export function modDustSpends(options: SpendsBuilderOptions = {}): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: MOD_DUST_SPENDS_ID,
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: [MOD_DUST_REGISTRY_ITEM, DUST_SPENDS_ITEM, LEDGER_STATE_ITEM],
     provides: [],
     startsMidChain: true,

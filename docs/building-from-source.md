@@ -9,10 +9,10 @@ UmbraDB straight from a clone. Both need Node.js 24 or later and git.
 ```sh
 git clone https://github.com/midnightntwrk/umbradb
 cd umbradb                                             # the code of the branch you clone
-npm ci && npm run build && npm pack                    # writes umbradb-0.10.0.tgz
+npm ci && npm run build && npm pack                    # writes umbradb-0.20.0.tgz
 cd .. && mkdir my-indexer && cd my-indexer
 npm init -y && npm pkg set type=module
-npm install ../umbradb/umbradb-0.10.0.tgz
+npm install ../umbradb/umbradb-0.20.0.tgz
 ```
 
 The tarball holds what a release's tarball holds: `npm pack` follows `package.json`'s `files`. From here the README's
@@ -20,8 +20,8 @@ quick start goes on as written: `umbradb.config.ts`, then `npx umbradb config ch
 `npx umbradb run`.
 
 The commands build the code you cloned, which can be ahead of the last release. To build a release, check out its tag
-after `cd umbradb` (`git checkout -q v0.10.0-rc.2` for the last one); its tarball's SHA-256
-(`shasum -a 256 umbradb-0.10.0.tgz`) can then be compared with the one the release lists. A different npm or Node.js
+after `cd umbradb` (`git checkout -q v0.20.0` for the last one); its tarball's SHA-256
+(`shasum -a 256 umbradb-0.20.0.tgz`) can then be compared with the one the release lists. A different npm or Node.js
 version may give a different tarball from the same sources.
 
 ## Run from a clone
@@ -86,4 +86,20 @@ The first build compiles the whole crate graph in release (a few minutes); later
 again after pulling commits that change `native/ipir-sp/`: an add-on of another version is refused when it is loaded.
 `native/ipir-sp/README.md` has the Rust tests.
 
-The tests, and what they need (Docker, Chrome), are in the README's "Project status, development and links".
+## Tests
+
+```sh
+npm test                    # vitest
+npm run test:conformance    # the required gate: every suite with coverage floors, and every required test run
+```
+
+The PostgreSQL suites run PostgreSQL 18 in Docker (Testcontainers); the browser suites drive the machine's Chrome
+headless (`UMBRADB_CHROME` names another).
+
+Recorded tapes: [releases](https://github.com/midnight-experiments/umbradb-tapes/releases) ·
+[v0.10.0-rc.1](https://github.com/midnight-experiments/umbradb-tapes/releases/tag/v0.10.0-rc.1) ·
+[v0.10.0-tapes-2026-11-09](https://github.com/midnight-experiments/umbradb-tapes/releases/tag/v0.10.0-tapes-2026-11-09) (the runtime 2.1 delayed upgrades).
+Download the tape assets into a directory and set `UMBRADB_TAPES` to it. Rename or symlink the release asset
+`devnet-0-235-v8-v9.tape.jsonl` to `devnet-v8-v9-0-235.tape.jsonl`, the name in `test/tape/real/manifest.json`; the
+bytes are identical. A test checks each tape's size and SHA-256, and is skipped with a named reason when the tape is
+absent.

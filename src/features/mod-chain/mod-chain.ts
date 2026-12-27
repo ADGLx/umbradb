@@ -45,7 +45,6 @@ import { CONTRACT_TX_STATES_ITEM } from "../../backbone/core-contract-tx-states/
 import { TX_IDENTIFIERS_ITEM } from "../../backbone/core-tx-identifiers/core-tx-identifiers.js";
 import { LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM, SEGMENT_RESULTS_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
 import { UNSHIELDED_OUTPUTS_ITEM } from "../../backbone/core-unshielded/core-unshielded.js";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { CORE_ENTRY_ID } from "../../config/entries.js";
 import type { CheckedConfig } from "../../config/validate.js";
 import type { ReadOnlyDatabase } from "../../db/api.js";
@@ -117,7 +116,7 @@ export const MOD_CHAIN_INDEXES: readonly TableIndexDeclaration[] = Object.freeze
 /** The `mod-chain` module. */
 export const MOD_CHAIN = defineModule({
   id: MOD_CHAIN_ID,
-  version: UMBRADB_VERSION,
+  version: "0.10.0",
   requires: ["blocks", "chain-identity", BLOCK_PARSED_ITEM, CHAIN_EVENTS_ITEM, "config", "db"],
   mayUse: [
     SEGMENT_RESULTS_ITEM,

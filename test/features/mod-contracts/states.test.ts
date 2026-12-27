@@ -9,7 +9,6 @@ import type { StateSource } from "../../../src/features/mod-contracts/handlers.j
 import { MOD_CONTRACTS, MOD_CONTRACTS_STATES } from "../../../src/features/mod-contracts/mod-contracts.js";
 import { routesOf } from "../../../src/features/mod-contracts/routes.js";
 import type { StateMessage } from "../../../src/features/mod-contracts/schemas.js";
-import { UMBRADB_VERSION } from "../../../src/config/build.js";
 import type { ProcessContext } from "../../../src/modules/declaration.js";
 import { DEFAULT_RANGE_BOUNDS, RouteError } from "../../../src/modules/route.js";
 import { BACKENDS } from "../../db/backends.js";
@@ -54,7 +53,7 @@ ${sql(CONTRACT_STATES_MIGRATIONS)}`;
 
 const context: ProcessContext = {
   items: new Map(),
-  revisions: [{ start: 0n, stop: null, version: UMBRADB_VERSION, settings: {} }],
+  revisions: [{ start: 0n, stop: null, version: "0.10.0", settings: {} }],
   publish: () => undefined,
   provided: () => false,
 };

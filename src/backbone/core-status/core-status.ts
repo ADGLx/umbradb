@@ -12,14 +12,13 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { defineModule } from "../../modules/declaration.js";
 
 /** `core-status` (see the module comment): no points, no items, no migrations; it starts with the core, at S. */
 export const CORE_STATUS = Object.freeze(
   defineModule({
     id: "core-status",
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: [],
     provides: [],
     // Every backbone part starts at S, which is a mid-chain start when S is above genesis.

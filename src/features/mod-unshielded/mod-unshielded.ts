@@ -34,7 +34,6 @@ import { DUST_GENERATIONS_ITEM, dustGenerationsItemOf } from "../../backbone/cor
 import { ledgerVersionOf } from "../../backbone/core-block-commit/core-block-commit.js";
 import { LedgerEras } from "../../backbone/core-block-commit/ledger-eras.js";
 import { UNSHIELDED_CHANGES_ITEM, UNSHIELDED_OUTPUTS_ITEM, type UnshieldedBlockChange, unshieldedChangesItemOf } from "../../backbone/core-unshielded/core-unshielded.js";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { CORE_ENTRY_ID } from "../../config/entries.js";
 import type { CheckedConfig } from "../../config/validate.js";
 import type { BlockWriteHandle } from "../../db/api.js";
@@ -152,7 +151,7 @@ async function blockEraStart(p: ProcessContext, b: BlockContext, w: BlockWriteHa
 /** The `mod-unshielded` module. */
 export const MOD_UNSHIELDED = defineModule({
   id: MOD_UNSHIELDED_ID,
-  version: UMBRADB_VERSION,
+  version: "0.10.0",
   requires: [UNSHIELDED_OUTPUTS_ITEM, UNSHIELDED_CHANGES_ITEM, "blocks", "config"],
   mayUse: [DUST_GENERATIONS_ITEM, "ledger-version"],
   provides: [],
