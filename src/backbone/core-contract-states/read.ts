@@ -105,10 +105,85 @@ interface Rebuild {
   readonly waiting: Set<Pending>;
 }
 
+/** The threads that run, of every reader in the program: what {@link closeContractStateReaders} ends. */
+const threads = new Set<StateThread>();
+
+/**
+ * A reader's worker thread, with the states asked of it and not given yet. It keeps the program running only while there
+ * are any. It takes requests until it is `ending`: by {@link StateThread.end}, a trap, or by itself.
+ */
+class StateThread {
+  ending = false;
+  readonly #worker = new Worker(workerEntry());
+  readonly #pending = new Map<number, Pending>();
+  #next = 1;
+  /** Called once nothing is pending, for {@link end}. */
+  #idle: (() => void) | undefined;
+  #ended: Promise<void> | undefined;
+
+  constructor() {
+    const worker = this.#worker;
+    threads.add(this);
+    worker.on("message", (answer: StateAnswer) => {
+      const request = this.#pending.get(answer.id);
+      if (request === undefined) return;
+      this.#pending.delete(answer.id);
+      if ("bytes" in answer) request.resolve(answer.bytes);
+      else request.reject(new Error(`reading a contract state failed: ${answer.error}`));
+      if (!("bytes" in answer) && answer.fatal) {
+        this.ending = true;
+        void worker.terminate();
+      } else if (this.#pending.size === 0) this.#rest();
+    });
+    worker.on("error", (error: Error) => this.#gone(new Error(`the contract-state thread failed: ${error.message}`, { cause: error })));
+    worker.on("exit", (code) => this.#gone(new Error(`the contract-state thread exited with code ${code}`)));
+    // After the listeners: adding the one for messages makes the thread's port keep the program running again.
+    worker.unref();
+  }
+
+  /** The bytes of the state `ref` names, joined from its `nodes`. */
+  join(ref: ContractStateRef, nodes: StoredNode[]): Promise<Uint8Array> {
+    const request: StateRequest = { id: this.#next++, ledger: ref.ledger, key: ref.key, nodes };
+    return new Promise((resolve, reject) => {
+      if (this.#pending.size === 0) this.#worker.ref();
+      this.#pending.set(request.id, { resolve, reject });
+      this.#worker.postMessage(request);
+    });
+  }
+
+  /** Ends the thread once it gave every state asked of it. */
+  end(): Promise<void> {
+    this.ending = true;
+    this.#ended ??= (async () => {
+      if (this.#pending.size > 0) await new Promise<void>((resolve) => (this.#idle = resolve));
+      await this.#worker.terminate();
+    })();
+    return this.#ended;
+  }
+
+  /** Nothing is pending. */
+  #rest(): void {
+    this.#worker.unref();
+    this.#idle?.();
+  }
+
+  /** The thread ended, or is about to: what is pending fails with `error`. */
+  #gone(error: Error): void {
+    this.ending = true;
+    threads.delete(this);
+    for (const request of this.#pending.values()) request.reject(error);
+    this.#pending.clear();
+    this.#rest();
+  }
+}
+
 /** What a state is kept and shared by: its ledger and its root key, which name one state for good. */
 const idOf = (ref: ContractStateRef): string => `${ref.ledger}:${hex(ref.key)}`;
 
-/** Reads contract states (see the module comment). Its worker thread starts on the first read and does not keep the process alive. */
+/**
+ * Reads contract states (see the module comment). Its worker thread starts on the first read, keeps the program running
+ * only while a state is being read, and ends with {@link close} or when a process of the program stops.
+ */
 export class ContractStateReader {
   readonly #maxBytes: number;
   readonly #kept: KeptStates;
@@ -118,9 +193,7 @@ export class ContractStateReader {
   readonly #queue: Rebuild[] = [];
   /** How many are in progress. */
   #busy = 0;
-  #worker: Worker | null = null;
-  readonly #pending = new Map<number, Pending>();
-  #next = 1;
+  #thread: StateThread | undefined;
 
   constructor(options: ContractStateReaderOptions = {}) {
     this.#maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
@@ -200,11 +273,9 @@ export class ContractStateReader {
     });
   }
 
-  /** Ends the worker thread; a later read starts another. */
+  /** Ends the worker thread once it gave the states asked of it; a later read starts another. */
   async close(): Promise<void> {
-    const worker = this.#worker;
-    this.#worker = null;
-    if (worker !== null) await worker.terminate();
+    await this.#thread?.end();
   }
 
   /** Starts the rebuilds whose turn it is, passing over those nobody waits for any more. */
@@ -272,39 +343,17 @@ export class ContractStateReader {
 
   /** The bytes of the state `ref` names, joined from its `nodes` in the worker thread. Protected for tests that hold it. */
   protected join(ref: ContractStateRef, nodes: StoredNode[]): Promise<Uint8Array> {
-    const worker = this.#thread();
-    const request: StateRequest = { id: this.#next++, ledger: ref.ledger, key: ref.key, nodes };
-    return new Promise((resolve, reject) => {
-      this.#pending.set(request.id, { resolve, reject });
-      worker.postMessage(request);
-    });
+    if (this.#thread === undefined || this.#thread.ending) this.#thread = new StateThread();
+    return this.#thread.join(ref, nodes);
   }
+}
 
-  #thread(): Worker {
-    if (this.#worker !== null) return this.#worker;
-    const worker = new Worker(workerEntry());
-    worker.unref();
-    worker.on("message", (answer: StateAnswer) => {
-      const pending = this.#pending.get(answer.id);
-      if (pending === undefined) return;
-      this.#pending.delete(answer.id);
-      if ("bytes" in answer) {
-        pending.resolve(answer.bytes);
-        return;
-      }
-      pending.reject(new Error(`reading a contract state failed: ${answer.error}`));
-      if (answer.fatal) void worker.terminate();
-    });
-    const end = (error: Error): void => {
-      if (this.#worker === worker) this.#worker = null;
-      for (const pending of this.#pending.values()) pending.reject(error);
-      this.#pending.clear();
-    };
-    worker.on("error", (error: Error) => end(new Error(`the contract-state thread failed: ${error.message}`, { cause: error })));
-    worker.on("exit", (code) => end(new Error(`the contract-state thread exited with code ${code}`)));
-    this.#worker = worker;
-    return worker;
-  }
+/**
+ * {@link ContractStateReader.close} for every reader of the program: the end of a process's stop. Another process of the
+ * same program loses no read: what it asked for is given, and its next read starts a thread again.
+ */
+export async function closeContractStateReaders(): Promise<void> {
+  await Promise.all([...threads].map((thread) => thread.end()));
 }
 
 let shared: ContractStateReader | undefined;
