@@ -24,7 +24,7 @@
 import ts from "typescript";
 
 /** The release this change makes. */
-export const RELEASE_VERSION = "0.20.0";
+export const RELEASE_VERSION = "0.20.1";
 
 /** The release whose `CHANGELOG.md` section opens with the new-architecture notice. */
 export const NOTICE_VERSION = "0.10.0";

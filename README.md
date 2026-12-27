@@ -40,7 +40,7 @@ its package.
 ```sh
 mkdir my-indexer && cd my-indexer
 npm init -y && npm pkg set type=module
-npm install https://github.com/midnightntwrk/umbradb/releases/download/v0.20.0/umbradb-0.20.0.tgz
+npm install https://github.com/midnightntwrk/umbradb/releases/download/v0.20.1/umbradb-0.20.1.tgz
 ```
 
 **2. Get a recent block's height**, the `number` in the node's answer:

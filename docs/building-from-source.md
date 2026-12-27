@@ -9,10 +9,10 @@ UmbraDB straight from a clone. Both need Node.js 24 or later and git.
 ```sh
 git clone https://github.com/midnightntwrk/umbradb
 cd umbradb                                             # the code of the branch you clone
-npm ci && npm run build && npm pack                    # writes umbradb-0.20.0.tgz
+npm ci && npm run build && npm pack                    # writes umbradb-0.20.1.tgz
 cd .. && mkdir my-indexer && cd my-indexer
 npm init -y && npm pkg set type=module
-npm install ../umbradb/umbradb-0.20.0.tgz
+npm install ../umbradb/umbradb-0.20.1.tgz
 ```
 
 The tarball holds what a release's tarball holds: `npm pack` follows `package.json`'s `files`. From here the README's
@@ -20,8 +20,8 @@ quick start goes on as written: `umbradb.config.ts`, then `npx umbradb config ch
 `npx umbradb run`.
 
 The commands build the code you cloned, which can be ahead of the last release. To build a release, check out its tag
-after `cd umbradb` (`git checkout -q v0.20.0` for the last one); its tarball's SHA-256
-(`shasum -a 256 umbradb-0.20.0.tgz`) can then be compared with the one the release lists. A different npm or Node.js
+after `cd umbradb` (`git checkout -q v0.20.1` for the last one); its tarball's SHA-256
+(`shasum -a 256 umbradb-0.20.1.tgz`) can then be compared with the one the release lists. A different npm or Node.js
 version may give a different tarball from the same sources.
 
 ## Run from a clone

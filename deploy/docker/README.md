@@ -36,7 +36,7 @@ docker build -f deploy/docker/Dockerfile --target umbradb-pir -t umbradb-pir .
 
 Once `umbradb` or `umbradb-pir` passes its checks, it gets its tags, whatever happened to the other:
 
-- `<version>`: every release, for example `0.20.0` or `0.20.0-rc.1`.
+- `<version>`: every release, for example `0.20.1` or `0.20.1-rc.1`.
 - `<major>.<minor>`: releases that are not pre-releases.
 - `latest`: the repository's latest release only.
 

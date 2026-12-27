@@ -48,7 +48,7 @@ export type CoreVersion = {
 };
 
 /** This build's UmbraDB version: `package.json`'s `version`. No database records it. */
-export const UMBRADB_VERSION = "0.20.0";
+export const UMBRADB_VERSION = "0.20.1";
 
 /**
  * The core's own version, the core version's `umbradb`. It changes when the core's settings or what it records change
