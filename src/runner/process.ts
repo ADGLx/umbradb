@@ -142,7 +142,8 @@
  * **SIGTERM.** {@link terminationSignal} gives a signal that SIGTERM of the `process` it is given aborts. Aborting {@link EngineOptions.signal}, or
  * calling {@link ProcessHandle.stop}, enters `stopping` and aborts the loop's signal. The loop finishes the height in
  * progress (so a block whose transaction is open commits) and starts no other. The process awaits it, then closes the
- * module API (WebSocket clients get 1001, every connection ends), the node client, the database and the block source.
+ * module API (WebSocket clients get 1001, every connection ends), the node client, the ledger worker, the database, the
+ * contract-state readers' threads and the block source.
  *
  * During startup, a stop takes effect before the next step and ends every wait for the chain at once. It closes the
  * node client and the block source first. So each node call that startup awaits ends (an unreachable node's retries
@@ -250,6 +251,7 @@ import { isBlockEventSource } from "../backbone/core-block-fetch/events.js";
 import { bindLedgerParser, CORE_BLOCK_PARSED_ID } from "../backbone/core-block-parsed/core-block-parsed.js";
 import { isBlockLedgerSource } from "../backbone/core-block-fetch/ledger-source.js";
 import { bindCoreChainEvents, CORE_CHAIN_EVENTS_ID } from "../backbone/core-chain-events/core-chain-events.js";
+import { closeContractStateReaders } from "../backbone/core-contract-states/read.js";
 import { bindCoreLedgerState, CORE_LEDGER_STATE_ID } from "../backbone/core-ledger-state/core-ledger-state.js";
 import {
   bindCoreChain,
@@ -1455,6 +1457,8 @@ class Process implements ProcessHandle {
         // A backup on SIGUSR2 being written ends before the database closes.
         ["backup on signal", () => this.#signalBackup],
         ["database", () => this.#db?.close()],
+        // Once no read of this process can ask for a state.
+        ["contract-state readers", closeContractStateReaders],
         ["block source", () => this.#source?.close?.()],
         ["admin", () => this.#admin.close()],
         ["SIGUSR2 listener", () => this.#unlisten?.()],

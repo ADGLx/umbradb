@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A process that had read a contract's state exits after SIGTERM. The worker thread that reads states kept it alive
+  until a second signal, so `docker stop` waited out its timeout and killed the container. The stop now ends that thread,
+  in a host program too.
+
 ## [0.20.0] - 2026-12-27
 
 The changes since the `v0.10.0-rc.2` pre-release. Moving to 0.20.0 changes no stored data: a database synced by the

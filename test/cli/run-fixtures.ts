@@ -140,9 +140,14 @@ export interface RunningCommand {
   adminPort(patienceMs: number): Promise<number>;
 }
 
-/** Starts `node <cli> run …args` in `cwd` (see {@link RunningCommand}). */
-export function runInChild(project: CliProject, args: readonly string[], cwd: string = project.dir): RunningCommand {
-  const child = spawnChild(process.execPath, [project.cli, "run", ...args], {
+/** Starts `node …nodeArgs <cli> run …args` in `cwd` (see {@link RunningCommand}). */
+export function runInChild(
+  project: Pick<CliProject, "cli" | "dir">,
+  args: readonly string[],
+  cwd: string = project.dir,
+  nodeArgs: readonly string[] = [],
+): RunningCommand {
+  const child = spawnChild(process.execPath, [...nodeArgs, project.cli, "run", ...args], {
     cwd,
     env: { ...process.env },
     stdio: ["ignore", "pipe", "pipe"],
