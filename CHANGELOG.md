@@ -7,7 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.20.1] - 2026-12-27
+## [0.20.1] - 2026-12-29
 
 Fixes for starting from a public snapshot, stopping, and the Docker example. Moving from 0.20.0 changes no stored data: a
 database that ran 0.20.0 starts on 0.20.1 as it is.
