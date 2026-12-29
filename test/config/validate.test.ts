@@ -1068,10 +1068,28 @@ describe("what needs the cursor", () => {
     readonly rule: string;
     readonly config: () => unknown;
     readonly cursor: bigint | null;
+    /** The modules the recorded history names and the configuration does not enable; none unless given. */
+    readonly skipped?: readonly string[];
     readonly finding: Expected;
   }
 
+  const checkedOf = (row: CursorRow) =>
+    validateConfig({ ...input(row.config()), ...(row.skipped === undefined ? {} : { skipped: new Set(row.skipped) }) });
+
   const ROWS: readonly CursorRow[] = [
+    {
+      name: "a skipped module recorded above the cursor",
+      rule: "history-above-cursor",
+      config: () => ({ entries: [CORE, versionEntry({ id: "gone", start: 0, stop: 50, version: "1.0.0", config: {} })] }),
+      cursor: 20n,
+      skipped: ["gone"],
+      finding: {
+        path: "history",
+        entry: null,
+        field: null,
+        says: ["records gone at heights above the cursor 20", "umbradb history export"],
+      },
+    },
     {
       name: "a scheduled versionEntry carrying a config",
       rule: "scheduled-config",
@@ -1129,7 +1147,7 @@ describe("what needs the cursor", () => {
 
   for (const row of ROWS) {
     it(`${row.name}: ${row.rule}`, () => {
-      const checked = validateConfig(input(row.config()));
+      const checked = checkedOf(row);
       const error = refusal(() => entriesAtCursor(checked, row.cursor));
       expect(error.code).toBe("invalid-configuration");
       expect(error.details).toMatchObject({ file: FILE, reason: "invalid-entries" });
@@ -1145,7 +1163,7 @@ describe("what needs the cursor", () => {
     for (const removed of CURSOR_RULES) {
       const rules: readonly CursorRule[] = CURSOR_RULES.filter((rule) => rule !== removed);
       for (const row of ROWS) {
-        const checked = validateConfig(input(row.config()));
+        const checked = checkedOf(row);
         const all = cursorFindings(checked, row.cursor);
         expect(all.map((finding) => finding.rule)).toEqual([row.rule]);
         expect(cursorFindings(checked, row.cursor, rules), row.name).toEqual(

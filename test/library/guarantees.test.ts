@@ -489,6 +489,7 @@ describe.each([
       "ledger worker",
       "backup on signal",
       "database",
+      "contract-state readers",
       "block source",
       "admin",
       "SIGUSR2 listener",

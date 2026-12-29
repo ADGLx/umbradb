@@ -52,8 +52,9 @@ database: { kind: "pglite", memory: true },
 - A PGlite `path` is a directory, a relative one read from the process's working directory (a host program's
   `startUmbraDB` reads it from its `cwd`).
 - Only `password` is secret: `/config` shows it as `[redacted]`, and every log line and error hides it wherever it
-  appears. The host, port, user, name, `ssl` and a PGlite `path` are shown in `/config` and in the log, so a mistyped
-  host or directory can be seen.
+  appears. So choose one that is no word of the logs: `umbradb` would be hidden in their file paths too. The host, port,
+  user, name, `ssl` and a PGlite `path` are shown in `/config` and in the log, so a mistyped host or directory can be
+  seen.
 
 ### TLS to PostgreSQL: `ssl`
 
@@ -365,7 +366,8 @@ TOKEN_METADATA_API.entry({ start, config: {} }),
 - **A database that ran `core-contract-logs-full` or `core-contract-logs-fast`.** The two are now one module,
   `core-contract-logs`. A database whose history records either is refused at startup, before any migration
   (`missing-entry`, or an unknown module id while the configuration still names it). Renaming the entry is not
-  enough: delete the database and sync it again.
+  enough, nor is a history file, with which the old module's logs are left behind: delete the database and sync it
+  again.
 - **The API holds no state.** It requires the indexer's tables (startup refuses it without `token-metadata`), and can be
   added to a database whose indexer already ran, from a height above the cursor like any added entry.
 - **What it stores and serves** is what contracts published: untrusted text and URIs. It fetches nothing.
@@ -487,7 +489,7 @@ HTTP/1.1 204 No Content
 Access-Control-Allow-Methods: GET
 Access-Control-Allow-Headers: Content-Type, If-Match, If-None-Match, If-Range, Range
 Access-Control-Max-Age: 7200
-X-Umbra-Version: 0.20.0
+X-Umbra-Version: 0.20.1
 X-Umbra-Config-Hash: 0xbe1cfe852fbf5c1ca04b855da86b697bf9d5bba861330d83f9e1834d7a7d12f7
 Access-Control-Allow-Origin: https://wallet.example
 Access-Control-Expose-Headers: Accept-Ranges, Allow, Content-Range, ETag, Retry-After, X-Umbra-Block-Hash, X-Umbra-Block-Height, X-Umbra-Block-Version, X-Umbra-Config-Hash, X-Umbra-Hash, X-Umbra-Height, X-Umbra-State-Hash, X-Umbra-State-Height, X-Umbra-State-Version, X-Umbra-Version, X-Umbra-View
@@ -1436,18 +1438,18 @@ wrote (the threat model's [Backups and restore](THREAT_MODEL.md#backups-and-rest
 
 The command restores into the configuration file's database, which must be empty — a new PostgreSQL database, or a
 PGlite directory with no database in it (the command creates it, with any missing parent directory, once the checks
-before loading have passed: a refused restore creates nothing). The configuration must be the one the backup's indexer
-ran with: the same S and the same entries up to the backup's height (later changes, above it, are allowed), unless it
-names a history file ([Recorded history](#recorded-history)). Its build must carry the entries' versions and every
-migration the backup's database applied. The command reads the configuration's node to check the chain. It refuses, and
-leaves the target as it was, when:
+before loading have passed: a refused restore creates nothing). The configuration must have the backup's S, and it must
+name a history file ([Recorded history](#recorded-history)) or list the entries the backup's indexer ran with up to the
+backup's height (later changes, above it, are allowed). Its build must carry the versions of the modules it enables and
+every migration they applied in the backup's database. The command reads the configuration's node to check the chain. It
+refuses, and leaves the target as it was, when:
 
 | Code | Why |
 |---|---|
 | `restore-target-not-empty` | the target holds a schema, or anything in `public` |
 | `backup-format-unknown` | the file is no backup of format 1, or its SQL holds what a restore does not run (a `psql` meta-command other than `\restrict`/`\unrestrict`, a cut-off end) |
 | `backup-history-mismatch` | the configuration's S or its history up to the backup's height differs from the backup's |
-| `backup-build-mismatch` | the build lacks the version of an entry at the backup's height + 1, or a migration the backup applied |
+| `backup-build-mismatch` | the build lacks the version of an entry at the backup's height + 1, or a migration an enabled module applied |
 | `backup-genesis-mismatch` | the node serves another chain |
 | `backup-block-not-finalized` | the node has not finalized the backup's block, or finalized another one at its height |
 | `backup-root-mismatch` | with `core-ledger-state`, the stored ledger state root at the backup's height is not the node's |
@@ -1458,10 +1460,59 @@ The restored database gets UmbraDB's module roles (created on the server if miss
 for a first start) and the owners and grants a database built by migrations has. Start the indexer on it with the same
 configuration: it keeps the backup's S and resumes from the backup's height + 1.
 
+### Starting from a public snapshot
+
+[Public snapshots](https://snapshots.umbradb.com) are backups of databases synced from block 0, one for each network.
+This configuration restores Preview's: S is 0, and `history` names a file that does not exist yet.
+
+```ts
+import { CORE_BLOCK_PARSED, CORE_CHAIN_EVENTS, coreEntry, defineConfig, MOD_CHAIN } from "umbradb";
+
+export const modules = [MOD_CHAIN]; // the optional modules, UmbraDB's or yours
+
+const start = 0; // a snapshot's database starts at block 0
+
+export default defineConfig({
+  history: "./umbradb.history.json", // the restore writes it
+  entries: [
+    coreEntry({
+      start,
+      config: {
+        network: "preview",
+        node: "wss://rpc.preview.midnight.network",
+        database: { kind: "pglite", path: "data" },
+        listen: { api: "127.0.0.1:8080", admin: "127.0.0.1:8081" },
+        apiDocs: "ui",
+        developmentOptIn: true, // PGlite is a development database
+      },
+    }),
+    CORE_CHAIN_EVENTS.entry({ start, config: {} }),
+    CORE_BLOCK_PARSED.entry({ start, config: {} }),
+    MOD_CHAIN.entry({ start, config: {} }),
+  ],
+});
+```
+
+```sh
+zstd -d <file>.backup.zst                # the page gives the file's SHA-256
+npx umbradb restore <file>.backup
+npx umbradb run
+```
+
+- **For Preprod or Mainnet**, change `network`, `node` and `database`: their snapshots hold tens of gigabytes, so use
+  PostgreSQL.
+- **The modules the snapshot ran and this file does not enable** are skipped: the restore and each start name them in
+  one line. Their tables are restored and then stay as they are, up to the snapshot's height
+  ([Recorded history](#recorded-history)).
+- **Enable now what you will need.** A module enabled here continues the snapshot's tables without a gap. One enabled
+  after the database has moved on misses the heights between.
+- **`GET /contracts/…`, token metadata and unshielded outputs** need their modules enabled:
+  [optional modules](configuration.md#optional-modules).
+
 ### Recorded history
 
 A database records every revision it ran, and its configuration must normally list them all, with their versions and
-data. A configuration can instead name a history file and list only what it runs now:
+data. A configuration can instead name a history file and list only the modules it enables now:
 
 ```ts
 export default defineConfig({
@@ -1476,8 +1527,22 @@ export default defineConfig({
   start the new build.
 - **At startup**, every revision up to the file's height comes from the file. Each entry of the configuration then
   continues the recorded revision when its version and data are the same, and otherwise starts at the height after
-  the file's. A recorded module the configuration no longer lists stops at that height. Entries starting above it are
-  kept as written.
+  the file's. Entries starting above it are kept as written.
+
+**A recorded module without an entry in the configuration is skipped.** It stops at the file's height. It is not run or
+checked, so the build need not have it, and its settings and native add-on are not needed. `umbradb restore`,
+`umbradb config check` and each start name the skipped modules in one line. A module the configuration has an entry for
+must be in the build (`this build has no module …`).
+
+- **Its tables** stay in the database as they are, and backups include them. They stop at the file's height.
+- **Its `on-stop-height`** does not run, since no code of it is loaded. No module UmbraDB ships has one.
+- **What it stored about its users** stays too, such as the holdings sessions kept with `persistSessions`. Delete it
+  yourself if it must go.
+- **To enable it again**, stop the process, run `umbradb history export` and add its entry with `start: 0`. It goes on
+  in its own tables from the next height, and the heights it was skipped for are missing from them. A module that cannot
+  start mid-chain is refused.
+- **The file must be this database's.** One that records a skipped module above the database's height, or with another
+  stop than the database does, is refused. Write it again with `umbradb history export`.
 
 ## Measuring a sync: the block trace
 

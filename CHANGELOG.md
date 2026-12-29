@@ -7,6 +7,29 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-29
+
+Fixes for starting from a public snapshot, stopping, and the Docker example. Moving from 0.20.0 changes no stored data: a
+database that ran 0.20.0 starts on 0.20.1 as it is.
+
+### Changed
+
+- `deploy/docker/compose.yaml`'s default database password is `change-me`, not `umbradb`. The logs hide the password
+  wherever it appears, so with the old default every "umbradb" in them read `[redacted]`, file paths included. A volume
+  created with the old default keeps that password: change it in the database, or set `POSTGRES_PASSWORD=umbradb`
+  ([how](deploy/docker/README.md#the-databases-password)).
+
+### Fixed
+
+- A process that had read a contract's state exits after SIGTERM. The worker thread that reads states kept it alive
+  until a second signal, so `docker stop` waited out its timeout and killed the container. The stop now ends that thread,
+  in a host program too.
+- `umbradb restore` and `umbradb run` check only the modules the configuration enables. With a `history` file, a module
+  the database or the backup records and the configuration has no entry for is skipped: the build need not have it, its
+  settings and native add-on are not needed, and its tables stay as they are. Both commands name the skipped modules. A
+  short configuration now restores a public snapshot, with no stand-in modules for private sync
+  ([Starting from a public snapshot](docs/operator-guide.md#starting-from-a-public-snapshot)).
+
 ## [0.20.0] - 2026-12-27
 
 The changes since the `v0.10.0-rc.2` pre-release. Moving to 0.20.0 changes no stored data: a database synced by the
@@ -1277,5 +1300,6 @@ Also part of the frozen surface:
 - Keyed/per-consumer chunk addressing and at-rest encryption.
 - A public observability/tracing seam.
 
-[Unreleased]: https://github.com/midnightntwrk/umbradb/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/midnightntwrk/umbradb/compare/v0.20.1...HEAD
+[0.20.1]: https://github.com/midnightntwrk/umbradb/releases/tag/v0.20.1
 [0.20.0]: https://github.com/midnightntwrk/umbradb/releases/tag/v0.20.0

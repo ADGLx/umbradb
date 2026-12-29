@@ -40,7 +40,7 @@ its package.
 ```sh
 mkdir my-indexer && cd my-indexer
 npm init -y && npm pkg set type=module
-npm install https://github.com/midnightntwrk/umbradb/releases/download/v0.20.0/umbradb-0.20.0.tgz
+npm install https://github.com/midnightntwrk/umbradb/releases/download/v0.20.1/umbradb-0.20.1.tgz
 ```
 
 **2. Get a recent block's height**, the `number` in the node's answer:
@@ -99,6 +99,30 @@ curl http://127.0.0.1:8080/chain/head
 Every route is at <http://127.0.0.1:8080/docs>. Modules that need the ledger state start from block 0 or from a
 snapshot ([Core modules](docs/configuration.md#core-modules)).
 
+### From a snapshot
+
+To have the whole chain without syncing it, download the network's [public snapshot](https://snapshots.umbradb.com) and
+change two lines of the configuration above:
+
+```ts
+const start = 0; // a snapshot's database starts at block 0
+
+export default defineConfig({
+  history: "./umbradb.history.json", // the restore writes it
+  entries: [
+```
+
+Then restore it into an empty database, so without the `data` folder of an earlier run:
+
+```sh
+zstd -d <file>.backup.zst
+npx umbradb restore <file>.backup
+npx umbradb run
+```
+
+The modules the snapshot holds and your file does not enable are skipped
+([Starting from a public snapshot](docs/operator-guide.md#starting-from-a-public-snapshot)).
+
 ## Quick start (browser)
 
 The same core runs in a Chrome page, on PGlite:
@@ -118,7 +142,7 @@ your own modules, kept storage and hosting the page.
 |---|---|
 | Docker, with or without private sync | [Container images](deploy/docker/README.md) |
 | In a TEE, so credentials stay inside it | [Veritee image](deploy/veritee/README.md) |
-| From a snapshot instead of genesis | [Public snapshots](https://snapshots.umbradb.com), [restoring one](docs/operator-guide.md#restoring-a-backup) |
+| From a snapshot instead of genesis | [Public snapshots](https://snapshots.umbradb.com), [starting from one](docs/operator-guide.md#starting-from-a-public-snapshot) |
 | Inside your own Node.js program | [`startUmbraDB`](docs/module-guide.md#17-running-umbradb-in-your-own-program) |
 | From a clone | [Building from source](docs/building-from-source.md) |
 

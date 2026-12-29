@@ -1498,7 +1498,8 @@ admin.close();
 - **What it does not do.** It adds no listener to `process` (no SIGTERM, SIGINT or SIGUSR2 handling: stop it yourself),
   writes nothing to stdout or stderr without `log`, starts no child process except `pg_dump` for `backup()` on
   PostgreSQL, opens no port unless `network` asks, never sets `process.exitCode`, and starts a worker thread only for
-  the ledger (when the build needs it) and for admin (when admin listens). The command's backups are refused:
+  the ledger (when the build needs it), for admin (when admin listens) and for contract states (from the first one read
+  to the stop). The command's backups are refused:
   `backupAtStop` and `backupOnSignal` in the core's revision end startup with `library-setting-refused`; call
   `backup(target)` instead. The nearest to a backup at the core's stop is `const end = await indexer.ended; if (end.kind
   === "stopped" && end.core) await indexer.backup(file)`, which replaces any file there (the command keeps a backup of

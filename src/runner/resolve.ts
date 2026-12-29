@@ -10,7 +10,8 @@
  *   the user modules in their order), validated (`validateDeclarations`). A fault names the user module by its position.
  * - {@link resolveConfig}: the data held to the plain-data rules (`plainData`), validated with that build
  *   (`validateConfig`), and the process's `core` revision taken (`processCoreEntry`), with the addresses that revision
- *   writes ({@link Surfaces}).
+ *   writes ({@link Surfaces}). With a recorded history, a module it names and the configuration has no entry for is
+ *   skipped ({@link ResolvedConfig.skipped}); a module the configuration has an entry for must be in the build.
  * - {@link resolve}: the declarations, then the configuration.
  *
  * **The network planner** ({@link planNetwork}), which only the engine calls: the network request and the addresses
@@ -38,7 +39,7 @@ import { type PlainData, type PlainObject, plainData } from "../config/plain-dat
 import { secretStrings } from "../config/redact.js";
 import { type LoweredStart, withLatestStarts } from "../config/latest-start.js";
 import { processCoreEntry } from "../config/process.js";
-import { type RecordedHistory, withRecordedHistory } from "../config/recorded-history.js";
+import { type RecordedHistory, skippedModuleIds, withRecordedHistory } from "../config/recorded-history.js";
 import {
   type CheckedConfig,
   type CheckedEntry,
@@ -202,6 +203,11 @@ export interface ResolvedConfig {
   readonly surfaces: Surfaces;
   /** Where a module's latest start moved the database's start (`../config/latest-start.ts`), or null. */
   readonly lowered: LoweredStart | null;
+  /**
+   * The modules the recorded history names and the configuration does not enable: not run, whether or not the build has
+   * them, and their tables kept as they are (`skippedModuleIds`, `../config/recorded-history.ts`).
+   */
+  readonly skipped: readonly string[];
 }
 
 /**
@@ -245,25 +251,29 @@ function surfacesOf(data: unknown, core: CheckedEntry): Surfaces {
  */
 export function resolveConfig(input: ConfigStageInput): ResolvedConfig {
   const written = plainData(input.data, input.file ?? undefined);
-  const validationOf = (data: PlainData, settledThrough?: bigint): ConfigInput => ({
+  const validationOf = (data: PlainData, settledThrough?: bigint, skipped: readonly string[] = []): ConfigInput => ({
     config: { ...(input.file === null ? {} : { file: input.file }), data },
     declarations: input.declarations,
     ...(settledThrough === undefined ? {} : { settledThrough }),
+    ...(skipped.length === 0 ? {} : { skipped: new Set(skipped) }),
   });
   const secrets = configSecrets(validationOf(written));
   try {
     const declarations = [...input.declarations.backbone, ...input.declarations.core, ...input.declarations.user];
     let data = written;
     let settledThrough: bigint | undefined;
+    let skipped: readonly string[] = Object.freeze([]);
     if (input.history !== undefined && input.history !== null) {
       settledThrough = BigInt(input.history.height);
       const versions = new Map(declarations.map((declaration) => [declaration.id, declaration.version]));
-      const merged = withRecordedHistory(written as PlainObject, validateConfig(validationOf(written)), input.history, versions);
+      const own = validateConfig(validationOf(written));
+      skipped = skippedModuleIds(input.history, own);
+      const merged = withRecordedHistory(written as PlainObject, own, input.history, versions);
       data = plainData(merged, input.file ?? undefined);
     }
-    const { config: checked, lowered } = withLatestStarts(validateConfig(validationOf(data, settledThrough)), declarations);
+    const { config: checked, lowered } = withLatestStarts(validateConfig(validationOf(data, settledThrough, skipped)), declarations);
     const core = (input.processCore ?? processCoreEntry)(checked);
-    return Object.freeze({ checked, core, surfaces: surfacesOf(data, core), lowered });
+    return Object.freeze({ checked, core, surfaces: surfacesOf(data, core), lowered, skipped });
   } catch (error) {
     throw carrying(error, secrets);
   }

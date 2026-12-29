@@ -3,6 +3,9 @@
  * restore` (from a backup's manifest) and `umbradb history export` (from a database). A configuration that names it
  * (`history`) lists only what it runs now: the file supplies every revision up to its height, and the configuration's
  * entries take over from the height after it ({@link withRecordedHistory}).
+ *
+ * A module the file names and the configuration has no entry for is skipped ({@link skippedModuleIds}): its revisions
+ * stay in the history, and it is not run. The build need not have it, and its tables stay as they are.
  */
 
 import { UmbraError } from "../db/errors.js";
@@ -83,6 +86,23 @@ export function parseHistoryFile(text: string, file: string): RecordedHistory {
   return Object.freeze({ height: value.height, revisions: Object.freeze(revisions as RecordedRevision[]) });
 }
 
+/**
+ * The modules `history` names up to its height and `checked`, the configuration as written, has no entry for: the
+ * skipped modules (see the module comment), in the history's order.
+ */
+export function skippedModuleIds(history: RecordedHistory, checked: CheckedConfig): readonly string[] {
+  const enabled = new Set(checked.entries.map((entry) => entry.id));
+  const height = BigInt(history.height);
+  const recorded = history.revisions.filter((row) => BigInt(row.start) <= height).map((row) => row.id);
+  return Object.freeze([...new Set(recorded)].filter((id) => id !== CORE_ENTRY_ID && !enabled.has(id)));
+}
+
+/** The line that names the skipped modules, for a restore, a start and a check; null for none. */
+export function skippedText(skipped: readonly string[]): string | null {
+  if (skipped.length === 0) return null;
+  return `skipping recorded modules the configuration does not enable (their tables stay as they are): ${skipped.join(", ")}`;
+}
+
 /** An entry's heights as the configuration writes them: `stop` left out when null. */
 function heights(start: bigint, stop: bigint | null): PlainObject {
   return stop === null ? { start: Number(start) } : { start: Number(start), stop: Number(stop) };
@@ -107,7 +127,7 @@ function unrecorded(raw: PlainObject, template: CheckedEntry): PlainObject {
  *   configuration's entry;
  * - the configuration's entry that runs at the height after continues the last recorded revision when its version and
  *   data are the same, and starts at that height otherwise;
- * - a recorded id the configuration no longer runs stops at the height;
+ * - a recorded id the configuration no longer runs stops at the height, a skipped module's among them;
  * - the core's stop, operational, is kept wherever it is: at or below the height, on the last recorded revision;
  * - the configuration's entries starting above the height are kept as written.
  * `checked` is `data` validated; `buildVersions` maps each module id of the build to its version.
