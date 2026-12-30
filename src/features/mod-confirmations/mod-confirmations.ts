@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { blockParsedItemOf, type BlockTransaction } from "../../backbone/core-block-parsed/core-block-parsed.js";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { hashHex, hexBytes } from "../../config/core-settings.js";
 import { CHAIN_AREA } from "../../modules/areas.js";
 import { defineModule } from "../../modules/declaration.js";
@@ -32,7 +31,7 @@ export function* confirmationMessages(transactions: readonly Pick<BlockTransacti
 
 export const MOD_CONFIRMATIONS = defineModule({
   id: "mod-confirmations",
-  version: UMBRADB_VERSION,
+  version: "0.10.0",
   requires: ["block-parsed", "tx-identifiers"],
   provides: [],
   startsMidChain: true,
