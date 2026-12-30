@@ -658,6 +658,11 @@ counts and queue (after a restart, for one).
     wrote reaches `range.bytes`, always giving at least one. It tells the client where to continue (the height after
     the last one given). A route never adds a limit, queue or retry rule of its own: the operator sets the bounds, for
     every such route at once.
+  - **A route that answers a list gives 10 items when the request does not say how many**, the same on every route:
+    use `DEFAULT_LIST_LIMIT`, exported by `umbradb`, and no number of your own. The request asks for more with `limit`,
+    up to a maximum the route declares, and the answer says where to continue (`nextCursor`, below). On a range of
+    heights, the default applies when the request leaves the last height out:
+    `Math.min(DEFAULT_LIST_LIMIT, range.heights)`.
   - **Documentation:** with the core setting `apiDocs: "spec"`, `GET /openapi.json` on the module API is an
     OpenAPI 3.1 document of every route, and `GET /asyncapi.json` an AsyncAPI 3.0 document of every topic, built from
     your schemas; `"ui"` also serves Swagger UI at `/docs` and AsyncAPI's renderer at `/docs/events`.
@@ -697,7 +702,7 @@ counts and queue (after a restart, for one).
     chain-data headers (`X-Umbra-View`, `X-Umbra-Height`, `X-Umbra-Hash`) and headers that keep a browser from running
     them. UmbraDB's own errors (404, 405, a body that is not JSON, 500, 504) carry neither.
 
-- **Binary routes**, for a file's bytes. `defineBinaryRoute({ area, name, input, http, contentType?, maxAnswerBytes?, handle })` is a route whose handler
+- **Binary routes**, for a file's bytes. `defineBinaryRoute({ area, name, input, http, contentType?, gzip?, json?, maxAnswerBytes?, handle })` is a route whose handler
   returns a `BinaryFile`, registered with `api.binaryRoute(route)`. It is always a `GET`, and its area, name, input,
   errors and height are a route's.
 
@@ -719,9 +724,28 @@ counts and queue (after a restart, for one).
   });
   ```
 
-  - **`BinaryFile`** is `{ contentType, size, etag?, read(start, end) }`. UmbraDB calls `read` only for the bytes a
-    request asks for (`end` exclusive), during the request, so a large file can be read a part at a time.
-    `binaryData(bytes, contentType, etag?)` wraps bytes you already hold.
+  - **`BinaryFile`** is `{ contentType, size, etag?, headers?, encoding?, read(start, end) }`. UmbraDB calls `read` only
+    for the bytes a request asks for (`end` exclusive), during the request, so a large file can be read a part at a
+    time. `binaryData(bytes, contentType, etag?)` wraps bytes you already hold.
+  - **`headers`** (optional) are added to every answer the file is given with, a 304 included: names and text values
+    HTTP carries, none that UmbraDB writes itself. What the file is about goes here, since it has no JSON to be in.
+  - **Compressed answers.** With `gzip: true` on the route, your handler's context has `gzip`: true when the client's
+    `Accept-Encoding` takes it and the request is for the whole file. Then you may give the file gzip-compressed, with
+    `encoding: "gzip"` and the `etag` of the plain bytes. UmbraDB compresses nothing itself: keep what you compress, and
+    do it with zlib's asynchronous functions. It adds `Content-Encoding`, `Vary: Accept-Encoding` and `-gzip` to the
+    `ETag`; a request that names either form's `ETag` in `If-None-Match` is answered 304. Ranges and `If-Match` are
+    always about the plain bytes, for which `gzip` is false.
+
+    ```ts
+    async handle({ id }, { read, gzip }) {
+      const file = await fileOf(read, id); // its bytes, and the same bytes compressed when they were stored
+      return { ...binaryData(gzip ? file.gzipped : file.bytes, "image/svg+xml", file.hash), ...(gzip ? { encoding: "gzip" as const } : {}) };
+    }
+    ```
+
+  - **`json`** (optional), a zod schema, lets one path answer bytes and JSON: a handler that returns `{ json: value }`,
+    usually for an input such as `format=json`, is answered as a route with that `output` would be. The documentation
+    shows both.
   - **Ranges.** A client asks for part of the file with the `Range` header or the `range` parameter, not both, in the
     header's form: `0-499`, `500-`, `-500` (the last 500 bytes). One range is answered 206 with `Content-Range`;
     several are answered whole; one past the end is 416 `range-not-satisfiable`.
@@ -778,14 +802,66 @@ counts and queue (after a restart, for one).
     it arrives and refused the moment it passes the limit. The connection is closed after the 413. A body up to the
     limit is held in memory, once, while the request runs, so set the limit at the largest query you answer, not above
     it. Only a binary query route takes `maxRequestBytes`: on a route or a binary route it is refused at startup.
-  - **The answer** is your `BinaryFile`, sent whole (200) with its `Content-Type`, `Content-Length` and `ETag` if it
-    has one. `Range` and the preconditions are not read on a `POST`. `maxAnswerBytes` (up to 64 MiB; 1 MiB by default) caps
+  - **The answer** is your `BinaryFile`, sent whole (200) with its `Content-Type`, `Content-Length`, `headers` and `ETag`
+    if it has one, never compressed. `Range` and the preconditions are not read on a `POST`. `maxAnswerBytes` (up to 64 MiB; 1 MiB by default) caps
     it as a binary route's (429 `answer-too-large`). A limit above 16 MiB of body or 64 MiB of answer is refused at
     startup, naming the route. Errors, the height and the context are a route's; a `GET` to the route is 405.
+- **Middleware**, steps UmbraDB runs before a route. A route of any of the three kinds may list `middleware`, functions
+  run in order once the request and its input are read, before the request's read opens. A request in one holds no
+  session of the database.
+
+  ```ts
+  import { type RouteMiddleware, waitForHeight } from "umbradb";
+
+  // A height in the URL: GET /counts/:height
+  const getCount = defineRoute({
+    area: COUNTS_AREA,
+    name: "getCount",
+    input: z.object({ height: z.int().min(0) }),
+    http: { method: "GET", path: "/:height" },
+    middleware: [waitForHeight(({ input }) => input.height)],
+    // output and handle as above
+  });
+
+  // A height in the body: POST /counts/search
+  const search = defineRoute({
+    area: COUNTS_AREA,
+    name: "search",
+    input: z.object({ text: z.string(), at: z.strictObject({ height: z.int().min(0) }).optional() }),
+    http: { method: "POST", path: "/search" },
+    middleware: [waitForHeight(({ input }) => input.at?.height)], // nothing to wait for without `at`
+    // output and handle
+  });
+  ```
+
+  - **`waitForHeight(select)`** holds a request for exactly the next height until your module serves it, or until the
+    core entry's `apiNextHeightWaitMs` (10 seconds by default); then your handler runs, and refuses the height itself if
+    it is still not there. Every other request goes on at once. `select` gives the height a request names, or `undefined`
+    for none; it is typed by the route's own input. UmbraDB counts, bounds and times the requests it holds
+    ([operator guide](operator-guide.md#requests-for-the-next-height-apinextheightwaitms)): your module adds no timer
+    and no limit of its own.
+  - **The height your module serves** is the last committed one. A module that serves a height some time after its
+    commit, from work of its own, says so once in `on-start-api`, for all its routes:
+    `api.servedHeight(() => state.latest)`. The function reads memory and gives a `number`, a `bigint`, or nothing while
+    no height is served (then nothing waits). Without it a request would stop waiting at the commit, too early.
+  - **One of your own** is a function of one object: `{ input, route, headers, signal, latestHeight, untilHeight }`.
+    Return to let the request go on; throw a `RouteError` to refuse it, answered as your handler's is, without the
+    headers of a height. Any other error is a bug: 500, logged. `signal` is aborted when the client disconnects, after
+    which nothing more of the request runs. `untilHeight(height)` is what `waitForHeight` awaits; it may resolve before
+    the height is served.
+
+    ```ts
+    const notGenesis: RouteMiddleware<{ height: number }> = ({ input }) => {
+      if (input.height === 0) throw new RouteError("invalid-argument", "no-counts", "block 0 has no counts");
+    };
+    ```
+
+  - UmbraDB puts no time limit on a middleware of your own: only the wait for a height is bounded.
+  - An input your schema refuses runs no middleware. A raw HTTP handler takes none.
 - **Raw HTTP handlers**, for what is HTTP by nature (a GraphQL endpoint, a file). No other transport serves them, and
   the path, the status and the headers are yours. `api.http(method, path, handler)` takes `GET` or `POST` and a path of `/` and segments, each a literal
   (letters, digits and ``-._~!$&'()*+,;=@``) or a parameter `:name`; a literal wins over a parameter. The handler gets
-  `{ params, body, headers }` and a read handle (`headers` holds the request's `range`, `ifMatch`, `ifNoneMatch` and `ifRange` only): `params` holds the query's and the path's parameters (the path's win), and a
+  `{ params, body, headers }` and a read handle (`headers` holds the request's `acceptEncoding`, `range`, `ifMatch`, `ifNoneMatch` and `ifRange` only): `params` holds the query's and the path's parameters (the path's win), and a
   `POST`'s `body` is its parsed JSON (integers beyond 2^53 as `bigint`). Two registrations of one method and path, by
   you or another module, refuse startup with `duplicate-api-route`, even when the two modules run at different heights.
 - **Answers.** Return `{ status, headers?, body }`, the status from 200 to 599. The body is sent as JSON unless you set
@@ -800,6 +876,24 @@ counts and queue (after a restart, for one).
   from it ([operator guide](operator-guide.md#web-pages-on-another-origin-apicorsorigins)). A handler that throws is answered
   500 `internal-error` with a fixed message, its error going to the log. On PostgreSQL a request's read is bounded by
   the core entry's `apiReadTimeoutMs` (504 `query-timeout`).
+- **Finishing the answer after the read.** A request holds one of the few database sessions until its read ends, so a
+  handler that waits for something else (a worker thread, a file) can keep every other route from answering. Return
+  `afterRead(finish)` in place of the output: the read ends, then `finish(signal)` gives the output. A route, a binary
+  route and a binary query route may; a raw handler may not.
+
+  ```ts
+  async handle({ id }, { read }) {
+    const row = await rowOf(read, id); // everything read from the database comes first
+    return afterRead(async (signal) => ({ id, picture: await render(row, signal) }));
+  }
+  ```
+
+  - **The same answer.** The output is checked, a `RouteError` is answered and the queued writes are committed as
+    without it, and the headers name the height of the read that ended. `finish` must not use its `read`.
+  - **Its limit** is the core entry's `apiFinishTimeoutMs` (20 s by default): past it the answer is 504 `query-timeout`
+    and `signal` is aborted.
+  - **A binary route** may say what it knows of its file already: `afterRead(finish, { etag, headers })`. A client whose
+    `If-None-Match` names that `etag` is then answered 304 without calling `finish`.
 - **Writing from a request.** A handler writes your tables declared `deterministic: false` (§4.3), and no others, with
   `queueWrite(sql, params?)`: a route's is in its context, a raw handler's in its third argument. To write another module's, call a function it gives you (§13).
 
@@ -810,9 +904,10 @@ counts and queue (after a restart, for one).
   }
   ```
 
-  - **When.** The statements run in order, in one transaction, after your handler returned and its read ended; then the
-    answer is sent. So you cannot see a statement's result: one that depends on rows reads them in its SQL
-    (`INSERT … SELECT`, `ON CONFLICT`). A handler that throws, a `RouteError` included, writes nothing.
+  - **When.** The statements run in order, in one transaction, after your handler returned and its read ended (and
+    after `finish`, with `afterRead`); then the answer is sent. So you cannot see a statement's result: one that
+    depends on rows reads them in its SQL (`INSERT … SELECT`, `ON CONFLICT`). A handler that throws, a `RouteError`
+    included, writes nothing.
   - **When it fails,** nothing is kept, and the request is answered 500, or 504 `query-timeout` when it waited
     `apiReadTimeoutMs` for the writer or (on PostgreSQL) a statement ran that long. What your handler already changed
     in memory stays changed. A write to any other table is rolled back and answered 500.
@@ -1403,7 +1498,8 @@ admin.close();
 - **What it does not do.** It adds no listener to `process` (no SIGTERM, SIGINT or SIGUSR2 handling: stop it yourself),
   writes nothing to stdout or stderr without `log`, starts no child process except `pg_dump` for `backup()` on
   PostgreSQL, opens no port unless `network` asks, never sets `process.exitCode`, and starts a worker thread only for
-  the ledger (when the build needs it) and for admin (when admin listens). The command's backups are refused:
+  the ledger (when the build needs it), for admin (when admin listens) and for contract states (from the first one read
+  to the stop). The command's backups are refused:
   `backupAtStop` and `backupOnSignal` in the core's revision end startup with `library-setting-refused`; call
   `backup(target)` instead. The nearest to a backup at the core's stop is `const end = await indexer.ended; if (end.kind
   === "stopped" && end.core) await indexer.backup(file)`, which replaces any file there (the command keeps a backup of

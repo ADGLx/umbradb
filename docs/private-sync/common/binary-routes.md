@@ -122,7 +122,7 @@ UmbraDB's own codes, in `{ "error": { "code", "message" } }`:
 | 429 | `answer-too-large` | A whole answer over the route's answer limit: a file asked without a range or with several, a query's answer |
 | 500 | `internal-error` | A failure of the server, never the request's (one that could not hold a body within the limit included) |
 | 503 | `no-committed-height` | No block has committed yet |
-| 504 | `query-timeout` | The database took too long to read |
+| 504 | `query-timeout` | The database took too long to read, or the answer too long to make |
 
 ## Vectors
 

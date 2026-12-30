@@ -2,16 +2,22 @@
  * What `mod-contracts`' routes answer (`./routes.ts`). Every answer is one read at the committed height and reads
  * nothing above it. The core gives that height and its block hash in the answer's `X-Umbra-Height` and `X-Umbra-Hash`
  * headers. `getStates` and `getEvents`, whose callers continue from that height, also give them in the body (`height`,
- * `hash`); `getState` and `getDeploy` do not repeat them.
+ * `hash`); `getState` and `getDeploy` do not repeat them. `getStateFields` is in `./state-fields.ts`.
  *
  * **`getState`** reads, at the asked height (the committed one without it):
  * 1. the asked block's hash and protocol version (`./sql.ts`), and those of the block the state was recorded at;
  * 2. where the contract's state is (`ContractStateReader.locate`): the last `core_contract_states` row at or below the
  *    height, with its ledger version. None is `contract-not-found`. A ledger 8 state is `ledger-8-state`, decided
  *    before any node is read: ledger 8's package cannot load a contract state;
- * 3. the ledger parameters in force after the asked block (`ledger-parameters`' process item);
- * 4. the state's nodes, joined into `ContractState.serialize` bytes in the reader's worker thread. A state whose nodes
- *    pass the module's `maxStateBytes` is `state-too-large`. A node that is not stored is a defect, answered as one.
+ * 3. for `format=json` alone, the ledger parameters in force after the asked block (`ledger-parameters`' process item);
+ * 4. once the request's read ended (`afterRead`), so that no request holds a database session while it waits: the
+ *    state's `ContractState.serialize` bytes, from memory or rebuilt from their nodes (`./sent-states.ts`). A state
+ *    whose nodes pass the module's `maxStateBytes` is `state-too-large`. A node that is not stored is a defect,
+ *    answered as one.
+ *
+ * It answers the state's bytes, gzip-compressed for a client that takes it, with the two blocks in {@link stateHeaders}
+ * and the state's key as the `ETag`; a client that holds the state is answered 304 after step 2, before its bytes are
+ * read. `format=json` answers all of it as JSON.
  *
  * **`getDeploy`** reads the `contract_deploys` row of the address at or below the committed height, with its block
  * and its transaction. None is `contract-not-found`. It gives no state: `getState` at the deploy's height gives the
@@ -28,8 +34,20 @@ import type { ContractStateRef } from "../../backbone/core-contract-states/read.
 import type { LedgerParametersAt } from "../../backbone/core-ledger-parameters/core-ledger-parameters.js";
 import type { ReadHandle } from "../../db/api.js";
 import { pageCursor } from "../../helpers/page-cursor.js";
+import type { AlignedValue } from "../../ledger/aligned-value.js";
+import type { StatePathResult } from "../../ledger/state-path.js";
 import type { LogEventType } from "../../ledger/types.js";
-import { invalidRequest, type RouteContext, RouteError } from "../../modules/route.js";
+import {
+  type AfterRead,
+  afterRead,
+  type BinaryFile,
+  type BinaryRouteContext,
+  binaryData,
+  invalidRequest,
+  type JsonAnswer,
+  type RouteContext,
+  RouteError,
+} from "../../modules/route.js";
 import { decodeEvent } from "./decode.js";
 import {
   DEFAULT_EVENTS_LIMIT,
@@ -46,6 +64,7 @@ import {
   type StatesRequest,
   type StatesResponse,
 } from "./schemas.js";
+import type { SentState } from "./sent-states.js";
 import {
   beforeHeight,
   blockAt,
@@ -71,10 +90,16 @@ export function blockTimeText(ms: bigint): string {
   return text.endsWith(".000Z") ? `${text.slice(0, -5)}Z` : text;
 }
 
-/** Where a contract's state is and its bytes: what `ContractStateReader` does. */
+/** Where a contract's state is (`ContractStateReader`), its bytes (`SentStates`) and its single values (`readStateFields`). */
 export interface StateSource {
   locate(read: ReadHandle, address: Uint8Array, height: bigint): Promise<ContractStateRef | null>;
-  load(read: ReadHandle, ref: ContractStateRef): Promise<Uint8Array>;
+  /**
+   * The state's bytes, gzip-compressed only when `gzip`, asked for once the request's read ended; `signal` aborts when
+   * nobody waits for them any more.
+   */
+  bytes(ref: ContractStateRef, gzip: boolean, signal: AbortSignal): Promise<SentState>;
+  /** What each path leads to in the state, read through `read`; a `RangeError` past the module's `maxStateBytes`. */
+  fields(read: ReadHandle, ref: ContractStateRef, paths: readonly (readonly AlignedValue[])[]): Promise<StatePathResult[]>;
 }
 
 /** The ledger parameters at a height at or below `read`'s committed one; null where none are stored. */
@@ -84,30 +109,31 @@ export type ParametersAt = (height: bigint, read: ReadHandle) => Promise<LedgerP
 export const heightAhead = (what = "the height"): RouteError => new RouteError("out-of-range", "height-ahead", `${what} is above the committed height`);
 
 /** `contract-not-found`, with what was not found. */
-const contractNotFound = (message: string): RouteError => new RouteError("not-found", "contract-not-found", message);
+export const contractNotFound = (message: string): RouteError => new RouteError("not-found", "contract-not-found", message);
 
 /** `height-not-stored`: a height whose block or parameters this database does not hold. */
-const heightNotStored = (what: string): RouteError => new RouteError("not-found", "height-not-stored", `this database holds no ${what} at the height`);
+export const heightNotStored = (what: string): RouteError => new RouteError("not-found", "height-not-stored", `this database holds no ${what} at the height`);
 
-/** The handler of `getState` (see the module comment). */
-export async function selectState(states: StateSource, parametersAt: ParametersAt, input: StateRequest, context: RouteContext): Promise<StateResponse> {
-  const { read } = context;
-  const at = input.height ?? context.height;
-  if (at > context.height) throw heightAhead();
-  const block = await blockAt(read, at);
-  if (block === undefined) throw heightNotStored("block");
-  const ref = await states.locate(read, bytesOf(input.address), at);
-  if (ref === null) throw contractNotFound("no block at or below the height touched the contract");
-  if (ref.ledger === "v8") {
-    throw new RouteError("unimplemented", "ledger-8-state", "the contract's state at the height was recorded under ledger 8, whose states this server does not load");
-  }
-  const parameters = await parametersAt(at, read);
-  if (parameters === null) throw heightNotStored("ledger parameters");
-  const recorded = ref.height === at ? block : await blockAt(read, ref.height);
-  if (recorded === undefined) throw new Error(`the contract's state is recorded at height ${ref.height}, where no block is stored`);
-  let bytes: Uint8Array;
+/** The media type of `getState`'s bytes. */
+export const STATE_CONTENT_TYPE = "application/octet-stream";
+
+/** A block as an answer names it. */
+type StateBlock = StateResponse["block"];
+
+/** The headers of `getState`'s bytes: the asked block, and the one the state was recorded at, as `format=json` writes them. */
+const stateHeaders = (block: StateBlock, state: StateBlock): Record<string, string> => ({
+  "X-Umbra-Block-Height": String(block.height),
+  "X-Umbra-Block-Hash": block.hash,
+  "X-Umbra-Block-Version": String(block.protocolVersion),
+  "X-Umbra-State-Height": String(state.height),
+  "X-Umbra-State-Hash": state.hash,
+  "X-Umbra-State-Version": String(state.protocolVersion),
+});
+
+/** The state's bytes from `states`; `state-too-large` for one over the module's bound. */
+async function sentState(states: StateSource, ref: ContractStateRef, gzip: boolean, signal: AbortSignal): Promise<SentState> {
   try {
-    bytes = await states.load(read, ref);
+    return await states.bytes(ref, gzip, signal);
   } catch (error) {
     // The reader's only RangeError past `locate` is a state over its bound.
     if (error instanceof RangeError) {
@@ -115,11 +141,43 @@ export async function selectState(states: StateSource, parametersAt: ParametersA
     }
     throw error;
   }
-  return {
-    block: { height: at, hash: hex0x(block.hash), protocolVersion: block.specVersion },
-    state: { height: ref.height, hash: hex0x(recorded.hash), protocolVersion: recorded.specVersion, bytes: hex0x(bytes) },
-    parameters: hex0x(parameters.parameters),
-  };
+}
+
+/** The handler of `getState` (see the module comment). */
+export async function selectState(
+  states: StateSource,
+  parametersAt: ParametersAt,
+  input: StateRequest,
+  context: BinaryRouteContext,
+): Promise<AfterRead<BinaryFile | JsonAnswer<StateResponse>>> {
+  const { read, gzip } = context;
+  const at = input.height ?? context.height;
+  if (at > context.height) throw heightAhead();
+  const asked = await blockAt(read, at);
+  if (asked === undefined) throw heightNotStored("block");
+  const ref = await states.locate(read, bytesOf(input.address), at);
+  if (ref === null) throw contractNotFound("no block at or below the height touched the contract");
+  if (ref.ledger === "v8") {
+    throw new RouteError("unimplemented", "ledger-8-state", "the contract's state at the height was recorded under ledger 8, whose states this server does not load");
+  }
+  const json = input.format === "json";
+  const parameters = json ? await parametersAt(at, read) : undefined;
+  if (parameters === null) throw heightNotStored("ledger parameters");
+  const recorded = ref.height === at ? asked : await blockAt(read, ref.height);
+  if (recorded === undefined) throw new Error(`the contract's state is recorded at height ${ref.height}, where no block is stored`);
+  const block: StateBlock = { height: at, hash: hex0x(asked.hash), protocolVersion: asked.specVersion };
+  const state: StateBlock = { height: ref.height, hash: hex0x(recorded.hash), protocolVersion: recorded.specVersion };
+  if (parameters !== undefined) {
+    return afterRead(async (signal) => {
+      const { bytes } = await sentState(states, ref, false, signal);
+      return { json: { block, state: { ...state, bytes: hex0x(bytes) }, parameters: hex0x(parameters.parameters) } };
+    });
+  }
+  const known = { etag: hex0x(ref.key), headers: stateHeaders(block, state) };
+  return afterRead(async (signal) => {
+    const sent = await sentState(states, ref, gzip, signal);
+    return { ...binaryData(sent.bytes, STATE_CONTENT_TYPE), ...known, ...(sent.gzip ? { encoding: "gzip" as const } : {}) };
+  }, known);
 }
 
 /** The handler of `getDeploy` (see the module comment). */

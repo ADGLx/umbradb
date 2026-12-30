@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { FollowError, isBusy, isFollowError, isRefused, ModuleFollower } from "../../../../src/private-sync/tables/follow/index.js";
-import { BadRequest, changesSince, HeightLeft, type Manifest, masksToDownload, requestBytes } from "../../../../src/private-sync/tables/index.js";
+import { BadRequest, changesSince, HeightLeft, type Manifest, masksToDownload, requestBytes, ServerBusy } from "../../../../src/private-sync/tables/index.js";
 import { SMALL, TestChain } from "./chain.js";
 import { DUST_NAMES, expectFollowedEqualsWhole, follow, manifestOf, requestsFor, SHIELDED_NAMES, startFollower } from "./harness.js";
 import { StandInEngine, StandInError, type StandInTable } from "./stand-in-engine.js";
@@ -16,14 +16,14 @@ import { StandInEngine, StandInError, type StandInTable } from "./stand-in-engin
 const p = SMALL;
 
 describe("a followed name, started and changed block by block", () => {
-  it("builds every name at the start on the main pool, at the shape of its records plus one chunk", async () => {
+  it("builds every name at the start on the main pool, at the allocation of its records", async () => {
     const chain = new TestChain("start", SHIELDED_NAMES, 100);
     const engine = new StandInEngine({ profile: p });
     const follower = await startFollower(chain, engine, p);
     expect(follower.height).toBe(100);
     expect(engine.builds.every((b) => b.pool === "main")).toBe(true);
-    // 1,200 records plus a chunk of 2,000: 256 rows, 5 records a row, 1,280 a block: 3 blocks allocated, 1 served.
-    expect(follower.view("commitments")).toMatchObject({ tables: 1, rows: 256, cols: 256, count: 1200, capacity: 3, changed: [[100]] });
+    // 1,200 records, in the step up to 2,000: 256 rows, 5 records a row, 1,280 a block: 2 blocks allocated, 1 served.
+    expect(follower.view("commitments")).toMatchObject({ tables: 1, rows: 256, cols: 256, count: 1200, capacity: 2, changed: [[100]] });
     expect(follower.view("paths")).toMatchObject({ rows: 256, count: 1200, capacity: 16, cols: 16 * 256 });
     expect(follower.view("nullifiers")).toMatchObject({ rows: 256, count: 1100 });
     await expectFollowedEqualsWhole(follower, chain, p);
@@ -236,7 +236,7 @@ describe("the seams of the query and masks routes", () => {
     await expect(follower.answer({ name: "commitments", table: 0, height: 31 }, call)).rejects.toMatchObject({ kind: "closed" });
   });
 
-  it("gives the engine's bound of answers in flight as its own error of kind busy, and passes any other failure on", async () => {
+  it("gives the engine's bound of answers in flight as ServerBusy, and passes any other failure on", async () => {
     const chain = new TestChain("engine-failure", SHIELDED_NAMES, 30);
     let kind = "busy";
     const engine = new StandInEngine({
@@ -248,14 +248,17 @@ describe("the seams of the query and masks routes", () => {
     const follower = await startFollower(chain, engine, p);
     const ask = (): Promise<unknown> => follower.answer({ name: "commitments", table: 0, height: 30 }, requestsFor(p, 256)).catch((e: unknown) => e);
     const busy = await ask();
-    expect(busy).toBeInstanceOf(FollowError);
-    expect(busy).toMatchObject({ kind: "busy", cause: { kind: "busy" } });
-    expect([isFollowError(busy, "busy"), isFollowError(busy, "stale"), isFollowError(busy), isFollowError(new Error("other"))]).toEqual([true, false, true, false]);
-    expect([isBusy(busy), isBusy(undefined), isBusy("busy"), isRefused(null)]).toEqual([true, false, false, false]);
+    expect(busy).toBeInstanceOf(ServerBusy);
+    expect(busy).toMatchObject({ cause: { kind: "busy" } });
+    const { cause } = busy as Error;
+    expect([isBusy(cause), isBusy(busy), isBusy(undefined), isBusy("busy"), isRefused(null)]).toEqual([true, false, false, false, false]);
+    const stale = new FollowError("stale", "the tables changed");
+    expect([isFollowError(stale, "stale"), isFollowError(stale, "pending"), isFollowError(stale), isFollowError(busy)]).toEqual([true, false, true, false]);
     kind = "failed";
     const failed = await ask();
     expect(failed).toBeInstanceOf(StandInError);
     expect(failed).not.toBeInstanceOf(BadRequest);
+    expect(failed).not.toBeInstanceOf(ServerBusy);
     expect(failed).not.toBeInstanceOf(FollowError);
     follower.close();
   });
@@ -293,7 +296,7 @@ describe("the seams of the query and masks routes", () => {
     const follower = await startFollower(chain, new StandInEngine({ profile: p }), p);
     const memory = follower.memory();
     expect(Object.keys(memory.names)).toEqual(["commitments", "nullifiers", "paths"]);
-    expect(memory.names.commitments!.tables).toEqual([256 * 256 * 3 * 2 + 1000]);
+    expect(memory.names.commitments!.tables).toEqual([256 * 256 * 2 * 2 + 1000]);
     expect(memory.names.commitments!.building).toEqual([]);
     expect(memory.total).toBe(Object.values(memory.names).reduce((n, m) => n + m.tables.reduce((a, b) => a + b, 0), 0));
     follower.close();

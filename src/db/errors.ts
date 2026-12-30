@@ -73,6 +73,14 @@ export function writeTimeout(timeoutMs: number, ended: "waiting" | "statement_ti
   );
 }
 
+/**
+ * `query-timeout` for what a module API route finishes after its read (`afterRead`, `../modules/route.ts`): it was not
+ * done `timeoutMs` (`apiFinishTimeoutMs`) after the read ended.
+ */
+export function finishTimeout(timeoutMs: number): UmbraError {
+  return new UmbraError("query-timeout", `the answer was not finished ${timeoutMs} ms after its read ended`, { timeoutMs, setting: "finish" });
+}
+
 /** A module API request that wrote `tables`, which are not declared `deterministic: false`: rolled back. */
 export function deterministicRequestWrite(module: string, tables: readonly string[]): UmbraError {
   return new UmbraError(

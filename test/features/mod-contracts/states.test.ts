@@ -9,11 +9,11 @@ import type { StateSource } from "../../../src/features/mod-contracts/handlers.j
 import { MOD_CONTRACTS, MOD_CONTRACTS_STATES } from "../../../src/features/mod-contracts/mod-contracts.js";
 import { routesOf } from "../../../src/features/mod-contracts/routes.js";
 import type { StateMessage } from "../../../src/features/mod-contracts/schemas.js";
-import { UMBRADB_VERSION } from "../../../src/config/build.js";
 import type { ProcessContext } from "../../../src/modules/declaration.js";
 import { DEFAULT_RANGE_BOUNDS, RouteError } from "../../../src/modules/route.js";
 import { BACKENDS } from "../../db/backends.js";
 import { hash, hex, NO_LOGS, stateRow, unusableWrite } from "./block-fixtures.js";
+import { outputOf } from "../../modules/route-output.js";
 
 /**
  * `mod-contracts`' `getStates` over `core_contract_states.states`, on PostgreSQL and PGlite, and its agreement with the
@@ -53,7 +53,7 @@ ${sql(CONTRACT_STATES_MIGRATIONS)}`;
 
 const context: ProcessContext = {
   items: new Map(),
-  revisions: [{ start: 0n, stop: null, version: UMBRADB_VERSION, settings: {} }],
+  revisions: [{ start: 0n, stop: null, version: "0.10.0", settings: {} }],
   publish: () => undefined,
   provided: () => false,
 };
@@ -111,7 +111,7 @@ describe.each(BACKENDS)("mod-contracts' getStates on $name", (backend) => {
   /** The answer to `input` read at committed height `at`, as the output schema writes it. */
   const ask = (input: Record<string, unknown>, at = HEAD) =>
     db.read(async (read) => {
-      const answer = await getStates.handle(getStates.input.parse(input), { read, height: at, hash: hex(blockHash(at)), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => { throw new Error("the route wrote"); } });
+      const answer = await outputOf(await getStates.handle(getStates.input.parse(input), { read, height: at, hash: hex(blockHash(at)), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => { throw new Error("the route wrote"); } }));
       return z.encode(getStates.output, answer) as unknown as Answer;
     });
   /** Every page of a pass from `input`, following the cursors; `at` gives each page's committed height. */
@@ -166,9 +166,9 @@ describe.each(BACKENDS)("mod-contracts' getStates on $name", (backend) => {
     // Each page states its own read.
     expect(pages.map((page) => page.height)).toEqual(["100", "200", "200", "200"]);
     expect(pages.map((page) => page.hash)).toEqual([hex(blockHash(100n)), ...Array(3).fill(hex(blockHash(200n)))]);
-    // Exactly a page's worth of rows: one page, no cursor. Without a limit, 100 a page.
+    // Exactly a page's worth of rows: one page, no cursor. Without a limit, 10 a page.
     expect(await pass({ address: hex(M), since: "100", limit: 100 })).toHaveLength(1);
-    expect((await ask({ address: hex(M), since: "0" })).states).toHaveLength(100);
+    expect((await ask({ address: hex(M), since: "0" })).states).toHaveLength(10);
     expect((await pass({ address: hex(M), since: "0" })).flatMap((page) => page.states)).toHaveLength(200);
   });
 

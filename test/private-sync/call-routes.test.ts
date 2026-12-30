@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SHIELDED_AREA } from "../../src/modules/areas.js";
 import type { ReadHandle } from "../../src/db/api.js";
-import { type AnyBinaryQueryRoute, type AnyBinaryRoute, type BinaryQueryRoute, type BinaryRoute, RouteError } from "../../src/modules/route.js";
+import { type AnyBinaryQueryRoute, type AnyBinaryRoute, type BinaryQueryRoute, type BinaryRoute, afterRead, RouteError } from "../../src/modules/route.js";
 import { listenModuleApi, type ModuleApiServer } from "../../src/runner/api-socket.js";
 import { ApiRoutes, ModuleApi } from "../../src/runner/module-api.js";
 import {
@@ -104,7 +104,7 @@ function moduleApi(): ModuleApi {
   ] as const) {
     const registration = routes.open(id);
     const area = areaOf(id);
-    registration.registry.binaryQueryRoute({ ...queryRoute(module, seams[id], toError), area });
+    registration.registry.binaryQueryRoute({ ...queryRoute(module, seams[id], toError, afterRead), area });
     registration.registry.binaryRoute({ ...masksRoute(module, seams[id], toError), area });
     registration.close();
   }
@@ -569,7 +569,7 @@ describe("the route objects fit the core's types", () => {
   it("are accepted where BinaryQueryRoute and BinaryRoute are, and a RouteRefusal's fields where RouteError's arguments are", () => {
     const module = new Module(shieldedWindow());
     const area = SHIELDED_AREA;
-    const q: BinaryQueryRoute<typeof QUERY_INPUT> = { ...queryRoute(module, seams["mod-shielded"], toError), area };
+    const q: BinaryQueryRoute<typeof QUERY_INPUT> = { ...queryRoute(module, seams["mod-shielded"], toError, afterRead), area };
     const m: BinaryRoute<typeof MASKS_INPUT> = { ...masksRoute(module, seams["mod-shielded"], toError), area };
     const anyQ: AnyBinaryQueryRoute = q;
     const anyM: AnyBinaryRoute = m;

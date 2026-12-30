@@ -27,7 +27,6 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import type { BlockWriteHandle } from "../../db/api.js";
 import { type CapturedTable, capturedTables, tablesWithChanges, takeChanges } from "../../db/change-capture.js";
 import { isCheckpointHeight, nextDigest, tableChanges } from "../../determinism/digest.js";
@@ -77,12 +76,12 @@ export async function digestBlock(w: BlockWriteHandle, height: bigint, process?:
 
 /**
  * `core-digest`, the backbone part. It requires `blocks` (from `core-block-commit`) and provides `digest-tables` and
- * `digest-checkpoints`, its two tables. Its version is the build's (`UMBRADB_VERSION`), like every backbone part's and
- * core module's.
+ * `digest-checkpoints`, its two tables. Its version is its own, like every module's: it changes with what the module
+ * stores, not with UmbraDB's version.
  */
 export const CORE_DIGEST = defineModule({
   id: "core-digest",
-  version: UMBRADB_VERSION,
+  version: "0.10.0",
   requires: ["blocks"],
   provides: [
     {

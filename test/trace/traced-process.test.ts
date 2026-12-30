@@ -257,8 +257,8 @@ describe("the block trace through the process, on PostgreSQL", () => {
     // main thread's (the fixture's blocks carry no transaction, so nothing is parsed).
     const counted = (lines: readonly WorkerLine[], prefix: string): string[] =>
       [...new Set(lines.flatMap((line) => Object.keys(line).filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length))))].sort();
-    expect(counted(worker, "rqN.")).toEqual(expect.arrayContaining(["apply", "commit", "evict", "load", "release"]));
-    expect(counted(first, "rtN.")).toEqual(expect.arrayContaining(["apply", "commit", "evict", "load", "release"]));
+    expect(counted(worker, "rqN.")).toEqual(expect.arrayContaining(["apply", "commit", "evict", "hold", "release"]));
+    expect(counted(first, "rtN.")).toEqual(expect.arrayContaining(["apply", "commit", "evict", "hold", "release"]));
     const sumAll = (lines: readonly WorkerLine[], key: string): number => lines.reduce((total, line) => total + ((line[key] as number | undefined) ?? 0), 0);
     // An apply's round trip holds its run in the worker; every answer came back.
     expect(sumAll(first, "rtN.apply")).toBeGreaterThanOrEqual(LAST);

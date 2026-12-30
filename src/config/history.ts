@@ -176,7 +176,7 @@ export interface HistoryCheck {
   readonly process: CheckedEntry;
   /** Its `developmentOptIn`. */
   readonly developmentOptIn: boolean;
-  /** Every module revision with its effective stop: `resolveGraph`'s `entries` ({@link graphInputOf}). */
+  /** Every run module's revisions with their effective stops: `resolveGraph`'s `entries` ({@link graphInputOf}). */
   readonly graphEntries: readonly EntryRange[];
   /** For `startDatabase`: per module, the versions of its recorded revisions that cover S..cursor. */
   readonly committedVersions: ReadonlyMap<string, readonly string[]>;
@@ -270,16 +270,21 @@ export function lastHeights<T>(items: readonly T[], span: (item: T) => Span): Ma
 
 const spanOf = (entry: CheckedEntry): Span => ({ id: entry.id, start: BigInt(entry.start), stop: ownStop(entry) });
 
+/** The revisions of the modules the configuration runs: not the core's, and not a skipped module's. */
+export function runEntries<E extends CheckedEntry>(entries: readonly E[]): readonly E[] {
+  return entries.filter((entry) => entry.id !== CORE_ENTRY_ID && entry.skipped !== true);
+}
+
 /**
- * `resolveGraph`'s `entries`: every module revision (never the core's) with its effective stop, in the configuration's
- * order. A scheduled revision is among them, judged by this build's declaration, the only one it has. The build stops
- * before that revision starts, and the build carrying its version checks it again.
+ * `resolveGraph`'s `entries`: every module revision ({@link runEntries}) with its effective stop, in the
+ * configuration's order. A scheduled revision is among them, judged by this build's declaration, the only one it has.
+ * The build stops before that revision starts, and the build carrying its version checks it again.
  */
 export function graphEntries(entries: readonly CheckedEntry[]): EntryRange[] {
   const last = lastHeights(entries, spanOf);
-  return entries
-    .filter((entry) => entry.id !== CORE_ENTRY_ID)
-    .map((entry) => Object.freeze({ id: entry.id, start: BigInt(entry.start), stop: last.get(entry) ?? null }));
+  return runEntries(entries).map((entry) =>
+    Object.freeze({ id: entry.id, start: BigInt(entry.start), stop: last.get(entry) ?? null }),
+  );
 }
 
 const covers = (start: bigint, last: bigint | null, height: bigint): boolean =>
@@ -422,7 +427,8 @@ export const HISTORY_RULES: readonly HistoryRule[] = Object.freeze([
           const hint =
             build === undefined
               ? `this build has no module ${row.id}, so no configuration of it can list the entry: run a build that ` +
-                `carries ${row.id}`
+                `carries ${row.id}, or leave it out by naming a history file (history: "./umbradb.history.json") and ` +
+                "writing it with umbradb history export"
               : row.data === null
                 ? `list it as recorded, a scheduled revision: versionEntry({ id: "${row.id}", start: ${row.start}, ` +
                   `version${row.stop === null ? "" : `, stop: ${row.stop}`} }) with its recorded version`
@@ -550,7 +556,11 @@ export const HISTORY_RULES: readonly HistoryRule[] = Object.freeze([
             "stop",
             `${atOrBelow(context)}, and its stop changes from ${stopText(row.stop)} to ${stopText(configured)}: a ` +
               "module's stop may change only while both the recorded and the new stop are above the cursor, since " +
-              "the heights up to the cursor were processed with the recorded one; write the recorded stop",
+              "the heights up to the cursor were processed with the recorded one; " +
+              (entry.skipped === true
+                ? "the configuration does not enable the module, and the history file is older than the database: write " +
+                  "it again with umbradb history export"
+                : "write the recorded stop"),
             { recorded: asNumber(row.stop), configured: asNumber(configured) },
           ),
         ];
@@ -561,7 +571,8 @@ export const HISTORY_RULES: readonly HistoryRule[] = Object.freeze([
     code: "upgrade-required",
     check: (context) =>
       context.entries.flatMap((entry) => {
-        if (entry.buildVersion || !covers(BigInt(entry.start), context.last(entry), context.next)) return [];
+        if (entry.skipped === true || entry.buildVersion) return [];
+        if (!covers(BigInt(entry.start), context.last(entry), context.next)) return [];
         const build = context.build(entry.id) as string | CoreVersion;
         const height =
           context.cursor === null

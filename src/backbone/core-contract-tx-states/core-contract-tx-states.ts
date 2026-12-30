@@ -32,7 +32,6 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import type { BlockWriteHandle } from "../../db/api.js";
 import type { TransactionContractKey } from "../../ledger/types.js";
 import { type BlockContext, type DefinedModule, defineModule, type ModuleDeclaration } from "../../modules/declaration.js";
@@ -87,7 +86,7 @@ export interface CoreContractTxStatesOptions {
 export function coreContractTxStates(options: CoreContractTxStatesOptions = {}): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: CORE_CONTRACT_TX_STATES_ID,
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: [LEDGER_STATE_ITEM, CONTRACT_STATES_ITEM],
     provides: [
       {

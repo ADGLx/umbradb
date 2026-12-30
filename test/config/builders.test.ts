@@ -3,7 +3,7 @@ import type { DatabasePartsInput } from "../../src/config/database-parts.js";
 import { join } from "node:path";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { z } from "zod";
-import { buildCoreVersion, type CoreVersion, UMBRADB_VERSION } from "../../src/config/build.js";
+import { buildCoreVersion, CORE_VERSION, type CoreVersion, UMBRADB_VERSION } from "../../src/config/build.js";
 import {
   CORE_ENTRY_ID,
   type CoreSettings,
@@ -227,6 +227,7 @@ describe("the core entry's settings are typed as the settings table lists them",
         backupAtStop: "/backups/at-stop.dump",
         livenessTimeoutMs: 30_000,
         apiReadTimeoutMs: 30_000,
+        apiNextHeightWaitMs: 10_000,
         apiDocs: "ui",
         slowBlockMs: 60_000,
         followingThreshold: 3,
@@ -234,6 +235,7 @@ describe("the core entry's settings are typed as the settings table lists them",
         fullPageWritesOffAllowed: false,
         developmentOptIn: false,
         reclamationCache: { keys: 100_000, verify: false },
+        ledgerNodeCacheBytes: 201_326_592,
       },
     });
     expect(plainData(core)).toEqual(core);
@@ -280,10 +282,10 @@ describe("coreEntry fills the id core and the build's core version", () => {
 describe("the build's core version", () => {
   const manifest = JSON.parse(readFileSync(join(REPOSITORY, "package.json"), "utf8")) as { version: string };
 
-  it("is { umbradb: the package's version, ledgers: one item per ledger version the build carries }", () => {
+  it("is { umbradb: the core's own version, ledgers: one item per ledger version the build carries }", () => {
     expect(UMBRADB_VERSION).toBe(manifest.version);
     expect(buildCoreVersion()).toEqual({
-      umbradb: manifest.version,
+      umbradb: CORE_VERSION,
       // In release order: v8, v9 as runtime 2.0 built it (rc.3), v9 as runtime 2.1.0 built it (rc.5), v9 (9.1.0.1).
       ledgers: (["v8", "v9-rc3", "v9-rc5", "v9"] as const).map((ledger) => ({
         ledger,

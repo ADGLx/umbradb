@@ -12,7 +12,7 @@ const height = Number(process.argv[2]);
 assert.ok(Number.isSafeInteger(height) && height>1 && /^[a-f0-9]{64}$/.test(process.env.BASES));
 const api="http://127.0.0.1:18682";
 const {block}=await (await fetch(api+"/chain/block?height="+height,{signal:AbortSignal.timeout(5000)})).json();
-const {state}=await (await fetch(api+"/contracts/state?address=0x"+process.env.BASES+"&height="+height,
+const {state}=await (await fetch(api+"/contracts/state?format=json&address=0x"+process.env.BASES+"&height="+height,
   {signal:AbortSignal.timeout(5000)})).json();
 assert.equal(state.height,String(height));
 assert.equal(state.hash,block.hash);

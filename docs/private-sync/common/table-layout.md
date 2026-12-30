@@ -125,16 +125,16 @@ newly served block serves it as zeros.
 ## The shape rule
 
 The server chooses each table's shape; the manifest publishes it, so a wallet never needs the rule. The rule gives
-one shape for a capacity, and a server sizes a table for its records at its last build plus a chunk (below), so the
-shapes a server publishes follow its build history.
+one shape for a capacity, and a name's capacity follows from its records and the server's chunk alone (below), so
+every server with the same chunk publishes the same shapes.
 
 - For `records` records: for every `rows` from 2,048 to 32,768 in steps of 2,048, the columns that hold them column
   block first are max(1, ⌈`records` / P⌉) × S × `ring`. Among the shapes of at most 2^30 cells, the one whose request
   plus answer is fewest bytes is taken; a tie goes to fewer cells, then to fewer rows.
 - **A group table is at most 8 column blocks wide** (16,384 columns): 4 groups a row. The shapes wider than that
   are not among those the rule picks from, so a group table has less packing memory and fewer masks than the
-  cheapest shape would have, for a request a little longer. The Dust `paths` table sized for 41,647 groups is
-  12,288 × 16,384, where 6,144 × 28,672 would be the cheapest. A table of records one block wide has no such limit.
+  cheapest shape would have, for a request a little longer. The Dust `paths` table sized for 38,000 groups is
+  10,240 × 16,384, where 8,192 × 20,480 would be the cheapest. A table of records one block wide has no such limit.
 - An empty table is the smallest: 2,048 × 2,048, or 2,048 × 4,096 for group records.
 
 ## Balanced tables
@@ -155,21 +155,24 @@ leaves), so its first split is at 131,073 groups: two tables of 18,432 × 16,384
 
 ## Capacity, chunks and what changes at a rebuild
 
-- At a build (a start, a rebuild or a split) a server sizes a name for its records then plus one **chunk** (about
-  six months of growth; a server option per table) and allocates the shape the rule gives for that capacity.
+- A name's **capacity** is the next multiple of its **chunk** above its records at the height,
+  (⌊records / chunk⌋ + 1) × chunk (for a group table, groups; the chunk is a server option per table, about six months
+  of growth). The server allocates the shape the rule gives for that capacity, in the fewest tables. Nothing else goes
+  into it: neither when the server started nor how often.
 - Inside the allocation the table grows by column blocks: the manifest's `cols` is the blocks holding records in
   table 0, at least one unit, one block (unit) more when the records reach it. A new block changes nothing else: the
   public setup depends on the rows only. The wallet downloads the masks of the new block, in every table.
-- When the records fill the allocation, the name is **rebuilt** with a new chunk, usually with more rows. A change of
-  rows changes every block's public data: the wallet downloads every block's masks again at the first height of the
-  new shape. When no shape holds the new capacity (past 2^30 cells, or for a group table past 32,768 rows of 8
-  blocks), the name is **split** instead (above).
-- **Two servers on one chain** publish the same shapes when they built their tables at the same record counts with
-  the same chunk. A server started later, or with another chunk, builds at other counts, and its `rows` (near a
-  split, its `tables`) differ: at 400,000 `commitments` records with the default chunk of 28,000, a server that
-  started at 0 serves 2,048 × 10,240 (built at 335,872 records) and one that started at 400,000 serves 4,096 × 6,144.
-  A wallet that changes servers reads the new server's manifest and downloads that server's masks again; a call built
-  for the other server's shape is refused with `400`.
+- When a chain block's records reach a multiple of the chunk whose capacity has another allocation, the name is
+  **rebuilt**: from that height on it is served at the new one, usually with more rows. A change of rows changes every
+  block's public data: the wallet downloads every block's masks again at the first height of the new shape. When no
+  shape holds the new capacity (past 2^30 cells, or for a group table past 32,768 rows of 8 blocks), the name is
+  **split** instead (above). A multiple whose capacity has the same allocation changes nothing.
+- **Two servers on one chain** with the same chunk publish the same `tables`, `rows` and `cols` at every height, and
+  change them at the same height: at 400,000 `commitments` records with the default chunk of 28,000 the capacity is
+  420,000, and every server serves 4,096 × 6,144. So a wallet takes the manifest from one and the masks and the
+  answers from the other. A server with another chunk serves other shapes (2,048 × 10,240 there with a chunk of 5,000):
+  a wallet that changes to it reads its manifest and downloads its masks again, and a call built for the first server's
+  shape is refused with `400`.
 
 ## Sizes
 
@@ -198,7 +201,7 @@ leaves), so its first split is at 131,073 groups: two tables of 18,432 × 16,384
 4. **Dust on Mainnet: a first coin at map index 9,876.** `first-coins` has 10,410 entries at 2,048 × 2,048: E = 32,
    64 per row, P = 131,072; block 0, row 154, slot 20, columns 640 to 671. Its commitment at position 700,123 is in
    group 2,734 at slot 219, bytes 7,008 to 7,039 of the group record (in its second half, block 1 of the unit); Dust
-   `paths` at its starting shape, 12,288 × 16,384, holds it in unit 0, row 2,734, blocks 0 and 1. Its generation group is 38: `generation-paths`
+   `paths`, allocated 10,240 × 16,384 for its 3,647 groups, holds it in unit 0, row 2,734, blocks 0 and 1. Its generation group is 38: `generation-paths`
    row 38, blocks 0 and 1.
 
 ## Test vectors
@@ -208,7 +211,7 @@ leaves), so its first split is at 131,073 groups: two tables of 18,432 × 16,384
 | File | Holds |
 |---|---|
 | `sizes.json` | The profile, and for shapes the request, answer, masks, cells and memory bytes; calls to N tables |
-| `shapes.json` | The shape rule and balanced tables for record counts (splits at 21,495,809, 50 and 100 million; a group table's at 131,073 groups; the nullifier records'), and the allocations at a start |
+| `shapes.json` | The shape rule and balanced tables for record counts (splits at 21,495,809, 50 and 100 million; a group table's at 131,073 groups; the nullifier records'), and the named tables' allocations at Mainnet's records |
 | `placement.json` | Places by key (table, index, unit, row, slot, blocks, columns), the nullifier records by position among them, records per table, blocks holding records, requests per table, groups and trees |
 | `examples.json` | The four worked examples above, inputs and expected values |
 

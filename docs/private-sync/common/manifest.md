@@ -40,7 +40,7 @@ At height 3,605,000, about 18 days into the Dust era. Hashes are shortened here;
   "parameters": { "nightDustRatio": "5000000000", "generationDecayRate": "8267", "dustGracePeriodSeconds": "10800" },
   "profile": { "name": "ipir-sp-1", "ring": 2048, "cellBytes": 2, "maxRows": 32768, "maxCells": 1073741824, "callRequests": 32 },
   "spends": { "chunkEntries": 4096, "entries": 923157, "etag": "335bbfe7…" },
-  "paths": { "fileBytes": 32, "tableBytes": 8192, "leaves": 933567, "tables": 1, "rows": 12288, "cols": 4096, "root": "4257ee9c…", "openRoot": "3c36b85b…", "etag": "490e8aa8…" },
+  "paths": { "fileBytes": 32, "tableBytes": 8192, "leaves": 933567, "tables": 1, "rows": 10240, "cols": 4096, "root": "4257ee9c…", "openRoot": "3c36b85b…", "etag": "490e8aa8…" },
   "first-coins": { "fileBytes": 4, "tableBytes": 64, "entries": 10410, "tables": 1, "rows": 2048, "cols": 2048, "changed": [[3604998]], "etag": "25b2fd87…" },
   "first-coins-changes": { "fileBytes": 8, "entries": 1240, "etag": "ac7cf74a…" },
   "generation-paths": { "fileBytes": 32, "tableBytes": 8192, "tables": 1, "rows": 2048, "cols": 4096, "root": "38da37cf…", "openRoot": "a121d062…", "changed": [[3604998, 3604998]], "etag": "e0c873fe…" },
@@ -48,7 +48,7 @@ At height 3,605,000, about 18 days into the Dust era. Hashes are shortened here;
 }
 ```
 
-- `cols` is the columns served. The Dust `paths` table is allocated 12,288 × 16,384 at a start (its 3,647 groups plus a chunk of 38,000, at most 8 column blocks wide), and 4,096 columns hold its groups: the server answers only those, and a wallet decodes an answer by `cols`, so the manifest gives 4,096. A reader accepts a `cols` larger than the records need, never a smaller one, nor a group table wider than 16,384 columns.
+- `cols` is the columns served. The Dust `paths` table is allocated 10,240 × 16,384 (its 3,647 groups are below the first multiple of its chunk, 38,000; at most 8 column blocks wide), and 4,096 columns hold its groups: the server answers only those, and a wallet decodes an answer by `cols`, so the manifest gives 4,096. A reader accepts a `cols` larger than the records need, never a smaller one, nor a group table wider than 16,384 columns.
 - On Mainnet a manifest is about 1.5 KB (these: 1,120 and 1,713 bytes); as the chain grows only `changed` grows, by one height a served block.
 
 ## Fields
@@ -69,7 +69,7 @@ At height 3,605,000, about 18 days into the Dust era. Hashes are shortened here;
 | `<name>.entries` | The entry count, which the file and the table share; absent for the group roots, which follow from their tree's size |
 | `<name>.leaves` | Only for the Dust `paths`: the Dust commitment tree's size |
 | `<name>.tables` | N: how many balanced tables the name is split into; at most `callRequests`, so that a call has a request for each |
-| `<name>.rows`, `<name>.cols` | The shape every table of the name serves at the height: the rows of its build, and the columns of the blocks holding records in its fullest table, table 0, which every table serves (a block another table's records have not reached holds zeros). Each server's own: its shapes follow its build history. A group table is at most 8 column blocks wide (16,384 columns, 4 groups a row) |
+| `<name>.rows`, `<name>.cols` | The shape every table of the name serves at the height: the rows of its allocation, and the columns of the blocks holding records in its fullest table, table 0, which every table serves (a block another table's records have not reached holds zeros). The same on every server with the same chunk for the name (`table-layout.md`, "Capacity, chunks and what changes at a rebuild"). A group table is at most 8 column blocks wide (16,384 columns, 4 groups a row) |
 | `<name>.root`, `<name>.openRoot` | For a group table: the tree's root, and the root of the group still filling |
 | `<name>.changed` | For a table whose records change in place: per table, per served column block, the last height at which any cell of the block changed, a record appended to it or one changed in place; a block no record has written yet carries the height its unit was first served |
 | `<name>.etag` | The file's `etag` at the height, in hex: the SHA-256 of the chain's genesis, the ledger era (`eraFirstHeight`, 0 when absent), the module, the name and the SHA-256 of the file's bytes (`public-files.md`). The file route sends it as `ETag` |
@@ -123,7 +123,7 @@ Four public files carry part of a value, which a wallet compares with values of 
 
 ## The canonical form
 
-The writer is canonical for given values: one set of values has one writing, in whatever order they come. Two servers at one height serve the same files, but they write the same manifest only when they hold the same values: the shapes follow each server's build history (`table-layout.md`, "Capacity, chunks and what changes at a rebuild"), so two servers that built their tables at the same record counts with the same chunk, and whose windows start at the same height (`oldestHeight`), write the same bytes, and others may not. A wallet that changes servers keeps its files, reads the new server's manifest, and downloads that server's masks again for every name whose `rows` or `tables` differ from its copy's; a call built for the other server's shape is refused with `400`.
+The writer is canonical for given values: one set of values has one writing, in whatever order they come. Two servers at one height with the same names and chunks serve the same files and the same shapes, whenever each was started (`table-layout.md`, "Capacity, chunks and what changes at a rebuild"), and their manifests differ in two fields at most: `oldestHeight`, since each window starts where its server did, and `changed`, where a server gives the height it started at for a block no chain block has changed since. A wallet may read the manifest of one and send its calls to the other. Servers with other chunks have other shapes: a wallet that changes between them keeps its files, reads the new server's manifest, and downloads that server's masks again for every name whose `rows` or `tables` differ from its copy's; a call built for the other server's shape is refused with `400`.
 
 The writer:
 
@@ -227,7 +227,7 @@ A client checks a manifest before it uses it, and refuses it whole. It refuses:
    - The call: 32 requests to the one table, after the masks of every block of its tables (23). A wallet makes this read to show where its coin was spent, or to be certain of the spend; the file already took the match as a spend.
 4. **Dust on Mainnet: a first coin at map index 9,876** (`dust-mainnet.json`).
    - Its `first-coins` record: E = 32, 64 per row, P = 131,072: block 0, row 154, slot 20, columns 640 to 671. It gives the coin's commitment position, say 700,123.
-   - The check and its path in one read: commitment group 2,734, slot 219. Dust `paths` serves 12,288 × 4,096 (the rows of its allocation, the columns that hold its 3,647 groups): unit 0, row 2,734, blocks 0 and 1; the commitment is bytes [7,008, 7,040) of the 8 KB record, in its second half (block 1), and the other 255 give its lower siblings.
+   - The check and its path in one read: commitment group 2,734, slot 219. Dust `paths` serves 10,240 × 4,096 (the rows of its allocation, the columns that hold its 3,647 groups): unit 0, row 2,734, blocks 0 and 1; the commitment is bytes [7,008, 7,040) of the 8 KB record, in its second half (block 1), and the other 255 give its lower siblings.
    - Its generation group 38 is `generation-paths` row 38, blocks 0 and 1, whose masks the wallet downloads again only when `changed` passes its copy.
 
 ## What changed since the wallet's copy
@@ -277,7 +277,7 @@ In `test/private-sync/vectors/manifest/`; `test/private-sync/tables/manifest-vec
 |---|---|
 | `shielded-mainnet.json`, `dust-mainnet.json` | The two Mainnet manifests above, in the canonical form |
 | `shielded-50-million.json` | A shielded manifest at 50 million outputs: `commitments` in 3 tables, `paths` in 2, `nullifiers` in 1 |
-| `shielded-table-0-ahead.json` | The same shapes at 47,861,761 outputs, an earlier height: table 0 of `commitments` holds records in 20 blocks, tables 1 and 2 in 19, and a wallet downloads the masks of all 20 of each |
+| `shielded-table-0-ahead.json` | The same shapes at 47,861,761 outputs, an earlier height: table 0 of `commitments` holds records in 20 blocks, tables 1 and 2 in 19, and a wallet downloads the masks of all 20 of each. A server with `chunks.commitments` at 2,500,000 publishes it; with the default chunk the rule gives other shapes there |
 | `examples.json` | The four worked examples: inputs and expected values |
 | `derived.json` | Per manifest and name: file entries and bytes, tables, records and blocks per table, the call, the setup inputs, groups, the masks to download at a sync and for a nullifier read; single entries' bytes, spend-file entries, date-map pointers, nullifier entries and records and what a record read at a position says, the block of a leaf and the blocks new leaves change. Recorded from the library, but the date pointers and the nullifier entries' and records' bytes, written by hand |
 | `changes.json` | What changed since a copy: pairs of manifests and what a wallet reads again. Recorded from the library; each case is also checked against a fresh wallet's masks at the new height |

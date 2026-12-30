@@ -39,6 +39,18 @@ pub const CANDIDATES: usize = 1;
 /// The environment variable that turns the kept hints off for every table built after it is read (`off` or `0`).
 pub const HINTS_ENV: &str = "UMBRADB_IPIR_SP_HINTS";
 
+/// What a compile does with the hints its table keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeptHints {
+    /// Computes every hint from the cells.
+    Unused,
+    /// Starts from the kept hints when they are its block's, and changes nothing the table keeps or counts: a state of an
+    /// earlier height made again.
+    Read,
+    /// Starts from them too, and its own hints go with the block as its [`Candidate`], when there is a place for one.
+    Followed,
+}
+
 /// A block's hints: 2,048 columns of 2,048 words.
 pub(crate) type Columns = Vec<Vec<u64>>;
 

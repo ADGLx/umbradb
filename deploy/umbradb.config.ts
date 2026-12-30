@@ -18,7 +18,6 @@ import {
   CORE_UNSHIELDED,
   coreEntry,
   defineConfig,
-  defineModule,
   HOLDINGS_EVM_RPC,
   HOLDINGS_OZ_CFT,
   HOLDINGS_PASSPORT,
@@ -54,7 +53,7 @@ if (ports === undefined) throw new Error(`UMBRADB_NETWORK is "${network}", not o
 
 const settingsFile = `${import.meta.dirname}/config.json`;
 const settings: Partial<
-  Record<string, { node?: string; listPir?: boolean; holdings?: { start: number; contracts: string[]; passportStart?: number; evmRpcStart?: number; publicUrl?: string } }>
+  Record<string, { node?: string; holdings?: { start: number; contracts: string[]; passportStart?: number; evmRpcStart?: number; publicUrl?: string } }>
 > = JSON.parse(readFileSync(settingsFile, "utf8"));
 const node = settings[network]?.node ?? "";
 if (node === "") throw new Error(`no node URL for ${network}: set ${network}.node in ${settingsFile}`);
@@ -66,6 +65,9 @@ const core = {
   database: { kind: "postgres", host: "/var/run/postgresql", user: "umbradb", name: `umbradb_${network}` },
   listen: ports,
   apiDocs: "ui",
+  // Any website may read the API from its visitors' browsers: its data is public, and it has no cookies or logins.
+  // UmbraDB sends the CORS headers, so nginx must add none: a browser refuses an answer that carries them twice.
+  apiCorsOrigins: "*",
 } as const;
 
 // The holdings modules run where config.json sets <network>.holdings; start must be above the database's cursor.
@@ -93,40 +95,6 @@ const holdingsEntries =
             ]),
       ];
 
-// Private shielded and Dust sync (PIR). A database restored from a snapshot whose source ran these ten modules has
-// them in its history (the host's three, from genesis). The host does not run them: with no entry here they stop at the
-// snapshot's height. The build still loads every module a database's history names, stopped or not, and the real
-// mod-shielded and mod-dust then load the native IPIR+SP add-on, which the host does not build. config.json's
-// <network>.listPir gives the build stand-ins instead: the same ids, the version the snapshot recorded, no settings,
-// no tables, no callbacks. (The real modules have no tables or migrations either: their state is files.)
-const PIR_IDS = [
-  "mod-shielded",
-  "mod-shielded-commitments",
-  "mod-shielded-outputs",
-  "mod-shielded-nullifiers",
-  "mod-shielded-paths",
-  "mod-dust",
-  "mod-dust-spends",
-  "mod-dust-first-coins",
-  "mod-dust-paths",
-  "mod-dust-generation-paths",
-];
-const pirStandIns =
-  settings[network]?.listPir === true
-    ? PIR_IDS.map((id) =>
-        defineModule({
-          id,
-          version: "0.10.0", // as the snapshot recorded it
-          requires: ["blocks"],
-          provides: [],
-          startsMidChain: true,
-          configSchema: CORE_DUST_SPENDS.configSchema, // an empty settings object
-          migrations: [],
-          points: {},
-        }),
-      )
-    : [];
-
 export const modules = [
   MOD_CHAIN,
   MOD_CONTRACTS,
@@ -136,11 +104,12 @@ export const modules = [
   ...(holdings === undefined ? [] : [CONFIDENTIAL_HOLDINGS, HOLDINGS_OZ_CFT, HOLDINGS_REST_API]),
   ...(holdings?.passportStart === undefined ? [] : [HOLDINGS_PASSPORT]),
   ...(holdings?.evmRpcStart === undefined ? [] : [HOLDINGS_EVM_RPC]),
-  ...pirStandIns,
 ];
 
 export default defineConfig({
   // A restored or exported database's revisions (deploy.sh restore, umbradb history export); none on a new database.
+  // A module it names and this file does not enable is skipped: Preprod's names the ten private-sync modules (PIR),
+  // which the host does not run.
   history: `./history/${network}.json`,
   entries: [
     coreEntry({ start: 0, config: core }),
@@ -150,8 +119,7 @@ export default defineConfig({
     CORE_TX_RESULTS.entry({ start: 0, config: {} }),
     CORE_LEDGER_STATE.entry({ start: 0, config: {} }),
     CORE_CONTRACT_STATES.entry({ start: 0, config: {} }),
-    // The host's Preprod database records core-contract-tx-states from genesis; Preview's and Mainnet's do not.
-    ...(network === "preprod" ? [CORE_CONTRACT_TX_STATES.entry({ start: 0, config: {} })] : []),
+    CORE_CONTRACT_TX_STATES.entry({ start: 0, config: {} }),
     CORE_CONTRACT_LOGS.entry({ start: 0, config: {} }),
     CORE_DUST_SPENDS.entry({ start: 0, config: {} }),
     CORE_DUST_GENERATIONS.entry({ start: 0, config: {} }),

@@ -10,12 +10,12 @@ import type { StateSource } from "../../../src/features/mod-contracts/handlers.j
 import { MOD_CONTRACTS, MOD_CONTRACTS_EVENTS } from "../../../src/features/mod-contracts/mod-contracts.js";
 import { routesOf } from "../../../src/features/mod-contracts/routes.js";
 import { EventFields, EventMessage } from "../../../src/features/mod-contracts/schemas.js";
-import { UMBRADB_VERSION } from "../../../src/config/build.js";
 import type { ProcessContext } from "../../../src/modules/declaration.js";
 import type { LogEventType } from "../../../src/ledger/types.js";
 import { DEFAULT_RANGE_BOUNDS, RouteError } from "../../../src/modules/route.js";
 import { BACKENDS } from "../../db/backends.js";
 import { DECODER_CASES } from "./decoder-cases.js";
+import { outputOf } from "../../modules/route-output.js";
 
 /**
  * `mod-contracts`' `getEvents` over `contract_logs.logs` and `contract_logs.unresolved`, on PostgreSQL and PGlite: the
@@ -156,7 +156,7 @@ const { getEvents } = routesOf({ states: {} as StateSource, parametersAt: async 
 
 const context: ProcessContext = {
   items: new Map(),
-  revisions: [{ start: 0n, stop: null, version: UMBRADB_VERSION, settings: {} }],
+  revisions: [{ start: 0n, stop: null, version: "0.10.0", settings: {} }],
   publish: () => undefined,
   provided: () => false,
 };
@@ -176,7 +176,7 @@ describe.each(BACKENDS)("mod-contracts' getEvents on $name", (backend) => {
   /** The answer to `input` read at committed height `at`, as the output schema writes it. */
   const ask = (input: Record<string, unknown>, at = HEAD) =>
     db.read(async (read) => {
-      const answer = await getEvents.handle(getEvents.input.parse(input), { read, height: at, hash: hex(blockHash(at)), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => { throw new Error("the route wrote"); } });
+      const answer = await outputOf(await getEvents.handle(getEvents.input.parse(input), { read, height: at, hash: hex(blockHash(at)), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => { throw new Error("the route wrote"); } }));
       return z.encode(getEvents.output, answer) as unknown as Answer;
     });
   /** Every page of a pass from `input`, following the cursors; `at` gives each page's committed height. */
@@ -209,8 +209,9 @@ describe.each(BACKENDS)("mod-contracts' getEvents on $name", (backend) => {
     // X's sites at (10, 7), (20, 7) and (30, 7); Y's at 15 is not X's. The first page ends at (20, 5), the second at (40, 5).
     expect(pages.map((page) => page.unresolvedSites)).toEqual([1, 2, 0]);
     expect(pages.every((page) => page.height === "50" && page.hash === hex(blockHash(50n)))).toBe(true);
-    // Without a limit, 100 a page.
-    expect((await ask({ address: hex(X) })).events).toHaveLength(100);
+    // Without a limit, 10 a page, and the cursors lead to the rest.
+    expect((await ask({ address: hex(X) })).events).toHaveLength(10);
+    expect((await pass({ address: hex(X) })).flatMap((page) => page.events).map(position)).toEqual(expectedOf().map(position));
     // A contract with no log answers an empty page.
     expect(await ask({ address: hex(hash(0x77)) })).toEqual({ height: "50", hash: hex(blockHash(50n)), events: [], nextCursor: null, unresolvedSites: 0 });
   });
@@ -255,12 +256,12 @@ describe.each(BACKENDS)("mod-contracts' getEvents on $name", (backend) => {
     const two = await pass({ address: hex(X), types: "UnshieldedReceive,Misc", fromHeight: "10", toHeight: 20, limit: 4 });
     expect(two.flatMap((page) => page.events).map(position)).toEqual(expectedOf(10n, 20n, ["Misc", "UnshieldedReceive"]).map(position));
     expect(two.reduce((n, page) => n + page.unresolvedSites, 0)).toBe(2);
-    expect((await pass({ address: hex(X), fromHeight: "21", toHeight: "29" })).flatMap((p) => [p.unresolvedSites])).toEqual([0]);
+    expect((await pass({ address: hex(X), fromHeight: "21", toHeight: "29", limit: 100 })).flatMap((p) => [p.unresolvedSites])).toEqual([0]);
     expect((await ask({ address: hex(X), fromHeight: "30", toHeight: "30" })).events.map(position)).toEqual(expectedOf(30n, 30n).map(position));
   });
 
   it("clamps toHeight to the committed height, and gives an empty page for a fromHeight above it", async () => {
-    const answer = await ask({ address: hex(X), fromHeight: "18", toHeight: "999999" }, 20n);
+    const answer = await ask({ address: hex(X), fromHeight: "18", toHeight: "999999", limit: 100 }, 20n);
     expect(answer.height).toBe("20");
     expect(answer.events.map(position)).toEqual(expectedOf(18n, 20n).map(position));
     expect(await ask({ address: hex(X), fromHeight: "21" }, 20n)).toEqual({ height: "20", hash: hex(blockHash(20n)), events: [], nextCursor: null, unresolvedSites: 0 });

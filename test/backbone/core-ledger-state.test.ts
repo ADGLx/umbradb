@@ -8,6 +8,7 @@ import {
   boundLedger,
   computeBlock,
   CORE_LEDGER_STATE,
+  coreLedgerState,
   itemsOf,
   parentTimeOf,
   retainedStates,
@@ -92,11 +93,20 @@ function treesOf(a: AppliedState): TreeValues {
 /** The root the fake worker gives for the stored state at h − 1 ({@link reading}'s). */
 const STORED_ROOT = Uint8Array.of(0, ...hash(0x30));
 
-/** A fake ledger worker recording what it is asked, and a source answering `root`. */
+/** No block is applied again in a test whose worker holds the state. */
+const noBlockAgain = async (): Promise<BlockContext> => {
+  throw new Error("no block is applied again here");
+};
+
+/** A fake ledger worker recording what it is asked, holding every state asked for, and a source answering `root`. */
 function bound(root: Uint8Array, result: AppliedState = applied(1n), p: ProcessContext = context()) {
   const asked: unknown[] = [];
   const host = {
     lend: () => async () => undefined,
+    async hold(input: unknown, read: unknown) {
+      asked.push({ hold: input, read: read !== undefined });
+      return { stateRoot: STORED_ROOT, loaded: false };
+    },
     async load(input: unknown, read: unknown) {
       asked.push({ load: input, read: read !== undefined });
       return { stateRoot: STORED_ROOT, loaded: false };
@@ -130,7 +140,7 @@ function bound(root: Uint8Array, result: AppliedState = applied(1n), p: ProcessC
     },
   } as unknown as LedgerHost;
   const source = { ledgerStateRoot: async () => root, genesisState: async () => Uint8Array.of(7) };
-  bindCoreLedgerState(p, { ledger: host, source });
+  bindCoreLedgerState(p, { ledger: host, source, blockAgain: noBlockAgain });
   return { p, asked, host };
 }
 
@@ -164,6 +174,8 @@ function reading(
       if (/FROM core_ledger_state\.(nodes|ref_counts|root_counts|unreferenced)/.test(sql)) return [];
       // The contracts deployed below a block, which are read at F (the first v9 block after v8 blocks).
       if (sql.includes("FROM core_ledger_state.contract_deploys")) return (rest.deployed ?? []).map((address) => ({ contract_address: address }));
+      // The three trees at or below a block: no row.
+      if (sql.includes("AS first_free_0")) return [Object.fromEntries([0, 1, 2].flatMap((i) => [[`first_free_${i}`, null], [`root_${i}`, null]]))];
       if (sql.includes("height >= $1")) {
         const [from, to] = params as [bigint, bigint];
         if (rest.keys !== undefined) return rest.keys(from, to);
@@ -240,6 +252,7 @@ describe("core-ledger-state's parts", () => {
         rootsChecked: (predicate) => void (checked = predicate),
         rootMatched: (height) => void told.push(height),
       },
+      blockAgain: noBlockAgain,
     });
     const continuing = (height: bigint, items: Record<string, unknown> = {}) => ({ ...block(height, items), refetch: height === 8n });
     for (const h of [8n, 9n, 10n, 11n]) await applyBlock(p, continuing(h), reading([{ ms: 1n }]));
@@ -263,7 +276,7 @@ describe("core-ledger-state's parts", () => {
   it("fails with the node's error when the node's root cannot be read", async () => {
     const p = context();
     const { host } = bound(Uint8Array.of(1));
-    bindCoreLedgerState(p, { ledger: host, source: { ledgerStateRoot: async () => Promise.reject(new Error("node down")), genesisState: async () => Uint8Array.of(7) } });
+    bindCoreLedgerState(p, { ledger: host, source: { ledgerStateRoot: async () => Promise.reject(new Error("node down")), genesisState: async () => Uint8Array.of(7) }, blockAgain: noBlockAgain });
     void STORED_ROOT;
     await expect(applyBlock(p, block(1n), reading([{ ms: 1n }]))).rejects.toThrow("node down");
     // At block 0 the outcomes a rule gives (none) are passed as they are.
@@ -372,7 +385,7 @@ describe("core-ledger-state's parts", () => {
     const { p, asked } = bound(applied(3n).stateRoot, applied(3n));
     const read = reading([{ ms: 1n }]);
     await applyBlock(p, block(3n), read);
-    expect(asked[0]).toEqual({ load: { ledger: "v9", height: 2n, hash: hash(3), stateKey: hash(0x30) }, read: true });
+    expect(asked[0]).toEqual({ hold: { ledger: "v9", height: 2n, hash: hash(3), stateKey: hash(0x30) }, read: true });
     expect(read.queries[0]).toEqual([2n]);
     // A stored state whose root is not what the worker loads, and a height with no stored state, fail the block.
     const { p: q } = bound(applied(3n).stateRoot, applied(3n));
@@ -381,10 +394,10 @@ describe("core-ledger-state's parts", () => {
     );
     await expect(applyBlock(q, block(3n), reading([{ ms: 1n }], { state: null }))).rejects.toThrow(/holds no state after block 2$/);
     await expect(applyBlock(q, block(3n), reading([{ ms: 1n }], { state: { state_key: "no" } }))).rejects.toThrow(TypeError);
-    // A negative control's rule: no load asked.
+    // A negative control's rule: nothing asked of the worker's state.
     const { p: r, asked: none } = bound(applied(3n).stateRoot, applied(3n));
     await applyBlock(r, block(3n), reading([{ ms: 1n }]), { loadParent: false });
-    expect(none.some((call) => "load" in (call as object))).toBe(false);
+    expect(none.some((call) => "hold" in (call as object) || "load" in (call as object))).toBe(false);
   });
 
   it("gives the apply the block's ledger and the keys of the states leaving the window, refusing a missing one", async () => {
@@ -393,7 +406,8 @@ describe("core-ledger-state's parts", () => {
     const { asked } = bound(applied(10n).stateRoot, applied(10n), p);
     const read = reading([{ ms: 1n }]);
     await applyBlock(p, block(10n, { "ledger-version": "v9" }), read, { ledgerOf: (b, parent) => (b.height === 10n ? parent : "v8") });
-    expect(read.queries.find((q) => q.length === 2)).toEqual([7n, 10n]);
+    // Read with the others the block before kept stored whole: those since the last reset height, 0.
+    expect(read.queries.find((q) => q.length === 2)).toEqual([0n, 10n]);
     expect(asked[1]).toMatchObject({ apply: { ledger: "v9", release: [hash(0x37), hash(0x38), hash(0x39)], contracts: [] } });
     // With a constant window of 2, block 11 of the same history releases nothing new below 10 … and block 5 releases 2.
     const { p: q, asked: told } = bound(applied(5n).stateRoot, applied(5n), context(config([0, 2])));
@@ -660,10 +674,16 @@ describe("the reclamation at on-settle", () => {
   }
   const refusal = () => new EvictionRefused("still held by a live object");
   const run3 = { first: 3n, last: 3n } as const;
+  /** Block 3's `on-compute` and `on-db-write`, before its settle. */
+  async function computed(p: ProcessContext): Promise<void> {
+    const { points } = coreLedgerState({ nodeForms: false });
+    await points["on-compute"]?.(p, block(3n), reading([{ ms: 1n }]) as never, { put: () => undefined });
+    await points["on-db-write"]?.(p, block(3n), sweeping() as never, NO_TOPICS);
+  }
 
   it("computes the run the blocks handed over, evicts what it deletes, then writes the net change; the record is dropped", async () => {
     const { p, asked, evictions, restarts } = refusing(null);
-    await computeBlock(p, block(3n), reading([{ ms: 1n }]));
+    await computed(p);
     const w = sweeping();
     const outcome = await settleRun(p, run3, w);
     expect(outcome.evict).toEqual([hash(0x77)]);
@@ -671,36 +691,36 @@ describe("the reclamation at on-settle", () => {
     expect(restarts()).toBe(0);
     // The queue's delete, then the row's: the net write after the eviction.
     expect(w.statements).toEqual(["DELETE FROM core_ledger_state.unreferenced", "DELETE FROM core_ledger_state.nodes"]);
-    expect(asked.map((call) => Object.keys(call as object)[0])).toEqual(["load", "apply", "evict"]);
+    expect(asked.map((call) => Object.keys(call as object)[0])).toEqual(["hold", "apply", "evict"]);
     // The record went with the settle: a second one finds no block handed over.
     await expect(settleRun(p, run3, sweeping())).rejects.toThrow(/the run 3 to 3: core-ledger-state's on-compute handed over no block/);
   });
 
   it("ends the worker thread and goes on when the package refuses after the worker freed what it can: the eviction sent once, the block not applied again, the net write made", async () => {
     const { p, asked, evictions, restarts } = refusing(refusal(), refusal());
-    await computeBlock(p, block(3n), reading([{ ms: 1n }]));
+    await computed(p);
     const w = sweeping();
     await settleRun(p, run3, w);
     expect(restarts()).toBe(1);
     expect(evictions).toEqual([[hash(0x77)]]);
-    expect(asked.map((call) => Object.keys(call as object)[0])).toEqual(["load", "apply", "evict", "restart"]);
+    expect(asked.map((call) => Object.keys(call as object)[0])).toEqual(["hold", "apply", "evict", "restart"]);
     expect(w.statements).toEqual(["DELETE FROM core_ledger_state.unreferenced", "DELETE FROM core_ledger_state.nodes"]);
   });
 
   it("throws the refusal with the restart turned off, any other error at once, writing nothing; a run that deletes nothing evicts nothing", async () => {
     const off = refusing(refusal());
-    await computeBlock(off.p, block(3n), reading([{ ms: 1n }]));
+    await computed(off.p);
     const offWrites = sweeping();
     await expect(settleRun(off.p, run3, offWrites, { restartOnRefusedEviction: false })).rejects.toThrow(/still held/);
     expect(off.restarts()).toBe(0);
     expect(offWrites.statements).toEqual([]);
     const other = refusing(new Error("the database went away"));
-    await computeBlock(other.p, block(3n), reading([{ ms: 1n }]));
+    await computed(other.p);
     await expect(settleRun(other.p, run3, sweeping())).rejects.toThrow(/the database went away/);
     expect(other.restarts()).toBe(0);
     // No eviction, no restart: a run whose tables hold nothing to delete.
     const none = refusing(refusal());
-    await computeBlock(none.p, block(3n), reading([{ ms: 1n }]));
+    await computed(none.p);
     const noneWrites = { ...reading([{ ms: 1n }]), statements: [] as string[], async execute() { return 0; } };
     const outcome = await settleRun(none.p, run3, noneWrites);
     expect(outcome.evict).toEqual([]);
@@ -710,12 +730,12 @@ describe("the reclamation at on-settle", () => {
 
   it("refuses a run its record does not cover, and drops the record; a block made again is handed over to a new record", async () => {
     const { p } = refusing(null);
-    await computeBlock(p, block(3n), reading([{ ms: 1n }]));
+    await computed(p);
     await expect(settleRun(p, { first: 3n, last: 4n }, sweeping())).rejects.toThrow(/the run 3 to 4: core-ledger-state's on-compute handed over the blocks 3 to 3/);
     await expect(settleRun(p, run3, sweeping())).rejects.toThrow(/handed over no block/);
     // Handed over twice (its on-compute ran again after a failure): the record holds it once.
-    await computeBlock(p, block(3n), reading([{ ms: 1n }]));
-    await computeBlock(p, block(3n), reading([{ ms: 1n }]));
+    await computed(p);
+    await computed(p);
     await expect(settleRun(p, run3, sweeping())).resolves.toMatchObject({ evict: [hash(0x77)] });
   });
 
@@ -763,7 +783,7 @@ describe("the reclamation at on-settle", () => {
     };
     // refcountWriter alone: the node statement runs on the block's handle.
     const { p } = evicting();
-    await computeBlock(p, block(3n), reading([{ ms: 1n }]));
+    await computed(p);
     const w = handle();
     const counted: string[] = [];
     await settleRun(p, run3, w, { refcountWriter: seam(counted) });
@@ -772,7 +792,7 @@ describe("the reclamation at on-settle", () => {
 
     // Both: the node statement through nodeWriter, the others through refcountWriter.
     const { p: q } = evicting();
-    await computeBlock(q, block(3n), reading([{ ms: 1n }]));
+    await computed(q);
     const nodes: string[] = [];
     const others: string[] = [];
     await settleRun(q, run3, handle(), { refcountWriter: seam(others), nodeWriter: seam(nodes) });
@@ -783,7 +803,7 @@ describe("the reclamation at on-settle", () => {
   it("drops the record when a block's hand-over fails", async () => {
     const twice = applied(3n, { batch: { inserts: [{ key: hash(0x51), data: Uint8Array.of(1), children: Uint8Array.of(0) }, { key: hash(0x51), data: Uint8Array.of(1), children: Uint8Array.of(0) }], rootCounts: [] } });
     const { p } = bound(twice.stateRoot, twice);
-    await expect(computeBlock(p, block(3n), reading([{ ms: 1n }]))).rejects.toThrow(/block 3: the block writes 0x51.* twice/);
+    await expect(computeBlock(p, block(3n), reading([{ ms: 1n }]), { nodeForms: false })).rejects.toThrow(/block 3: the block writes 0x51.* twice/);
     await expect(settleRun(p, run3, sweeping())).rejects.toThrow(/handed over no block/);
   });
 });

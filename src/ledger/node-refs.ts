@@ -17,6 +17,13 @@
  * {@link childRefOffsets} gives where those keys are in the list, so that a reader can make each key into what it keeps
  * from the list's own bytes, copying no key. Most of a list is embedded payload (1.9 KB and 2.2 references a node on
  * Preprod at height 261,843), so only the keys' bytes need be read, never the whole list.
+ *
+ * **A node's stored form.** The ledger decides from a node's size alone whether its parent embeds it or references it
+ * (`midnight-ledger` `storage-core/src/storable.rs` `child_from`): a node of at most {@link EMBEDDED_NODE_BYTES} is
+ * embedded, a larger one is a row of its own. {@link childListForm} reads the sizes with the keys, and
+ * {@link nodeSizeOf} gives a stored node's. The package can write another form, a small node referenced, for one it
+ * loaded by its key; the stored nodes would then depend on what a process had loaded, so the block that writes one is
+ * refused (`../backbone/core-ledger-state/run-reclaim.ts`).
  */
 
 /** A reader over a child list's bytes; every refusal names what was read. */
@@ -155,17 +162,49 @@ export function childRefKeys(children: Uint8Array): Uint8Array[] {
 /** The length of a node key, in bytes. */
 const KEY_LENGTH = 32;
 
-/** The offsets of the by-reference keys of one list, through embedded children, added to `offsets` in the list's order. */
-function readRefOffsets(reader: ChildReader, offsets: number[]): void {
+/** The size up to which the ledger embeds a node in its parent (its `SMALL_OBJECT_LIMIT`; see the module comment). */
+export const EMBEDDED_NODE_BYTES = 1_024;
+
+/** What {@link childListForm} reads of a child list. */
+export interface ChildListForm {
+  /** Where the by-reference keys are, as {@link childRefOffsets} gives them. */
+  readonly offsets: number[];
+  /** The bytes of its children, the list's own length left out: a node's size is 2, its payload's bytes and these. */
+  readonly childBytes: number;
+  /** The size of the largest node it embeds, at any depth; 0 when it embeds none. */
+  readonly largestEmbedded: number;
+}
+
+/** Reads one list: the offsets of its by-reference keys are added to `offsets`, the rest is given. */
+function readForm(reader: ChildReader, offsets: number[]): { childBytes: number; largestEmbedded: number } {
   const count = reader.length();
+  const from = reader.pass(0);
+  let largestEmbedded = 0;
   for (let i = 0; i < count; i++) {
     const discriminant = reader.byte();
     if (discriminant === 0) offsets.push(reader.pass(KEY_LENGTH));
     else if (discriminant === 1) {
-      reader.pass(reader.length());
-      readRefOffsets(reader, offsets);
+      const payload = reader.length();
+      reader.pass(payload);
+      const own = readForm(reader, offsets);
+      largestEmbedded = Math.max(largestEmbedded, own.largestEmbedded, nodeSizeOf(payload, own.childBytes));
     } else throw reader.refuseHere(`a child of kind ${discriminant}`);
   }
+  return { childBytes: reader.pass(0) - from, largestEmbedded };
+}
+
+/** A serialized child list's by-reference keys and sizes (see the module comment). Refuses what {@link readChildList} refuses. */
+export function childListForm(children: Uint8Array): ChildListForm {
+  const reader = new ChildReader(children);
+  const offsets: number[] = [];
+  const { childBytes, largestEmbedded } = readForm(reader, offsets);
+  if (!reader.done) throw reader.refuseHere("bytes are left after it");
+  return { offsets, childBytes, largestEmbedded };
+}
+
+/** The size of the node of a payload of `payload` bytes and a child list of `childBytes` ({@link ChildListForm}). */
+export function nodeSizeOf(payload: number, childBytes: number): number {
+  return 2 + payload + childBytes;
 }
 
 /**
@@ -174,9 +213,5 @@ function readRefOffsets(reader: ChildReader, offsets: number[]): void {
  * {@link readChildList} refuses.
  */
 export function childRefOffsets(children: Uint8Array): number[] {
-  const reader = new ChildReader(children);
-  const offsets: number[] = [];
-  readRefOffsets(reader, offsets);
-  if (!reader.done) throw reader.refuseHere("bytes are left after it");
-  return offsets;
+  return childListForm(children).offsets;
 }

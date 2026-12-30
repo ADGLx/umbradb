@@ -15,9 +15,10 @@ import { z } from "zod";
 import { hashHex } from "../../config/core-settings.js";
 import { decodeUnshieldedAddress } from "../../helpers/bech32m.js";
 import { uintText } from "../../helpers/bigint-text.js";
+import { DEFAULT_LIST_LIMIT } from "../../modules/route.js";
 
 /** A page of outputs: `DEFAULT_LIMIT` unless the request's `limit` says, and never more than `MAX_LIMIT`. */
-export const DEFAULT_LIMIT = 100;
+export const DEFAULT_LIMIT = DEFAULT_LIST_LIMIT;
 export const MAX_LIMIT = 1_000;
 /** The most changes one message of the topic carries; an address with more in a block gets a message without rows. */
 export const MAX_MESSAGE_CHANGES = 256;
@@ -50,7 +51,7 @@ const height = () => uintText(64);
 const value = () => uintText(128);
 const count = () => z.int().min(0);
 const cursor = () => z.string().regex(/^[A-Za-z0-9_-]{1,2048}$/, { error: "expected a cursor this route gave" });
-const limit = () => z.int().min(1).max(MAX_LIMIT);
+const limit = () => z.int().min(1).max(MAX_LIMIT).describe(`rows a page, 1 to ${MAX_LIMIT}; ${DEFAULT_LIMIT} when absent`);
 
 /** `getOutputs`' input on the network of `prefix`: the address, and a page's `limit` and `cursor`. */
 export const outputsRequest = (prefix: string) =>

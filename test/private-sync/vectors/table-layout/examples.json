@@ -87,7 +87,7 @@
         "chunk": 38000,
         "position": 700123,
         "expect": {
-          "tables": 1, "rows": 12288, "cols": 16384,
+          "tables": 1, "rows": 10240, "cols": 16384,
           "group": 2734, "offset": 219, "bytes": [7008, 7039],
           "unit": 0, "row": 2734, "blocks": [0, 1]
         }

@@ -189,7 +189,8 @@ const ANSWERS_WITHOUT_THE_SETTING: Readonly<Record<string, string>> = {
 };
 
 /** The answer headers a page may read: `Access-Control-Expose-Headers`' value. */
-const EXPOSED = "Accept-Ranges, Allow, Content-Range, ETag, Retry-After, X-Umbra-Config-Hash, X-Umbra-Hash, X-Umbra-Height, X-Umbra-Version, X-Umbra-View";
+const EXPOSED =
+  "Accept-Ranges, Allow, Content-Range, ETag, Retry-After, X-Umbra-Block-Hash, X-Umbra-Block-Height, X-Umbra-Block-Version, X-Umbra-Config-Hash, X-Umbra-Hash, X-Umbra-Height, X-Umbra-State-Hash, X-Umbra-State-Height, X-Umbra-State-Version, X-Umbra-Version, X-Umbra-View";
 
 /** The headers an answer to a request from an allowed origin gains, `allowOrigin` the origin or `*`. */
 const allowedHeaders = (allowOrigin: string): string[] => [`Access-Control-Allow-Origin: ${allowOrigin}`, `Access-Control-Expose-Headers: ${EXPOSED}`];

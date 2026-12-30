@@ -1,6 +1,7 @@
 // Against a caught-up full profile only. Do not print addresses, inputs or outputs.
 import assert from "node:assert/strict";
-import { ContractState, LedgerParameters, ZswapChainState } from "../../vendor/ledger/v9/pkg/midnight_ledger_wasm_v9_fs.js";
+import { worldSlots } from "./base-v10.ts";
+import { LedgerParameters, ZswapChainState } from "../../vendor/ledger/v9/pkg/midnight_ledger_wasm_v9_fs.js";
 import { encodeUnshieldedAddress, unshieldedAddressPrefix } from "../../dist/helpers/bech32m.js";
 import { constructionReader } from "../chain-client/construction.mjs";
 import { waitForConfirmation } from "../chain-client/confirmation.mjs";
@@ -18,7 +19,7 @@ async function get(path) {
 }
 const head = await get("/chain/head");
 const height = head.height;
-const statePath = "/contracts/state?address="+address+"&height="+height;
+const statePath = "/contracts/state?format=json&address="+address+"&height="+height;
 const query = 'query($address:HexEncoded!,$offset:BlockOffset){ block(offset:$offset){hash height ledgerParameters protocolVersion} contractAction(address:$address){state zswapState transaction{block{height hash protocolVersion}}}}';
 const remote = await fetch(gateway,{method:"POST",headers:{"content-type":"application/json"},
   body:JSON.stringify({query,variables:{address:address.slice(2),offset:{hash:head.hash.slice(2)}}}),signal:AbortSignal.timeout(15000)});
@@ -35,7 +36,7 @@ const bundle = await build(address,height);
 assert.ok(bundle.zswap==="0x"+action.zswapState,"Zswap mismatch");
 LedgerParameters.deserialize(bytes(bundle.parameters));
 ZswapChainState.deserialize(bytes(bundle.zswap));
-const slots = ContractState.deserialize(bytes(bundle.state)).data.state.asArray();
+const slots = worldSlots(bytes(bundle.state));
 const key = slots[1].asMap().keys()[0];
 const id = "0x"+Buffer.from(key.value[0]).toString("hex").padEnd(64,"0");
 const record = "/dominion/record?height="+height+"&kind=account&id="+id;

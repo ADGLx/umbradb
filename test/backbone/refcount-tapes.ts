@@ -168,12 +168,13 @@ export async function replayRefcountTape(found: FoundTape, backend: ProcessBacke
   const last = options.last ?? BigInt(found.tape.to);
   const record = workerRecord();
   const sampler = new Sampler(new Set(sampledHeights(name, last)), record);
-  // The checking option on: every value taken from the block before kept in memory is also read and compared.
+  // The checking option on: every value taken from the block before kept in memory is also read and compared. No state
+  // is kept but the retention window's, as in the step the tables are compared with.
   const core = [
     CORE_CHAIN_EVENTS,
     CORE_BLOCK_PARSED,
     CORE_TX_RESULTS,
-    coreLedgerState({ checkKept: true, ...options.core?.(record) }),
+    coreLedgerState({ checkKept: true, resumeFrom: (height) => height, ...options.core?.(record) }),
     CORE_CONTRACT_STATES,
   ];
   await backend.start();

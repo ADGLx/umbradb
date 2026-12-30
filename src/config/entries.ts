@@ -92,6 +92,17 @@ export type CoreSettings = {
   /** A whole number from 1 to 2,147,483,647 (`./core-settings.ts`). */
   readonly apiReadTimeoutMs?: number;
   /**
+   * How long a route may take to finish its answer once its read ended, in milliseconds: a whole number from 1 to
+   * 2,147,483,647 (20,000). Past it the answer is 504 `query-timeout`.
+   */
+  readonly apiFinishTimeoutMs?: number;
+  /**
+   * How long the module API holds a request for exactly the next height, in milliseconds, until that height is served,
+   * on the routes that wait for it (private sync's): a whole number from 0 to 20,000 (10,000; 0 holds none, and such a
+   * request is refused at once).
+   */
+  readonly apiNextHeightWaitMs?: number;
+  /**
    * The most heights one answer of a route that serves a range of heights covers: a whole number of at least 1
    * (1,000). Every route handler gets it in its context (`range.heights`).
    */
@@ -124,6 +135,11 @@ export type CoreSettings = {
    * equals the tables given tables undamaged when the process started and written by this process only.
    */
   readonly reclamationCache?: { readonly keys?: number; readonly verify?: boolean };
+  /**
+   * The bytes of stored ledger nodes the ledger worker keeps in memory at most (201,326,592, which is 192 MiB; 0 for no
+   * cache). Less memory costs more reads of the database.
+   */
+  readonly ledgerNodeCacheBytes?: number;
 };
 
 /** Any entry's `config`, as the configuration holds it. */

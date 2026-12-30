@@ -31,32 +31,34 @@
 //!   device.
 //!
 //! **Answers at earlier heights.** `prepareBlock` gives the cells each run replaced; `serveBlocks` registers each block
-//! it replaced as a past block, by handle: its masks, and its cells and compiled state as they were served.
-//! `storePast` writes its state to a file under a label (patch 0005's stored form) and keeps only that state in
-//! memory, `unloadPast` lets it go (the next answer reads the file and keeps the state read in memory, which
-//! `pastInfo` reports as loaded), `loadPast` reads one back, `releasePast` frees it.
+//! it replaced as a past block, by handle: its masks, and its compiled state as it was served (not its cells).
+//! `letGoPast` lets the state go from memory, `pastInfo` says whether it is there, `releasePast` frees the block.
 //! `respondPast` answers a call as a table was at an earlier height: the blocks it served then, the cells written
 //! since with their values then, and for each block that changed since, the past block valid then. It takes the
-//! table's served blocks, the past blocks' states and an open handle on each file it reads when it is called, so an
-//! answer that started is finished whatever is released or removed meanwhile. It answers on the CPU, on rayon's pool,
-//! whatever backend answers the table's calls: a table keeps every served block's cells and compiled state on the host.
-//! The add-on knows nothing of heights, windows or files' names: the caller says all of them.
+//! table's served blocks and the past blocks' states when it is called, so an answer that started is finished whatever
+//! is let go or released meanwhile. A state that was let go is made again from those cells, once for the answers that
+//! need it meanwhile, on a thread of its own at the build pool's priority, and stays in memory after. At most
+//! `pools().past.most` calls make states at a time in the process: a call past that is refused at once with
+//! `[past-busy]`, after its requests are checked. No worker of rayon's pool makes a state or waits for one. It answers
+//! on the CPU, whatever backend answers the table's calls: a table keeps every served block's cells and compiled state
+//! on the host.
+//! The add-on knows nothing of heights or windows: the caller says all of them.
 //!
 //! Every change of what a table's answers see raises its generation: `respond`, `masks` and `publishedMasks` say the
 //! generation they were made or read at, and `compileBlock` and `serveBlocks` the one they made, so that a caller
 //! pairs an answer with the masks that decode it.
 //!
 //! An error's message starts with its kind in brackets: `[refused]` (a request the scheme refuses: nothing was
-//! answered), `[busy]` (too many answers in flight: nothing was answered, call again later), `[invalid]` (a use the
-//! table does not allow, a released handle), `[failed]` (the code failed) or `[unavailable]` (no answer backend of
+//! answered), `[busy]` (too many answers in flight: nothing was answered, call again later), `[past-busy]` (too many
+//! calls making the states of earlier heights: likewise), `[invalid]` (a use the table does not allow, a released
+//! handle), `[failed]` (the code failed) or `[unavailable]` (no answer backend of
 //! the setting can serve). Every call catches a panic and reports it as `[failed]` instead of ending the process.
 
 use ipir_sp_client::profile;
 use ipir_sp_core::pools::{self, Pool, PoolStatus, Witness};
 use ipir_sp_core::probe::Testing;
 use ipir_sp_core::{
-    Backends, CellBefore, Error as CoreError, PastBlock, PastCall, Run, Settings, Table,
-    BLOCK_MASKS_BYTES,
+    Backends, CellBefore, Error as CoreError, PastBlock, Run, Settings, Table, BLOCK_MASKS_BYTES,
 };
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
@@ -70,7 +72,7 @@ mod hold;
 
 /// The add-on's interface version: the TypeScript layer refuses an add-on of another version. Raised with every change
 /// of the exports or of what they do.
-const ABI: u32 = 8;
+const ABI: u32 = 10;
 
 /// Run when the add-on is loaded, before it queues any work: reads the main pool's size and its threads' priority while
 /// the pool is idle, so that `pools()` never waits for the pool's threads, and makes, on the JavaScript thread, the
@@ -1537,7 +1539,7 @@ fn past(handle: u32) -> Result<Arc<PastBlock>> {
 /// A block a serve replaced, registered as a past block.
 #[napi(object)]
 pub struct Past {
-    /// The handle `storePast`, `loadPast`, `unloadPast`, `releasePast` and `respondPast` take.
+    /// The handle `letGoPast`, `pastInfo`, `releasePast` and `respondPast` take.
     pub handle: u32,
     /// The block's index in its table.
     pub block: u32,
@@ -1561,14 +1563,18 @@ fn register_past(block: PastBlock) -> Past {
 pub struct PastInfo {
     pub block: u32,
     pub rows: u32,
-    /// Its cells and compiled state are in memory (not stored yet).
-    pub whole: bool,
     /// Its compiled state is in memory.
     pub loaded: bool,
-    /// It has a file: stored, or loaded from one.
-    pub stored: bool,
-    /// Bytes it holds in memory.
+    /// Its compiled state is being made again.
+    pub making: bool,
+    /// Bytes of its compiled state, while it is in memory.
     pub bytes: f64,
+    /// Times its state was made again for answers: the answers that need it at once share one making.
+    pub made: u32,
+    /// How long that took, all of them together.
+    pub made_ms: f64,
+    /// Times making it failed.
+    pub failed: u32,
 }
 
 /// The past block under `handle`, or null when there is none.
@@ -1579,10 +1585,12 @@ pub fn past_info(handle: u32) -> Option<PastInfo> {
     Some(PastInfo {
         block: info.index as u32,
         rows: info.rows as u32,
-        whole: info.whole,
         loaded: info.loaded,
-        stored: info.stored,
+        making: info.making,
         bytes: info.bytes as f64,
+        made: info.made as u32,
+        made_ms: ms(info.made_in),
+        failed: info.failed as u32,
     })
 }
 
@@ -1592,83 +1600,17 @@ pub fn past_count() -> u32 {
     past_blocks().len() as u32
 }
 
-/// Frees a past block; an answer that took its state keeps it until it ends. False if there was none. Its file, if
-/// any, is the caller's to remove.
+/// Frees a past block; an answer that took its state, or waits for it, is finished with it. False if there was none.
 #[napi]
 pub fn release_past(handle: u32) -> bool {
     past_blocks().remove(&handle).is_some()
 }
 
-/// Lets a stored past block's state go from memory; the next answer reads its file and keeps the state read in memory.
-/// Refused (`[invalid]`) for a block never stored. Returns whether anything was let go.
+/// Lets a past block's state go from memory; the next answer that needs it makes it again and leaves it in memory.
+/// Returns whether it was there.
 #[napi]
-pub fn unload_past(handle: u32) -> Result<bool> {
-    let past = past(handle)?;
-    guarded("unload", || past.unload())
-}
-
-/// What a store or a load moved.
-#[napi(object)]
-pub struct PastFile {
-    /// Bytes written or read.
-    pub bytes: f64,
-    pub ms: f64,
-}
-
-/// Runs a past block's file work on the main pool and settles its promise from there.
-fn past_file_work<'env>(
-    env: &'env Env,
-    what: &'static str,
-    work: impl FnOnce() -> std::result::Result<usize, CoreError> + Send + 'static,
-) -> Result<Object<'env>> {
-    let (deferred, promise) = env.create_deferred::<PastFile, Resolver<PastFile>>()?;
-    rayon::spawn(move || {
-        let started = Instant::now();
-        match guarded(what, work) {
-            Ok(bytes) => {
-                let ms = ms(started.elapsed());
-                deferred.resolve(Box::new(move |_env| {
-                    Ok(PastFile {
-                        bytes: bytes as f64,
-                        ms,
-                    })
-                }))
-            }
-            Err(error) => deferred.reject(error),
-        }
-    });
-    Ok(promise)
-}
-
-/// Writes a past block's compiled state to `path` (created or replaced) under `label` (not empty), off the JavaScript
-/// thread, and keeps only that state in memory, its cells let go. An answer meanwhile uses the block as it is.
-#[napi(ts_return_type = "Promise<PastFile>")]
-pub fn store_past<'env>(
-    env: &'env Env,
-    handle: u32,
-    path: String,
-    label: String,
-) -> Result<Object<'env>> {
-    let past = past(handle)?;
-    past_file_work(env, "store", move || {
-        past.store(std::path::Path::new(&path), label.as_bytes())
-    })
-}
-
-/// Reads a state stored under `label` from `path` into a past block, off the JavaScript thread: refused (`[invalid]`)
-/// when it is not this block's (another row count or setup, another label, cut short or damaged), failed when the file
-/// cannot be read.
-#[napi(ts_return_type = "Promise<PastFile>")]
-pub fn load_past<'env>(
-    env: &'env Env,
-    handle: u32,
-    path: String,
-    label: String,
-) -> Result<Object<'env>> {
-    let past = past(handle)?;
-    past_file_work(env, "load", move || {
-        past.load(std::path::Path::new(&path), label.as_bytes())
-    })
+pub fn let_go_past(handle: u32) -> Result<bool> {
+    Ok(past(handle)?.let_go())
 }
 
 /// What an answer at an earlier height answers with, beside the call.
@@ -1687,9 +1629,12 @@ pub struct PastAnswer {
 
 /// Answers a call as the table was at an earlier height (`ipir_sp_core::Table::respond_past`): 1 to 32 requests laid
 /// end to end, refused as `respond` refuses them; counted in the answers in flight as `respond` is. The table's served
-/// blocks, the past blocks' states (a file opened, for one unloaded) and the cells are taken on the calling thread; the
-/// answer runs on rayon's pool, on the CPU, whatever backend answers the table's calls (never on a thread for device
-/// calls), and settles the promise from there. Its answers name the CPU, with no placement and no device time.
+/// blocks, the past blocks with their states in memory and the cells are taken on the calling thread. On rayon's pool the
+/// requests are checked, then a state not in memory starts being made again, or the making under way is joined; the
+/// call is refused (`[past-busy]`) when it must start one and as many calls make states as the process takes. Once its
+/// states are made, the answer runs on rayon's pool, on the CPU, whatever backend answers the table's calls (never on a
+/// thread for device calls), and settles the promise from there. Its answers name the CPU, with no placement and no
+/// device time.
 #[napi(ts_return_type = "Promise<Answers>")]
 pub fn respond_past<'env>(
     env: &'env Env,
@@ -1718,28 +1663,16 @@ pub fn respond_past<'env>(
     let states = past_answer
         .states
         .iter()
-        .map(|&h| past(h).and_then(|p| guarded("answer", || p.take())))
+        .map(|&h| past(h))
         .collect::<Result<Vec<_>>>()?;
     let ticket = InFlight::take()?;
-    let call = call.to_vec();
-    let snapshot = table.snapshot();
     let blocks = past_answer.blocks as usize;
+    let taken = table.take_past(table.snapshot(), blocks, &states, changes);
+    let call = call.to_vec();
     let (deferred, promise) = env.create_deferred::<Answers, Resolver<Answers>>()?;
-    rayon::spawn(move || {
-        let result = guarded("answer", || {
-            hold::point(hold::Work::Answers);
-            table.respond_past(
-                &snapshot,
-                &call,
-                PastCall {
-                    blocks,
-                    states,
-                    changes,
-                },
-            )
-        });
+    let settle = move |result: Result<ipir_sp_core::Answers>| {
+        // Counted out before the promise settles, so that a call made when it settles finds the room.
         drop(ticket);
-        drop((table, snapshot, call));
         match result {
             Ok(output) => deferred.resolve(Box::new(move |_env| {
                 Ok(Answers {
@@ -1753,6 +1686,24 @@ pub fn respond_past<'env>(
                 })
             })),
             Err(error) => deferred.reject(error),
+        }
+    };
+    rayon::spawn(move || {
+        let started = guarded("answer", || {
+            hold::point(hold::Work::Answers);
+            table.start_past(&call, taken)
+        });
+        match started {
+            // From this thread when its states are in memory, else from the one that made the last of them, which is no
+            // worker of a pool: the answer runs on rayon's own pool either way.
+            Ok(started) => started.when_made(move |started| {
+                rayon::spawn(move || {
+                    let result = guarded("answer", || table.answer_past(&call, started));
+                    drop((table, call));
+                    settle(result);
+                });
+            }),
+            Err(error) => settle(Err(error)),
         }
     });
     Ok(promise)
@@ -1904,13 +1855,23 @@ pub struct PoolInfo {
     pub waiting: u32,
 }
 
-/// The two pools.
+/// The calls that make the states of earlier heights again.
+#[napi(object)]
+pub struct PastPlaces {
+    /// The most at a time in the process: one for each processor it is given, and never more than 4.
+    pub most: u32,
+    /// Those that make states now.
+    pub taken: u32,
+}
+
+/// The two pools, and the places of the calls that make the states of earlier heights again.
 #[napi(object)]
 pub struct Pools {
     /// rayon's global pool: answers, a block's compile, a build sent there.
     pub main: PoolInfo,
     /// The pool of full builds.
     pub build: PoolInfo,
+    pub past: PastPlaces,
 }
 
 fn pool_info(status: PoolStatus) -> PoolInfo {
@@ -1932,6 +1893,10 @@ pub fn pools() -> Result<Pools> {
     Ok(Pools {
         main: pool_info(main),
         build: pool_info(build),
+        past: PastPlaces {
+            most: ipir_sp_core::past_places() as u32,
+            taken: ipir_sp_core::past_places_taken() as u32,
+        },
     })
 }
 
@@ -1970,6 +1935,8 @@ pub struct TestHold {
     pub builds: Option<String>,
     /// The probe of the answer backends.
     pub probe: Option<String>,
+    /// The making of an earlier height's state (`panic` fails it).
+    pub past_states: Option<String>,
 }
 
 /// For tests only: makes pool work wait at its hold point (after what it took at its call, before it compiles or
@@ -1977,11 +1944,15 @@ pub struct TestHold {
 #[doc(hidden)]
 #[napi]
 pub fn test_hold(options: TestHold) -> Result<()> {
+    if options.past_states.is_some() {
+        ipir_sp_core::before_making_past(|| hold::point(hold::Work::PastStates));
+    }
     for (work, mode) in [
         (hold::Work::Answers, options.answers),
         (hold::Work::BlockJobs, options.block_jobs),
         (hold::Work::Builds, options.builds),
         (hold::Work::Probe, options.probe),
+        (hold::Work::PastStates, options.past_states),
     ] {
         if let Some(mode) = mode {
             let mode = hold::Mode::from_name(&mode)
@@ -2008,6 +1979,8 @@ pub struct TestHolds {
     pub builds_waiting: u32,
     /// The probe waiting at its hold point.
     pub probe_waiting: u32,
+    /// The makings of earlier heights' states waiting at their hold point.
+    pub past_states_waiting: u32,
 }
 
 /// For tests only: the pool work waiting at its hold point, and the block work ended.
@@ -2018,6 +1991,7 @@ pub fn test_holds() -> TestHolds {
     let (block_jobs_waiting, block_jobs_done) = hold::counts(hold::Work::BlockJobs);
     let (builds_waiting, _) = hold::counts(hold::Work::Builds);
     let (probe_waiting, _) = hold::counts(hold::Work::Probe);
+    let (past_states_waiting, _) = hold::counts(hold::Work::PastStates);
     TestHolds {
         answers_in_flight: ANSWERS_IN_FLIGHT.load(Ordering::SeqCst) as u32,
         answers_waiting: answers_waiting as u32,
@@ -2025,6 +1999,7 @@ pub fn test_holds() -> TestHolds {
         block_jobs_done: block_jobs_done as f64,
         builds_waiting: builds_waiting as u32,
         probe_waiting: probe_waiting as u32,
+        past_states_waiting: past_states_waiting as u32,
     }
 }
 

@@ -12,7 +12,7 @@ import {
   type RecordSource,
   type SourcePiece,
 } from "../../src/private-sync/tables/follow/index.js";
-import { IPIR_SP_1, NAMED_TABLES, NULLIFIER_RECORD, planBuild, recordGeometry, recordsPerBlock, requestBytes } from "../../src/private-sync/tables/index.js";
+import { allocationFor, IPIR_SP_1, NAMED_TABLES, NULLIFIER_RECORD, recordGeometry, recordsPerBlock, requestBytes } from "../../src/private-sync/tables/index.js";
 
 /**
  * A chain block's work on a sync module's tables at the 10-million shapes (`npm run build:native` first):
@@ -21,11 +21,11 @@ import { IPIR_SP_1, NAMED_TABLES, NULLIFIER_RECORD, planBuild, recordGeometry, r
  * npx tsx bench/private-sync/table-follow.ts --out results.json [--module mod-shielded|mod-dust|both] [--rate 2]
  * ```
  *
- * For each sync module alone: its tables built at the shapes of 10,000,000 records plus the default chunk, from
+ * For each sync module alone: its tables built at the shapes of 10,000,000 records with the default chunk, from
  * synthetic records (a record's bytes are drawn from its key), on the CPU backend, on the main pool as at a start. The
  * names of records and groups but `nullifiers` start with their open block 1,000 records (or leaves) short of full,
- * their chunk set so that the allocation is the one of 10,000,000 records plus the default chunk: the shape the budget
- * is for; `nullifiers` (33-byte records, by the entry's position) holds 10,000,000 with its default chunk. The time of
+ * their chunk set to the capacity of 10,000,000 records with the default chunk, so that the allocation is that one: the
+ * shape the budget is for; `nullifiers` (33-byte records, by the entry's position) holds 10,000,000 with its default chunk. The time of
  * a chain block runs from `prepare` called to the height served.
  *
  * - `mod-shielded`: a usual block (one output, one nullifier, one leaf: one column block of each table); the block
@@ -54,7 +54,7 @@ const { values } = parseArgs({
 if (values.out === undefined) throw new Error("--out <file> is required");
 const RATE = Number(values.rate);
 const BUDGET_MS = 1000;
-/** The target's records: the shapes are those of this many records plus each name's default chunk. */
+/** The target's records: the shapes are those of this many records with each name's default chunk. */
 const TARGET = Number(values.records);
 const p = IPIR_SP_1;
 
@@ -107,7 +107,7 @@ function bytesSource(count: number, size: number, salt: number): RecordSource {
   };
 }
 
-/** A name of the run: its options, and the shape of `--records` records plus the default chunk it must be built at. */
+/** A name of the run: its options, and the shape of `--records` records with the default chunk it must be built at. */
 interface Plan {
   readonly options: NameOptions;
   readonly expect: { rows: number; cols: number };
@@ -117,31 +117,32 @@ const named = (module: "mod-shielded" | "mod-dust", name: string) => NAMED_TABLE
 
 /**
  * A name of records or groups at the target's allocation, its open block 1,000 records short of full: the count is the
- * blocks allocated less one, times the records of a block, less 1,000, and the chunk makes up the target's capacity.
+ * blocks allocated less one, times the records of a block, less 1,000, and the chunk is the target's capacity, the first
+ * multiple of it above the count.
  */
 function nearEdge(module: "mod-shielded" | "mod-dust", name: string, records: number): { count: number; chunk: number; expect: { rows: number; cols: number }; perBlock: number } {
   const t = named(module, name);
-  const target = planBuild(p, t.recordBytes, { entries: records, chunk: t.defaultChunk });
+  const target = allocationFor(p, t.recordBytes, { entries: records, chunk: t.defaultChunk });
   const perBlock = recordsPerBlock(recordGeometry(p, t.recordBytes), target.rows);
   const units = target.cols / p.ring / recordGeometry(p, t.recordBytes).blocksPerRecord;
   const count = (units - 1) * perBlock - 1000;
-  return { count, chunk: target.capacity - count, expect: { rows: target.rows, cols: target.cols }, perBlock };
+  return { count, chunk: target.capacity, expect: { rows: target.rows, cols: target.cols }, perBlock };
 }
 
 function plans(module: "mod-shielded" | "mod-dust"): { names: Plan[]; perBlock: Record<string, number> } {
   const groups = Math.ceil(TARGET / 256);
-  const groupName = (name: string, leaves: number, source: RecordSource): Plan => {
+  const groupName = (name: string, source: RecordSource): Plan => {
     const t = named(module, name);
-    const target = planBuild(p, 8192, { entries: groups, chunk: t.defaultChunk });
+    const target = allocationFor(p, 8192, { entries: groups, chunk: t.defaultChunk });
     return {
-      options: { name, layout: "groups", recordBytes: 8192, chunk: target.capacity - Math.ceil(leaves / 256), margin: 1, source },
+      options: { name, layout: "groups", recordBytes: 8192, chunk: target.capacity, margin: 1, source },
       expect: { rows: target.rows, cols: target.cols },
     };
   };
   if (module === "mod-shielded") {
     const c = nearEdge(module, "commitments", TARGET);
     const n = named(module, "nullifiers");
-    const b = planBuild(p, NULLIFIER_RECORD.bytes, { entries: TARGET, chunk: n.defaultChunk });
+    const b = allocationFor(p, NULLIFIER_RECORD.bytes, { entries: TARGET, chunk: n.defaultChunk });
     return {
       names: [
         { options: { name: "commitments", layout: "records", recordBytes: 98, chunk: c.chunk, margin: 1, source: bytesSource(c.count, 98, 1) }, expect: c.expect },
@@ -149,19 +150,19 @@ function plans(module: "mod-shielded" | "mod-dust"): { names: Plan[]; perBlock: 
           options: { name: "nullifiers", layout: "records", recordBytes: NULLIFIER_RECORD.bytes, chunk: n.defaultChunk, margin: 1, source: bytesSource(TARGET, NULLIFIER_RECORD.bytes, 2) },
           expect: { rows: b.rows, cols: b.cols },
         },
-        groupName("paths", c.count, bytesSource(c.count, 32, 3)),
+        groupName("paths", bytesSource(c.count, 32, 3)),
       ],
       perBlock: { commitments: c.perBlock },
     };
   }
   const f = nearEdge(module, "first-coins", TARGET);
   const d = named(module, "paths");
-  const dust = planBuild(p, 8192, { entries: groups, chunk: d.defaultChunk });
+  const dust = allocationFor(p, 8192, { entries: groups, chunk: d.defaultChunk });
   return {
     names: [
       { options: { name: "paths", layout: "groups", recordBytes: 8192, chunk: d.defaultChunk, margin: 1, source: bytesSource(TARGET, 32, 4) }, expect: { rows: dust.rows, cols: dust.cols } },
       { options: { name: "first-coins", layout: "records", recordBytes: 64, chunk: f.chunk, margin: 1, source: bytesSource(f.count, 64, 5) }, expect: f.expect },
-      groupName("generation-paths", f.count, bytesSource(f.count, 32, 6)),
+      groupName("generation-paths", bytesSource(f.count, 32, 6)),
     ],
     perBlock: { "first-coins": f.perBlock },
   };

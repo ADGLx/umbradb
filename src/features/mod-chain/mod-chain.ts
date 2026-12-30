@@ -40,13 +40,14 @@ import { z } from "zod";
 import { BLOCK_PARSED_ITEM } from "../../backbone/core-block-parsed/core-block-parsed.js";
 import { CHAIN_EVENTS_ITEM } from "../../backbone/core-chain-events/core-chain-events.js";
 import { CONTRACT_STATES_ITEM } from "../../backbone/core-contract-states/core-contract-states.js";
+import { sharedContractStateReader } from "../../backbone/core-contract-states/read.js";
 import { CONTRACT_TX_STATES_ITEM } from "../../backbone/core-contract-tx-states/core-contract-tx-states.js";
 import { TX_IDENTIFIERS_ITEM } from "../../backbone/core-tx-identifiers/core-tx-identifiers.js";
 import { LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM, SEGMENT_RESULTS_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
 import { UNSHIELDED_OUTPUTS_ITEM } from "../../backbone/core-unshielded/core-unshielded.js";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { CORE_ENTRY_ID } from "../../config/entries.js";
 import type { CheckedConfig } from "../../config/validate.js";
+import type { ReadOnlyDatabase } from "../../db/api.js";
 import { NETWORK_ID_PATTERN, unshieldedAddressPrefix } from "../../helpers/bech32m.js";
 import { defineModule, type ProcessContext, type TableIndexDeclaration } from "../../modules/declaration.js";
 import { registerGraphqlRefusal } from "./graphql.js";
@@ -115,8 +116,8 @@ export const MOD_CHAIN_INDEXES: readonly TableIndexDeclaration[] = Object.freeze
 /** The `mod-chain` module. */
 export const MOD_CHAIN = defineModule({
   id: MOD_CHAIN_ID,
-  version: UMBRADB_VERSION,
-  requires: ["blocks", "chain-identity", BLOCK_PARSED_ITEM, CHAIN_EVENTS_ITEM, "config"],
+  version: "0.10.0",
+  requires: ["blocks", "chain-identity", BLOCK_PARSED_ITEM, CHAIN_EVENTS_ITEM, "config", "db"],
   mayUse: [
     SEGMENT_RESULTS_ITEM,
     LEDGER_STATE_ITEM,
@@ -139,6 +140,7 @@ export const MOD_CHAIN = defineModule({
         firstHeight: p.revisions[0]?.start ?? 0n,
         provided: (item) => p.provided(item),
         addressPrefix: addressPrefixOf(p),
+        rebuildState: (ref, signal) => sharedContractStateReader().rebuild(p.items.get("db") as ReadOnlyDatabase, ref, signal),
       });
       api.route(getTransaction);
       api.route(getBlock);

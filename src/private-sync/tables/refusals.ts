@@ -16,6 +16,8 @@
  * | 5 | 409 | `height-ahead` | `unavailable` | `Retry-After` | The height is above the latest |
  * | 6 | 404 | `not-found` | `not-found` | | A name, table or block the module does not serve at that height |
  * | 7 | 400 | `bad-call` | `invalid-argument` | | Counts or a body that are not a call at that height, or a request the scheme refuses |
+ * | 8 | 503 | `server-busy` | `unavailable` | `Retry-After` | A query at any height, while the server makes as many answers as it takes at a time |
+ * | 9 | 503 | `height-busy` | `unavailable` | `Retry-After` | A query at an older height whose tables must be prepared again, while the server prepares as many as it does at a time |
  *
  * `not-found` is answered in the core's own envelope `{ "error": { "code", "message" } }`, as for a path no route has,
  * so its refusal has no body. A message never repeats what the request sent.
@@ -31,7 +33,7 @@ import { type CallLayout, MAX_CALL_TABLES } from "./call.js";
 import { queryNames, tablesOf } from "./derive.js";
 
 /** The refusals' codes. */
-export type RouteRefusalCode = "not-ready" | "chain-changed" | "era-changed" | "height-gone" | "height-ahead" | "bad-call" | "not-found" | "file-changed";
+export type RouteRefusalCode = "not-ready" | "chain-changed" | "era-changed" | "height-gone" | "height-ahead" | "bad-call" | "server-busy" | "height-busy" | "not-found" | "file-changed";
 
 /** The core's `RouteError` kind of each refusal: what a transport other than HTTP writes. */
 export type RouteRefusalKind = "unavailable" | "failed-precondition" | "out-of-range" | "invalid-argument" | "not-found";
@@ -47,7 +49,7 @@ export interface RouteRefusalRule {
   readonly body: boolean;
 }
 
-/** Every refusal, in the order a request is checked: the height's five, then what is not served, then the body. */
+/** Every refusal, in the order a request is checked: the height's five, what is not served, the body, then the server's room. */
 export const ROUTE_REFUSALS: readonly RouteRefusalRule[] = Object.freeze([
   { code: "not-ready", status: 503, kind: "unavailable", header: "retry-after", body: true },
   { code: "chain-changed", status: 410, kind: "failed-precondition", body: true },
@@ -56,6 +58,8 @@ export const ROUTE_REFUSALS: readonly RouteRefusalRule[] = Object.freeze([
   { code: "height-ahead", status: 409, kind: "unavailable", header: "retry-after", body: true },
   { code: "not-found", status: 404, kind: "not-found", body: false },
   { code: "bad-call", status: 400, kind: "invalid-argument", body: true },
+  { code: "server-busy", status: 503, kind: "unavailable", header: "retry-after", body: true },
+  { code: "height-busy", status: 503, kind: "unavailable", header: "retry-after", body: true },
 ] satisfies RouteRefusalRule[]);
 
 /** A height's file route's own refusal: the file was rewritten since the height, and its bytes of it are not kept. */
@@ -79,7 +83,7 @@ export interface RouteRefusal {
   readonly code: RouteRefusalCode;
   readonly kind: RouteRefusalKind;
   readonly message: string;
-  /** Headers besides the core's, names in lowercase: `retry-after` for `not-ready` and `height-ahead`. */
+  /** Headers besides the core's, names in lowercase: `retry-after` for `not-ready`, `height-ahead`, `server-busy` and `height-busy`. */
   readonly headers: Readonly<Record<string, string>>;
   /** The JSON body; absent for `not-found`, which the core answers in its own envelope. */
   readonly body?: RouteRefusalBody;
@@ -122,10 +126,14 @@ export interface RetryAfter {
   readonly heightAhead?: number;
   /** After `503 not-ready`; 5 by default. */
   readonly notReady?: number;
+  /** After `503 server-busy`; 2 by default. */
+  readonly serverBusy?: number;
+  /** After `503 height-busy`; 2 by default. */
+  readonly heightBusy?: number;
 }
 
 /** The `Retry-After` values when none are given. */
-export const DEFAULT_RETRY_AFTER: Required<RetryAfter> = Object.freeze({ heightAhead: 2, notReady: 5 });
+export const DEFAULT_RETRY_AFTER: Required<RetryAfter> = Object.freeze({ heightAhead: 2, notReady: 5, serverBusy: 2, heightBusy: 2 });
 
 function retrySeconds(given: number | undefined, fallback: number, what: string): string {
   const seconds = given ?? fallback;
@@ -206,6 +214,27 @@ export function badCall(state: ServedState, layout?: CallLayout): RouteRefusal {
       ? "a request of the call is not one the scheme answers at this height"
       : `the body is not a call of this name at this height: requests of ${layout.requestBytes} bytes, ${layout.requestsPerTable} to each of its ${tables} in the full call (${layout.requestsPerTable * layout.tables * layout.requestBytes} bytes), or in a short call as many as its counts name, from 0 to ${layout.requestsPerTable} a table and one at least`;
   return refusal("bad-call", state, `${why}; the latest height is ${latest}`);
+}
+
+/**
+ * `503 server-busy`: the server makes as many answers as it takes at a time, whatever their heights. The same call is
+ * answered once some of them ended.
+ */
+export function serverBusy(state: ServedState, retry: RetryAfter = {}): RouteRefusal {
+  latestOf(state);
+  const after = retrySeconds(retry.serverBusy, DEFAULT_RETRY_AFTER.serverBusy, "server-busy");
+  return refusal("server-busy", state, "this server is answering as many calls as it takes at a time: send the same call again later", { "retry-after": after });
+}
+
+/**
+ * `503 height-busy`: the answer needs tables of an older height prepared again, and the server prepares as many as it
+ * does at a time. The latest height needs none.
+ */
+export function heightBusy(state: ServedState, retry: RetryAfter = {}): RouteRefusal {
+  const latest = latestOf(state);
+  const after = retrySeconds(retry.heightBusy, DEFAULT_RETRY_AFTER.heightBusy, "height-busy");
+  const message = `this server is preparing as many older heights as it can: ask at the latest height, ${latest}, or ask again later`;
+  return refusal("height-busy", state, message, { "retry-after": after });
 }
 
 /**

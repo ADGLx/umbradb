@@ -649,6 +649,33 @@ describe("registerModuleApis: on-start-api once, at startup", () => {
     ]);
   });
 
+  it("skips a module whose revisions end at the cursor, and runs one that stops above it", async () => {
+    const calls: string[] = [];
+    const registering = (id: string) =>
+      declaration(id, {
+        provides: [],
+        migrations: [],
+        points: {
+          async "on-start-api"(_p, api) {
+            calls.push(id);
+            api.http("GET", `/${id}`, ok);
+          },
+        },
+      });
+    const user = [registering("at-cursor"), registering("runs"), registering("stops-later")];
+    const entries = [entry("at-cursor", 1, 9), entry("runs", 1), entry("stops-later", 1, 10)];
+    const { graph, contexts } = await sealed(user, entries, 9n);
+    const routes = await registerModuleApis({ graph, contexts, cursor: 9n });
+    expect(calls).toEqual(["runs", "stops-later"]);
+    expect(routes.http.map(({ module }) => module)).toEqual(["runs", "stops-later"]);
+
+    // On a new database every range runs, the one ending at that stop included.
+    calls.length = 0;
+    const fresh = await sealed(user, entries, null);
+    await registerModuleApis({ ...fresh, cursor: null });
+    expect(calls).toEqual(["at-cursor", "runs", "stops-later"]);
+  });
+
   it("closes each registry when its callback ends, and refuses duplicates once every on-start-api has run", async () => {
     let kept: ApiRegistry | undefined;
     const ran: string[] = [];

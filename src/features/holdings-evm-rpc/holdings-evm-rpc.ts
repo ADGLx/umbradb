@@ -142,7 +142,7 @@ function routes(hub: HoldingsHub, settings: Settings): AnyRoute[] {
 
 export const HOLDINGS_EVM_RPC = defineModule({
   id: HOLDINGS_EVM_RPC_ID,
-  version: UMBRADB_VERSION,
+  version: "0.10.0",
   requires: [CONFIDENTIAL_HOLDINGS_ITEM, "blocks", "chain-identity"],
   provides: [],
   startsMidChain: true,

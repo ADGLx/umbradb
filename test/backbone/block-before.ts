@@ -508,7 +508,7 @@ export async function beforeRun(db: ProcessDatabase, options: BeforeRunOptions):
       const after = options.afterWriteStatement === undefined ? module : afterWriteStatements(module, options.afterWriteStatement);
       return recordingStatements(options.ignoring === true ? ignoringContinues(after) : after, calls);
     },
-    worker: (host: LedgerHost) => recordingApplies(recordingLoads(host, loads), applies),
+    worker: (host: LedgerHost) => recordingApplies(recordingLoads(host, loads, true), applies),
   });
   // The rows at the cursor, once the process stopped (after a halt, the rows the halt left).
   for (const height of [...rows.keys()]) if (height > run.cursor) rows.delete(height);

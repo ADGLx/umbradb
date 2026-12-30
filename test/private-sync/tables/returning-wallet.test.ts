@@ -12,7 +12,7 @@ import {
   recordGeometry,
   tablesFor,
 } from "../../../src/private-sync/tables/index.js";
-import { dustMainnet, heldAfter, maskKey, patched, shieldedMainnet } from "./manifests.js";
+import { dustMainnet, heldAfter, maskKey, patched, shieldedMainnet, tablesAtLeast } from "./manifests.js";
 import { seeded } from "./random.js";
 
 /**
@@ -42,7 +42,7 @@ type Rng = ReturnType<typeof seeded>;
 /** A layout for up to `most` records of `bytes` bytes, as a server's allocation: N at least the fewest, plus 0 to 2. */
 function layoutFor(rng: Rng, bytes: number, most: number): Layout & { readonly capacity: number } {
   const fewest = tablesFor(p, bytes, most).tables;
-  const a = tablesFor(p, bytes, most, fewest + rng.int(0, 2));
+  const a = tablesAtLeast(p, bytes, most, fewest + rng.int(0, 2));
   const g = recordGeometry(p, bytes);
   return { tables: a.tables, rows: a.rows, perUnit: a.rows * g.recordsPerRow, blocksPerRecord: g.blocksPerRecord, capacity: a.tables * capacityOf(p, g, a) };
 }
@@ -129,7 +129,7 @@ interface Pair {
 function laterLayout(rng: Rng, bytes: number, l: Layout & { capacity: number }, most: number): Layout & { capacity: number } {
   if (rng.int(0, 7) !== 0) return l;
   const g = recordGeometry(p, bytes);
-  const a = tablesFor(p, bytes, most + rng.int(1, l.capacity), l.tables + rng.int(0, 1));
+  const a = tablesAtLeast(p, bytes, most + rng.int(1, l.capacity), l.tables + rng.int(0, 1));
   return { tables: a.tables, rows: a.rows, perUnit: a.rows * g.recordsPerRow, blocksPerRecord: g.blocksPerRecord, capacity: a.tables * capacityOf(p, g, a) };
 }
 

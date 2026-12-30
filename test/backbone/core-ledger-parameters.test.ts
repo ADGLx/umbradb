@@ -26,6 +26,7 @@ import { DEFAULT_RANGE_BOUNDS, RouteError } from "../../src/modules/route.js";
 import { expectPackageValues, packageReading, read, renderedGlobalTtl } from "../ledger/parameter-checks.js";
 import { RAW } from "../ledger/adapter-fixtures.js";
 import { CHANGE, type ChainBlock, FORK, LAST, LEDGER_8_CHANGE, parameterChain } from "./ledger-parameters-chain.js";
+import { outputOf } from "../modules/route-output.js";
 
 // `core-ledger-parameters` without a database (`src/backbone/core-ledger-parameters/`), on a chain whose blocks carry
 // the parameters the ledger adapters gave (`./ledger-parameters-chain.ts`: ledger 8 to 4, ledger 9 from 5, governance
@@ -232,8 +233,8 @@ describe("the route's handler (getParameters)", () => {
 
   it("answers the latest committed height by default, and any height at or below it", async () => {
     const { route: getParameters, asked } = route();
-    const latest = await getParameters.handle({}, context(LAST));
-    const at = await getParameters.handle({ height: BigInt(CHANGE) }, context(LAST));
+    const latest = await outputOf(await getParameters.handle({}, context(LAST)));
+    const at = await outputOf(await getParameters.handle({ height: BigInt(CHANGE) }, context(LAST)));
     expect(asked).toEqual([BigInt(LAST), BigInt(CHANGE)]);
     const wire = z.encode(ParametersResponse, at);
     const reading = packageReading("v9", chain[CHANGE]!.item.parameters);

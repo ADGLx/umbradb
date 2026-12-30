@@ -30,11 +30,11 @@ that syncs by address. Two routes and one topic.
 
 ## A wallet's sync
 
-1. **All of it, once.** Read `getOutputs` for the address, following `nextCursor` to the last page. Every page states
-   the same `height`: keep it as the synced height.
-2. **Then only what changed.** Read `getChanges` with `since` set to the synced height, again to the last page, and
-   replace the copy of each returned row, by `intentHash` and `outputNo`. A row may be returned twice (see
-   `getChanges`): replacing by that key drops the repeat. The answer's `height` is the new synced height.
+1. **All of it, once.** Read `getOutputs` for the address with `limit=1000`, following `nextCursor` to the last page.
+   Every page states the same `height`: keep it as the synced height.
+2. **Then only what changed.** Read `getChanges` with `since` set to the synced height, again with `limit=1000` and to
+   the last page, and replace the copy of each returned row, by `intentHash` and `outputNo`. A row may be returned
+   twice (see `getChanges`): replacing by that key drops the repeat. The answer's `height` is the new synced height.
 3. **Live.** Subscribe to `unshielded.changes` with the address. The acknowledgement gives a committed height H:
    read `getChanges` once more, up to H, then apply each frame from H + 1 on. A frame's height is then the synced
    height.
@@ -53,7 +53,7 @@ GET /unshielded/outputs?address=mn_addr_preprod1q…7k&limit=500&cursor=<nextCur
 | Parameter | Value |
 |---|---|
 | `address` | the owner's unshielded address of this network, as Bech32m text (`mn_addr_preprod1…` on Preprod); required |
-| `limit` | rows a page, 1 to 1,000; 100 without it |
+| `limit` | rows a page, 1 to 1,000; 10 without it |
 | `cursor` | the `nextCursor` of an earlier answer of this route for the same address |
 
 ## `getChanges`

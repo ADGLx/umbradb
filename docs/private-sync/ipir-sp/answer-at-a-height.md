@@ -35,15 +35,19 @@ A request for height h is built from that height's manifest: the table's `rows` 
 
 For the reader's understanding only; a wallet relies on none of it.
 
+A table that did not change since h gives the answer it gives at the latest height, and a GPU that answers the table
+makes it. Otherwise:
+
 1. The server runs the first pass of the request over the table's current cells.
 2. It takes back from it the cells written since h: for each, the request's query word of its row times the change.
    For records appended since h the value at h is zero (empty cells are zeros); for cells changed in place the server
    kept their earlier values.
 3. It packs each column block that differs at h with its packing state of h, which it kept when that block was
-   compiled again, and the other blocks with their current states; it answers only the blocks the table had at h.
+   compiled again or makes again now, and the other blocks with their current states; it answers only the blocks the
+   table had at h.
 
 Those are the steps of the answer at the latest height with two changes, so the bytes are those of the table at h.
-The server makes an answer at an earlier height on its CPU, whatever answers the latest height (a GPU included): the
+The server makes such an answer on its CPU, whatever answers the latest height (a GPU included): the
 bytes are the same, and it may come later than an answer at the latest height. The
 repository checks it at 2,048 and 8,192 rows: from a table followed block by block through three heights, the answers
 at the two earlier heights equal, byte for byte, the answers of tables built whole at those heights

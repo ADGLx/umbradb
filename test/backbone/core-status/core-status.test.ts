@@ -14,7 +14,7 @@ import { CORE_CHAIN } from "../../../src/backbone/core-chain/index.js";
 import { CORE_DIGEST } from "../../../src/backbone/core-digest/index.js";
 import { CORE_HEALTH } from "../../../src/backbone/core-health/index.js";
 import { CORE_STATUS, CORE_STATUS_ENDPOINTS } from "../../../src/backbone/core-status/index.js";
-import { buildCoreVersion, UMBRADB_VERSION } from "../../../src/config/build.js";
+import { buildCoreVersion, CORE_VERSION } from "../../../src/config/build.js";
 import { coreEntry } from "../../../src/config/entries.js";
 import { validateConfig } from "../../../src/config/validate.js";
 import type { Revision } from "../../../src/modules/declaration.js";
@@ -85,7 +85,7 @@ describe("core-status's declaration", () => {
   it("is a backbone part with no points, no items and no migrations, after core-health in the order and the build", () => {
     expect(CORE_STATUS).toMatchObject({
       id: "core-status",
-      version: UMBRADB_VERSION,
+      version: "0.10.0",
       requires: [],
       provides: [],
       startsMidChain: true,
@@ -435,6 +435,6 @@ describe("for /status: core-status's, from its own folder, its tests beside it",
       "status-schema.test.ts",
     ]);
     expect(here).toContain("status.schema.json");
-    expect(buildCoreVersion().umbradb).toBe(UMBRADB_VERSION);
+    expect(buildCoreVersion().umbradb).toBe(CORE_VERSION);
   });
 });

@@ -195,14 +195,19 @@
           "sha256": "3facb7428b9c6fafb6f5bf3ba81543a21be8c66d443394cfe985b2708400e583"
         },
         {
+          "path": "height-busy.txt",
+          "bytes": 2464,
+          "sha256": "1c762f60585873a6b9a3f16a0f21a2f70a346d2b8aee2ae376b4d282421189ec"
+        },
+        {
           "path": "height-gone.txt",
           "bytes": 866,
           "sha256": "3a99f18da6e29b0580d0520614acf30594d26d7ab655607cb7143529fa772523"
         },
         {
           "path": "layouts.json",
-          "bytes": 36463,
-          "sha256": "d72f444ca9c62f9b14ab5371ca44487239586824018db2a216cefa3d2816fc2d"
+          "bytes": 36448,
+          "sha256": "b39dbf742ce10adb3c41ae17644e80da0ce4232ddfad5dc83f687dbeed618c8e"
         },
         {
           "path": "masks-range.txt",
@@ -231,13 +236,18 @@
         },
         {
           "path": "plans.json",
-          "bytes": 42500,
-          "sha256": "b5127c3f23acb01ec34b3ff03496808c2b3170f8ffb5ea72c9beb23e91a7adc3"
+          "bytes": 42483,
+          "sha256": "d8ff1846348cd7bd41db23684bde173bc63413d62a01c696b9cd0f32d3f80a75"
         },
         {
           "path": "refusals.json",
-          "bytes": 13883,
-          "sha256": "8af7561c3e56c0a6192394a941bef0cb66c2fa1393cfbe5c5cfbc3d607b05274"
+          "bytes": 15662,
+          "sha256": "2bad41f18a5d7f3638806e4c08267e2c2ee04994f11c5a0fe75ef307b9886ba0"
+        },
+        {
+          "path": "server-busy.txt",
+          "bytes": 2400,
+          "sha256": "13a69579ce14d5b9aa7b62a37a5c01e59b0da3545c74d5e75537a3fed19949e3"
         },
         {
           "path": "short-call-tables.txt",
@@ -852,17 +862,17 @@
         {
           "path": "changes.json",
           "bytes": 88107,
-          "sha256": "0c257b5748f961d288af6330790a0050bd4fa57518ed386bcccfdf9dde4728b1"
+          "sha256": "ddf4addced1c60fdc34da6c501195d7580428045c02c2813a6ff48c8e5c6ba8c"
         },
         {
           "path": "derived.json",
           "bytes": 32215,
-          "sha256": "25024d58bc45df5ecda6ed2cce68431bd72ce2d9a99c14012dd7f16240cc36c6"
+          "sha256": "851b0f8a4b118dbb89c957a5f0801a32bf79f2689f9f4bc174d4ca7cfacd0949"
         },
         {
           "path": "dust-mainnet.json",
           "bytes": 1713,
-          "sha256": "9a25c759e8b1d7329a571ff6d0f77ec50312f66bfdb3e2966edb1edfe796980d"
+          "sha256": "00ddcb26a4eb12f7c4705e74808b8d36864bac90d166739abec59602309bc042"
         },
         {
           "path": "etags.json",
@@ -872,12 +882,12 @@
         {
           "path": "examples.json",
           "bytes": 5983,
-          "sha256": "644e9ef2377b6ba30ebe0f59ce53c2641a5ba13926f2cd1f3ecce6e6018b0448"
+          "sha256": "361a58e75dc922047699ad5f7ec2eb032008e7412587ebaf65cdbd80a218ea62"
         },
         {
           "path": "refusals.json",
           "bytes": 49387,
-          "sha256": "1a44dba56c9f39b655ce4f47f54763bb4aca6bba7006ba741861d5fc4670ce54"
+          "sha256": "2062d27d6f27c45fbd4ab16ff9ff62d6628a9d2b5b4ff17f1b571ee316a9edee"
         },
         {
           "path": "shielded-50-million.json",
@@ -1199,7 +1209,7 @@
         {
           "path": "examples.json",
           "bytes": 3949,
-          "sha256": "c833cd3b898018edf062efe04540266c434532f2f243d99b43114276ddd7886a"
+          "sha256": "7916973da04ddbe0c07435c047ca46920aa1fa873196d8522787ebd803e10921"
         },
         {
           "path": "placement.json",
@@ -1208,8 +1218,8 @@
         },
         {
           "path": "shapes.json",
-          "bytes": 7827,
-          "sha256": "e2740617ac7a6429c09344fed6453e2cbf2779bab8415f6dc092f5ff0c46bcf7"
+          "bytes": 7893,
+          "sha256": "760e1863a5416ada3a4a71cad86ba6cc7d0f90873afda9c7451837dec13945af"
         },
         {
           "path": "sizes.json",

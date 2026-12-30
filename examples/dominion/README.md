@@ -9,7 +9,11 @@ npm run typecheck
 export BASES='replace-with-64-lowercase-hex-digits'
 ```
 
-Set `BASES` to the `contracts.bases` value for a **direct Base Command v10** world. Each reset has a new address. The example does not import Dominion or look for private world files.
+Set `BASES` to the `contracts.bases` value for a **direct Base Command v10 or battles** world. Each reset has a new address. The example does not import Dominion or look for private world files.
+
+The 0.20.1 checks include a loopback HTTP and WebSocket test with simulated block
+data. It exercises preview expiry and the two committed topics. Use the full profile
+below to verify a restored database against the Preprod gateway.
 
 ## Transaction-only shadow
 
@@ -31,7 +35,7 @@ See [observations and caveats](benchmark.md). This profile has identifiers and o
 
 ## Full ledger and contract state
 
-For a small development replay from genesis, use `WORLD_DATA=/tmp/dominion-world node dist/cli/main.js run --config examples/dominion/preprod.config.ts`. For the live network use PostgreSQL 18 and a [compatible Preprod snapshot](https://snapshots.umbradb.zkdojo.com/). The full profiles share loopback API port 18682 and admin port 18683. Run one at a time.
+For a small development replay from genesis, use `WORLD_DATA=/tmp/dominion-world node dist/cli/main.js run --config examples/dominion/preprod.config.ts`. For the live network use PostgreSQL 18 and a [compatible Preprod snapshot](https://snapshots.umbradb.com/). The full profiles share loopback API port 18682 and admin port 18683. Run one at a time.
 
 A snapshot contains SQL. Only restore a trusted file into a fresh isolated database. Verify the catalog checksum before decompressing and use UmbraDB's restore command for history, block hash and ledger root checks. [Restore guidance](../../docs/operator-guide.md#restoring-a-backup). The example uses the [Veritee configuration](../../deploy/veritee/umbradb.config.ts) to continue the publisher's module history, including inactive private sync revisions. A backup from a different build may require a different configuration.
 
@@ -62,7 +66,7 @@ Check `http://127.0.0.1:18683/status` for lag. Once caught up, run `node example
 | receipt | 32-byte hex receipt | binding, which may be a commander, tag or zero |
 | deposit | 32-byte hex receipt | commander, asset, amount |
 | site | decimal uint16 | owner, home |
-| troop | 32-byte hex lot | asset, amount |
+| troop | 32-byte hex lot | asset, amount on direct worlds only. Battles keeps lot commitments and returns null |
 | economy | omit | Gold and Worker colors, issuance and reserves |
 
 Subscribe at `ws://127.0.0.1:18682` with this message.
@@ -78,7 +82,7 @@ The module uses the existing persisted contract state index. It loads one decode
 ## Generic components
 
 - [mod-confirmations](../../src/features/mod-confirmations/mod-confirmations.ts) publishes `chain.confirmations` by identifier on commit. [The client](../chain-client/confirmation.mjs) subscribes before querying for the first matching transaction above the pre-submit height. It checks segments and rejects incomplete evidence. Retry a lost connection with the same cursor. Timeout and disconnection leave the result unknown.
-- [mod-contracts](../../docs/mod-contracts.md) locates state at the requested block on each read, caching one immutable serialization per API instance. [Construction](../chain-client/construction.mjs) uses the local state and parameters at one height. The vendored Ledger 9 package exposes a contract Zswap key but lacks a standalone loader for that key. The client obtains the filtered Zswap bytes from the existing GraphQL provider only when the action block hash changes. It refuses a different action, pruned data or a transition across runtime versions. This is a hybrid read and still trusts the remote Zswap response.
+- [mod-contracts](../../docs/mod-contracts.md) locates state at the requested block on each read, using the upstream bounded state cache. Request `format=json` on `/contracts/state` for the block, state bytes and parameters. The default response is binary. [Construction](../chain-client/construction.mjs) uses the local state and parameters at one height. The vendored Ledger 9 package exposes a contract Zswap key but lacks a standalone loader for that key. The client obtains the filtered Zswap bytes from the existing GraphQL provider only when the action block hash changes. It refuses a different action, pruned data or a transition across runtime versions. This is a hybrid read and still trusts the remote Zswap response.
 - [Public wallet sync](../chain-client/wallet.mjs) reads outputs once and then requests changes since its last height, deduplicating by intent hash and output number. Wake it on [unshielded.changes](../../docs/mod-unshielded.md) and after reconnect. This only covers public assets. Private troops still require wallet synchronization and proof of deposit.
 - Poker can reuse the generic clients and add a separate adapter for its own deployment. None of these changes switch over a running game.
 
@@ -94,17 +98,8 @@ node dist/cli/main.js run --config "$config"
 
 For a same-height comparison against the local gateway run `node examples/dominion/paired.mjs` after the full indexer has caught up. It issues 20 read pairs three seconds apart, checks state bytes and hashes, and counts observations when UmbraDB was behind.
 
-The [resume helper](resume.sh) sets the local Preprod URLs and performs both steps. For the isolated container created for the December 22 benchmark, the following commands resume the same volume on this machine. Replace the world address after a reset. The container listens only on a Unix socket inside a private directory. After a reboot, recreate that parent directory with mode 0700 and its socket subdirectory before starting the container if temporary storage was cleared. The history export regenerates the file from PostgreSQL.
-
-```sh
-export BASES=fdf098d6fae607a0b88bc6b216263aaed316dd84279a3ee61882e832482d3858
-export UMBRADB_DB_HOST=/tmp/umbra-dominion-3940578/socket
-export UMBRADB_HISTORY_FILE=/tmp/umbra-dominion-3940578/history.json
-docker start umbra-dominion-3940578
-docker exec umbra-dominion-3940578 pg_isready -U umbradb -d umbradb_preprod
-bash examples/dominion/resume.sh
-```
-
-Stop the indexer with Ctrl+C, then run `docker stop umbra-dominion-3940578`. Its named volume retains the database.
+The [resume helper](resume.sh) sets the local Preprod URLs and performs both steps.
+Use a database restored for this release. The December 22 benchmark database belongs
+to the older 0.10.0 build. Keep that volume separate when testing the upgrade.
 
 [Provisional inclusion](provisional/README.md) provides a reversible status message through `GET /dominion/preview` and documents the local benchmark.

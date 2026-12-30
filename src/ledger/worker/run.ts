@@ -43,6 +43,8 @@ interface WorkerData {
   readonly memory: SharedArrayBuffer;
   readonly loader: string | null;
   readonly loaderData?: unknown;
+  /** The node cache's limit in bytes (`./node-cache.ts`); the engine's own when absent. */
+  readonly nodeCacheBytes?: number;
   /**
    * Whether the process is traced (`src/trace/trace.ts`): each applied block's entry is then posted to the host, and
    * the answers and node requests say when they were posted (`./protocol.ts`).
@@ -58,7 +60,7 @@ export async function runLedgerWorker(modules: readonly LedgerWorkerModule[] = [
   if (parentPort === null) throw new Error("runLedgerWorker runs in the ledger worker's thread, which startLedgerWorker starts");
   const port = parentPort;
   const tasks = ledgerTasksOf(modules);
-  const { memory, loader, loaderData, trace } = workerData as WorkerData;
+  const { memory, loader, loaderData, nodeCacheBytes, trace } = workerData as WorkerData;
   const traced = trace === true;
   if (traced) startWorkerTrace((entry) => port.postMessage({ type: "trace", entry } satisfies FromLedgerWorker));
   /** Posts `message`; in a traced process it says when, and the time posting an answer is recorded. Untraced, as given. */
@@ -73,12 +75,8 @@ export async function runLedgerWorker(modules: readonly LedgerWorkerModule[] = [
       ? (loaded.loadLedgerPackage as LedgerLoader)
       : (ledger, options) => (loaded.loadLedger as NonNullable<LoaderModule["loadLedger"]>)(ledger, options, loaderData);
   let current = 0;
-  const store = bridgeStore(
-    memory,
-    () => send({ type: "node", id: current }),
-    (key) => engine.pendingNode(key),
-  );
-  const engine: LedgerEngine = new LedgerEngine({ load, store, tasks });
+  const store = bridgeStore(memory, () => send({ type: "node", id: current }));
+  const engine = new LedgerEngine({ load, store, tasks, ...(nodeCacheBytes === undefined ? {} : { nodeCacheBytes }) });
 
   const run = async (request: LedgerRequest): Promise<unknown> => {
     switch (request.type) {
@@ -94,6 +92,8 @@ export async function runLedgerWorker(modules: readonly LedgerWorkerModule[] = [
         return engine.commit(request.block);
       case "release":
         return engine.release(request.drop);
+      case "hold":
+        return engine.hold(request.input);
       case "load":
         return engine.load(request.input);
       case "retained":

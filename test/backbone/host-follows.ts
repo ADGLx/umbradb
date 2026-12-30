@@ -6,7 +6,7 @@ import type { BlockRef } from "../../src/runner/block-source.js";
 import { type CommitOutcome, FinalizedLoop, type HeightRun, type HeldHeight, type LoopInput } from "../../src/runner/loop.js";
 import type { TransactionFollower } from "../../src/runner/transaction-follower.js";
 import type { LoggedRequest } from "../ledger/fixtures/request-log-loader.js";
-import { COUNTERS, countersMemory } from "../ledger/fixtures/sweep-test-loader.js";
+import { COUNTERS, countersMemory, type FixtureData } from "../ledger/fixtures/sweep-test-loader.js";
 import { type LostCommit, losingCommits } from "../runner/block-continues-harness.js";
 import type { ProcessDatabase } from "../runner/process-backends.js";
 import { SWEEP_LOADER } from "./ledger-graph-tapes.js";
@@ -42,6 +42,8 @@ export interface FollowRunOptions {
   readonly refuse?: bigint;
   /** The cursor the database already holds, for a run that restarts there. */
   readonly resume?: bigint;
+  /** What else the test package is asked. */
+  readonly data?: FixtureData;
   /**
    * The parent's build, rebuilt here to compare with: the loop tells no follower, `core-ledger-state`'s
    * `on-after-db-write` commits the block in the worker and `core-block-parsed`'s releases the parses kept up to it, as
@@ -116,7 +118,7 @@ export async function followRun(db: ProcessDatabase, options: FollowRunOptions):
     ...(options.halts === undefined ? {} : { halts: options.halts }),
     ...(options.resume === undefined ? {} : { resume: options.resume }),
     ...(options.parentBuild === true ? { modules: parentPoints } : {}),
-    data: { counters: memory, ...(options.refuse === undefined ? {} : { refuseAt: `${options.refuse}`, threads: 1 }) },
+    data: { ...options.data, counters: memory, ...(options.refuse === undefined ? {} : { refuseAt: `${options.refuse}`, threads: 1 }) },
     settings: { backoffCeilingMs: 20 },
     loop: Following,
     loader: (data) => ({ loader: REQUEST_LOG_LOADER, loaderData: { loader: SWEEP_LOADER.href, data } }),

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { buildCoreVersion, type CoreVersion, UMBRADB_VERSION } from "../../src/config/build.js";
+import { buildCoreVersion, CORE_VERSION, type CoreVersion } from "../../src/config/build.js";
 import { versionEntry } from "../../src/config/entries.js";
 import {
   canonicalJson,
@@ -925,11 +925,11 @@ describe("history half: versionEntry revisions against their recorded rows", () 
 });
 
 /**
- * The core version a build of UmbraDB `umbradb` would carry: this build's for its own version (with its ledger
- * packages), and one with no ledger version for any other.
+ * The core version a build of core version `umbradb` would carry: this build's for its own (with its ledger packages),
+ * and one with no ledger version for any other.
  */
 const coreVersion = (umbradb: string): CoreVersion =>
-  umbradb === UMBRADB_VERSION ? buildCoreVersion() : { umbradb, ledgers: [] };
+  umbradb === CORE_VERSION ? buildCoreVersion() : { umbradb, ledgers: [] };
 
 /** A recorded `core` row of UmbraDB `umbradb` from `start`, with the data of `CORE`. */
 function coreRow(start: number, umbradb: string): HistoryRow {
@@ -954,7 +954,7 @@ function versionOutcome(entries: readonly unknown[], user: Start["user"], cursor
 }
 
 describe("one version per build — the revision covering cursor + 1 names the build's version", () => {
-  const recordedM = [coreRow(0, UMBRADB_VERSION), mRow(0, "1.0.0")];
+  const recordedM = [coreRow(0, CORE_VERSION), mRow(0, "1.0.0")];
   const asRecorded = versionEntry({ id: "m", start: 0, version: "1.0.0", config: M_DEFAULTS });
 
   it("refuses a newer build of a module with upgrade-required, the entry, the version needed and the build's", () => {
@@ -994,7 +994,7 @@ describe("one version per build — the revision covering cursor + 1 names the b
   });
 
   it("refuses the old build restarted at a boundary: a revision of another version starting at cursor + 1", () => {
-    const history = [coreRow(0, UMBRADB_VERSION), mRow(0, "1.0.0"), { ...mRow(21, "1.1.0"), data: null, dataHash: null }];
+    const history = [coreRow(0, CORE_VERSION), mRow(0, "1.0.0"), { ...mRow(21, "1.1.0"), data: null, dataHash: null }];
     expect(versionOutcome([CORE, m(0), versionEntry({ id: "m", start: 21, version: "1.1.0" })], [M_1_0], C, history)).toMatchObject({
       code: "upgrade-required",
       entries: [{ id: "m", start: 21, needed: "1.1.0", build: "1.0.0" }],
@@ -1004,11 +1004,11 @@ describe("one version per build — the revision covering cursor + 1 names the b
   it("accepts revisions of other versions starting above cursor + 1, and a module with no revision at cursor + 1", () => {
     expect(versionOutcome([CORE, m(0), versionEntry({ id: "m", start: 22, version: "1.1.0" })], [M_1_0], C, recordedM)).toBe("accepted");
     // m stopped at 10: no revision of m covers 21, so this build's version of m is not compared.
-    const stopped = [coreRow(0, UMBRADB_VERSION), mRow(0, "1.0.0", 10)];
+    const stopped = [coreRow(0, CORE_VERSION), mRow(0, "1.0.0", 10)];
     const entries = [CORE, versionEntry({ id: "m", start: 0, stop: 10, version: "1.0.0", config: M_DEFAULTS })];
     expect(versionOutcome(entries, [M_1_1], C, stopped)).toBe("accepted");
     // The core's stop is operational: after stopping at 10, the revision from 0 still covers 11.
-    expect(versionOutcome([core(0, {}, 10)], [], 10n, [coreRow(0, UMBRADB_VERSION)])).toBe("accepted");
+    expect(versionOutcome([core(0, {}, 10)], [], 10n, [coreRow(0, CORE_VERSION)])).toBe("accepted");
   });
 
   it("names every entry at once, in the configuration's order", () => {
@@ -1038,7 +1038,7 @@ describe("one version per build — the revision covering cursor + 1 names the b
 });
 
 describe("input: the versions of each module's revisions that cover committed heights", () => {
-  const rows = [coreRow(0, UMBRADB_VERSION), mRow(0, "1.0.0"), mRow(50, "1.1.0"), { ...mRow(90, "2.0.0"), data: null, dataHash: null }, { ...mRow(3, "0.1.0", 6), id: "n" }];
+  const rows = [coreRow(0, CORE_VERSION), mRow(0, "1.0.0"), mRow(50, "1.1.0"), { ...mRow(90, "2.0.0"), data: null, dataHash: null }, { ...mRow(3, "0.1.0", 6), id: "n" }];
 
   it("is empty on a new database", () => {
     expect(committedVersions(rows, 0n, null)).toEqual(new Map());
@@ -1097,7 +1097,7 @@ describe("(option A): the process's operational settings are the latest core rev
     const error = refusal(() => processCoreEntry(checked([oldCore(0, "0.9.4")], build([]))));
     expect(error.code).toBe("invalid-configuration");
     expect(error.details).toEqual({ file: FILE, reason: "no-build-core-revision" });
-    for (const words of ["no core revision", UMBRADB_VERSION, "coreEntry"]) expect(error.message).toContain(words);
+    for (const words of ["no core revision", CORE_VERSION, "coreEntry"]) expect(error.message).toContain(words);
     expect(error.message).not.toMatch(/\b(?:[A-Z]{2,5}-\d+|Q\d+)\b/);
   });
 });

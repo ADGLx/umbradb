@@ -107,11 +107,12 @@ describe.each(BACKENDS)("mod-shielded-outputs in mod-shielded's core over stored
 
   it("follows its table block by block equal to one built whole at every height; a block without outputs does no work, one crossing a column block serves one more", async () => {
     // Up to the start: 3 blocks, 600 records. Then blocks without outputs, of one, crossing into block 1 (1,280 records a
-    // block of 256 rows on the small profile) and later into block 2.
+    // block of 256 rows on the small profile) and later into block 2. All within one step of 4,000 records, further from
+    // its end than the margin, so no next layout is built beside the blocks and every compile is a chain block's own.
     const outputs = new StoredOutputs("outputs followed", [200, 0, 400, 0, 1, 0, 700, 3, 0, 0, 90, 1200, 1, 0, 5]);
     const database = await stored(outputs);
     try {
-      const { core: c, logs, engine } = core(readsOf(database.db));
+      const { core: c, logs, engine } = core(readsOf(database.db), { chunks: { commitments: 4000 } });
       c.head(outputs.head, 2);
       await c.idle();
       const chain = testChain(outputs);

@@ -11,14 +11,13 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { defineModule } from "../../modules/declaration.js";
 
 /** `core-config` (see the module comment): no points, no items, no migrations; it starts with the core, at S. */
 export const CORE_CONFIG = Object.freeze(
   defineModule({
     id: "core-config",
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: [],
     provides: [],
     // Every backbone part starts at S, which is a mid-chain start when S is above genesis.

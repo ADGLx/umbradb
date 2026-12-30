@@ -79,7 +79,7 @@ Canonical row encoding, primary-key order and captured changes support reproduci
 These unsigned comparisons do not protect against an administrator rewriting both data and hashes.
 
 `database` is given as parts, never a connection string, and only its `password` is secret
-(`src/config/core-settings.ts:117`, `src/config/core-settings.ts:151`, `src/config/redact.ts:129`).
+(`src/config/core-settings.ts:142`, `src/config/core-settings.ts:155`, `src/config/redact.ts:129`).
 Its `ssl` reaches the PostgreSQL driver as the driver reads it
 (`src/db/postgres.ts:100`, `src/db/postgres.ts:571`); see “Exposure defaults and hash limits”.
 
@@ -97,7 +97,7 @@ The worker is not a security sandbox for malicious packages.
 Startup now checks ledger packages before use. In `Process.#open`, startup invokes `checkLedgerPackages`
 before starting the worker when the graph requires ledger parsing or replay; a graph loading no ledger package
 does not invoke that check, as decided
-(`src/runner/process.ts:1857`, `src/runner/process.ts:1861`, `src/runner/process.ts:1862`).
+(`src/runner/process.ts:1865`, `src/runner/process.ts:1869`, `src/runner/process.ts:1870`).
 The check validates recorded manifests and their listed files, refusing unavailable `released` sources
 (`src/ledger/identity.ts:200`, `src/ledger/identity.ts:168`, `src/ledger/sources.ts:24`).
 
@@ -112,30 +112,39 @@ Ledger work has no execution deadline; expensive or stalled work remains an avai
 
 Optional HTTP routes and WebSocket subscriptions carry requests, parameters and module responses.
 HTTP handlers read a committed snapshot with the configured PostgreSQL read timeout
-(`src/runner/module-api.ts:365`).
+(`src/runner/module-api.ts:710`).
 Default limits are 1 MiB for HTTP bodies, 64 KiB for WebSocket messages and 1 MiB buffered output before a slow
-subscriber is disconnected (`src/runner/api-session.ts:65`, `src/runner/api-session.ts:69`,
-`src/runner/api-session.ts:71`, `src/runner/api-session.ts:230`).
+subscriber is disconnected (`src/runner/api-session.ts:66`, `src/runner/api-session.ts:70`,
+`src/runner/api-session.ts:72`, `src/runner/api-session.ts:303`).
 
 A binary query route declares its own body limit, `maxRequestBytes`, which may be far above 1 MiB (a padded private
 query of several megabytes) but not above 16 MiB, and its answer limit not above 64 MiB: a declaration above either is
-refused at registration (`src/runner/route-binary.ts:50`, `src/runner/route-binary.ts:196`). Its body reaches the
-module as bytes, never parsed by the core (`src/runner/route-binary.ts:191`). Only a binary query route takes
+refused at registration (`src/runner/route-binary.ts:87`, `src/runner/route-binary.ts:136`). Its body reaches the
+module as bytes, never parsed by the core (`src/runner/route-binary.ts:290`). Only a binary query route takes
 `maxRequestBytes`; given on another route, it is refused at registration. The route is found before the body is read,
 so the body is read up to that route's limit: it is counted as it arrives and refused 413, its rest unread, the
 moment it passes the limit; the connection is then closed, and a refused body is never joined
-(`src/runner/api-socket.ts:223`, `src/runner/api-socket.ts:228`, `src/runner/api-session.ts:199`,
-`src/runner/module-api.ts:425`). Every other route keeps the 1 MiB limit.
+(`src/runner/api-socket.ts:273`, `src/runner/api-socket.ts:367`, `src/runner/api-session.ts:212`,
+`src/runner/module-api.ts:567`). Every other route keeps the 1 MiB limit.
 A body within the limit is held in memory, once, while its request runs: its pieces are released once joined
-(`src/runner/api-session.ts:140`), so each request in flight to such a route holds up to its limit. A join whose
-memory cannot be had is answered 500, not thrown (`src/runner/api-session.ts:138`). Nothing bounds the number of such
+(`src/runner/api-session.ts:141`), so each request in flight to such a route holds up to its limit. A join whose
+memory cannot be had is answered 500, not thrown (`src/runner/api-session.ts:139`). Nothing bounds the number of such
 requests, the bytes they hold together, or a slow sender beyond Node.js's request timeout; the 1 MiB
 `MAX_BUFFERED_BYTES` counts only what a WebSocket subscriber holds unsent, not request bodies
-(`src/runner/api-session.ts:71`). So the bodies' memory is part of gap 4: a module should set the limit at its largest
+(`src/runner/api-session.ts:72`). So the bodies' memory is part of gap 4: a module should set the limit at its largest
 query, and an operator who exposes such routes should bound connections in front of the listener.
 
+A route may hold a request for the next height before its read opens, private sync's among them, for at most
+`apiNextHeightWaitMs`, never above 20 seconds (`src/config/core-settings.ts:71`). A held request keeps its
+connection and its body, and no database session. At most 256 are held at once, with at most 64 MiB of bodies
+between them; one past either bound is answered at once (`src/runner/height-holds.ts:17`,
+`src/runner/height-holds.ts:19`). One caller can take all 256 places, over one connection if it sends its
+requests in a row, for as long as it stays connected: the other requests for the next height are then answered
+as without the wait, and no other request is affected. A middleware of a module's own has no time limit from
+the core.
+
 A subscription may give a filter for each topic that declares one, in a `subscribe` message
-(`src/runner/api-session.ts:343`). A subscribe sets a topic's whole filter and never adds to it, so a connection
+(`src/runner/api-session.ts:345`). A subscribe sets a topic's whole filter and never adds to it, so a connection
 makes the process hold at most one filter per declared topic, each read from one message of at most the session's
 limit, 64 KiB by default. The filter's values are kept as the field's type writes them, each value given twice held
 once (`src/modules/topic-filter.ts:165`), and listed under the topic's index field (`src/runner/topic-bus.ts:177`);
@@ -146,22 +155,22 @@ not name the topic's index field is checked against every message of that topic 
 of them in one frame; the 1 MiB rule for a slow subscriber applies to it as to any other.
 
 The listener supplies no authentication, authorization, TLS or WebSocket Origin policy
-(`src/runner/api-socket.ts:333`, `src/runner/api-socket.ts:299`).
+(`src/runner/api-socket.ts:459`, `src/runner/api-socket.ts:416`).
 A handler serving private data can therefore disclose it to anyone reaching the listener.
-Cross-origin answers are off unless the core entry sets `apiCorsOrigins` (`src/config/core-settings.ts:269`). With it,
+Cross-origin answers are off unless the core entry sets `apiCorsOrigins` (`src/config/core-settings.ts:283`). With it,
 pages of the listed origins, or of any origin under `"*"`, read the answers through their visitors' browsers; no
 answer allows credentials, and a WebSocket upgrade is accepted from any origin, with the setting or without
-(`src/runner/api-cross-origin.ts:25`, `src/runner/api-socket.ts:117`, `src/runner/api-socket.ts:272`). The setting
+(`src/runner/api-cross-origin.ts:25`, `src/runner/api-socket.ts:138`, `src/runner/api-socket.ts:416`). The setting
 is no access control: a client that is not a browser reads every route either way.
 Aggregate connection and subscription admission limits are also absent
-(`src/runner/api-socket.ts:286`, `src/runner/api-session.ts:217`; gaps 3 and 4).
+(`src/runner/api-socket.ts:428`, `src/runner/api-session.ts:289`; gaps 3 and 4).
 
 Every HTTP answer identifies the build and configuration hash. View, height and block-hash envelopes require
-module use of the envelope helpers (`src/runner/api-answers.ts:57`, `src/runner/api-socket.ts:101`).
+module use of the envelope helpers (`src/runner/api-answers.ts:57`, `src/runner/api-socket.ts:134`).
 These fields neither authenticate the server nor prove its database contents.
 
 Unexpected handler failures receive a fixed client-facing error, while the error itself reaches the reporting
-callback and process log (`src/runner/module-api.ts:375`, `src/runner/process.ts:1919`).
+callback and process log (`src/runner/module-api.ts:740`, `src/runner/process.ts:1926`).
 This limits disclosure to API callers without establishing that logs contain no private values.
 
 ### 6. Admin callers → admin worker
@@ -177,7 +186,7 @@ Responses disable caching, and displayed errors use fixed messages and allowlist
 These controls reduce accidental disclosure and keep monitoring separate from database work.
 They do not authorize callers or conceal metadata from the network: the HTTP request path has no authentication
 (`src/admin/serve.ts:65`), and admin defaults to all interfaces
-(`src/config/core-settings.ts:51`; gap 3).
+(`src/config/core-settings.ts:68`; gap 3).
 
 ### 7. Database ↔ backup file → restore target
 
@@ -192,7 +201,7 @@ Task 15.1b creates backup files owner-only from creation: `ownerOnlyFile` opens 
 A refused `chmod` fails the backup and removes the temporary file; completion renames the temporary file
 (`src/backup/backup.ts:95`, `src/backup/backup.ts:254`).
 Where POSIX modes do not apply, folder or mount access controls determine confidentiality
-(`docs/operator-guide.md:1138`).
+(`docs/operator-guide.md:1262`).
 
 Restore checks compatibility before loading and contents after loading
 (`src/backup/restore.ts:214`, `src/backup/restore.ts:302`).
@@ -262,7 +271,7 @@ Finality justifications are not verified: finalized head comes from RPC, and the
 and extrinsics while leaving justifications unused
 (`src/node/client.ts:247`, `src/node/decode.ts:100`).
 The `node` setting accepts `ws://` to any host; the socket uses the configured URL without a TLS-only policy
-(`src/config/core-settings.ts:126`, `src/node/ws-socket.ts:30`).
+(`src/config/core-settings.ts:296`, `src/node/ws-socket.ts:30`).
 
 Run or trust your own node, and use `wss://` across networks.
 An authenticated channel protects the connection to that node; it does not remove trust in the node's answers.
@@ -288,7 +297,7 @@ Post-load checks can refuse damaged or incompatible data, but run after the file
 authority. The enclosing transaction is not a security boundary for hostile SQL
 (`src/backup/restore.ts:350`, `src/backup/restore.ts:293`).
 The operator guide therefore says to restore only backups from a trusted source, your own
-(`docs/operator-guide.md:1150`).
+(`docs/operator-guide.md:1274`).
 
 The owner assigns backup origin and confidentiality to the operator.
 UmbraDB neither signs nor encrypts backups: it writes a manifest and plain dump output
@@ -299,7 +308,7 @@ file's own claims, and nothing establishes who wrote the file or whether its SQL
 
 Storing, moving and encrypting backups, and knowing their origin, are the operator's responsibilities.
 A backup holds the database's rows in clear, private module data included
-(`src/backup/backup.ts:247`, `docs/operator-guide.md:1134`).
+(`src/backup/backup.ts:247`, `docs/operator-guide.md:1258`).
 Owner-only file permissions reduce local exposure; they do not provide encryption or authenticate origin.
 
 ## Exposure defaults and hash limits
@@ -307,19 +316,19 @@ Owner-only file permissions reduce local exposure; they do not provide encryptio
 The current defaults are:
 
 - **Admin:** plain HTTP on `0.0.0.0:8081`, without caller authentication
-  (`src/config/core-settings.ts:51`, `src/admin/serve.ts:81`).
+  (`src/config/core-settings.ts:68`, `src/admin/serve.ts:81`).
 - **Module API:** no listener unless `listen.api` is set; then HTTP and WebSocket
-  (`src/runner/api-socket.ts:324`, `src/runner/api-socket.ts:333`,
-  `src/runner/api-socket.ts:299`). Cross-origin answers only with `apiCorsOrigins`
-  (`src/config/core-settings.ts:269`).
+  (`src/runner/api-socket.ts:441`, `src/runner/api-socket.ts:459`,
+  `src/runner/api-socket.ts:416`). Cross-origin answers only with `apiCorsOrigins`
+  (`src/config/core-settings.ts:283`).
 - **PostgreSQL:** the database's parts, `ssl` passed to the driver explicitly: `require` unless the host is loopback
   or a socket directory, where it is `disable` (`src/config/database.ts:66`, `src/db/postgres.ts:245`,
   `src/config/database-parts.ts:72`).
   The lockfile pins `postgres` 4.2.0.
 - **API reads:** a default 30-second PostgreSQL statement and idle timeout; PGlite validates the option but does
-  not apply it (`src/config/core-settings.ts:171`, `src/db/postgres.ts:369`, `src/db/pglite.ts:307`).
+  not apply it (`src/config/core-settings.ts:272`, `src/db/postgres.ts:369`, `src/db/pglite.ts:307`).
 - **Development features:** opt-in defaults to false; PGlite requires it
-  (`src/config/core-settings.ts:274`, `src/db/durability-probe.ts:10`).
+  (`src/config/core-settings.ts:288`, `src/db/durability-probe.ts:10`).
 - **Browser:** development opt-in, memory storage by default, optional OPFS, and a new database starting at the
   node's finalized head (`browser/src/config.ts:33`, `browser/src/page.ts:103`,
   `browser/src/db/database.ts:32`, `browser/src/process-worker.ts:152`).
@@ -332,7 +341,7 @@ Browser admin monitoring shares its process worker and can stall with it
 `{ kind: "pglite", path }` or `{ kind: "pglite", memory: true }`.
 Connection strings are refused by the schema, and only `password` is secret; the host, port, user, name, `ssl` and
 a PGlite `path` are shown in `/config` and the log
-(`src/config/core-settings.ts:117`, `src/config/core-settings.ts:195`, `src/config/redact.ts:224`).
+(`src/config/core-settings.ts:142`, `src/config/core-settings.ts:167`, `src/config/redact.ts:224`).
 A process or restore that creates a PGlite directory logs the path
 (`src/config/database.ts:85`).
 
@@ -365,7 +374,7 @@ Module trust and database administration remain outside the protection supplied 
 (`src/db/roles.ts:26`). Modules that hold private data must define their own key custody, API authorization and
 retention; core key handling and TEE attestation are outside scope.
 
-The core does not authorize module API callers (`src/runner/api-socket.ts:333`).
+The core does not authorize module API callers (`src/runner/api-socket.ts:459`).
 No independent consensus verification is claimed (`src/node/decode.ts:105`).
 The default browser configuration omits `core-ledger-state`, so it performs no ledger root replay check
 (`browser/src/config.ts:6`).
@@ -373,7 +382,7 @@ PGlite and browser operation are development facilities, not a production privac
 (`src/db/durability-probe.ts:10`, `browser/src/process-worker.ts:5`).
 
 Resource exhaustion and node unavailability remain availability risks
-(`src/runner/api-session.ts:207`, `src/ledger/worker/host.ts:16`).
+(`src/runner/api-session.ts:141`, `src/ledger/worker/host.ts:16`).
 The controls described here do not establish protection against a hostile host, database administrator,
 module, backup producer or browser origin.
 
@@ -406,24 +415,26 @@ What may go into this repository's git history:
 
 1. **Database parts and TLS — fixed, as built.** The setting is parts with only `password` secret, and
    `ssl` reaches the driver; what remains is the default `disable` on loopback hosts and `verify-full`'s built-in
-   roots only, both described above (`src/config/core-settings.ts:117`, `src/config/redact.ts:129`,
+   roots only, both described above (`src/config/core-settings.ts:142`, `src/config/redact.ts:129`,
    `src/db/postgres.ts:100`, `src/config/database-parts.ts:72`).
 
 2. **Ledger verification invocation — fixed, as built.** Startup checks precede the ledger worker when
    the graph loads ledger packages, checks precede package imports once per thread, and browser build checks plus
    fetched-WASM hashing are present; browser hosting-origin trust remains separate
-   (`src/runner/process.ts:1861`, `src/ledger/load.ts:28`, `src/ledger/identity.ts:190`,
+   (`src/runner/process.ts:1869`, `src/ledger/load.ts:28`, `src/ledger/identity.ts:190`,
    `browser/build.ts:168`, `browser/build.ts:291`, `browser/src/ledger/instantiate.ts:29`).
 
 3. **Admin and module API access policy — open.** Admin defaults to all interfaces, and HTTP services
    supply no caller authentication or WebSocket Origin policy
-   (`src/config/core-settings.ts:51`,
-   `src/admin/serve.ts:65`, `src/runner/api-socket.ts:333`, `src/runner/api-socket.ts:299`).
+   (`src/config/core-settings.ts:68`,
+   `src/admin/serve.ts:65`, `src/runner/api-socket.ts:459`, `src/runner/api-socket.ts:416`).
 
 4. **Service resource bounds — open.** Connections, subscriptions, their topic filters (one per topic and
    connection, each at most one 64 KiB message) and request bodies (up to 16 MiB each on a binary
    query route) have no aggregate admission limit, PGlite read timeouts are not applied and ledger work has
-   no deadline (`src/runner/api-socket.ts:239`, `src/runner/api-session.ts:217`, `src/db/pglite.ts:307`,
+   no deadline. Requests held for the next height are bounded: 256, with 64 MiB of bodies
+   (`src/runner/height-holds.ts:17`, `src/runner/height-holds.ts:19`;
+   `src/runner/api-socket.ts:274`, `src/runner/api-session.ts:289`, `src/db/pglite.ts:307`,
    `src/ledger/worker/host.ts:16`).
 
 5. **Backup file mode — fixed, as built.** Files are created owner-only and set to `0600` before writing,

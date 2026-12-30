@@ -5,7 +5,7 @@ import { UmbraError } from "../../src/db/errors.js";
 import { type MigrationPart, OWN_PARTS, startDatabase } from "../../src/db/migrate.js";
 import { runMultiStatement } from "../../src/db/multi-statement.js";
 import { openPostgres } from "../../src/db/postgres.js";
-import { planSchemas, type SchemaItem, type SchemaMigration, type SchemaModule, type SchemaPlan, setModuleRole } from "../../src/db/roles.js";
+import { planSchemas, type SchemaItem, type SchemaMigration, type SchemaModule, type SchemaPlan, setModuleRole, type SkippedModule } from "../../src/db/roles.js";
 import { markMigration } from "../../src/db/truncate-guard.js";
 import { MIGRATION_MARK } from "../../src/deterministic-postgresql/index.js";
 import { BACKENDS } from "./backends.js";
@@ -424,6 +424,24 @@ describe.each(BACKENDS)("migrations and setup on $name", (backend) => {
     const result = await outcome(startup(db, [part("a", [{ id: "001", sql: A_001 }])]));
     const error = refusal(result, "migration-missing");
     expect(error.details).toEqual({ module: "b", migration: "001", position: 1, applied: sha256(B_001), build: null });
+  });
+
+  it("asks nothing of a skipped module's recorded migrations, nor of its shared item's, and leaves its tables", async () => {
+    const db = await fresh();
+    const a = part("a", [{ id: "001", sql: A_001 }]);
+    const shared = part("p1", [{ id: "001", sql: "CREATE TABLE shared_x.logs (k bigint PRIMARY KEY)" }], {
+      provides: [{ name: "shared-x", table: { schema: "shared_x", tables: ["logs"] } }],
+    });
+    await startup(db, [a, part("b", [{ id: "001", sql: B_001 }]), shared]);
+    const recorded = await migrationRows(db);
+    const start = (skipped: readonly SkippedModule[]) =>
+      outcome(startDatabase(db, { plan: plan([a]), parts: [a], committedVersions: new Map(), skipped, handles: { height: null } }));
+    const b = { id: "b", items: ["b-rows"] };
+    expect(refusal(await start([b]), "migration-missing").details).toMatchObject({ module: "shared-x" });
+    expect(await start([b, { id: "p1", items: ["shared-x"] }])).toBe("resolved");
+    expect(await migrationRows(db)).toEqual(recorded);
+    expect(await owner(db, "b.t")).toBe("umbradb_m_b");
+    expect(await owner(db, "shared_x.logs")).toBe("umbradb_i_shared_x");
   });
 
   it("with 001 and 002 pending and 002 failing halfway, 001 is applied and recorded, nothing of 002 is, on-start-db did not run, and startup refuses", async () => {

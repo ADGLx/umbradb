@@ -28,15 +28,22 @@
  *   carries `http`: the HTTP adapter answers with it, and every other transport still writes the kind.
  * - **Writes.** A handler may queue writes to the module's tables declared `deterministic: false`
  *   ({@link RequestWrites}). They commit before the answer is sent.
+ * - **After the read.** A handler with slow work left that reads nothing through its `read` returns
+ *   {@link afterRead} in place of its output: the core ends the read, which gives its database session back, and only
+ *   then runs that work. Other requests are answered meanwhile. A route of any of the three kinds may.
  * - **`http`** says how the HTTP adapter serves the route: the method and the path under `/<area>`.
  * - **Binary routes** ({@link BinaryRoute}, `api.binaryRoute`) answer bytes instead of JSON, whole or a byte range
- *   (`../runner/route-binary.ts`).
+ *   (`../runner/route-binary.ts`). One may answer gzip-compressed bytes to a client that takes them, and JSON to an
+ *   input that asks for it.
  * - **Binary query routes** ({@link BinaryQueryRoute}, `api.binaryQueryRoute`) take a body of bytes by `POST`, up to a
  *   limit of their own, and answer bytes (`../runner/route-binary.ts`).
+ * - **Middleware** (`./middleware.ts`): a route of any of the three kinds may list functions the core runs, in order,
+ *   before it opens the request's read. `waitForHeight` holds a request for exactly the next height until it is served.
  */
 
 import type { z } from "zod";
 import type { Area } from "./area.js";
+import type { RouteMiddleware } from "./middleware.js";
 import type { ReadHandle, RequestWrites } from "../db/api.js";
 
 /**
@@ -112,6 +119,46 @@ const HEADER_VALUE = /^[\t\x20-\x7e\x80-\xff]*$/;
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
+/**
+ * `headers` as names, in the letter case given, and values, checked: text HTTP carries, no name twice in any letter case,
+ * and none the core writes itself or that changes how an answer is carried. Throws a `TypeError` that starts with `what`.
+ */
+function headerEntries(headers: unknown, what: string): [string, string][] {
+  if (!isPlainObject(headers)) throw new TypeError(`${what} are names and text values HTTP carries`);
+  const seen = new Set<string>();
+  return Object.entries(headers).map(([name, value]) => {
+    if (!HEADER_NAME.test(name) || typeof value !== "string" || !HEADER_VALUE.test(value)) {
+      throw new TypeError(`${what} are names and text values HTTP carries`);
+    }
+    const lower = name.toLowerCase();
+    // An own `__proto__` (headers parsed from JSON) would be dropped when it is assigned to an object, not set.
+    if (lower === "__proto__") throw new TypeError(`${what} may not name __proto__`);
+    if (CORE_HEADER_NAMES.has(lower)) throw new TypeError(`${what} may not set ${lower}, which the core writes`);
+    if (CARRIAGE_HEADER_NAMES.has(lower)) throw new TypeError(`${what} may not set ${lower}, which changes how the answer is carried`);
+    if (seen.has(lower)) throw new TypeError(`${what} names ${lower} twice`);
+    seen.add(lower);
+    return [name, value];
+  });
+}
+
+/** The headers of the core's own that a {@link BinaryFile} may not set besides {@link CORE_HEADER_NAMES}. */
+const CORE_FILE_HEADER_NAMES: ReadonlySet<string> = new Set([
+  "vary",
+  "x-umbra-config-hash",
+  "x-umbra-hash",
+  "x-umbra-height",
+  "x-umbra-version",
+  "x-umbra-view",
+]);
+
+/** A {@link BinaryFile}'s `headers` checked (`headerEntries`), as given; throws a `TypeError` for one it may not set. */
+export function checkFileHeaders(headers: unknown): Record<string, string> {
+  const entries = headerEntries(headers, "a file's headers");
+  const taken = entries.find(([name]) => CORE_FILE_HEADER_NAMES.has(name.toLowerCase()));
+  if (taken !== undefined) throw new TypeError(`a file's headers may not set ${taken[0].toLowerCase()}, which the core writes`);
+  return Object.fromEntries(entries);
+}
+
 /** `http` checked and frozen, its header names in lowercase; throws a `TypeError` for a hint that is none. */
 function checkHttp(http: unknown): RouteErrorHttp {
   if (!isPlainObject(http)) throw new TypeError("a RouteError's http is { status, headers?, body? }");
@@ -121,21 +168,9 @@ function checkHttp(http: unknown): RouteErrorHttp {
   }
   const named: Record<string, string> = {};
   if (headers !== undefined) {
-    if (!isPlainObject(headers)) throw new TypeError("a RouteError's http headers are names and text values HTTP carries");
-    for (const [name, value] of Object.entries(headers)) {
-      if (!HEADER_NAME.test(name) || typeof value !== "string" || !HEADER_VALUE.test(value)) {
-        throw new TypeError("a RouteError's http headers are names and text values HTTP carries");
-      }
+    for (const [name, value] of headerEntries(headers, "a RouteError's http headers")) {
       const lower = name.toLowerCase();
-      // An own `__proto__` (headers parsed from JSON) would be dropped by the assignment below, not set.
-      if (lower === "__proto__") throw new TypeError("a RouteError's http headers may not name __proto__");
-      if (CORE_HEADER_NAMES.has(lower) || lower.startsWith("x-umbra-")) {
-        throw new TypeError(`a RouteError's http headers may not set ${lower}, which the core writes`);
-      }
-      if (CARRIAGE_HEADER_NAMES.has(lower)) {
-        throw new TypeError(`a RouteError's http headers may not set ${lower}, which changes how the answer is carried`);
-      }
-      if (Object.hasOwn(named, lower)) throw new TypeError(`a RouteError's http headers names ${lower} twice`);
+      if (lower.startsWith("x-umbra-")) throw new TypeError(`a RouteError's http headers may not set ${lower}, which the core writes`);
       named[lower] = value;
     }
   }
@@ -166,6 +201,13 @@ export class RouteError extends Error {
 
 /** An `invalid-argument` with the code `invalid-request`, the module API's own code for a request it cannot answer as sent. */
 export const invalidRequest = (message: string): RouteError => new RouteError("invalid-argument", "invalid-request", message);
+
+/**
+ * How many items a route that answers a list gives when the request does not say: every list route of every module uses
+ * this number and holds none of its own. The answer says how to get the rest, and a request may ask for more, up to the
+ * route's own maximum.
+ */
+export const DEFAULT_LIST_LIMIT = 10;
 
 /** The most heights one answer of a range covers, unless the core entry's `apiRangeHeights` sets it. */
 export const DEFAULT_RANGE_HEIGHTS = 1_000;
@@ -204,6 +246,35 @@ export interface RouteContext extends RequestWrites {
   readonly range: RangeBounds;
 }
 
+/** What a handler returns in place of its output to finish it once its read ended: made by {@link afterRead}. */
+export class AfterRead<T> {
+  readonly finish: (signal: AbortSignal) => Promise<T>;
+  /** What is known of a binary route's file before `finish` makes it. */
+  readonly known: KnownFile | undefined;
+
+  constructor(finish: (signal: AbortSignal) => Promise<T>, known?: KnownFile) {
+    if (typeof finish !== "function") throw new TypeError("afterRead takes the function that gives the route's output");
+    this.finish = finish;
+    this.known = known;
+  }
+}
+
+/**
+ * The output `finish` gives, asked for once the request's read ended and its database session was given back. For work
+ * that waits on something else than the database, such as a worker thread: inside the read, every waiting request holds
+ * one of the sessions all routes share.
+ *
+ * - The handler's `read` is closed in `finish`. What `finish` still reads, it reads through the `db` item, in a read of
+ *   its own that sees a later height.
+ * - The answer keeps the height and hash of the request's read. A {@link RouteError} `finish` throws is answered as one
+ *   the handler throws, and what was queued to write commits once `finish` ended.
+ * - `finish` may take the core entry's `apiFinishTimeoutMs`. After it the client gets a timeout and `signal` is
+ *   aborted: `finish` should stop then, as nobody gets its output.
+ * - `known`, for a {@link BinaryRoute} only: the `etag` and `headers` the file will have. A client whose `If-None-Match`
+ *   names that `etag` is then answered 304 without calling `finish`.
+ */
+export const afterRead = <T>(finish: (signal: AbortSignal) => Promise<T>, known?: KnownFile): AfterRead<T> => new AfterRead(finish, known);
+
 /** How the HTTP adapter serves a route: the method, and the path under `/<area>` (`/blocks/:height`). */
 export interface RouteHttp {
   readonly method: "GET" | "POST";
@@ -220,8 +291,10 @@ export interface Route<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.
   readonly input: I;
   readonly output: O;
   readonly http: RouteHttp;
+  /** Run in order before the request's read opens (`./middleware.ts`); none unless given. */
+  readonly middleware?: readonly RouteMiddleware<z.output<I>>[];
   /** A property, not a method, so that a handler must take every input its schema reads. */
-  readonly handle: (input: z.output<I>, context: RouteContext) => Promise<z.output<O>>;
+  readonly handle: (input: z.output<I>, context: RouteContext) => Promise<z.output<O> | AfterRead<z.output<O>>>;
 }
 
 /** A route of any schemas, as the core holds one. */
@@ -233,10 +306,10 @@ export const defineRoute = <I extends z.ZodType, O extends z.ZodType>(route: Rou
 
 /**
  * What a binary route answers with. The core reads only the part a request asks for, so `read` may fetch lazily; it
- * is called only while the request runs, inside its read.
+ * is called only while the request runs: inside its read, or after it when {@link afterRead} gave the file.
  */
 export interface BinaryFile {
-  /** The answer's `Content-Type`. */
+  /** The answer's `Content-Type`: of the bytes before `encoding`. */
   readonly contentType: string;
   /** The file's length in bytes. */
   readonly size: number;
@@ -245,15 +318,49 @@ export interface BinaryFile {
    * only for equal bytes. Visible ASCII but `"`.
    */
   readonly etag?: string;
+  /**
+   * Headers added to every answer the file is given with (200, 206, 304, 412, 416): names once in any letter case, values
+   * text HTTP carries; none the core writes itself. A page on another origin reads only those the core exposes
+   * (`EXPOSED_HEADERS`, `../runner/api-cross-origin.ts`).
+   */
+  readonly headers?: Readonly<Record<string, string>>;
+  /**
+   * `gzip` when `size` and `read` give the bytes gzip-compressed: only to a request whose context says so
+   * ({@link BinaryRouteContext}). `etag` stays the one of the plain bytes: the core tells the two forms apart.
+   */
+  readonly encoding?: "gzip";
   /** Bytes `start` to `end` (exclusive), `0 <= start < end <= size`. */
   readonly read: (start: number, end: number) => Promise<Uint8Array>;
+}
+
+/** What a handler knows of its file before it is made (see {@link afterRead}). */
+export type KnownFile = Pick<BinaryFile, "etag" | "headers">;
+
+/** What a binary route's handler returns in place of a file to answer JSON: a value of the route's `json` schema. */
+export interface JsonAnswer<T> {
+  readonly json: T;
+}
+
+/** What a binary route's handler is given beside its input. */
+export interface BinaryRouteContext extends RouteContext {
+  /**
+   * Whether the file may be given gzip-compressed (`encoding`): the route declares `gzip`, the client takes it
+   * (`Accept-Encoding`), and it asks for the whole file with no `If-Match`.
+   */
+  readonly gzip: boolean;
 }
 
 /**
  * A binary route: a {@link Route} whose answer is a {@link BinaryFile}, all of it or the byte range a request names
  * (`Range`, or the `range` parameter, which its input may not declare). Always a `GET`.
+ *
+ * - **Compressed**, with `gzip`: its handler may give the file gzip-compressed where the context says the client takes
+ *   it, and keeps what it compressed. The core writes `Content-Encoding`, `Vary` and an `ETag` of its own for that form.
+ *   A part, and an answer to an `If-Match`, is always of the plain bytes.
+ * - **JSON**, with `json`: its handler may return a {@link JsonAnswer} where its input asks for one. It is checked,
+ *   written and sent as a {@link Route}'s output, with no `ETag` and no range.
  */
-export interface BinaryRoute<I extends z.ZodType = z.ZodType> {
+export interface BinaryRoute<I extends z.ZodType = z.ZodType, J extends z.ZodType = z.ZodType> {
   readonly area: Area;
   readonly name: string;
   readonly description?: string;
@@ -261,20 +368,29 @@ export interface BinaryRoute<I extends z.ZodType = z.ZodType> {
   readonly http: RouteHttp & { readonly method: "GET" };
   /** The media type its files have, for the API's description (`image/png`); not checked against an answer's. */
   readonly contentType?: string;
+  /** Whether its handler gives the file gzip-compressed to a client that takes it; it never does unless given. */
+  readonly gzip?: boolean;
+  /** The schema of the JSON its handler may answer instead of a file, under a route output's rules; none unless given. */
+  readonly json?: J;
   /**
    * The most bytes one answer carries. One range of more is answered with its first `maxAnswerBytes` bytes; the whole
    * file over it is refused, so a client asks for a range. 1 MiB by default.
    */
   readonly maxAnswerBytes?: number;
-  readonly handle: (input: z.output<I>, context: RouteContext) => Promise<BinaryFile>;
+  /** As a {@link Route}'s; its input leaves out the core's own `range` and `ifMatch`, as the handler's does. */
+  readonly middleware?: readonly RouteMiddleware<z.output<I>>[];
+  readonly handle: (
+    input: z.output<I>,
+    context: BinaryRouteContext,
+  ) => Promise<BinaryFile | JsonAnswer<z.output<J>> | AfterRead<BinaryFile | JsonAnswer<z.output<J>>>>;
 }
 
-/** A binary route of any input, as the core holds one. */
-// biome-ignore lint/suspicious/noExplicitAny: the schema of a registered route is not known where it is held
-export type AnyBinaryRoute = BinaryRoute<any>;
+/** A binary route of any schemas, as the core holds one. */
+// biome-ignore lint/suspicious/noExplicitAny: the schemas of a registered route are not known where it is held
+export type AnyBinaryRoute = BinaryRoute<any, any>;
 
-/** {@link BinaryRoute}, typed by its input: `defineBinaryRoute({ area, name, input, http, handle })`. */
-export const defineBinaryRoute = <I extends z.ZodType>(route: BinaryRoute<I>): BinaryRoute<I> => route;
+/** {@link BinaryRoute}, typed by its schemas: `defineBinaryRoute({ area, name, input, http, handle })`. */
+export const defineBinaryRoute = <I extends z.ZodType, J extends z.ZodType = z.ZodType>(route: BinaryRoute<I, J>): BinaryRoute<I, J> => route;
 
 /**
  * A binary query route: a route whose request is a body of bytes sent by `POST` (a query too large or too binary for
@@ -288,8 +404,8 @@ export const defineBinaryRoute = <I extends z.ZodType>(route: BinaryRoute<I>): B
  *   of body and 64 MiB of answer (`maxAnswerBytes`); more is refused at registration. A body above the limit is
  *   refused 413 `request-too-large` without calling the handler, the moment the bytes that arrive pass it. A body of
  *   that size is held in memory, once, while its request runs.
- * - **The answer** is sent whole, with its `Content-Type` and `Content-Length`; neither a `Range` nor a precondition is
- *   read on a `POST`. One over `maxAnswerBytes` is refused as a binary route's whole file is (429 `answer-too-large`).
+ * - **The answer** is sent whole, with its `Content-Type`, `Content-Length` and `headers`, never compressed; neither a
+ *   `Range` nor a precondition is read on a `POST`. One over `maxAnswerBytes` is refused as a binary route's whole file is (429 `answer-too-large`).
  */
 export interface BinaryQueryRoute<I extends z.ZodType = z.ZodType> {
   readonly area: Area;
@@ -304,7 +420,9 @@ export interface BinaryQueryRoute<I extends z.ZodType = z.ZodType> {
   readonly maxRequestBytes?: number;
   /** The most bytes one answer carries: at most 64 MiB (refused above it at registration). 1 MiB by default. */
   readonly maxAnswerBytes?: number;
-  readonly handle: (input: z.output<I>, body: Uint8Array, context: RouteContext) => Promise<BinaryFile>;
+  /** As a {@link Route}'s; its input is the parameters, never the body. */
+  readonly middleware?: readonly RouteMiddleware<z.output<I>>[];
+  readonly handle: (input: z.output<I>, body: Uint8Array, context: RouteContext) => Promise<BinaryFile | AfterRead<BinaryFile>>;
 }
 
 /** A binary query route of any input, as the core holds one. */

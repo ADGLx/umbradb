@@ -606,13 +606,13 @@
       "bytes": 466618,
       "records": 133,
       "source": {
-        "endpoint": "wss://preprod-rpc.zkdojo.com",
+        "endpoint": "wss://rpc.preprod.midnight.network",
         "nodeVersion": "2.1.101-bbd616b1",
         "recorded": "2026-12-14"
       },
       "bounds": "Ten blocks either side of block 3,695,275, which holds a Registration, a MappingAdded, a MidnightSystem::SystemTransactionApplied and a cNIGHT SystemTransactionApplied (tx_index_in_block 12, utxo_offset 0), all under apply-extrinsic(1). Runtime 2,001,100 throughout: the cNIGHT event shapes of that runtime (a mapping's UTXO as utxo_id { tx_hash, index }, a cNIGHT system transaction's header with utxo_offset), which the earlier Preprod tapes do not reach.",
       "notes": {
-        "recordedWith": "npx tsx tools/tape/main.ts range --node wss://preprod-rpc.zkdojo.com --from 3695265 --to 3695285 --out preprod-3695265-3695285.tape.jsonl --concurrency 4 --live-seconds 0",
+        "recordedWith": "npx tsx tools/tape/main.ts range --node wss://rpc.preprod.midnight.network --from 3695265 --to 3695285 --out preprod-3695265-3695285.tape.jsonl --concurrency 4 --live-seconds 0",
         "liveWindowSeconds": 0,
         "runtimes": [
           {
@@ -648,13 +648,13 @@
       "bytes": 628584,
       "records": 133,
       "source": {
-        "endpoint": "wss://preprod-rpc.zkdojo.com",
+        "endpoint": "wss://rpc.preprod.midnight.network",
         "nodeVersion": "2.1.101-bbd616b1",
         "recorded": "2026-12-14"
       },
       "bounds": "Ten blocks either side of block 3,761,549, which holds a Deregistration, a MappingRemoved, a MidnightSystem::SystemTransactionApplied and a cNIGHT SystemTransactionApplied (tx_index_in_block 2, utxo_offset 0), all under apply-extrinsic(1). Runtime 2,001,100 throughout: the cNIGHT event shapes of that runtime (a mapping's UTXO as utxo_id { tx_hash, index }, a cNIGHT system transaction's header with utxo_offset), which the earlier Preprod tapes do not reach.",
       "notes": {
-        "recordedWith": "npx tsx tools/tape/main.ts range --node wss://preprod-rpc.zkdojo.com --from 3761539 --to 3761559 --out preprod-3761539-3761559.tape.jsonl --concurrency 4 --live-seconds 0",
+        "recordedWith": "npx tsx tools/tape/main.ts range --node wss://rpc.preprod.midnight.network --from 3761539 --to 3761559 --out preprod-3761539-3761559.tape.jsonl --concurrency 4 --live-seconds 0",
         "liveWindowSeconds": 0,
         "runtimes": [
           {

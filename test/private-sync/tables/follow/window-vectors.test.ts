@@ -5,7 +5,6 @@ import { afterAll, describe, expect, it } from "vitest";
 
 import { DEFAULT_WINDOW_HEIGHTS, windowOf } from "../../../../src/private-sync/tables/follow/index.js";
 import { HeightLeft } from "../../../../src/private-sync/tables/index.js";
-import { windowFolder } from "../../../../src/private-sync/tables/window-folder.js";
 import { SMALL, TestChain } from "./chain.js";
 import { follow, requestsFor, startFollower } from "./harness.js";
 import { StandInEngine } from "./stand-in-engine.js";
@@ -46,11 +45,6 @@ function timeline(): unknown {
   };
 }
 
-const dirs: string[] = [];
-afterAll(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
-});
-
 describe("the window's timeline vectors", () => {
   it("are the window's rule, and a follower keeps that window and answers or refuses those calls", async () => {
     const text = `${JSON.stringify(timeline(), null, 1)}\n`;
@@ -61,9 +55,7 @@ describe("the window's timeline vectors", () => {
     expect(readFileSync(FILE, "utf8") === text, "timeline.json differs from the window's rule").toBe(true);
     const json = JSON.parse(text) as { windows: { latest: number; oldest: number }[]; asked: { latest: number; height: number; outcome: Outcome }[] };
     const chain = new TestChain("window/timeline", [{ name: "commitments", layout: "records", recordBytes: 98, initial: 100, appended: [0, 3] }], START).grow(PUBLISHED);
-    const dir = mkdtempSync(path.join(tmpdir(), "window-timeline-"));
-    dirs.push(dir);
-    const follower = await startFollower(chain, new StandInEngine({ profile: SMALL }), SMALL, { window: { folder: windowFolder(dir) } });
+    const follower = await startFollower(chain, new StandInEngine({ profile: SMALL }), SMALL, { window: {} });
     const call = requestsFor(SMALL, follower.view("commitments").rows);
     for (let latest = START; latest <= START + PUBLISHED; latest++) {
       if (latest > START) await follow(follower, chain, latest);

@@ -68,38 +68,46 @@ the published masks (`request-and-answer.md`).
 
 ## Answers at earlier heights
 
-The add-on knows nothing of heights, windows or files' names: its caller (the table layer's follower) says which
-blocks were served at the height asked, which cells were written since and their values then, and where a state is
-written. `answer-at-a-height.md` says what a wallet may assume of such an answer.
+The add-on knows nothing of heights or windows: its caller (the table layer's follower) says which
+blocks were served at the height asked, which cells were written since and their values then, and which states stay
+in memory. For a table that a GPU answers and that did not change since the height asked it calls `answer`, whose bytes
+are the same. `answer-at-a-height.md` says what a wallet may assume of an answer at an earlier height.
 
 - **A preparation gives the cells its runs replaced.** `prepareBlock(block, { runs })` resolves with `replaced`: for
   each run, in order, the cells under it in the cells it was written over (the block's as served when it was called),
   read before any run of the preparation is written, so two runs over one cell both give its value as served.
 - **A serve hands back the blocks it replaced** (`serve(…).previous`, none for a block served for the first time), as
-  past blocks: their masks, and their cells and compiled state as they were served. Each is held until `release()`;
+  past blocks: their masks and their compiled state as they were served, not their cells. Each is held until `release()`;
   the add-on counts them (`pastCount()`).
-- **A past block's state is stored and read back under a label.** `store(path, label)` writes its compiled state to
-  `path` in patch 0005's stored form (33,587,488 bytes a block under `ipir-sp-1`), off the JavaScript thread, reads it
-  back from the bytes written, and keeps only that state in memory, the cells let go. `unload()` lets the state go
-  too (refused for a block never stored); the next answer reads the file and keeps the state it read in memory
-  (`info().loaded`), so the answers after it read no file until `unload()` again. `load(path, label)` reads a stored
-  state back, refused (`invalid`) when it is of another row count or setup, of another label (the label names the
-  table, the block and the heights), cut short or damaged. The file is the caller's to remove.
+- **A past block's state may be let go, and is made again.** `letGo()` lets it go from memory (at most 33,587,200
+  bytes a block under `ipir-sp-1`). The next answer that needs it makes it again from the block's cells of then, which
+  it has from the table's cells now and the cells named written since, and the answers that need it meanwhile wait for
+  the same work; it then stays in memory until `letGo()` again. Its masks are compared with the past block's: a state
+  that differs, or a failure while it is made, fails every answer that waits (`failed`), and nothing is kept. `info()`
+  says whether the state is in memory (`loaded`) or being made (`making`), and counts the times it was made (`made`,
+  `madeMs`) and failed (`failed`).
+- **States are made by few answers at a time**: one for each processor the process is given, and never more than 4
+  (`pools().past`: `most`, and `taken` now). An answer takes one place however many states it must start, and makes them
+  one after the other on one thread of its own, at the build pool's priority. An answer that must start one while every
+  place is taken is refused at once with an error of kind `past-busy`, nothing made; one whose states are in memory, or
+  being made already, needs no place. Making a state may read the hints the table keeps for its next preparation; it
+  changes none of them, and it is none of the table's prepared blocks.
 - **`answerPast(call, { blocks, states, rows, cols, before })`** answers a call as the table was at an earlier height:
   the first pass over the current cells of the first `blocks` blocks, the cells named taken back to their values then,
-  each block given a state packed with it and the others with their state now. The answers are those of a table
-  built whole at that height, laid end to end, on the CPU whatever backend answers the table now; their generation is
+  each block given a state packed with it and the others with their state now, every request of the call in one pass
+  over the table, as the CPU answers the latest height. The answers are those of a table built whole at that height,
+  laid end to end, on the CPU whatever backend answers the table now; their generation is
   the table's at the call. The call is checked and counted in the answers in flight as `answer`'s is. A table on a GPU
   keeps every block's cells and compiled state on the host, so its past answers read them there: they run on the main
   pool, never on a thread for device calls, carry no device time and no change of placement (`deviceMs` and
   `placement` null), and leave the table's placement as it is.
-- **What it refuses** (`invalid`, before any file is read): a past block of another table or released, a state for a
+- **What it refuses** (`invalid`): a past block of another table or released, a state for a
   block not answered or two for one block, a cell outside the table or named twice, and an answered block whose cells
   changed since but that is given no state: its state now would pack the answer into one that decodes to other cells,
-  with nothing to show it. A state's file that cannot be read, or holds another state, fails the call (`failed`).
-- **What an answer takes when it is called**: the table's served blocks, the past blocks' states, and an open handle on
-  the file of each past block unloaded. An answer that started finishes whatever is released, unloaded or removed
-  after.
+  with nothing to show it. The call itself is checked first (`refused`), then the places (`past-busy`).
+- **What an answer takes when it is called**: the table's served blocks, the past blocks' states in memory, and, for
+  each state let go, its making. An answer that started finishes whatever is released or let go after. It goes to the
+  main pool once those states are made, so no thread of the pool waits for one.
 
 ## The answer backend
 
@@ -142,7 +150,7 @@ written. `answer-at-a-height.md` says what a wallet may assume of such an answer
   table is on it, without the table's lock, so calls are answered meanwhile: on `metal` on a queue of its own on the GPU
   and on `cuda` on a stream of its own; on `wgpu` on its device's one queue, which calls share, so a call made during a
   compile waits behind it. The block's compiled state and masks are read back to the host at once, so the table keeps
-  its CPU state as before (the CPU's fallback, `respondPast`, `storePast` and the masks read it) and its bytes are the
+  its CPU state as before (the CPU's fallback, `respondPast` and the masks read it) and its bytes are the
   CPU's; the step that serves it puts it in place from the GPU's copy, not from the host, under the table's lock as a
   copy is. A compile the GPU fails, or has no room for in the memory budget, is the CPU's: `compileBlock`'s `warnings`
   say why, and for a prepared block `serveBlocks`' `warnings`. A GPU whose compile of the probe's block differs from the
@@ -183,17 +191,16 @@ written. `answer-at-a-height.md` says what a wallet may assume of such an answer
 - **Answers in flight are bounded per process**: 64 by default, `load({ maxAnswersInFlight })` to change it (the
   bound is the process's, for the calls made after). Above it a call is refused at once with an `IpirSpError` of
   kind `busy`, nothing copied, queued or answered; the same call may be made again later. The sync modules' query
-  routes have no refusal of their own for it: such a call reaches the client as UmbraDB's failure of the server,
-  `500` with the code `internal-error`. `busy` is neither `refused` (the scheme refused the request: the client's
-  mistake, 400) nor `failed` (the code failed).
+  routes answer it `503 server-busy` with `Retry-After`. `busy` is neither `refused` (the scheme refused the request:
+  the client's mistake, 400) nor `failed` (the code failed).
 
 ## Errors and warnings
 
 - **Every error is an `IpirSpError` with a kind**: `not-built` (the add-on is absent, does not load, or is of
   another interface or lacks a function the layer calls), `refused` (the scheme refused the call: 400), `busy`
-  (answers in flight at their bound; a query route answers it 500), `invalid` (a use the table does not allow, or an
-  argument of the wrong type), `released` (a table used after `release()`), `failed` (the add-on's code failed, or
-  panicked).
+  (answers in flight at their bound; a query route answers it `503 server-busy`), `invalid` (a use the table does not
+  allow, or an argument of the wrong type), `released` (a table used after `release()`), `failed` (the add-on's code
+  failed, or panicked).
 - **A method that returns a promise never throws**: a bad argument rejects its promise, so `.catch()` sees it.
 - **Warnings** (a backend that failed, the CPU answering) are in the results that carry them and are passed to
   `load({ onWarning })`; a handler that throws loses that warning, not the call's result.

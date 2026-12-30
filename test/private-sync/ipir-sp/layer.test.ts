@@ -56,9 +56,7 @@ const NAMES = [
   "injectFault",
   "testUploads",
   "respondPast",
-  "storePast",
-  "loadPast",
-  "unloadPast",
+  "letGoPast",
   "releasePast",
   "pastInfo",
   "pastCount",
@@ -246,7 +244,7 @@ function working(extra: Fake = {}): Fake {
     }),
     discardPrepared: (_h: number, prepared: number) => prepared === 9,
     tableCount: () => (released ? 0 : 1),
-    pools: () => ({ main: POOL, build: { ...POOL, threads: 8, priority: "qos utility", lowered: true } }),
+    pools: () => ({ main: POOL, build: { ...POOL, threads: 8, priority: "qos utility", lowered: true }, past: { most: 4, taken: 1 } }),
     configurePools: () => undefined,
     ...extra,
   };
@@ -562,20 +560,12 @@ describe("the layer's objects over the add-on", () => {
         warnings: [],
         previous: [{ handle: 21, block: 0, masks: Buffer.from([7]) }],
       }),
-      storePast: async (handle: number, file: string, label: string) => {
-        pastCalls.push(["store", handle, file, label]);
-        return { bytes: 33_587_488, ms: 4 };
-      },
-      loadPast: async (handle: number, file: string, label: string) => {
-        pastCalls.push(["load", handle, file, label]);
-        throw new Error("[invalid] /x is not block 0's state: stored packing state of another label");
-      },
-      unloadPast: (handle: number) => {
-        pastCalls.push(["unload", handle]);
+      letGoPast: (handle: number) => {
+        pastCalls.push(["letGo", handle]);
         return true;
       },
       releasePast: (handle: number) => held.delete(handle),
-      pastInfo: (handle: number) => (held.has(handle) ? { block: 0, rows: 2048, whole: false, loaded: true, stored: true, bytes: 9 } : null),
+      pastInfo: (handle: number) => (held.has(handle) ? { block: 0, rows: 2048, loaded: true, making: false, bytes: 9, made: 2, madeMs: 5.5, failed: 1 } : null),
       pastCount: () => held.size,
       respondPast: async (handle: number, call: Uint8Array, past: unknown) => {
         pastCalls.push(["respondPast", handle, call, past]);
@@ -589,12 +579,9 @@ describe("the layer's objects over the add-on", () => {
     expect(old).toBeInstanceOf(IpirSpPastBlock);
     expect([old!.block, old!.masks, old!.masks.constructor]).toEqual([0, new Uint8Array([7]), Uint8Array]);
     expect(addon.pastCount()).toBe(1);
-    expect(await old!.store("/tmp/x.past", "commitments/0/0/5-9")).toEqual({ bytes: 33_587_488, ms: 4 });
-    expect(old!.unload()).toBe(true);
-    expect(old!.info()).toMatchObject({ loaded: true, stored: true, bytes: 9 });
-    expect(await rejection(old!.load("/x", "other"))).toMatchObject({ kind: "invalid" });
-    await expect(old!.store("", "l")).rejects.toMatchObject({ kind: "invalid" });
-    await expect(old!.store("/tmp/x.past", "")).rejects.toMatchObject({ kind: "invalid" });
+    expect(old!.letGo()).toBe(true);
+    expect(pastCalls).toEqual([["letGo", 21]]);
+    expect(old!.info()).toEqual({ block: 0, rows: 2048, loaded: true, making: false, bytes: 9, made: 2, madeMs: 5.5, failed: 1 });
     const changes = { rows: Uint32Array.of(3), cols: Uint32Array.of(1000), before: Uint16Array.of(0) };
     const answered = await table.answerPast(new Uint8Array([1]), { blocks: 1, states: [old!], ...changes });
     expect(answered).toEqual({
@@ -610,6 +597,14 @@ describe("the layer's objects over the add-on", () => {
     // As for answer(): the warnings stay in the result, and onWarning hears only a change of placement.
     expect(seen).toEqual([]);
     expect(pastCalls.at(-1)).toEqual(["respondPast", 7, new Uint8Array([1]), { blocks: 1, states: [21], ...changes }]);
+    // The bound of states made again at a time has a kind of its own.
+    fake.current!.respondPast = async () => {
+      throw new Error("[past-busy] 4 calls make states of earlier heights again, the most at a time in this process");
+    };
+    expect(await rejection(table.answerPast(new Uint8Array([1]), { blocks: 1, states: [old!], ...changes }))).toMatchObject({
+      kind: "past-busy",
+      message: expect.stringContaining("the most at a time"),
+    });
     // What the add-on cannot take is refused before it is called.
     const notPast = { block: 0 } as unknown as IpirSpPastBlock;
     await expect(table.answerPast(new Uint8Array([1]), { blocks: 1, states: [notPast], ...changes })).rejects.toMatchObject({ kind: "invalid" });
@@ -620,7 +615,7 @@ describe("the layer's objects over the add-on", () => {
     old!.release();
     expect(old!.released).toBe(true);
     expect(addon.pastCount()).toBe(0);
-    expect(() => old!.unload()).toThrow(expect.objectContaining({ kind: "released" }));
+    expect(() => old!.letGo()).toThrow(expect.objectContaining({ kind: "released" }));
     await expect(table.answerPast(new Uint8Array([1]), { blocks: 1, states: [old!], ...changes })).rejects.toMatchObject({ kind: "released" });
   });
 
@@ -862,6 +857,7 @@ describe("the pools, over the add-on", () => {
     expect(addon.pools()).toEqual({
       main: { threads: 16, priority: "qos default", lowered: false, running: 0, waiting: 0 },
       build: { threads: 8, priority: "qos utility", lowered: true, running: 0, waiting: 0 },
+      past: { most: 4, taken: 1 },
     });
     fake.current.pools = () => {
       throw new Error("[failed] the IPIR+SP pools panicked");

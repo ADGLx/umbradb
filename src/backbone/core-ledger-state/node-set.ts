@@ -1,18 +1,19 @@
 /**
- * The content of `core-ledger-state`'s node tables, which take part in the contents hash by what they hold rather than
- * by their bytes: the ledger can store one node in two forms (a small child embedded in its parent, or referenced and
- * stored as its own row), so two indexers holding the same nodes can differ in these tables' bytes, and in the counts
- * and the queue the rows give.
+ * The content of `core-ledger-state`'s node tables, which take part in the contents hash by the nodes they hold, each
+ * by its key, with their derived tables checked against them. The ledger gives each node one form, by its size: embedded
+ * in its parent, or a row of its own (`../../ledger/node-refs.ts`). So two indexers holding the same nodes hold the same
+ * rows, which the check `form` below ensures.
  *
  * {@link nodeTablesContent} reads, through the contents hash's one snapshot:
  * - `nodes`, every row in key order, a page at a time. Each row is authenticated: its key must be the hash of its
  *   payload and its children's keys (`../../ledger/node-key.ts`), else the computation fails (`node-key`), so a
  *   changed payload or child list cannot leave the node set as it was. The table appears as its **node set**,
  *   `[schema, "nodes", ["node_key"], [[k] for every k of the set, in byte order]]`: the keys of its rows and of every
- *   node their child lists embed, each once. Both forms of a node hold the same keys, so the node set does not depend
- *   on the forms.
+ *   node their child lists embed, each once.
  * - `ref_counts` and `unreferenced`, recorded by name only, `[schema, table, null, null]`, after checking, in order,
- *   that every reference a row's child list holds (through embedded children) is a row (`closure`); that every key
+ *   that every reference a row's child list holds (through embedded children) is a row (`closure`); that each node is
+ *   in the form its size gives, no row embedding a node above the ledger's limit or referencing a row at or below it
+ *   (`form`); that every key
  *   with a root count is a row (`roots`); that `ref_counts` holds exactly each referenced key with its number of
  *   references (`counts`); and that `unreferenced` holds exactly the rows with neither a reference nor a root count
  *   (`queue`). They are derived from the rows' forms, so they are checked, not compared.
@@ -32,13 +33,13 @@ import { UmbraError } from "../../db/errors.js";
 import type { ContentFunction, RowStream, TableContent } from "../../determinism/contents-hash.js";
 import type { ConsistentRead } from "../../determinism/module-tables.js";
 import { nodeKeys } from "../../ledger/node-key.js";
-import { childRefKeys } from "../../ledger/node-refs.js";
+import { childListForm, EMBEDDED_NODE_BYTES, nodeSizeOf } from "../../ledger/node-refs.js";
 import type { ContentDefinition } from "../../modules/declaration.js";
 import { bytesOfKey, hexOfKey, KeyMap, KeySet, type NodeKey, nodeKeyOf } from "./key-collections.js";
 import { NODES_TABLE, nodeKeyPage, REF_COUNTS_TABLE, ROOT_COUNTS_TABLE, UNREFERENCED_TABLE } from "./sql.js";
 
 /** A check of the node tables, as `details.check` names it. */
-export type NodeTableCheck = "node-key" | "closure" | "roots" | "counts" | "queue";
+export type NodeTableCheck = "node-key" | "closure" | "form" | "roots" | "counts" | "queue";
 
 /**
  * A fault a negative control puts into the content; the build's content carries none:
@@ -51,6 +52,8 @@ export type NodeSetFault = "constant-node-set" | "no-key-check";
 export interface NodeSetOptions {
   /** The fault a negative control puts into the content; none in a build. */
   readonly fault?: NodeSetFault;
+  /** Whether `form` is checked: true in a build; false for a test whose nodes are of no ledger's sizes. */
+  readonly forms?: boolean;
 }
 
 /** The rows read per statement unless the contents hash gives its page size. */
@@ -118,6 +121,9 @@ export function nodeTablesContent(options: NodeSetOptions = {}): ContentFunction
     const rows = new KeySet();
     const nodeSet = new KeySet();
     const refs = new KeyMap<number>();
+    /** The rows small enough to be embedded, and those that embed a node above the limit. */
+    const small = new KeySet();
+    const embedding: NodeKey[] = [];
     for await (const row of keyOrdered(read, NODES_TABLE, "node_key, data, children", pageSize)) {
       const key = nodeKeyOf(row.node_key as Uint8Array);
       const data = row.data as Uint8Array;
@@ -140,8 +146,11 @@ export function nodeTablesContent(options: NodeSetOptions = {}): ContentFunction
       rows.add(key);
       nodeSet.add(key);
       for (const embedded of computed.embedded) nodeSet.add(nodeKeyOf(embedded));
-      for (const ref of childRefKeys(children)) {
-        const referenced = nodeKeyOf(ref);
+      const form = childListForm(children);
+      if (nodeSizeOf(data.length, form.childBytes) <= EMBEDDED_NODE_BYTES) small.add(key);
+      if (form.largestEmbedded > EMBEDDED_NODE_BYTES) embedding.push(key);
+      for (const at of form.offsets) {
+        const referenced = nodeKeyOf(children.subarray(at, at + 32));
         refs.set(referenced, (refs.get(referenced) ?? 0) + 1);
       }
     }
@@ -153,6 +162,15 @@ export function nodeTablesContent(options: NodeSetOptions = {}): ContentFunction
         dangling,
         `0x${hexOfKey(dangling)} is referenced by a stored node's child list and is no stored node`,
       );
+    }
+    if (options.forms !== false) {
+      const misformed = first(concat(embedding, filtered(small.keys(), (key) => refs.has(key))));
+      if (misformed !== undefined) {
+        const why = small.has(misformed)
+          ? "is referenced by a stored node's child list and is small enough to be embedded in it"
+          : `embeds a node above the ${EMBEDDED_NODE_BYTES} bytes the ledger embeds`;
+        throw inconsistent("form", misformed, `the stored node 0x${hexOfKey(misformed)} ${why}`);
+      }
     }
     const roots = new KeySet();
     for await (const row of keyOrdered(read, ROOT_COUNTS_TABLE, "node_key", pageSize)) {

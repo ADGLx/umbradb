@@ -15,7 +15,8 @@ import type { BlockWrites } from "../../src/db/write-handles.js";
 import { WRITER_LOCK_HOLDER_SQL } from "../../src/db/writer-lock.js";
 import type { NodeBatch } from "../../src/ledger/types.js";
 import { type LedgerHost, startLedgerWorker } from "../../src/ledger/worker/host.js";
-import { contentsHash } from "../../src/library/contents-hash.js";
+import { BACKBONE } from "../../src/cli/build-modules.js";
+import { contentsHashOf } from "../../src/library/contents-hash.js";
 import type { ModuleDeclaration } from "../../src/modules/declaration.js";
 import { FinalizedLoop, type HeightRun, type LoopInput } from "../../src/runner/loop.js";
 import { readTapeFile, type TapeRecord } from "../../tools/tape/index.js";
@@ -237,6 +238,9 @@ type Line =
 
 // ── The segment's own side: the watcher, the points, the process ───────────────────────────────────────────────────
 
+/** The build's contents hash with {@link sweepCore}'s declaration, which does not check the test package's nodes' forms. */
+const contentsHash = contentsHashOf([...BACKBONE, ...sweepCore()]);
+
 /**
  * The contents hash `read` sees ({@link ContentsHash}): its hash; or, for a database whose counts or queue do not
  * match its rows, which the computation refuses (`ledger-refcount-invalid`), the refusal.
@@ -418,6 +422,7 @@ function pointWorker(host: LedgerHost, reached: (point: RestartPoint, height: bi
     written: (block) => host.written(block),
     committed: (block) => host.committed(block),
     rolledBack: (block) => host.rolledBack(block),
+    hold: (input, read) => host.hold(input, read),
     load: (input, read) => host.load(input, read),
     retained: (input, read) => host.retained(input, read),
     async evict(keys) {

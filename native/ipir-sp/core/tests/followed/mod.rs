@@ -1,7 +1,7 @@
 //! A table on a device that compiles column blocks, followed through a run of changes beside a table on the CPU: blocks
 //! compiled alone after writes into them, blocks prepared (as runs, or from new cells) and served together, a block
 //! past the served ones. After each change the two have the same masks file, blocks (cells, masks, matrix words, stored
-//! state), answers (the device's answered on it), answers at every earlier height and stored past states.
+//! state), answers (the device's answered on it), answers at every earlier height and past states, kept and made again.
 //!
 //! Used by the stand-in's tests (`device_compile.rs`) and by each device backend that compiles (`metal_build.rs`;
 //! `cuda` in `device_compile.rs`).
@@ -11,7 +11,9 @@ use crate::common::*;
 use ipir_sp::native::{packing_state_to_bytes, NativePublicSetup};
 use ipir_sp_client::{profile::RING, TableSetup};
 use ipir_sp_core::device::words;
-use ipir_sp_core::{AnswerBackend, CellBefore, PastBlock, PastCall, Run, Table, CPU};
+use ipir_sp_core::{
+    set_past_places, AnswerBackend, CellBefore, PastBlock, PastCall, Run, Snapshot, Table, CPU,
+};
 use reinspiring::native::NativePreprocessed;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -106,7 +108,7 @@ pub fn assert_same(on_cpu: &Table, on_device: &Table, call: &[u8], name: &str) {
 pub struct Height {
     pub served: usize,
     pub written: Vec<CellBefore>,
-    pub replaced: [Vec<(usize, PastBlock)>; 2],
+    pub replaced: [Vec<(usize, Arc<PastBlock>)>; 2],
 }
 
 /// The two tables followed through a run of changes, one height at a time, the same change made on both.
@@ -121,6 +123,8 @@ pub struct Followed {
 
 impl Followed {
     pub fn start(device: &Arc<dyn AnswerBackend>, name: &str) -> Self {
+        // The tests of a process run side by side: none is refused for the states another makes.
+        set_past_places(usize::MAX);
         let (on_cpu, on_device) = pair(device, name, 2, 511);
         let mut cells = vec![0u16; ROWS * CAPACITY * RING];
         cells[..ROWS * 2 * RING].copy_from_slice(&crate::common::cells(ROWS, 2 * RING, 511));
@@ -162,7 +166,7 @@ impl Followed {
         prepared: &[(usize, Vec<(usize, usize, Vec<u16>)>, Option<Vec<u16>>)],
     ) {
         let mut written = Vec::new();
-        let mut replaced: [Vec<(usize, PastBlock)>; 2] = [Vec::new(), Vec::new()];
+        let mut replaced: [Vec<(usize, Arc<PastBlock>)>; 2] = [Vec::new(), Vec::new()];
         for (row, col, run) in writes {
             self.write(&mut written, *row, *col, run);
         }
@@ -172,7 +176,7 @@ impl Followed {
                 assert!(done.warnings.is_empty(), "{:?}", done.warnings);
                 assert!(!done.dropped);
                 if let Some(previous) = done.previous {
-                    replaced[side].push((index, t.keep_past(previous).unwrap()));
+                    replaced[side].push((index, Arc::new(t.keep_past(previous).unwrap())));
                 }
             }
         }
@@ -227,7 +231,7 @@ impl Followed {
                 let set = t.serve(&ids[side]).unwrap();
                 assert!(set.warnings.is_empty(), "{:?}", set.warnings);
                 for block in set.previous {
-                    replaced[side].push((block.index(), t.keep_past(block).unwrap()));
+                    replaced[side].push((block.index(), Arc::new(t.keep_past(block).unwrap())));
                 }
             }
         }
@@ -248,7 +252,7 @@ impl Followed {
 
     /// The call answering height `g` on table `side`: the blocks served then, the replaced block valid then for each
     /// block that changed since, every cell written since with its value then.
-    fn past_call(&self, side: usize, g: usize) -> PastCall {
+    fn past_call(&self, side: usize, g: usize, snapshot: Snapshot) -> PastCall {
         let blocks = self.heights[g].served;
         let mut states = Vec::new();
         let mut taken = Vec::new();
@@ -257,21 +261,18 @@ impl Followed {
             for (index, past) in &self.heights[h].replaced[side] {
                 if *index < blocks && !taken.contains(index) {
                     taken.push(*index);
-                    states.push(past.take().unwrap());
+                    states.push(past.clone());
                 }
             }
             for c in &self.heights[h].written {
                 changes.entry((c.row, c.col)).or_insert(c.before);
             }
         }
-        PastCall {
-            blocks,
-            states,
-            changes: changes
-                .into_iter()
-                .map(|((row, col), before)| CellBefore { row, col, before })
-                .collect(),
-        }
+        let changes = changes
+            .into_iter()
+            .map(|((row, col), before)| CellBefore { row, col, before })
+            .collect();
+        self.tables[side].take_past(snapshot, blocks, &states, changes)
     }
 
     /// The tables are the same now, and answer every earlier height the same.
@@ -283,10 +284,8 @@ impl Followed {
         for g in 0..latest {
             let answered: Vec<Vec<u8>> = (0..2)
                 .map(|side| {
-                    let past = self.past_call(side, g);
-                    let answers = self.tables[side]
-                        .respond_past(&snapshots[side], &call, past)
-                        .unwrap();
+                    let past = self.past_call(side, g, snapshots[side].clone());
+                    let answers = self.tables[side].respond_past(&call, past).unwrap();
                     assert_eq!(answers.backend, CPU);
                     answers.bytes
                 })
@@ -298,38 +297,51 @@ impl Followed {
         }
     }
 
-    /// Past blocks stored by both tables are the same bytes, and answers at earlier heights from the stored states are
-    /// the same too.
-    pub fn check_stored(&self, n: u64) {
-        let dir = std::env::temp_dir().join(format!(
-            "ipir-sp-core-{}-compile-{}",
-            self.name,
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        for (h, height) in self.heights.iter().enumerate() {
-            for ((index, a), (_, b)) in height.replaced[0].iter().zip(&height.replaced[1]) {
-                let label = format!("test/{h}/{index}");
-                let (pa, pb) = (
-                    dir.join(format!("{h}-{index}.cpu")),
-                    dir.join(format!("{h}-{index}.dev")),
-                );
-                a.store(&pa, label.as_bytes()).unwrap();
-                b.store(&pb, label.as_bytes()).unwrap();
-                assert!(
-                    std::fs::read(&pa).unwrap() == std::fs::read(&pb).unwrap(),
-                    "height {h}, block {index}"
-                );
-            }
+    /// The states both tables keep of the replaced blocks are the same bytes, and so are the states made again once they
+    /// are let go, by the answers at every earlier height, which are the same too.
+    pub fn check_kept(&self, n: u64) {
+        let states = || -> Vec<Vec<u8>> {
+            self.heights
+                .iter()
+                .flat_map(|height| height.replaced[0].iter().zip(&height.replaced[1]))
+                .map(|((index, a), (_, b))| {
+                    let (a, b) = (stored(&a.state().unwrap()), stored(&b.state().unwrap()));
+                    assert!(a == b, "block {index}: the state kept");
+                    a
+                })
+                .collect()
+        };
+        let kept = states();
+        let needed: Vec<_> = (0..self.heights.len() - 1)
+            .flat_map(|g| self.states_at(g))
+            .collect();
+        for past in &needed {
+            past.let_go();
+            assert!(past.state().is_none());
         }
         self.check(n);
-        std::fs::remove_dir_all(&dir).unwrap();
+        for past in &needed {
+            assert!(past.info().made >= 1);
+        }
+        assert!(states() == kept, "the states made again");
+    }
+
+    /// The replaced blocks valid at height `g`, of both tables.
+    fn states_at(&self, g: usize) -> Vec<Arc<PastBlock>> {
+        let mut states: BTreeMap<(usize, usize), Arc<PastBlock>> = BTreeMap::new();
+        for height in &self.heights[g + 1..] {
+            for (side, replaced) in height.replaced.iter().enumerate() {
+                for (index, past) in replaced.iter().filter(|(i, _)| *i < self.heights[g].served) {
+                    states.entry((side, *index)).or_insert_with(|| past.clone());
+                }
+            }
+        }
+        states.into_values().collect()
     }
 }
 
 /// The run of changes on a table placed on `device` (backend `name`) beside one on the CPU, each height checked: seven
-/// blocks compiled after the build (three alone, four prepared and served in sets of two), then the stored states.
+/// blocks compiled after the build (three alone, four prepared and served in sets of two), then the past states.
 pub fn run_of_changes(device: &Arc<dyn AnswerBackend>, name: &str) -> Followed {
     let mut t = Followed::start(device, name);
     t.check(510);

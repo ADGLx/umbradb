@@ -28,6 +28,22 @@
  *    ignored: the answer is the whole file, 200, refused for size as any whole answer over the limit.
  * 5. Otherwise the range, or the whole file.
  *
+ * **Compressed** (a route that declares `gzip`): the handler is told whether it may give the file gzip-compressed
+ * (`BinaryRouteContext.gzip`): the client's `Accept-Encoding` takes it (`./accept-encoding.ts`) and it asks for the
+ * whole file with no `If-Match`. So a range, from the header or the parameter, is of the plain bytes, which a client can
+ * read without the ones before it. The compressed form is sent with `Content-Encoding: gzip` and the file's `ETag` with
+ * `-gzip` added, as a strong tag names exact bytes; `If-None-Match` matches the tag of either form, as a client that
+ * holds one holds the file, and the 304 names the one it matched. Every answer the file is given with carries
+ * `Vary: Accept-Encoding`.
+ *
+ * **JSON** (a route that declares `json`): a handler that returns `{ json }` is answered as a JSON route is, its value
+ * checked and written by that schema; nothing above applies to it.
+ *
+ * **After the read.** A handler of either kind that returns `afterRead(finish)` is answered with the file `finish` gives,
+ * its `read` called after the request's read ended. Given what is `known` of a binary route's file, a request for the
+ * whole file without an `If-Match` is checked against its `If-None-Match` first: a match is the 304, and `finish` is not
+ * called, not even to find that the file is over the limit.
+ *
  * **Binary query routes** ({@link bindBinaryQueryRoute}): a `POST` whose body is bytes, answered with a `BinaryFile`
  * whole (200, its `Content-Type` and `Content-Length`; its `ETag` when it has one). The input is the path's and the
  * query's parameters, read as a `GET`'s. The module API gives the handler the body as a `Uint8Array`, the route's
@@ -38,13 +54,19 @@
 
 import {
   type AnyBinaryQueryRoute,
+  AfterRead,
   type AnyBinaryRoute,
   type BinaryFile,
+  type BinaryRouteContext,
+  checkFileHeaders,
   DEFAULT_RANGE_BOUNDS,
   invalidRequest,
+  type JsonAnswer,
+  type KnownFile,
   type RangeBounds,
   RouteError,
 } from "../modules/route.js";
+import { takesGzip } from "./accept-encoding.js";
 import {
   type ByteRangeSpec,
   type IfMatch,
@@ -60,12 +82,17 @@ import {
 } from "./byte-ranges.js";
 import {
   type Answer,
+  AnswerAfterRead,
   answer,
   answerAtView,
   type BoundInput,
+  type BoundMiddleware,
   type BoundRoute,
   bindInput,
+  boundMiddleware,
   JSON_HEADERS,
+  jsonAnswers,
+  jsonSchemaOf,
   type JsonSchema,
   type RouteEntry,
 } from "./route-http.js";
@@ -112,17 +139,41 @@ const WHOLE: ResolvedRange = Object.freeze({ kind: "whole" });
 /** The headers of every answer of a binary route but its content type. */
 const { "content-type": _json, ...BINARY_HEADERS } = JSON_HEADERS;
 
-/** `file` checked: what a handler gives that is no `BinaryFile` is a bug in the module. */
-function checkFile(id: string, file: unknown): BinaryFile {
-  const bug = (why: string) => new Error(`the binary route ${id} answered a file ${why}`);
-  if (typeof file !== "object" || file === null) throw bug("that is no { contentType, size, read }");
-  const { contentType, size, etag, read } = file as Partial<BinaryFile>;
-  if (typeof contentType !== "string" || contentType === "") throw bug("whose contentType is not a non-empty string");
-  if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0) throw bug("whose size is not a non-negative safe integer");
-  if (etag !== undefined && (typeof etag !== "string" || !ETAG.test(etag))) throw bug("whose etag is not visible ASCII without quotes");
-  if (typeof read !== "function") throw bug("whose read is not a function");
+/** What the route `id`'s handler did wrong with its file: a bug in the module. */
+const fileBug = (id: string, why: string) => new Error(`the binary route ${id} answered a file ${why}`);
+
+/** `etag` checked: what a `BinaryFile`, or what is known of one, may give. */
+function checkTag(id: string, etag: unknown): void {
+  if (etag !== undefined && (typeof etag !== "string" || !ETAG.test(etag))) throw fileBug(id, "whose etag is not visible ASCII without quotes");
+}
+
+/** `file` checked, gzip-compressed only where `gzip`: what a handler gives that is no such `BinaryFile` is a bug in the module. */
+function checkFile(id: string, file: unknown, gzip: boolean): BinaryFile {
+  if (typeof file !== "object" || file === null) throw fileBug(id, "that is no { contentType, size, read }");
+  const { contentType, size, etag, encoding, read } = file as Partial<BinaryFile>;
+  if (typeof contentType !== "string" || contentType === "") throw fileBug(id, "whose contentType is not a non-empty string");
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0) throw fileBug(id, "whose size is not a non-negative safe integer");
+  checkTag(id, etag);
+  if (encoding !== undefined && !(encoding === "gzip" && gzip)) throw fileBug(id, `whose encoding is ${String(encoding)}, which its context did not ask for`);
+  if (typeof read !== "function") throw fileBug(id, "whose read is not a function");
   return file as BinaryFile;
 }
+
+/** Bytes `start` to `end` of `file`, checked: a `read` that gives others is a bug in the module. */
+async function bytesOf(id: string, file: BinaryFile, start: number, end: number): Promise<Uint8Array> {
+  if (start === end) return new Uint8Array(0);
+  const bytes = await file.read(start, end);
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength !== end - start) {
+    throw new Error(`the binary route ${id}'s read(${start}, ${end}) gave ${bytes instanceof Uint8Array ? `${bytes.byteLength} bytes` : "no Uint8Array"}, not ${end - start} bytes`);
+  }
+  return bytes;
+}
+
+/** The entity-tag of a file whose plain bytes have `etag`, in its gzip form or its plain one. */
+const formTag = (etag: string | undefined, gzip: boolean): string | undefined => (gzip && etag !== undefined ? `${etag}-gzip` : etag);
+
+/** Whether a handler's `result` is a `JsonAnswer`. */
+const isJsonAnswer = (result: unknown): result is JsonAnswer<unknown> => typeof result === "object" && result !== null && Object.hasOwn(result, "json");
 
 /**
  * `given` (a route's `maxAnswerBytes` or `maxRequestBytes`) checked: a positive safe integer, and at most `ceiling` when
@@ -187,6 +238,10 @@ export function bindBinaryRoute(module: string, route: AnyBinaryRoute, range: Ra
   if (contentType !== undefined && (typeof contentType !== "string" || !MEDIA_TYPE.test(contentType))) {
     throw bound.refuse(`whose contentType is not a media type (type/subtype, then any parameters): ${JSON.stringify(contentType)}`);
   }
+  const { gzip: gzipped = false, json: jsonOutput } = route as { readonly gzip?: unknown; readonly json?: unknown };
+  if (typeof gzipped !== "boolean") throw bound.refuse("whose gzip is not a boolean");
+  const json = jsonOutput === undefined ? undefined : jsonSchemaOf(route, "json", bound.refuse);
+  const jsonAnswerOf = json === undefined ? undefined : jsonAnswers(id, route.json);
   const entry: RouteEntry = Object.freeze({
     module,
     area: bound.area,
@@ -195,52 +250,98 @@ export function bindBinaryRoute(module: string, route: AnyBinaryRoute, range: Ra
     ...(bound.description === undefined ? {} : { description: bound.description }),
     input: Object.freeze({ ...bound.input, properties: Object.freeze({ ...properties, [RANGE_PARAMETER]: RANGE_SCHEMA, [IF_MATCH_PARAMETER]: IF_MATCH_SCHEMA }) }),
     output: BINARY_OUTPUT,
+    ...(json === undefined ? {} : { json }),
     http: bound.http,
     kind: "binary",
     ...(contentType === undefined ? {} : { contentType }),
     route,
   });
 
+  /** The route's own input: the core's two parameters left out. */
+  const ownInput: BoundInput["inputOf"] = ({ params: { [RANGE_PARAMETER]: _range, [IF_MATCH_PARAMETER]: _ifMatch, ...params }, body }) => inputOf({ params, body });
+
+  /** Its middleware's: a range or an `If-Match` the route refuses is refused before it, so at once. */
+  const checkedInput: BoundMiddleware["inputOf"] = (request) => {
+    requestedRanges(request.params[RANGE_PARAMETER], request.headers?.range);
+    requestedIfMatch(request.params[IF_MATCH_PARAMETER], request.headers?.ifMatch);
+    return ownInput(request);
+  };
+
   /** The refusal of a whole answer over the limit, `why` ending its message. */
   const tooLarge = (why = "ask for a range") => new RouteError("resource-exhausted", "answer-too-large", `this route answers at most ${max} bytes at once: ${why}`);
 
   const handler: BoundRoute["handler"] = (request, read, writes) =>
     answerAtView(read, writes, async (context, chainHeaders) => {
-      const { [RANGE_PARAMETER]: rangeParameter, [IF_MATCH_PARAMETER]: ifMatchParameter, ...params } = request.params;
+      const { [RANGE_PARAMETER]: rangeParameter, [IF_MATCH_PARAMETER]: ifMatchParameter } = request.params;
       const specs = requestedRanges(rangeParameter, request.headers?.range);
       const ifMatch = requestedIfMatch(ifMatchParameter, request.headers?.ifMatch);
-      const { ifNoneMatch, ifRange } = request.headers ?? {};
-      const file = checkFile(id, await handle.call(route, inputOf({ params, body: request.body }), context));
-      const headers: Record<string, string> = { ...BINARY_HEADERS, ...chainHeaders, "accept-ranges": "bytes" };
-      if (file.etag !== undefined) headers.etag = `"${file.etag}"`;
+      const { acceptEncoding, ifNoneMatch, ifRange } = request.headers ?? {};
+      // Compared weakly: an unreadable one matches nothing.
+      const held = ifNoneMatch === undefined ? undefined : parseIfNoneMatch(ifNoneMatch);
+      const gzip = gzipped && specs === undefined && ifMatch === undefined && takesGzip(acceptEncoding);
 
-      // 1. The answer without preconditions: a 416 or a refusal for size is sent, and no precondition evaluated.
-      const asked: ResolvedRange = specs === undefined ? WHOLE : resolveByteRanges(specs, file.size);
-      if (asked.kind === "unsatisfiable") {
-        return answer(416, { error: { code: "range-not-satisfiable", message: "no byte of the range is in the file" } }, { ...headers, "content-range": `bytes */${file.size}` });
+      /** The headers of every answer about `file`, in its gzip form or its plain one. */
+      const headersOf = (file: KnownFile, compressed: boolean): Record<string, string> => ({
+        ...BINARY_HEADERS,
+        ...chainHeaders,
+        "accept-ranges": "bytes",
+        ...(gzipped ? { vary: "Accept-Encoding" } : {}),
+        ...(file.etag === undefined ? {} : { etag: `"${formTag(file.etag, compressed)}"` }),
+        ...(file.headers === undefined ? {} : checkFileHeaders(file.headers)),
+      });
+      /** The 304 to a client that holds `file`, which would be sent `compressed` or not; undefined for any other. */
+      const notModified = (file: KnownFile, compressed: boolean): Answer | undefined => {
+        if (held === undefined) return undefined;
+        const form = (gzipped ? [compressed, !compressed] : [false]).find((one) => ifNoneMatchMatches(held, formTag(file.etag, one)));
+        return form === undefined ? undefined : { status: 304, headers: headersOf(file, form), body: new Uint8Array(0) };
+      };
+
+      /** The answer with what the handler gave: a file, or JSON. */
+      const answerOf = async (given: unknown): Promise<Answer> => {
+        if (isJsonAnswer(given)) {
+          if (jsonAnswerOf === undefined) throw new Error(`the binary route ${id} answered JSON, and declares no json schema`);
+          return jsonAnswerOf(given.json, chainHeaders);
+        }
+        const file = checkFile(id, given, gzip);
+        const compressed = file.encoding === "gzip";
+        const headers = headersOf(file, compressed);
+
+        // 1. The answer without preconditions: a 416 or a refusal for size is sent, and no precondition evaluated.
+        const asked: ResolvedRange = specs === undefined ? WHOLE : resolveByteRanges(specs, file.size);
+        if (asked.kind === "unsatisfiable") {
+          return answer(416, { error: { code: "range-not-satisfiable", message: "no byte of the range is in the file" } }, { ...headers, "content-range": `bytes */${file.size}` });
+        }
+        if (asked.kind === "whole" && file.size > max) throw tooLarge();
+        // 2. If-Match, compared strongly.
+        if (ifMatch !== undefined && !ifMatchPasses(ifMatch, file.etag)) {
+          return answer(412, { error: { code: "precondition-failed", message: "the file's ETag is not one If-Match names" } }, headers);
+        }
+        // 3. If-None-Match.
+        const unchanged = notModified(file, compressed);
+        if (unchanged !== undefined) return unchanged;
+        // 4. If-Range, on a range only: a range of another version is not served, the whole file is.
+        const range = asked.kind === "part" && ifRange !== undefined && !ifRangePasses(parseIfRange(ifRange), file.etag) ? WHOLE : asked;
+        if (range !== asked && file.size > max) throw tooLarge("If-Range is not the file's ETag, so the range is not served");
+        // 5. The range, its first `max` bytes at most, or the whole file.
+        const [start, end] = range.kind === "part" ? [range.start, Math.min(range.end, range.start + max)] : [0, file.size];
+        const body = await bytesOf(id, file, start, end);
+        headers["content-type"] = file.contentType;
+        if (compressed) headers["content-encoding"] = "gzip";
+        if (range.kind === "whole") return { status: 200, headers, body };
+        return { status: 206, headers: { ...headers, "content-range": `bytes ${start}-${end - 1}/${file.size}` }, body };
+      };
+
+      const given: unknown = await handle.call(route, ownInput(request), Object.freeze({ ...context, gzip } satisfies BinaryRouteContext));
+      if (!(given instanceof AfterRead)) return answerOf(given);
+      const { known } = given;
+      if (known !== undefined && specs === undefined && ifMatch === undefined) {
+        checkTag(id, known.etag);
+        const unchanged = notModified(known, gzip);
+        if (unchanged !== undefined) return unchanged;
       }
-      if (asked.kind === "whole" && file.size > max) throw tooLarge();
-      // 2. If-Match, compared strongly.
-      if (ifMatch !== undefined && !ifMatchPasses(ifMatch, file.etag)) {
-        return answer(412, { error: { code: "precondition-failed", message: "the file's ETag is not one If-Match names" } }, headers);
-      }
-      // 3. If-None-Match, compared weakly: an unreadable one matches nothing.
-      const notModified = ifNoneMatch === undefined ? undefined : parseIfNoneMatch(ifNoneMatch);
-      if (notModified !== undefined && ifNoneMatchMatches(notModified, file.etag)) return { status: 304, headers, body: new Uint8Array(0) } satisfies Answer;
-      // 4. If-Range, on a range only: a range of another version is not served, the whole file is.
-      const range = asked.kind === "part" && ifRange !== undefined && !ifRangePasses(parseIfRange(ifRange), file.etag) ? WHOLE : asked;
-      if (range !== asked && file.size > max) throw tooLarge("If-Range is not the file's ETag, so the range is not served");
-      // 5. The range, its first `max` bytes at most, or the whole file.
-      const [start, end] = range.kind === "part" ? [range.start, Math.min(range.end, range.start + max)] : [0, file.size];
-      const body = start === end ? new Uint8Array(0) : await file.read(start, end);
-      if (!(body instanceof Uint8Array) || body.byteLength !== end - start) {
-        throw new Error(`the binary route ${id}'s read(${start}, ${end}) gave ${body instanceof Uint8Array ? `${body.byteLength} bytes` : "no Uint8Array"}, not ${end - start} bytes`);
-      }
-      headers["content-type"] = file.contentType;
-      if (range.kind === "whole") return { status: 200, headers, body } satisfies Answer;
-      return { status: 206, headers: { ...headers, "content-range": `bytes ${start}-${end - 1}/${file.size}` }, body } satisfies Answer;
+      return new AnswerAfterRead(async (signal) => answerOf(await given.finish(signal)));
     }, range);
-  return Object.freeze({ entry, handler });
+  return Object.freeze({ entry, handler, ...boundMiddleware(module, bound, checkedInput) });
 }
 
 /**
@@ -269,19 +370,23 @@ export function bindBinaryQueryRoute(module: string, route: AnyBinaryQueryRoute,
     route,
   });
 
+  /** The route's input: its parameters alone, as its body is the bytes. */
+  const ownInput: BoundInput["inputOf"] = ({ params }) => inputOf({ params, body: undefined });
+
   const handler: BoundRoute["handler"] = (request, read, writes) =>
     answerAtView(read, writes, async (context, chainHeaders) => {
       // The module API gives a binary query route its body as bytes, empty when there are none.
       const body = request.body instanceof Uint8Array ? request.body : new Uint8Array(0);
-      const file = checkFile(id, await handle.call(route, inputOf({ params: request.params, body: undefined }), body, context));
-      if (file.size > max) throw new RouteError("resource-exhausted", "answer-too-large", `this route answers at most ${max} bytes`);
-      const bytes = file.size === 0 ? new Uint8Array(0) : await file.read(0, file.size);
-      if (!(bytes instanceof Uint8Array) || bytes.byteLength !== file.size) {
-        throw new Error(`the binary query route ${id}'s read(0, ${file.size}) gave ${bytes instanceof Uint8Array ? `${bytes.byteLength} bytes` : "no Uint8Array"}, not ${file.size} bytes`);
-      }
-      const headers: Record<string, string> = { ...BINARY_HEADERS, ...chainHeaders, "content-type": file.contentType, "content-length": String(file.size) };
-      if (file.etag !== undefined) headers.etag = `"${file.etag}"`;
-      return { status: 200, headers, body: bytes } satisfies Answer;
+      const answerOf = async (given: unknown): Promise<Answer> => {
+        const file = checkFile(id, given, false);
+        if (file.size > max) throw new RouteError("resource-exhausted", "answer-too-large", `this route answers at most ${max} bytes`);
+        const bytes = await bytesOf(id, file, 0, file.size);
+        const headers: Record<string, string> = { ...BINARY_HEADERS, ...chainHeaders, "content-type": file.contentType, "content-length": String(file.size) };
+        if (file.etag !== undefined) headers.etag = `"${file.etag}"`;
+        return { status: 200, headers: file.headers === undefined ? headers : { ...headers, ...checkFileHeaders(file.headers) }, body: bytes };
+      };
+      const given: unknown = await handle.call(route, ownInput(request), body, context);
+      return given instanceof AfterRead ? new AnswerAfterRead(async (signal) => answerOf(await given.finish(signal))) : answerOf(given);
     }, range);
-  return Object.freeze({ entry, handler });
+  return Object.freeze({ entry, handler, ...boundMiddleware(module, bound, ownInput) });
 }

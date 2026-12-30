@@ -57,11 +57,12 @@ deploy() {
 
 status() {
   log "status"
-  local net
+  local net i
   for net in "${NETWORKS[@]}"; do
+    i=$(index_of "$net")
     printf '%s (%s): ' "$net" "$(ssh "$HOST" "systemctl is-enabled umbradb@$net 2> /dev/null; true" | head -n1)"
-    # state, cursor, head and lag, the start of /status
-    curl -fsS --max-time 10 "https://$DOMAIN/$net/admin/status" 2> /dev/null | head -c 120 || printf 'not answering'
+    # state, cursor, head and lag, the start of /status, from the admin port, which answers only on the host
+    ssh "$HOST" "curl -fsS --max-time 10 http://127.0.0.1:808$i/status" 2> /dev/null | head -c 120 || printf 'not answering'
     echo
   done
   printf 'explorer: '

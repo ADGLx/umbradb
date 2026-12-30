@@ -17,6 +17,7 @@ import { NETWORK_ID, RAW, zswapOutputTransaction } from "../ledger/adapter-fixtu
 import { PROCESS_BACKENDS, type ProcessBackend, type ProcessDatabase } from "../runner/process-backends.js";
 import { core, entryOf } from "../runner/process-build.js";
 import { committed, genesisOf, halted, ingest, PATIENCE_MS, watched, watcher } from "./ingest-harness.js";
+import { RESET_INTERVAL, resetHeightOf } from "../../src/ledger/worker/reset-heights.js";
 import { a107Problems } from "./ledger-checks.js";
 import { seenTables, sweepTables, sweepWatcher, type TableSnapshot } from "./ledger-graph-tapes.js";
 import { cappedAt, LEDGER_CORE, recordingLoads, restartAt, type SeenLoad } from "./ledger-restart.js";
@@ -46,9 +47,9 @@ import { closureProblems, reachIn, retainedProblems } from "./refcount-checks.js
  * What is checked:
  * - A v8 range whose runtime upgrade's F has no transaction, and one whose F has one: the state is converted before F
  *   is applied, and every root is the node's.
- * - A process killed with SIGKILL at the upgrade's U and restarted loads the state at U from the database (the node's
- *   root), converts it at F and goes on with every root the node's. A stored node changed under its key fails the
- *   restart's read. `[STATIC]` The tables follow the node layout, and no stored value is a whole state.
+ * - A process killed with SIGKILL at the upgrade's U and restarted holds the state at U (the node's root) again from the
+ *   database's state of the last reset height, converts it at F and goes on with every root the node's. A stored node of
+ *   that state changed under its key fails the restart's read. `[STATIC]` The tables follow the node layout, and no stored value is a whole state.
  * - A revision raising `retainStates` fills the window from its start; one lowering it releases the states leaving the
  *   window in its first block. The case of `retainStates` 1,000 at cursor 5,000 (the state at 4,000 loads, 3,999 fails
  *   with `state-not-retained`) is in `ledger-window.test.ts`: 5,000 blocks once on PGlite, and PostgreSQL from its
@@ -177,10 +178,10 @@ export const storedStateTests = (backend: ProcessBackend) => describe(`core-ledg
     const scenario = await upgradeScenario();
     const db = await backend.database();
     await runTo(db, cappedAt(scenario.records, 5n), 5n);
-    // The state at the cursor's root node: one byte of its payload changed, its key left as it is.
+    // The root node of the state a restart loads: one byte of its payload changed, its key left as it is.
     const changed = await db.query(
       `UPDATE core_ledger_state.nodes SET data = set_byte(data, 0, get_byte(data, 0) # 1)
-       WHERE node_key = (SELECT state_key FROM core_ledger_state.states WHERE height = 5) RETURNING 1`,
+       WHERE node_key = (SELECT state_key FROM core_ledger_state.states WHERE height = ${resetHeightOf(5n)}) RETURNING 1`,
     );
     expect(changed).toHaveLength(1);
     const process = await run(db, restartAt(scenario.records, 5n));
@@ -247,20 +248,21 @@ export const storedStateTests = (backend: ProcessBackend) => describe(`core-ledg
     expect((await db.query("SELECT height::text AS h FROM core_contract_states.states ORDER BY height")).map((r) => r.h)).toEqual(["5", "10", "20"]);
     expect(await a104KeyProblems(db, scenario, contract.address, 10n)).toEqual([]);
     expect(await a104KeyProblems(db, scenario, contract.address, 5n)).toEqual([]);
-    // The ledger states holding C's state of 10, those after 10 to 19, were released by the blocks 11 to 20; the block
-    // after each release deleted the rows of the released state that neither the persisted keys before it nor those
-    // after it reach.
+    // The ledger states holding C's state of 10, those after 10 to 19, were released by the blocks 11 to 20. The block
+    // after each release, or the next reset height, where the states a restart needs end, deleted the rows of the
+    // released state that neither the persisted keys before it nor those after it reach.
+    const goneAt = (h: bigint): bigint => [h + 2n, resetHeightOf(h) + RESET_INTERVAL].reduce((a, b) => (a > b ? a : b));
     const tables = new Map(seen.tables);
     tables.set(40n, await sweepTables(db));
     const unused: string[] = [];
     for (let h = 10n; h <= 19n; h++) {
       const released = tables.get(h + 1n) as TableSnapshot;
-      const after = tables.get(h + 2n) as TableSnapshot;
+      const after = tables.get(goneAt(h)) as TableSnapshot;
       const reached = (snapshot: TableSnapshot, keys: Iterable<string>): Set<string> => reachIn(snapshot.rows, keys).reached;
       const kept = new Set([...reached(released, released.roots.keys()), ...reached(after, after.roots.keys())]);
       const rows = [...reached(released, [released.states.get(h) as string])].filter((key) => released.rows.has(key) && !kept.has(key));
       unused.push(...rows);
-      expect(rows.filter((key) => after.rows.has(key)), `the rows of the state after ${h} at ${h + 2n}`).toEqual([]);
+      expect(rows.filter((key) => after.rows.has(key)), `the rows of the state after ${h} at ${goneAt(h)}`).toEqual([]);
     }
     expect(unused.length).toBeGreaterThan(0);
     expect(await heldNodeProblems(db)).toEqual([]);

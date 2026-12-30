@@ -3,7 +3,7 @@
   "tape": "preprod-0-10000",
   "tapeSha256": "f470b4d4dbe5abe7fc9a79880260409fe9b83287229d7da854f671e3daa8ba90",
   "umbradb": "d12440f025d8544b55596215bd58d0582b76813b",
-  "made": "GET /chain/parameters?height=h at each height h, and core_ledger_parameters.fee_prices, of that build after replaying the tape"
+  "made": "GET /chain/parameters?height=h at each height h, and core_ledger_parameters.fee_prices, of that build after replaying the tape; the body at 0 is the one with the genesis state's parameters, equal to the node's (`MidnightRuntimeApi_get_ledger_parameters` at block 0), where that build answered those of an empty state"
  },
  "feePriceChanges": [
   0,
@@ -906,7 +906,7 @@
   1716
  ],
  "bodies": {
-  "0": "72a6200e9b05f2dbddce8120eb53a4619229d1eede84a43ef70307aa068bf3f9",
+  "0": "ddfb278591715b1188de474f45123ae0666c67882898065847316f4d5bbc6758",
   "100": "f9c191e55da3d1b5154d8f27462bdfc600f1f3d84d9c99b4c90fb94ecefff3db",
   "200": "c70b552c12681c451e26a95a6f2d962c66cf8ff062488d337eae3e583d404ab8",
   "300": "5bd916978c094e76c21f94e903fefb177e71ece9f131ccb807b6b3cba06dc5c4",

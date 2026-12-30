@@ -69,6 +69,7 @@ import {
   type SchemaMigration,
   type SchemaPlan,
   setModuleRole,
+  type SkippedModule,
 } from "./roles.js";
 import { guardTables, markMigration, stillMarked } from "./truncate-guard.js";
 import { runOnStartDb, type WriteHandleOptions } from "./write-handles.js";
@@ -106,6 +107,11 @@ export interface StartupInput {
    * has none, as on an empty database.
    */
   readonly committedVersions: ReadonlyMap<string, readonly string[]>;
+  /**
+   * The modules the history records and the configuration does not enable, none of them among `parts`: their recorded
+   * migrations are not asked of the build, and nothing of theirs is migrated, checked or set up.
+   */
+  readonly skipped?: readonly SkippedModule[];
   /**
    * What each `on-start-db`'s schema write handle reports as `height` (the cursor at startup, null before any height
    * commits), and whom it tells of a use after its callback ended (`./write-handles.ts`).
@@ -365,14 +371,15 @@ async function apply(
 
 /**
  * The bootstrap's checks of the recorded migrations: for every part, `requires-resync`, then its rows as
- * {@link checkApplied} checks them; then a name recorded that no part of the build has (`migration-missing`). Resolves
- * with how many migrations each name has applied.
+ * {@link checkApplied} checks them; then a name recorded that no part of the build has (`migration-missing`), unless it
+ * is a skipped module's or its shared item's. Resolves with how many migrations each name has applied.
  */
 function checkRecorded(
   runners: readonly Runnable[],
   byName: ReadonlyMap<string, Runnable>,
   rows: readonly AppliedRow[],
   committedVersions: ReadonlyMap<string, readonly string[]>,
+  skipped: readonly SkippedModule[],
 ): Map<string, number> {
   const recorded = new Map<string, AppliedRow[]>();
   for (const row of rows) recorded.set(row.module, [...(recorded.get(row.module) ?? []), row]);
@@ -381,8 +388,9 @@ function checkRecorded(
     if (byName.get(runner.name) === runner) checkApplied(runner, recorded.get(runner.name) ?? []);
   }
   // Recorded under a name no part of the build has: a module (or shared item) the build dropped.
+  const kept = new Set(skipped.flatMap(({ id, items }) => [id, ...items]));
   for (const [name, list] of recorded) {
-    if (!byName.has(name)) throw missing(`the module or shared item ${name}`, name, list[0] as AppliedRow);
+    if (!byName.has(name) && !kept.has(name)) throw missing(`the module or shared item ${name}`, name, list[0] as AppliedRow);
   }
   return new Map([...recorded].map(([name, list]) => [name, list.length]));
 }
@@ -398,16 +406,18 @@ function runnersOf(parts: readonly MigrationPart[], plan: SchemaPlan): { runners
 /**
  * A restore's check of a backup's recorded migrations against the build. It runs the bootstrap's own checks
  * ({@link startDatabase}) on `rows`, the backup's `core_chain.migrations` (each name's rows in position order), without
- * a database: `requires-resync`, `migration-checksum-changed`, `migration-missing`, as startup would raise them.
+ * a database: `requires-resync`, `migration-checksum-changed`, `migration-missing`, as startup would raise them. The
+ * `skipped` modules' migrations are left out, as {@link StartupInput.skipped}.
  */
 export function checkRecordedMigrations(
   plan: SchemaPlan,
   parts: readonly MigrationPart[],
   rows: readonly AppliedRow[],
   committedVersions: ReadonlyMap<string, readonly string[]>,
+  skipped: readonly SkippedModule[] = [],
 ): void {
   const { runners, byName } = runnersOf(parts, plan);
-  checkRecorded(runners, byName, rows, committedVersions);
+  checkRecorded(runners, byName, rows, committedVersions, skipped);
 }
 
 /**
@@ -418,13 +428,18 @@ export function checkRecordedMigrations(
  *    none;
  * 2. `EXECUTE` on every routine of a module schema is taken from `PUBLIC` (a routine its migration made after the
  *    owner's default privilege revoked it never had it; an empty schema has none). The grants of step 1 name roles,
- *    not `PUBLIC`, so this takes none of them back;
+ *    not `PUBLIC`, so this takes none of them back. `skipped`, the schemas of the modules the configuration does not
+ *    enable (`skippedSchemas`), get this step alone: a start that enables one makes its grants;
  * 3. `USAGE` and `SELECT` on `core_chain`, and on `core_digest` once `core-digest`'s migrations made it, for every role
  *    of the plan.
  */
-export async function restoreGrants(tx: Transaction, plan: SchemaPlan): Promise<void> {
+export async function restoreGrants(
+  tx: Transaction,
+  plan: SchemaPlan,
+  skipped: readonly PlannedSchema[] = [],
+): Promise<void> {
   await prepareSchemas(tx, plan);
-  for (const schema of plan.schemas) {
+  for (const schema of [...plan.schemas, ...skipped]) {
     await tx.execute(`SET LOCAL ROLE ${quoteIdentifier(schema.role)}`);
     await tx.execute(`REVOKE EXECUTE ON ALL ROUTINES IN SCHEMA ${quoteIdentifier(schema.name)} FROM PUBLIC`);
     await tx.execute("RESET ROLE");
@@ -454,7 +469,7 @@ export async function startDatabase(db: Database, input: StartupInput): Promise<
     await createCheckFunctions(tx);
     await guardTables(tx, input.plan);
     const rows = (await tx.query(APPLIED_SQL)) as unknown as AppliedRow[];
-    return checkRecorded(runners, byName, rows, input.committedVersions);
+    return checkRecorded(runners, byName, rows, input.committedVersions, input.skipped ?? []);
   });
 
   const done: AppliedMigration[] = [];

@@ -12,13 +12,16 @@ const p = SMALL;
 const records = (initial: number): NameSpec => ({ name: "commitments", layout: "records", recordBytes: 98, initial, appended: [0, 0] });
 
 describe("the margin when none is given", () => {
-  it("is a twentieth of the chunk, at least 2,400 records or 10 groups, at most half the chunk", () => {
-    expect(defaultMargin("records", 28_000)).toBe(2400);
-    expect(defaultMargin("records", 110_000)).toBe(5500);
+  it("is 1,024 records or 4 groups, at most half the chunk and at least 1", () => {
+    expect(defaultMargin("records", 28_000)).toBe(1024);
+    expect(defaultMargin("records", 110_000)).toBe(1024);
+    expect(defaultMargin("records", 2047)).toBe(1023);
     expect(defaultMargin("records", 1000)).toBe(500);
-    expect(defaultMargin("groups", 110)).toBe(10);
-    expect(defaultMargin("groups", 38_000)).toBe(1900);
+    expect(defaultMargin("records", 1)).toBe(1);
+    expect(defaultMargin("groups", 110)).toBe(4);
+    expect(defaultMargin("groups", 38_000)).toBe(4);
     expect(defaultMargin("groups", 8)).toBe(4);
+    expect(defaultMargin("groups", 7)).toBe(3);
     expect(defaultMargin("groups", 1)).toBe(1);
   });
 
@@ -68,15 +71,17 @@ describe("a source that gives the wrong items", () => {
 describe("a preparation and an answer the tables moved under", () => {
   it("refuses to serve a chain block prepared for tables a switch replaced", async () => {
     const chain = new TestChain("stale", [records(3000)], 1);
-    chain.push({ commitments: { appended: Array.from({ length: 1700 }, () => new Uint8Array(98).fill(1)) } });
+    // The step ends at 4,000 records: 2 leaves 1, so the next layout is ready; 3 reaches it and switches.
+    chain.push({ commitments: { appended: Array.from({ length: 999 }, () => new Uint8Array(98).fill(1)) } });
     chain.push({ commitments: { appended: [new Uint8Array(98).fill(2)] } });
     const follower = await startFollower(chain, new StandInEngine({ profile: p }), p, { sizing: { commitments: { chunk: 2000, margin: 1000 } } });
     await follow(follower, chain, 2);
     await follower.settled();
     const name = follower.name("commitments");
     expect(name.building).toBe("ready");
-    const first = await name.prepare(3, chain.changesAt(3));
-    const second = await name.prepare(3, chain.changesAt(3));
+    const first = await name.prepare(3, chain.changesAt(3).commitments!);
+    const second = await name.prepare(3, chain.changesAt(3).commitments!);
+    expect([first, second].map((one) => one.timing.switched)).toEqual([true, true]);
     name.serve(first);
     expect(() => name.serve(second)).toThrow(expect.objectContaining({ kind: "stale" }));
     name.discard(second);

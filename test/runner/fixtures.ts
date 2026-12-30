@@ -108,6 +108,7 @@ const API: ApiRegistry = Object.freeze({
   route: () => undefined,
   binaryRoute: () => undefined,
   binaryQueryRoute: () => undefined,
+  servedHeight: () => undefined,
   http: () => undefined,
 });
 

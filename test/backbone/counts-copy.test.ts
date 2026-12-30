@@ -324,7 +324,7 @@ describe("the reads with a copy: what the database is asked, every key named", (
     let tables = found;
     const seen: { log: string[]; outcome: RunOutcome; hits: number; misses: number }[] = [];
     for (const run of runs) {
-      const reclaim = new RunReclaim({ first: run.first, on: true });
+      const reclaim = new RunReclaim({ forms: false, first: run.first, on: true });
       run.blocks.forEach((block, at) => reclaim.collect(run.first + BigInt(at), block, true));
       const { tables: read, log } = logged(runTables(tables, run.roots), names);
       const counted = { hits: 0, misses: 0 };
@@ -383,7 +383,7 @@ describe("the reads with a copy: what the database is asked, every key named", (
     const copy = new CountsCopy({ keys: 10, verify: true });
     let tables: NodeTables = { rows: new Map([[c.key, c.children]]), refs: new Map(), queue: new Set() };
     const settle = async (first: bigint, blocks: readonly NodeBatch[], roots: ReadonlyMap<string, number>) => {
-      const reclaim = new RunReclaim({ first, on: true });
+      const reclaim = new RunReclaim({ forms: false, first, on: true });
       blocks.forEach((block, at) => reclaim.collect(first + BigInt(at), block, true));
       const rootChanges = reclaim.rootChanges;
       const outcome = await reclaim.compute(withCountsCopy(runTables(tables, roots), copy, { height: first + BigInt(blocks.length - 1), rootChanges }));
@@ -635,7 +635,7 @@ async function withCopy(blocks: readonly ModelBlock[], how: WithCopy): Promise<C
     }
     const first = run[0] as ModelBlock;
     const last = run.at(-1) as ModelBlock;
-    const reclaim = new RunReclaim({ first: BigInt(first.height), on: first.on, ...(how.fault === undefined ? {} : { fault: how.fault }) });
+    const reclaim = new RunReclaim({ forms: false, first: BigInt(first.height), on: first.on, ...(how.fault === undefined ? {} : { fault: how.fault }) });
     const tables = runTables(mine, last.step.after.roots);
     const read: RunTables = {
       ...tables,

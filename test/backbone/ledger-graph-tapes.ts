@@ -49,9 +49,14 @@ export function sweepTape(last: number = LAST, dag: FixtureDag = "original"): { 
   return { records, chain };
 }
 
-/** The ledger's core modules with `core-ledger-state`'s rules `options`. */
+/**
+ * The ledger's core modules with `core-ledger-state`'s rules `options`, for the test package and for the comparisons
+ * with the per-block step (`./refcount-step.ts`): a stored node's form is not checked, since the test package's nodes
+ * are a few bytes and its child lists reference them; and no state is kept but the retention window's, as in the step.
+ * What the module does beyond that has its own tests: `run-reclaim.test.ts` and `ledger-resume.test.ts`.
+ */
 export function sweepCore(options: CoreLedgerStateOptions = {}): readonly ModuleDeclaration[] {
-  return [CORE_CHAIN_EVENTS, CORE_BLOCK_PARSED, CORE_TX_RESULTS, coreLedgerState(options)];
+  return [CORE_CHAIN_EVENTS, CORE_BLOCK_PARSED, CORE_TX_RESULTS, coreLedgerState({ nodeForms: false, resumeFrom: (height) => height, ...options })];
 }
 
 /**
@@ -116,10 +121,12 @@ export interface WorkerRecord {
   readonly batches: Map<bigint, NodeBatch>;
   readonly evicted: Map<bigint, string[]>;
   readonly sent: Map<bigint, number>;
+  /** The key of the state after each height, as its last computation gave it. */
+  readonly states: Map<bigint, string>;
 }
 
 /** An empty {@link WorkerRecord}. */
-export const workerRecord = (): WorkerRecord => ({ batches: new Map(), evicted: new Map(), sent: new Map() });
+export const workerRecord = (): WorkerRecord => ({ batches: new Map(), evicted: new Map(), sent: new Map(), states: new Map() });
 
 /** `host`, its every block's batch and eviction recorded in `record` (the other calls passed through as they are). */
 export function recordingWorker(host: LedgerHost, record: WorkerRecord): LedgerHost {
@@ -133,12 +140,14 @@ export function recordingWorker(host: LedgerHost, record: WorkerRecord): LedgerH
       const applied = await host.genesis(input, read);
       height = input.height;
       record.batches.set(input.height, applied.batch);
+      record.states.set(input.height, hex(applied.stateKey));
       return applied;
     },
     async apply(input, read) {
       const applied = await host.apply(input, read);
       height = input.height;
       record.batches.set(input.height, applied.batch);
+      record.states.set(input.height, hex(applied.stateKey));
       return applied;
     },
     commit: (block) => host.commit(block),
@@ -146,6 +155,7 @@ export function recordingWorker(host: LedgerHost, record: WorkerRecord): LedgerH
     written: (block) => host.written(block),
     committed: (block) => host.committed(block),
     rolledBack: (block) => host.rolledBack(block),
+    hold: (input, read) => host.hold(input, read),
     load: (input, read) => host.load(input, read),
     retained: (input, read) => host.retained(input, read),
     async evict(keys) {

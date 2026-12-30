@@ -1,13 +1,13 @@
 # `mod-contracts`
 
-The API of the `mod-contracts` module over the contract core tables: a contract's state, the ledger parameters and the
-block they are read at, in one request; where a contract was deployed; the heights at which a contract's state was
+The API of the `mod-contracts` module over the contract core tables: a contract's state at any height, as its bytes or
+as JSON; single fields of that state; where a contract was deployed; the heights at which a contract's state was
 recorded; a contract's MIP-0002 events with their fields decoded; and two topics that push each recorded state and
 each event to the subscribers of its contract.
 
-- **Routes:** `contracts.getState`, `contracts.getDeploy`, `contracts.getStates` and
+- **Routes:** `contracts.getState`, `contracts.getStateFields`, `contracts.getDeploy`, `contracts.getStates` and
   `contracts.getEvents`, registered with the core (module guide §7), which serves them over HTTP at
-  `GET /contracts/state`, `GET /contracts/deploy`, `GET /contracts/states` and
+  `GET /contracts/state`, `POST /contracts/state`, `GET /contracts/deploy`, `GET /contracts/states` and
   `GET /contracts/events` on the module API (`listen.api`).
 - **Topics:** `contracts.states` and `contracts.events`, filtered by contract address (and the events by type),
   on the module API's subscriptions (module guide §7, topic filters); described in `/asyncapi.json` and at
@@ -27,8 +27,12 @@ each event to the subscribers of its contract.
   Those core modules are off by default, and all but `core-contract-logs` cannot start mid-chain: an instance serves
   contracts only if it synced with them from genesis, or was restored from a backup that did. Without one of them,
   startup refuses the module and names the item it misses (`item-no-provider`).
-- **One setting**, `maxStateBytes` (operational): the most bytes of stored nodes one state read may take; 16,777,216
-  (16 MiB) by default, at least 1. A larger state is refused `state-too-large`.
+- **Two settings** (operational):
+  - `maxStateBytes`: the most bytes of stored nodes one state read may take; 16,777,216 (16 MiB) by default, at least 1.
+    A larger state is refused `state-too-large`, and so are the paths of a `getStateFields` request that read, or give,
+    more bytes than that.
+  - `stateCacheBytes`: the most bytes of contract states kept in memory, those used last, compressed or not;
+    67,108,864 (64 MiB) by default, 0 for none.
 - **Shared rules:** the error envelope, the module API's own status codes, value formats and the `X-Umbra-…`
   headers are the same for every route (module guide §7 and Appendix A.5).
 - **Contract addresses are hex**, `0x` and 64 lowercase hex digits, never Bech32m. `getStates` and `getEvents` give the
@@ -36,17 +40,72 @@ each event to the subscribers of its contract.
 
 ## `getState`
 
-A contract's state at a height, with what a page needs to build a call on it.
+A contract's state at a height, as the bytes `ContractState.serialize` gives, ready for `ContractState.deserialize`.
 
 ```
 GET /contracts/state?address=0x5c1f…e2a0
 GET /contracts/state?address=0x5c1f…e2a0&height=3650112
+GET /contracts/state?address=0x5c1f…e2a0&format=json
 ```
 
 | Parameter | Value |
 |---|---|
 | `address` | the contract's address, 32 bytes as `0x` and lowercase hex; required |
 | `height` | the height to read at, as digits; the committed height without it. Above it, refused `height-ahead` |
+| `format` | `bytes`, the default, or `json` ([below](#as-json)) |
+
+```
+HTTP/1.1 200 OK
+Content-Type: application/octet-stream
+Content-Encoding: gzip
+ETag: "0x8c…21-gzip"
+Vary: Accept-Encoding, Origin
+X-Umbra-Height: 3705915
+X-Umbra-Hash: 0x9a…41
+X-Umbra-Block-Height: 3705915
+X-Umbra-Block-Hash: 0x9a…41
+X-Umbra-Block-Version: 2001100
+X-Umbra-State-Height: 3705012
+X-Umbra-State-Hash: 0x51…c8
+X-Umbra-State-Version: 2001100
+
+<the state's bytes>
+```
+
+```ts
+const answer = await fetch(`${server}/contracts/state?address=${address}`);
+const state = ContractState.deserialize(new Uint8Array(await answer.arrayBuffer()));
+const blockHash = answer.headers.get("X-Umbra-Block-Hash");
+```
+
+- **The body** is the contract's state after the last block at or below the asked one that touched the contract
+  (called it, deployed it, or maintained it). Two transactions of one block that touch a contract give one state, the
+  one after both.
+- **`X-Umbra-Block-…`**: the asked block's height, its hash and its protocol version, the runtime's spec version in
+  force there. Without `height` it is the committed block the answer was read at, the one `X-Umbra-Height` names. A
+  page builds its call on this hash, and takes from the version the ledger version to build it under.
+- **`X-Umbra-State-…`**: the height, hash and protocol version of the block the state was recorded at.
+  - A client that polls compares the height with the last one it saw: equal is the same record, higher is a new one.
+    `height` set to one below it reads the record before it.
+  - The hash names the record's block without a request for it: a midnight-js provider gives it as the block hash of
+    each state it streams.
+  - The version differs from the asked block's when a runtime upgrade lies between the two blocks: it is the version
+    the state was recorded under.
+- **`ETag`**: the state's key, the `stateKey` of `getStates` and of the topic `contracts.states`, with `-gzip` after it
+  on a compressed answer. Send it back as `If-None-Match`: while the contract has that state the answer is a 304 with
+  the same headers and no body, and the server does not read the state.
+- **Compression**: a client whose `Accept-Encoding` takes gzip gets a state of 2,048 bytes or more compressed. Browsers
+  and most HTTP libraries ask for it and give the bytes decompressed. The server compresses a state once and keeps the
+  result (`stateCacheBytes`).
+- **A part** of the state, with `Range` or the `range` parameter, is of the uncompressed bytes (module guide §7).
+- **The ledger parameters** are not here: `GET /chain/parameters?height=…` of [`mod-chain`](mod-chain.md) gives them.
+  Ask with the height in `X-Umbra-Block-Height`.
+- **An error** is JSON, as on every route: check the status before you read the body.
+
+### As JSON
+
+`format=json` gives the same state in one JSON answer, with the ledger parameters. The bytes are hex there, twice their
+size, and it has no `ETag` and is not compressed.
 
 ```jsonc
 {
@@ -56,25 +115,158 @@ GET /contracts/state?address=0x5c1f…e2a0&height=3650112
 }
 ```
 
-- `block`: the asked height, its hash, and its protocol version: the runtime's spec version in force there. Without
-  `height` it is the committed block the answer was read at, the one the headers name. A page builds its call on
-  `block.hash`, and takes from `block.protocolVersion` the ledger version to build it under and to deserialize
-  `parameters` with, without a second request for the block.
-- `state.height`: the last block at or below the asked one that touched the contract (called it, deployed it, or
-  maintained it); `state.hash` and `state.protocolVersion` are that block's. `state.bytes`: the contract's state after
-  that block, as `ContractState.serialize` gives it, for `ContractState.deserialize`. Two transactions of one block
-  that touch a contract give one state, the one after both.
-  - A client that polls compares `state.height` with the last one it saw: equal is the same record, higher is a new
-    one. `height` set to `state.height - 1` reads the record before it.
-  - `state.hash` names the record's block without a request for it: a midnight-js provider gives it as the block hash
-    of each state it streams.
-  - `state.protocolVersion` differs from `block.protocolVersion` when a runtime upgrade lies between the two blocks: it
-    is the version the state was recorded under.
+- `block` and `state` hold what the headers of the bytes hold, and `state.bytes` is their body.
 - `parameters`: the ledger parameters in force after the asked block, in the ledger's tagged serialization, for
-  `LedgerParameters.deserialize`.
+  `LedgerParameters.deserialize`, under the ledger version of `block.protocolVersion`.
+
+### The time it takes
+
+The first read of a state rebuilds it from its stored nodes (36 ms on average for Preprod's states, 122 ms at most,
+measured); later reads take it from memory. States are rebuilt one after the other, so when many different ones are
+asked for at once a request waits its turn: past the core's `apiFinishTimeoutMs` (20 s by default) it is answered 504
+`query-timeout`. Other routes are not held up meanwhile.
 
 Read two contracts at one `height` to have both at the same block. The state at a deploy's height is the state after
 the deploy's block: if another transaction of that block touched the contract, it is the state after that one.
+
+## `getStateFields`
+
+Single values of a contract's state, each by its path: a counter or one entry of a map, without the rest of the state.
+To build a call, read the whole state with `getState`.
+
+Send the paths as JSON; each is a list of keys from the contract's fields down to one value:
+
+```
+POST /contracts/state
+Content-Type: application/json
+
+{
+  "address": "0x4323…07c7",
+  "height": "3900000",
+  "paths": [
+    ["0x6d69…0401"],
+    ["0x6d69…0501", "0x6d69…60014bda…3e332001"],
+    ["0x6d69…416301"]
+  ]
+}
+```
+
+- `address`: the contract's address, as in `getState`.
+- `height`: the height to read at; the committed height without it.
+- `paths`: here, field 4; the entry of field 5, a map, under a key of 32 bytes; and field 99, which does not exist.
+
+```jsonc
+{
+  "block": { "height": "3900000", "hash": "0x857b…86c3", "protocolVersion": 2001300 },   // the asked block
+  "state": { "height": "3348434", "hash": "0x125e…8a93", "protocolVersion": 2001100 },   // where the state was recorded
+  "results": [
+    { "value": "0x6d69…422b2908" },              // 10,539 in 8 bytes
+    { "value": "0x6d69…08080808" },
+    { "error": "array index 99 out of bounds" }
+  ]
+}
+```
+
+`results` has one entry for each path, in the same order:
+
+- `value`: the value, or `null` for a map key that is not there, a tree position without a leaf, or an empty value;
+- `error`: why this path leads to no value. The other paths are answered all the same.
+
+The paths and the results are those of the node's `midnight_queryContractState`. States of any ledger version are
+answered, also those `getState` refuses with `ledger-8-state`.
+
+### A key
+
+A key, like a value, is the ledger's `AlignedValue`: a value with its type. On the wire it is the `0x` hex of its tagged
+serialization, `midnight:fab-aligned-value[v1]:`, then the value, then its type. What a key means depends on what it is
+applied to:
+
+| Applied to | The key is | Example, after the tag |
+|---|---|---|
+| an array, such as the contract's fields | the index, from 0 | `0401`: 4, in 1 byte |
+| a map | the entry's key, of the map's own key type: a key of another type finds nothing | `6001`, 32 bytes, `2001`: a `Bytes<32>` |
+| a Merkle tree | the leaf's position, from 0; the value is the leaf's hash | `422b2908`: 10,539, in 8 bytes |
+
+A path ends at a single value. One that ends at a whole array, map or tree is an error.
+
+This writes a key and reads a value, with the types of `@midnight-ntwrk/compact-runtime`:
+
+```ts
+import { type AlignedValue, type CompactType, CompactTypeBytes, CompactTypeUnsignedInteger } from "@midnight-ntwrk/compact-runtime";
+
+const TAG = Buffer.from("midnight:fab-aligned-value[v1]:");
+
+/** An integer with two flags above it. */
+const integer = (flags: number, n: number): number[] =>
+  n < 32 ? [flags | n] : n < 4096 ? [flags | 32 | (n & 31), n >> 5] : [flags | 32 | (n & 31), 128 | ((n >> 5) & 127), n >> 12];
+const list = (flags: number, items: number[][]) => (items.length === 1 ? items[0] : [...integer(flags, items.length), ...items.flat()]);
+const part = (bytes: Uint8Array) => (bytes.length === 1 && bytes[0] > 0 && bytes[0] < 32 ? [bytes[0]] : [...integer(64, bytes.length), ...bytes]);
+const typeOf = (alignment: AlignedValue["alignment"]): number[] =>
+  list(192, alignment.map((segment) => {
+    if (segment.tag === "option") return [...integer(128, segment.value.length), ...segment.value.flatMap(typeOf)];
+    return segment.value.tag === "bytes" ? integer(0, segment.value.length) : [segment.value.tag === "field" ? 65 : 64];
+  }));
+
+/** `value`, of a Compact type, as a path's key. */
+export function key<T>(type: CompactType<T>, value: T): string {
+  return `0x${Buffer.concat([TAG, Buffer.from(list(128, type.toValue(value).map(part))), Buffer.from(typeOf(type.alignment()))]).toString("hex")}`;
+}
+
+/** A result's `value`, as the Compact type the contract gives it. */
+export function read<T>(type: CompactType<T>, hex: string): T {
+  const bytes = Buffer.from(hex.slice(2), "hex");
+  let at = TAG.length;
+  const next = () => {
+    const first = bytes[at++];
+    let n = first & 31;
+    if (first & 32) {
+      const second = bytes[at++];
+      n |= (second & 127) << 5;
+      if (second & 128) n |= bytes[at++] << 12;
+    }
+    return { flags: first & 192, n };
+  };
+  const partOf = ({ flags, n }: { flags: number; n: number }) => (flags === 0 ? Uint8Array.of(n) : new Uint8Array(bytes.subarray(at, (at += n))));
+  const first = next();
+  return type.fromValue(first.flags === 128 ? Array.from({ length: first.n }, () => partOf(next())) : [partOf(first)]);
+}
+
+const index = (n: number) => key(new CompactTypeUnsignedInteger(255n, 1), BigInt(n));
+
+const answer = await fetch(`${server}/contracts/state`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ address, paths: [[index(4)], [index(5), key(new CompactTypeBytes(32), owner)]] }),
+});
+const { results } = await answer.json();
+const counter = read(new CompactTypeUnsignedInteger(2n ** 64n - 1n, 8), results[0].value); // 10539n
+```
+
+### From a field's name to its path
+
+The Compact compiler, from 0.31, lists a contract's fields in `compiler/contract-info.json`, under `ledger`, each with its
+`name`, `index`, `storage` and `type`. The path starts with the `index`: one key of 1 byte, or one for each number when
+`index` is a list, as in contracts of 16 fields or more. What follows depends on `storage`:
+
+| `storage` | After the field's index |
+|---|---|
+| `Cell`, `Counter` | nothing: the field is the value. A `Counter` has 8 bytes |
+| `Map` | the entry's key |
+| `Set` | a set cannot be read by path: a member and any other value both give `null`. Read the whole state |
+| `List` | `0` for the first item, `2` for the length |
+| `MerkleTree`, `HistoricMerkleTree` | `0` and the leaf's position; `1` for the next free position |
+
+A map in a map takes one key more for each level.
+
+### Limits
+
+- 100 paths a request, 1 to 16 keys a path, 512 bytes a key with its tag. Past any of them, or with a key that is not an
+  `AlignedValue`, the whole request is refused `invalid-request`.
+- A request body has at most 1 MiB, as on every JSON route.
+- The nodes read, or the values given, are at most `maxStateBytes` (16 MiB by default); past it, `state-too-large`.
+
+The server reads only the stored nodes on the paths, not the state, so a value takes about as long to read in the largest
+state as in the smallest, the first time too.
 
 ## `getDeploy`
 
@@ -115,7 +307,7 @@ GET /contracts/states?address=0x5c1f…e2a0&cursor=<nextCursor>
 |---|---|
 | `address` | the contract's address; required, on every page |
 | `since` | the last height the client holds: the rows above it. Required on a first page, never beside a cursor. Above the committed height, refused `height-ahead`; at it, the page is empty |
-| `limit` | rows a page, 1 to 1,000; 100 without it |
+| `limit` | rows a page, 1 to 1,000; 10 without it |
 | `cursor` | the `nextCursor` of an earlier page of the pass, with the same `address` and without `since`, which travels in it |
 
 ```jsonc
@@ -205,8 +397,8 @@ messages, in emission order.
 
 S is the last height a client applied in full. Subscribe, and let H be the height of the `subscribed` answer:
 
-1. Read `getStates` with `since=S` and `getEvents` with `fromHeight=S+1&toHeight=H`, following their cursors, and keep
-   the state rows at or below H; hold the frames that arrive meanwhile.
+1. Read `getStates` with `since=S` and `getEvents` with `fromHeight=S+1&toHeight=H`, both with `limit=1000`, following
+   their cursors, and keep the state rows at or below H; hold the frames that arrive meanwhile.
 2. Apply the frames from H + 1 on.
 
 The routes cover (S, H] and the frames H + 1 onward, so no height comes from both. Each route request reads at its
@@ -230,7 +422,7 @@ GET /contracts/events?address=0x5c1f…e2a0&cursor=<nextCursor>&limit=2
 | `types` | event types separated by commas, each at most once: `ShieldedSpend`, `ShieldedReceive`, `ShieldedMint`, `ShieldedBurn`, `UnshieldedSpend`, `UnshieldedReceive`, `UnshieldedMint`, `UnshieldedBurn`, `Paused`, `Unpaused`, `Misc`; every type without it |
 | `fromHeight` | the lowest height, inclusive; 0 without it. Above the committed height, the page is empty |
 | `toHeight` | the highest height, inclusive; the committed height without it, and taken as the committed height when above it |
-| `limit` | events a page, 1 to 1,000; 100 without it |
+| `limit` | events a page, 1 to 1,000; 10 without it |
 | `cursor` | the `nextCursor` of an earlier page of the pass, with the same `address` and without `types`, `fromHeight` or `toHeight`, which travel in it |
 
 ```jsonc
@@ -322,12 +514,12 @@ bytes dropped by the ledger. The atom is padded with zero bytes to the size and 
 
 | Kind | Code | When |
 |---|---|---|
-| `invalid-argument` (400) | `invalid-request` | the core's input check: a missing `address`, one that is not 32 bytes of `0x` and lowercase hex, a malformed `height`, `since`, `fromHeight`, `toHeight` or `cursor`, `types` empty, repeated or naming no event type, a `limit` outside 1 to 1,000, a parameter the route does not declare; `getStates` with neither `since` nor `cursor` |
+| `invalid-argument` (400) | `invalid-request` | the core's input check: a missing `address`, one that is not 32 bytes of `0x` and lowercase hex, a malformed `height`, `since`, `fromHeight`, `toHeight` or `cursor`, `types` empty, repeated or naming no event type, a `limit` outside 1 to 1,000, a parameter the route does not declare; `getStates` with neither `since` nor `cursor`; `getStateFields` with paths past its [limits](#limits), or with a key that is not an `AlignedValue` |
 | `invalid-argument` (400) | `empty-range` | `getEvents` with `fromHeight` above `toHeight` |
 | `invalid-argument` (400) | `cursor-mismatch` | `getStates` or `getEvents` with a cursor of another address; `getStates` with `since`, or `getEvents` with `types`, `fromHeight` or `toHeight`, beside a cursor |
 | `invalid-argument` (400) | `invalid-cursor` | `getStates` or `getEvents` with text that is not a cursor this route gave |
-| `out-of-range` (400) | `height-ahead` | `getState` with a `height` above the committed height; `getStates` with a `since` above it; `getStates` or `getEvents` with a cursor whose pass started above this server's committed height (another server's) |
-| `not-found` (404) | `contract-not-found` | `getState`: no block at or below the height touched the contract. `getDeploy`: no applied deploy at or below the committed height created it |
-| `not-found` (404) | `height-not-stored` | `getState` at a height whose block or ledger parameters this database does not hold |
-| `unimplemented` (501) | `ledger-8-state` | `getState` of a state recorded under ledger 8 (below the ledger 9 conversion block, where every contract got a state) |
-| `resource-exhausted` (429) | `state-too-large` | `getState` of a state whose stored nodes pass `maxStateBytes` |
+| `out-of-range` (400) | `height-ahead` | `getState` or `getStateFields` with a `height` above the committed height; `getStates` with a `since` above it; `getStates` or `getEvents` with a cursor whose pass started above this server's committed height (another server's) |
+| `not-found` (404) | `contract-not-found` | `getState`, `getStateFields`: no block at or below the height touched the contract. `getDeploy`: no applied deploy at or below the committed height created it |
+| `not-found` (404) | `height-not-stored` | `getState` or `getStateFields` at a height whose block, or `getState` with `format=json` whose ledger parameters, this database does not hold |
+| `unimplemented` (501) | `ledger-8-state` | `getState` of a state recorded under ledger 8 (below the ledger 9 conversion block, where every contract got a state). `getStateFields` answers those |
+| `resource-exhausted` (429) | `state-too-large` | `getState` of a state whose stored nodes pass `maxStateBytes`; `getStateFields` whose paths read, or give, more bytes than that |

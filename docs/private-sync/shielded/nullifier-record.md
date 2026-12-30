@@ -17,7 +17,7 @@ downloads none of its masks and sends it no call.
   column block, row and columns by the records rule (`placeKey(manifest, "nullifiers", i)`).
 - For example, with the manifest of [../common/manifest.md](../common/manifest.md) (38,053 entries, one table of
   2,048 × 2,048): record 38,052 is in table 0, row 317, slot 12, columns 204 to 220.
-- The table grows as any table of records by key: a new chunk, and more tables when one no longer holds them.
+- The table grows as any table of records by key: larger shapes, and more tables when one no longer holds them.
 
 ## Reading the records of a coin
 

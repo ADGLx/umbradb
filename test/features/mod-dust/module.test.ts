@@ -10,6 +10,7 @@ import { DateMapWriter, decodeDateMap } from "../../../src/private-sync/tables/f
 import { IPIR_SP_1, requestsPerTable } from "../../../src/private-sync/tables/index.js";
 import { inMemoryBlock } from "../../../src/runner/in-memory-source.js";
 import { etagOf } from "../../private-sync/file-etag.js";
+import { StandInEngine } from "../../private-sync/tables/follow/stand-in-engine.js";
 import { standInRequest } from "../../private-sync/tables/stand-in.js";
 import { sha256 } from "../../private-sync/tables/module/harness.js";
 import { ALL_DUST_NAMES, DustModel, DustSubmodule, dustFolder } from "../../private-sync/tables/module/dust-model.js";
@@ -95,13 +96,15 @@ describe.each(PROCESS_BACKENDS)("mod-dust on $name", (backend) => {
     const sub = new DustSubmodule(model, { id: "test-dust-all", names: ALL_DUST_NAMES });
     const path = folder();
     const db = await backend.database();
+    const engine = new StandInEngine({ profile: IPIR_SP_1 });
     const run: Run = await startRun(db, {
       head: FORK - 1,
       fork: FORK,
       folder: path,
       serve: true,
+      module: standInDust({}, engine),
       // Within the distance from the first block: it follows from there, so the era's first block is published.
-      settings: { chunks: CHUNKS, startWithin: 1000, windowHeights: 3 },
+      settings: { chunks: CHUNKS, startWithin: 1000, windowHeights: 3, loadedHeights: 1, recentCopies: 0 },
       submodules: [sub],
     });
     try {
@@ -140,6 +143,9 @@ describe.each(PROCESS_BACKENDS)("mod-dust on $name", (backend) => {
         run.source.finalize(BigInt(h));
         await manifestReaches(origin, h);
       }
+      // `loadedHeights` of 1 and `recentCopies` of 0: no copy of a past height is in memory.
+      await expect.poll(() => [...engine.past].filter((b) => b.info().loaded)).toEqual([]);
+      expect(engine.past.size).toBeGreaterThan(0);
       const latest = await get(`${origin}/dust/manifest`);
       const manifest = latest.json as Record<string, any>;
       expect([manifest.height, manifest.eraFirstHeight, manifest.oldestHeight]).toEqual([last, FORK, last - 2]);

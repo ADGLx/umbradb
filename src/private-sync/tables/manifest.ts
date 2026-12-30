@@ -10,9 +10,10 @@
  *   the keys in a fixed order (the top level, then the names in the module's order, then each name's fields in
  *   `NAME_FIELDS` order), compact JSON with no final newline, integers as JSON numbers (safe integers only), hashes,
  *   roots and etags as 64 lower-case hex digits, `blockTime` as `YYYY-MM-DDTHH:MM:SSZ`, and the Dust parameters as
- *   decimal strings, since they are 64-bit. Two servers at one height hold the same values, and so write the same
- *   bytes, only when they built their tables at the same record counts with the same chunk (the shapes follow each
- *   server's build history: `./capacity.ts`) and their windows start at the same height.
+ *   decimal strings, since they are 64-bit. Two servers at one height, with the same names and chunks, serve the same
+ *   shapes (`./capacity.ts`) and hold the same values but two: `oldestHeight`, their windows starting where each server
+ *   did, and `changed`, which gives a server's start for a block it has not compiled since. They write the same bytes
+ *   when these are equal too.
  * - **Strict.** The parser refuses an unknown `format` or key, a profile this code does not implement, a missing or
  *   mistyped field, a field the name must not have, and values that contradict each other (a shape the profile does
  *   not admit, a group table wider than 8 column blocks, columns that cannot hold the records, `changed` of the wrong

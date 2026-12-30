@@ -14,6 +14,7 @@
 import { z } from "zod";
 import { hashHex, hexBytes } from "../../config/core-settings.js";
 import { uintText } from "../../helpers/bigint-text.js";
+import { DEFAULT_LIST_LIMIT } from "../../modules/route.js";
 
 /** 32 bytes: `0x` and 64 lowercase hex digits. */
 const bytes32 = () => hashHex().describe("32 bytes as 0x-prefixed lowercase hex");
@@ -141,7 +142,7 @@ export const MAX_CONTRACT_FILTER = 100;
  */
 export const BlocksRequest = z.strictObject({
   from: height().describe("the first height of the range"),
-  to: height().optional().describe("the last height of the range; the committed height without it"),
+  to: height().optional().describe(`the last height of the range; without it, ${DEFAULT_LIST_LIMIT} heights at most`),
   include: z
     .string()
     .optional()
@@ -183,7 +184,7 @@ export type ZswapPart = z.output<typeof ZswapPart>;
 
 /** The part `zswap-root`: the zswap commitment tree's root and size (its first free index) after the block. */
 export const ZswapRootPart = z.strictObject({
-  root: partBytes().describe("the tree's root after the block, 32 bytes as 0x hex"),
+  root: partBytes().describe("the tree's root after the block, its 32 little-endian bytes as 0x hex"),
   firstFree: uintText(64).describe("the tree's first free index after the block: its size"),
 });
 export type ZswapRootPart = z.output<typeof ZswapRootPart>;

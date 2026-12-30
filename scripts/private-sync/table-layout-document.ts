@@ -13,11 +13,11 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
+  allocationFor,
   answerBytes,
   type Allocation,
   blockMasksBytes,
   blocksHoldingRecords,
-  capacityOf,
   colsFor,
   exchangeBytes,
   GROUP_LEAVES,
@@ -36,7 +36,6 @@ import {
   NULLIFIER_ENTRY_BYTES,
   NULLIFIER_RECORD,
   placeRecord,
-  planBuild,
   recordCells,
   recordGeometry,
   recordsInTable,
@@ -44,6 +43,7 @@ import {
   recordsPerBlock,
   requestBytes,
   requestsPerTable,
+  servedCols,
   type Shape,
   smallestShape,
   tablesFor,
@@ -76,22 +76,6 @@ function cheapestWithoutCap(recordBytes: number, records: number): Shape {
     if (better) best = { rows, cols };
   }
   return best!;
-}
-
-/**
- * The allocation in force at `until` records on a server that started at `start` records with `chunk`: built at its
- * start, then again each time the records filled the allocation. Also the count at which it was last built.
- */
-function builtFrom(recordBytes: number, chunk: number, start: number, until: number): { allocation: Allocation; builtAt: number } {
-  const g = recordGeometry(p, recordBytes);
-  let builtAt = start;
-  let allocation: Allocation = planBuild(p, recordBytes, { entries: start, chunk });
-  for (;;) {
-    const full = capacityOf(p, g, allocation) * allocation.tables;
-    if (until < full) return { allocation, builtAt };
-    builtAt = full;
-    allocation = planBuild(p, recordBytes, { entries: full, chunk, tables: allocation.tables });
-  }
 }
 
 /** The key column of the tables' table, by module and name. */
@@ -249,14 +233,14 @@ newly served block serves it as zeros.`;
 
 function shapeSection(): string {
   const dust = vectorExamples()[3].paths;
-  const dustBuild = planBuild(p, GROUP_RECORD_BYTES, { entries: dust.groupsToday, chunk: dust.chunk });
+  const dustBuild = allocationFor(p, GROUP_RECORD_BYTES, { entries: dust.groupsToday, chunk: dust.chunk });
   const groupCols = GROUP_TABLE_MAX_BLOCKS * p.ring;
   const groupsARow = GROUP_TABLE_MAX_BLOCKS / recordGeometry(p, GROUP_RECORD_BYTES).blocksPerRecord;
   return `## The shape rule
 
 The server chooses each table's shape; the manifest publishes it, so a wallet never needs the rule. The rule gives
-one shape for a capacity, and a server sizes a table for its records at its last build plus a chunk (below), so the
-shapes a server publishes follow its build history.
+one shape for a capacity, and a name's capacity follows from its records and the server's chunk alone (below), so
+every server with the same chunk publishes the same shapes.
 
 - For \`records\` records: for every \`rows\` from ${n(p.ring)} to ${n(p.maxRows)} in steps of ${n(p.ring)}, the columns that hold them column
   block first are max(1, ⌈\`records\` / P⌉) × S × \`ring\`. Among the shapes of at most 2^${log2(p.maxCells)} cells, the one whose request
@@ -294,26 +278,29 @@ leaves), so its first split is at ${n(groups + 1)} groups: ${word(groupSplit.tab
 function capacitySection(): string {
   const chunk = namedTable("mod-shielded", "commitments").defaultChunk;
   const at = 400_000;
-  const early = builtFrom(98, chunk, 0, at);
-  const late = builtFrom(98, chunk, at, at);
-  const served = (a: Allocation): Shape => ({ rows: a.rows, cols: colsFor(p, recordGeometry(p, 98), a.rows, recordsInTable(at, a.tables, 0)) });
+  const other = 5000;
+  const [build, elsewhere] = [chunk, other].map((c) => allocationFor(p, 98, { entries: at, chunk: c }));
+  const served = (a: Allocation): Shape => ({ rows: a.rows, cols: servedCols(p, 98, a, at) });
   return `## Capacity, chunks and what changes at a rebuild
 
-- At a build (a start, a rebuild or a split) a server sizes a name for its records then plus one **chunk** (about
-  six months of growth; a server option per table) and allocates the shape the rule gives for that capacity.
+- A name's **capacity** is the next multiple of its **chunk** above its records at the height,
+  (⌊records / chunk⌋ + 1) × chunk (for a group table, groups; the chunk is a server option per table, about six months
+  of growth). The server allocates the shape the rule gives for that capacity, in the fewest tables. Nothing else goes
+  into it: neither when the server started nor how often.
 - Inside the allocation the table grows by column blocks: the manifest's \`cols\` is the blocks holding records in
   table 0, at least one unit, one block (unit) more when the records reach it. A new block changes nothing else: the
   public setup depends on the rows only. The wallet downloads the masks of the new block, in every table.
-- When the records fill the allocation, the name is **rebuilt** with a new chunk, usually with more rows. A change of
-  rows changes every block's public data: the wallet downloads every block's masks again at the first height of the
-  new shape. When no shape holds the new capacity (past 2^${log2(p.maxCells)} cells, or for a group table past ${n(p.maxRows)} rows of ${GROUP_TABLE_MAX_BLOCKS}
-  blocks), the name is **split** instead (above).
-- **Two servers on one chain** publish the same shapes when they built their tables at the same record counts with
-  the same chunk. A server started later, or with another chunk, builds at other counts, and its \`rows\` (near a
-  split, its \`tables\`) differ: at ${n(at)} \`commitments\` records with the default chunk of ${n(chunk)}, a server that
-  started at 0 serves ${shape(served(early.allocation))} (built at ${n(early.builtAt)} records) and one that started at ${n(at)} serves ${shape(served(late.allocation))}.
-  A wallet that changes servers reads the new server's manifest and downloads that server's masks again; a call built
-  for the other server's shape is refused with \`400\`.`;
+- When a chain block's records reach a multiple of the chunk whose capacity has another allocation, the name is
+  **rebuilt**: from that height on it is served at the new one, usually with more rows. A change of rows changes every
+  block's public data: the wallet downloads every block's masks again at the first height of the new shape. When no
+  shape holds the new capacity (past 2^${log2(p.maxCells)} cells, or for a group table past ${n(p.maxRows)} rows of ${GROUP_TABLE_MAX_BLOCKS} blocks), the name is
+  **split** instead (above). A multiple whose capacity has the same allocation changes nothing.
+- **Two servers on one chain** with the same chunk publish the same \`tables\`, \`rows\` and \`cols\` at every height, and
+  change them at the same height: at ${n(at)} \`commitments\` records with the default chunk of ${n(chunk)} the capacity is
+  ${n(build!.capacity)}, and every server serves ${shape(served(build!))}. So a wallet takes the manifest from one and the masks and the
+  answers from the other. A server with another chunk serves other shapes (${shape(served(elsewhere!))} there with a chunk of ${n(other)}):
+  a wallet that changes to it reads its manifest and downloads its masks again, and a call built for the first server's
+  shape is refused with \`400\`.`;
 }
 
 function sizesSection(): string {
@@ -385,7 +372,7 @@ function examplesSection(): string {
     const group = groupOf(e4.paths.position);
     const half = (p.ring * p.cellBytes) / LEAF_BYTES;
     const leafBlock = Math.floor(group.offset / half);
-    const build = planBuild(p, e4.paths.recordBytes, { entries: e4.paths.groupsToday, chunk: e4.paths.chunk });
+    const build = allocationFor(p, e4.paths.recordBytes, { entries: e4.paths.groupsToday, chunk: e4.paths.chunk });
     const pat = placeRecord(p, e4.paths.recordBytes, build, group.group);
     const gen = groupOf(e4.generationPaths.position);
     const ga = tablesFor(p, e4.generationPaths.recordBytes, groupCount(e4.generationPaths.treeSize));
@@ -393,7 +380,7 @@ function examplesSection(): string {
     return `4. **Dust on Mainnet: a first coin at map index ${n(f.key)}.** \`first-coins\` has ${n(f.entries)} entries at ${shape(a)}: E = ${g.cellsPerRecord},
    ${g.recordsPerRow} per row, P = ${n(recordsPerBlock(g, a.rows))}; block ${at.unit}, row ${at.row}, slot ${at.slot}, columns ${n(at.firstColumn)} to ${n(at.lastColumn)}. Its commitment at position ${n(e4.paths.position)} is in
    group ${n(group.group)} at slot ${group.offset}, bytes ${n(group.firstByte)} to ${n(group.lastByte)} of the group record (in its ${leafBlock === 0 ? "first" : "second"} half, block ${leafBlock} of the unit); Dust
-   \`paths\` at its starting shape, ${shape(build)}, holds it in unit ${pat.unit}, row ${n(pat.row)}, blocks ${pat.firstBlock} and ${pat.lastBlock}. Its generation group is ${gen.group}: \`generation-paths\`
+   \`paths\`, allocated ${shape(build)} for its ${n(e4.paths.groupsToday)} groups, holds it in unit ${pat.unit}, row ${n(pat.row)}, blocks ${pat.firstBlock} and ${pat.lastBlock}. Its generation group is ${gen.group}: \`generation-paths\`
    row ${gat.row}, blocks ${gat.firstBlock} and ${gat.lastBlock}.`;
   })();
   return `## Worked examples
@@ -411,7 +398,7 @@ function vectorsSection(): string {
 | File | Holds |
 |---|---|
 | \`sizes.json\` | The profile, and for shapes the request, answer, masks, cells and memory bytes; calls to N tables |
-| \`shapes.json\` | The shape rule and balanced tables for record counts (splits at ${n(split)}, 50 and 100 million; a group table's at ${n(groupSplit)} groups; the nullifier records'), and the allocations at a start |
+| \`shapes.json\` | The shape rule and balanced tables for record counts (splits at ${n(split)}, 50 and 100 million; a group table's at ${n(groupSplit)} groups; the nullifier records'), and the named tables' allocations at Mainnet's records |
 | \`placement.json\` | Places by key (table, index, unit, row, slot, blocks, columns), the nullifier records by position among them, records per table, blocks holding records, requests per table, groups and trees |
 | \`examples.json\` | The four worked examples above, inputs and expected values |
 

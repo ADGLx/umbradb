@@ -1,0 +1,23 @@
+--- a/reinspiring/src/native_matrix.rs
++++ b/reinspiring/src/native_matrix.rs
+@@ -564,3 +564,20 @@ impl NativeMatrix {
+         true
+     }
+ }
++
++// UmbraDB patch 0009: the bit-packed entries where they are, for the CPU's
++// answer to a call in one pass. At the end of the file, as patch 0008's.
++impl NativeMatrix {
++    /// The bits of an entry (27 or 28) and the entries, read only, when the
++    /// host keeps the matrix bit-packed; `None` for any other storage. Entry
++    /// `i`, row-major, is the signed word in the bits from bit `bits * i` on,
++    /// the least significant first; the columns are a multiple of 8, and 8
++    /// bytes follow the last row. Not part of the API.
++    #[doc(hidden)]
++    pub fn packed_words(&self) -> Option<(usize, &[u8])> {
++        match &self.words {
++            Words::Packed { bits, data } => Some((*bits, data)),
++            _ => None,
++        }
++    }
++}

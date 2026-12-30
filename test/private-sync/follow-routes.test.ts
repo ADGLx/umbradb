@@ -1,12 +1,13 @@
+import { createRequire } from "node:module";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { SHIELDED_AREA } from "../../src/modules/areas.js";
 import type { ReadHandle } from "../../src/db/api.js";
-import { RouteError } from "../../src/modules/route.js";
+import { afterRead, RouteError } from "../../src/modules/route.js";
 import { listenModuleApi, type ModuleApiServer } from "../../src/runner/api-socket.js";
 import { ApiRoutes, ModuleApi } from "../../src/runner/module-api.js";
 import { instantiateIpirClient, type IpirRequest, type IpirTableClient } from "../../src/private-sync/ipir-sp/client/index.js";
-import type { IpirSpTable } from "../../src/private-sync/ipir-sp/index.js";
+import { DEFAULT_ANSWERS_IN_FLIGHT, type IpirSpTable, load } from "../../src/private-sync/ipir-sp/index.js";
 import type { ModuleFollower } from "../../src/private-sync/tables/follow/index.js";
 import {
   assembleCall,
@@ -25,15 +26,16 @@ import {
   splitAnswers,
 } from "../../src/private-sync/tables/index.js";
 import { scriptedRandom, wasmBytes } from "./ipir-sp/client/vectors.js";
-import { addonOrSkip } from "./ipir-sp/helpers.js";
+import { ADDON_FILE, addonOrSkip } from "./ipir-sp/helpers.js";
 import { TestChain } from "./tables/follow/chain.js";
 import { follow, manifestOf, SHIELDED_NAMES, startFollower } from "./tables/follow/harness.js";
 
 /**
  * The follower behind the query and masks routes (`src/private-sync/tables/routes.ts`), served by UmbraDB's own
  * listener over the server's add-on: a wallet built with the client's WebAssembly downloads a height's masks and sends
- * a padded call, and decodes its record; a call holding a request of another setup is `400 bad-call`; a call at a
- * height that left is `410 height-gone` naming the latest. Skipped without the add-on unless
+ * a padded call, and decodes its record; a call holding a request of another setup is `400 bad-call`; a call made while
+ * the add-on has as many answers in flight as it takes is `503 server-busy`; a call at a height that left is
+ * `410 height-gone` naming the latest. Skipped without the add-on unless
  * `UMBRADB_IPIR_SP_REQUIRED=1`.
  */
 
@@ -70,7 +72,7 @@ describe.skipIf(addon === undefined)(`the follower behind the query and masks ro
     const routes = new ApiRoutes();
     const registration = routes.open("mod-shielded");
     const area = SHIELDED_AREA;
-    registration.registry.binaryQueryRoute({ ...queryRoute(module, follower, toError), area });
+    registration.registry.binaryQueryRoute({ ...queryRoute(module, follower, toError, afterRead), area });
     registration.registry.binaryRoute({ ...masksRoute(module, follower, toError), area });
     registration.close();
     routes.check();
@@ -140,6 +142,32 @@ describe.skipIf(addon === undefined)(`the follower behind the query and masks ro
     const answer = await post(`/shielded/${follower.height}/query/commitments`, call.body);
     expect(answer.status).toBe(400);
     expect(JSON.parse(Buffer.from(answer.body).toString("utf8"))).toMatchObject({ code: "bad-call", latest: follower.height });
+    client.free();
+  }, 120_000);
+
+  it("refuses a call past the add-on's bound of answers in flight as 503 server-busy, and answers it once one ended", async () => {
+    const manifest = module.current().manifest(follower.height)!;
+    const client = await walletOf(manifest);
+    const [plan] = planCalls(manifest, "commitments", [], "full");
+    const { body } = await assembleCall(plan!, { request: (_setup, r) => client.request(r) });
+    const send = () =>
+      fetch(`${base}/shielded/${follower.height}/query/commitments?genesis=${genesis}`, { method: "POST", headers: { "content-type": "application/octet-stream" }, body: body as Uint8Array<ArrayBuffer> });
+    const hooks = createRequire(import.meta.url)(ADDON_FILE) as { testHold(options: { answers: string }): void; testHolds(): { answersInFlight: number } };
+    load({ path: ADDON_FILE, maxAnswersInFlight: 2 });
+    hooks.testHold({ answers: "hold" });
+    try {
+      const held = [send(), send()];
+      while (hooks.testHolds().answersInFlight < 2) await new Promise((resolve) => setTimeout(resolve, 2));
+      const refused = await send();
+      expect([refused.status, refused.headers.get("retry-after"), refused.headers.get("x-umbra-height")]).toEqual([503, "2", "7"]);
+      expect(await refused.json()).toMatchObject({ code: "server-busy", latest: follower.height, manifest: `/shielded/${follower.height}/manifest` });
+      hooks.testHold({ answers: "run" });
+      for (const answered of held) expect((await answered).status).toBe(200);
+      expect((await send()).status).toBe(200);
+    } finally {
+      hooks.testHold({ answers: "run" });
+      load({ path: ADDON_FILE, maxAnswersInFlight: DEFAULT_ANSWERS_IN_FLIGHT });
+    }
     client.free();
   }, 120_000);
 

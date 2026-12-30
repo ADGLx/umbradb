@@ -35,10 +35,30 @@
  * (by its key, `core_ledger_state.states.state_key`) the committed one. If the engine holds it already (committed, or
  * pending and committed in the database since, before the engine's commit reached it), this is immediate. Otherwise
  * the state is read through the node store from its key, as after a restart, and the pending block is dropped.
- * `core-ledger-state` asks for the state at h − 1 before every apply. So a restarted process, with a fresh worker
- * that holds nothing, loads the state at the cursor once, and a process that keeps running reads nothing, except that
- * every {@link RELOAD_EVERY} blocks the committed state is freed and loaded again from its key, so that the nodes
- * blocks loaded into it do not pile up.
+ * `core-ledger-state` asks whether the engine holds the state at h − 1 before every apply ({@link LedgerEngine.hold})
+ * and has it loaded only when it does not, as in a restarted process, whose fresh worker holds nothing.
+ *
+ * **The reset.** A held state keeps every node a block loaded while it still reaches it, so its memory only grows, and
+ * the package keeps the bytes of the last 10,000 nodes besides. So at each reset height, a multiple of
+ * {@link RESET_INTERVAL} (`./reset-heights.ts`), when the block after it asks for the state, the engine starts again
+ * from the state's key: it frees the committed state, has every loaded package forget every stored node it read or
+ * flushed since the reset before, and loads the state from its key, lazy. What the packages hold afterwards depends on
+ * the state alone, whatever ran before: only the root is loaded. A node that a kept parse of a later block still holds
+ * stays, and is forgotten at the next reset. A load of a state the engine does not hold does the same first. The
+ * contracts' zswap state keys stay kept over a reset: they are keys of the same chain of states, not its nodes. A
+ * reset waits for no block pending, and an engine with no node store has none.
+ *
+ * **The node cache** (`./node-cache.ts`) stands between the packages and the node store, one for all the packages of
+ * the thread, and a reset leaves it as it is, so that loading the state again reads little from the database. Four
+ * rules keep it equal to the database:
+ * - The nodes a block flushed enter it when the block commits, never before: a block rolled back leaves none.
+ * - A node the pending block flushed is served from that block's batch first, before the cache.
+ * - A node flushed again takes the place of the one held: its child list may be another, and the one before may name
+ *   nodes the database deletes.
+ * - A node reclamation deletes leaves it at the eviction, and does not enter it from the batch of the block pending.
+ *
+ * A node read from the database enters it only while no block is pending: until the pending block's `COMMIT`, a read
+ * may see the tables from before it. A node the store does not find, or could not read, is not kept.
  *
  * **The v8 → v9 conversion.** A block of ledger v9 (`v9`, or `v9-rc5` for runtime 2.1.0) on a committed v8 state is
  * the first block F built by a v9 runtime after v8 blocks. The engine first converts the state with that v9 package's
@@ -98,10 +118,11 @@
  *
  * **Block 0** ({@link LedgerEngine.genesis}). The genesis state is `system_properties.genesis_state`. The main thread
  * holds the node's root at block 0 and says whether the genesis state already includes block 0's transactions
- * (`includesBlockZero`: its root is the node's, {@link LedgerEngine.genesisRoot}). If it does, the transactions are
- * applied, for their results only, to an empty state with the genesis state's network id, and the genesis state is the
- * state after block 0. Otherwise they are applied to the genesis state. Block 0's parent time is its own, as in the
- * official indexer, and its first regular transaction gets no time bump.
+ * (`includesBlockZero`: its root is the node's, {@link LedgerEngine.genesisRoot}). If it does, the genesis state is the
+ * state after block 0, and the output's parameters are the ones it holds; the transactions are applied, for their
+ * results, events and logs only, to an empty state with the genesis state's network id. Otherwise they are applied to
+ * the genesis state. Block 0's parent time is its own, as in the official indexer, and its first regular transaction
+ * gets no time bump.
  */
 
 import type {
@@ -121,7 +142,9 @@ import type {
   TransactionContractKey,
 } from "../types.js";
 import { plainDataProblem } from "../plain-data.js";
-import { endApply, timed } from "../../trace/worker-trace.js";
+import { endApply, nodeAsked, nodeCached, timed, timedAsync } from "../../trace/worker-trace.js";
+import { type CachedNode, NodeCache } from "./node-cache.js";
+import { RESET_INTERVAL } from "./reset-heights.js";
 
 /** What loads an adapter: `loadLedgerPackage`, or a test package's loader. */
 export type LedgerLoader = (ledger: LedgerName, options: LedgerPackageOptions) => Promise<LedgerPackage>;
@@ -294,15 +317,14 @@ export interface EngineOptions {
   readonly checkPlainData?: boolean;
   /** How many contracts' zswap state keys are kept at most: {@link ZSWAP_KEYS_KEPT} (a test's bound; 0 keeps none). */
   readonly zswapKeysKept?: number;
-  /** Blocks committed on a held state before it is reloaded from its key: {@link RELOAD_EVERY}; 0, never. */
-  readonly reloadEvery?: number;
+  /** How many blocks apart the reset heights are: {@link RESET_INTERVAL} (a test's); 0, no reset. */
+  readonly resetInterval?: bigint;
+  /** The node cache's limit in bytes: `NODE_CACHE_BYTES` (`./node-cache.ts`); 0, no cache. */
+  readonly nodeCacheBytes?: number;
 }
 
-/**
- * Blocks committed on a held state before {@link LedgerEngine.load} reloads it from its key. A held state keeps every
- * node a block loaded while it still reaches it, so its memory only grows; a reloaded state starts lazy again.
- */
-export const RELOAD_EVERY = 1_000;
+/** How many nodes a package is asked to forget at a time in a reset: a refusal has only these asked again. */
+const FORGET_AT_ONCE = 512;
 
 /**
  * How many contracts' zswap state keys the engine keeps at most (`#zswapKey`). Above it the least recently used is
@@ -411,21 +433,53 @@ export class LedgerEngine {
   readonly #zswapKeysKept: number;
   #committed: Held | null = null;
   #pending: (Held & { readonly result: AppliedState }) | null = null;
-  readonly #reloadEvery: number;
-  /** Blocks committed since the committed state was last loaded from its key. */
-  #sinceLoad = 0;
+  readonly #resetInterval: bigint;
+  /** Whether a block was applied on the committed state since it was loaded from its key, or it is an applied block's. */
+  #used = false;
+  /** The node cache (see the module comment); without a node store, one that holds nothing. */
+  readonly #cache: NodeCache;
+  /** The nodes of the pending block's batch, by key as hex. */
+  #batch: ReadonlyMap<string, CachedNode> = new Map();
+  /** The keys evicted while the block pending is, as hex: they do not enter the cache from its batch. */
+  readonly #evicted = new Set<string>();
+  /** The stored nodes the packages read or flushed since the last reset, by key as hex: what a reset has them forget. */
+  #touched = new Map<string, Uint8Array>();
 
   constructor(options: EngineOptions) {
     this.#load = options.load;
-    this.#store = options.store;
+    const { store } = options;
+    this.#store = store === undefined ? undefined : { get: (key) => this.#node(store, key) };
+    this.#cache = new NodeCache(store === undefined ? 0 : options.nodeCacheBytes);
     this.#tasks = options.tasks ?? new Map();
     this.#checkPlainData = options.checkPlainData !== false;
     const kept = options.zswapKeysKept ?? ZSWAP_KEYS_KEPT;
     if (!Number.isSafeInteger(kept) || kept < 0) throw new RangeError(`the ledger engine keeps a whole number of zswap state keys, not ${kept}`);
     this.#zswapKeysKept = kept;
-    const every = options.reloadEvery ?? RELOAD_EVERY;
-    if (!Number.isSafeInteger(every) || every < 0) throw new RangeError(`the ledger engine reloads its state every whole number of blocks, not ${every}`);
-    this.#reloadEvery = every;
+    const interval = options.resetInterval ?? RESET_INTERVAL;
+    if (interval < 0n) throw new RangeError(`the ledger engine resets every whole number of blocks, not ${interval}`);
+    this.#resetInterval = interval;
+  }
+
+  /**
+   * The stored node `key` for a package: from the pending block's batch, else the node cache, else `store`, whose
+   * answer the cache keeps while no block is pending (see the module comment).
+   */
+  #node(store: NodeStore, key: Uint8Array): CachedNode | null {
+    // The calls of the worker's trace (this one and nodeCached) do nothing in a process that is not traced.
+    nodeAsked();
+    const name = hexOf(key);
+    // A copy: the package owns the bytes it asks with.
+    if (!this.#touched.has(name)) this.#touched.set(name, Uint8Array.from(key));
+    const own = this.#batch.get(name);
+    if (own !== undefined) return { data: own.data, children: own.children };
+    const cached = this.#cache.get(name);
+    if (cached !== undefined) {
+      nodeCached();
+      return { data: cached.data, children: cached.children };
+    }
+    const read = store.get(key);
+    if (read !== null && this.#pending === null) this.#cache.put(name, read);
+    return read;
   }
 
   /** `value` as it leaves the worker, checked as plain data (see {@link EngineOptions.checkPlainData}); throws `fail`'s. */
@@ -502,7 +556,7 @@ export class LedgerEngine {
       adapter.dispose(after);
       throw error;
     }
-    endApply(block.height, input.transactions.length);
+    endApply(block.height, input.transactions.length, { cacheNodes: this.#cache.size, cacheMib: this.#cache.bytes / 1_048_576 });
     return settled;
   }
 
@@ -545,6 +599,8 @@ export class LedgerEngine {
         for (const released of keys.release) adapter.release(released);
       });
       batch = timed("flush", () => adapter.flush());
+      // Without a node store nothing is ever forgotten, so nothing is noted.
+      if (this.#store !== undefined) for (const node of batch.inserts) this.#touched.set(hexOf(node.key), node.key);
     } catch (error) {
       // The state is abandoned: no zswap state key built from it may outlive it (see `#zswapKey`).
       this.#forgetZswapKeys();
@@ -627,7 +683,14 @@ export class LedgerEngine {
     if (this.#pending === null) return;
     this.#pending.adapter.dispose(this.#pending.state);
     this.#pending = null;
+    this.#endBatch();
     this.#forgetZswapKeys();
+  }
+
+  /** The pending block is no longer pending: its batch's nodes are served no more from here. */
+  #endBatch(): void {
+    this.#batch = new Map();
+    this.#evicted.clear();
   }
 
   /** Records `settled` as the pending state after `block`. */
@@ -641,6 +704,8 @@ export class LedgerEngine {
       root: settled.result.stateRoot,
       result: settled.result,
     };
+    this.#evicted.clear();
+    this.#batch = new Map(settled.result.batch.inserts.map((node) => [hexOf(node.key), { data: node.data, children: node.children }]));
     return settled.result;
   }
 
@@ -678,7 +743,8 @@ export class LedgerEngine {
         try {
           const { state: after, output } = adapter.apply(empty, block);
           adapter.dispose(after);
-          settled = this.#settled(adapter, input, genesis, output, NO_KEYS);
+          // The empty state's parameters are not the chain's: those after block 0 are the genesis state's.
+          settled = this.#settled(adapter, input, genesis, { ...output, ...adapter.stateParameters(genesis) }, NO_KEYS);
         } finally {
           adapter.dispose(empty);
         }
@@ -717,6 +783,7 @@ export class LedgerEngine {
     }
     const transactions = this.#transactions(input, input.ledger, input.transactions);
     this.#dropPending();
+    this.#used = true;
     const block: ApplyInput = {
       transactions: [...transactions],
       ...(input.outcomes === undefined ? {} : { outcomes: input.outcomes }),
@@ -768,7 +835,10 @@ export class LedgerEngine {
       root: pending.root,
     };
     this.#pending = null;
-    this.#sinceLoad += 1;
+    // The database holds the block's nodes now: they enter the node cache, less those evicted with the block.
+    for (const [name, node] of this.#batch) if (!this.#evicted.has(name)) this.#cache.put(name, node);
+    this.#endBatch();
+    this.#used = true;
     return true;
   }
 
@@ -796,63 +866,102 @@ export class LedgerEngine {
   }
 
   /**
-   * Makes the state the database stores for block `input`, by its key, the committed state (see the module comment):
-   * the state held already when it is that block's with that key, else one read through the node store.
+   * The state after block `input` when the engine holds it, committed or pending (which it then commits), its reset
+   * made when one is due (see the module comment); null when it holds another or none, and nothing changes.
    */
-  async load(input: LoadState): Promise<LoadedState> {
-    const holds = (held: Held | null): boolean =>
+  async hold(input: LoadState): Promise<LoadedState | null> {
+    const holds = (held: Held | null): held is Held =>
       held !== null && same(held, input) && held.ledger === input.ledger && sameBytes(held.key, input.stateKey);
-    const { committed: before, pending } = { committed: this.#committed, pending: this.#pending };
-    if (before !== null && holds(before)) {
-      // Only with nothing pending: a pending block applied again must get its kept batch back.
-      const due = this.#store !== undefined && pending === null && this.#reloadEvery > 0 && this.#sinceLoad >= this.#reloadEvery;
-      return due ? this.#reload(before) : { stateRoot: before.root, loaded: false };
-    }
-    if (pending !== null && holds(pending)) {
-      this.commit(input);
-      return { stateRoot: pending.root, loaded: false };
-    }
-    const store = this.#storeFor("load a state");
-    const adapter = await this.#adapter(input.ledger);
-    const state = adapter.load(input.stateKey, store);
-    this.#installed.add(adapter);
-    this.#dropPending();
-    // The committed state is replaced: no zswap state key built from the states before may outlive them.
-    this.#forgetZswapKeys();
-    if (this.#committed !== null) this.#committed.adapter.dispose(this.#committed.state);
-    const root = adapter.stateRoot(state);
-    this.#committed = { ...idOf(input), ledger: input.ledger, adapter, state, key: input.stateKey, root };
-    this.#sinceLoad = 0;
-    return { stateRoot: root, loaded: true };
+    if (holds(this.#pending) && !holds(this.#committed)) this.commit(input);
+    const held = this.#committed;
+    if (!holds(held)) return null;
+    // Only with nothing pending: a pending block applied again must get its kept batch back.
+    const due =
+      this.#store !== undefined && this.#pending === null && this.#used && this.#resetInterval > 0n && held.height % this.#resetInterval === 0n;
+    return due ? this.#loaded(input) : { stateRoot: held.root, loaded: false };
   }
 
-  /** The committed state `held` freed and loaded again from its key, lazy, so the nodes blocks loaded into it are freed. */
-  #reload(held: Held): LoadedState {
-    const store = this.#storeFor("reload the state");
-    // Zswap keys built from it hold its nodes too.
+  /**
+   * Makes the state the database stores for block `input`, by its key, the committed state (see the module comment):
+   * the state held already when it is that block's with that key ({@link hold}), else one read through the node store.
+   */
+  async load(input: LoadState): Promise<LoadedState> {
+    const held = await this.hold(input);
+    if (held !== null) return held;
+    // The committed state is replaced: no zswap state key built from the states before may outlive them.
     this.#forgetZswapKeys();
-    // Freed before the load: while it lives, the new state's nodes resolve to its loaded ones through `sp_cache`.
+    return this.#loaded(input);
+  }
+
+  /**
+   * Frees the states held, empties the packages ({@link #forgetNodes}) and loads the state after `input` from its key,
+   * lazy: the committed state from then on. Freed before the load: while a state lives, a new one's nodes resolve to
+   * its loaded ones.
+   */
+  async #loaded(input: LoadState): Promise<LoadedState> {
+    const store = this.#storeFor("load a state");
+    const adapter = await this.#adapter(input.ledger);
+    this.#dropPending();
+    const before = this.#committed;
     this.#committed = null;
-    held.adapter.dispose(held.state);
-    const state = held.adapter.load(held.key, store);
-    const root = held.adapter.stateRoot(state);
-    this.#committed = { ...held, state, root };
-    this.#sinceLoad = 0;
+    before?.adapter.dispose(before.state);
+    await timedAsync("reset", () => this.#forgetNodes());
+    const state = adapter.load(input.stateKey, store);
+    this.#installed.add(adapter);
+    const root = adapter.stateRoot(state);
+    this.#committed = { ...idOf(input), ledger: input.ledger, adapter, state, key: input.stateKey, root };
+    this.#used = false;
     return { stateRoot: root, loaded: true };
   }
 
   /**
-   * Drops the nodes reclamation deletes from every loaded package's caches, so a later block that needs one again
-   * flushes it again. When the package refuses (a live object still holds one), the kept parses' native objects are
+   * Has every loaded package forget the stored nodes it read or flushed since the last reset, once the engine holds no
+   * state. A package refuses, naming it, a node a live object still holds (a kept parse's native object): that node is
+   * left, and asked again at the next reset.
+   */
+  async #forgetNodes(): Promise<void> {
+    const held = new Map<string, Uint8Array>();
+    const all = [...this.#touched];
+    for (const adapter of await this.#loadedAdapters()) {
+      for (let from = 0; from < all.length; from += FORGET_AT_ONCE) {
+        const asked = new Map(all.slice(from, from + FORGET_AT_ONCE));
+        for (;;) {
+          try {
+            adapter.evict([...asked.values()]);
+            break;
+          } catch (error) {
+            const name = error instanceof WebAssembly.RuntimeError ? undefined : /node ([0-9a-f]{64}) is still held/.exec(String(error))?.[1];
+            const key = name === undefined ? undefined : asked.get(name);
+            if (name === undefined || key === undefined) throw error;
+            asked.delete(name);
+            held.set(name, key);
+          }
+        }
+      }
+    }
+    this.#touched = held;
+  }
+
+  /** The adapters loaded so far. */
+  async #loadedAdapters(): Promise<LedgerPackage[]> {
+    const loaded = await Promise.all([...this.#adapters.values()].map((loading) => loading.catch(() => undefined)));
+    return loaded.filter((adapter) => adapter !== undefined);
+  }
+
+  /**
+   * Drops the nodes reclamation deletes from the node cache and from every loaded package's caches, so a later block
+   * that needs one again flushes it again. When the package refuses (a live object still holds one), the kept parses' native objects are
    * freed and the eviction is tried once more. A second refusal rejects with {@link EvictionRefused}; the main thread
    * answers by ending this thread and starting a new one. A trap is never retried.
    */
   async evict(keys: readonly Uint8Array[]): Promise<number> {
     if (keys.length === 0) return 0;
+    for (const name of keys.map(hexOf)) {
+      this.#cache.delete(name);
+      if (this.#pending !== null) this.#evicted.add(name);
+    }
     let packages = 0;
-    for (const loading of [...this.#adapters.values()]) {
-      const adapter = await loading.catch(() => undefined);
-      if (adapter === undefined) continue;
+    for (const adapter of await this.#loadedAdapters()) {
       try {
         adapter.evict([...keys]);
       } catch (first) {
@@ -967,17 +1076,6 @@ export class LedgerEngine {
     } finally {
       adapter.dispose(state);
     }
-  }
-
-  /**
-   * A node the pending block's batch inserts, or undefined: the database holds it only once the block committed, so the
-   * worker's node store serves it from here (`./node-bridge.ts`); a retried height's batch, rolled back, too.
-   */
-  pendingNode(key: Uint8Array): StoredNode | undefined {
-    const pending = this.#pending;
-    if (pending === null) return undefined;
-    const wanted = hexOf(key);
-    return pending.result.batch.inserts.find((node) => hexOf(node.key) === wanted);
   }
 
   /** What the engine holds now. */

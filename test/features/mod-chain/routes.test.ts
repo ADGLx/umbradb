@@ -20,6 +20,7 @@ import { tableIndexRequests } from "../../../src/modules/adapters.js";
 import type { ModuleDeclaration } from "../../../src/modules/declaration.js";
 import { DEFAULT_RANGE_BOUNDS, RouteError } from "../../../src/modules/route.js";
 import { BACKENDS } from "../../db/backends.js";
+import { outputOf } from "../../modules/route-output.js";
 
 /**
  * `mod-chain`'s three routes over the core tables as their own migrations create them, on PostgreSQL and PGlite, with
@@ -38,6 +39,10 @@ import { BACKENDS } from "../../db/backends.js";
  */
 
 const bytes = (byte: number): Uint8Array => new Uint8Array(32).fill(byte);
+/** These routes ask for no contract state. */
+const rebuildState = async (): Promise<Uint8Array> => {
+  throw new Error("a contract state was asked for");
+};
 const hex = (b: Uint8Array): string => `0x${Buffer.from(b).toString("hex")}`;
 const S = 100n;
 const blockHash = (height: bigint): Uint8Array => bytes(Number(height));
@@ -139,13 +144,13 @@ describe.each(BACKENDS)("mod-chain's routes on $name", (backend) => {
     }
   }
 
-  const OPTIONS: ChainRouteOptions = { segments: true, firstHeight: S, provided: () => true, addressPrefix: null };
+  const OPTIONS: ChainRouteOptions = { segments: true, firstHeight: S, provided: () => true, addressPrefix: null, rebuildState };
   type Routes = ReturnType<typeof routesOf>;
   type AnyRoute = Routes[keyof Routes];
   /** `route`'s answer to `input` read at committed height `at`, as its output schema writes it. */
   const ask = (db: Database, route: AnyRoute, input: Record<string, unknown>, at = 104n): Promise<any> =>
     db.read(async (read) => {
-      const answer = await route.handle(route.input.parse(input) as never, { read, height: at, hash: hex(blockHash(at)), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => { throw new Error("the route wrote"); } });
+      const answer = await outputOf(await route.handle(route.input.parse(input) as never, { read, height: at, hash: hex(blockHash(at)), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => { throw new Error("the route wrote"); } }));
       return z.encode(route.output as z.ZodType, answer);
     });
   const refusal = async (db: Database, route: AnyRoute, input: Record<string, unknown>, at = 104n): Promise<RouteError> => {
@@ -339,7 +344,7 @@ describe.each(BACKENDS)("mod-chain's routes on $name", (backend) => {
 });
 
 describe("mod-chain's input schemas", () => {
-  const { getTransaction, getBlock, getHead } = routesOf({ segments: false, firstHeight: 0n, provided: () => false, addressPrefix: null });
+  const { getTransaction, getBlock, getHead } = routesOf({ segments: false, firstHeight: 0n, provided: () => false, addressPrefix: null, rebuildState });
   const hash = hex(bytes(0xab));
   it("take a hash as 0x and 64 lowercase hex digits, an identifier as 0x and whole bytes of hex, and a height as digits", () => {
     expect(getTransaction.input.parse({ hash })).toEqual({ hash });

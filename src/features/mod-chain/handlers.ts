@@ -23,7 +23,7 @@
  */
 
 import { parentHashAt } from "../../backbone/core-block-commit/sql.js";
-import type { ContractStateReader } from "../../backbone/core-contract-states/read.js";
+import type { ContractStateRef } from "../../backbone/core-contract-states/read.js";
 import { CORE_TX_IDENTIFIERS_ID, TX_IDENTIFIERS_ITEM } from "../../backbone/core-tx-identifiers/core-tx-identifiers.js";
 import { invalidRequest, type RouteContext, RouteError } from "../../modules/route.js";
 import type { BlockRecord, BlockRequest, BlockResponse, BlockTransaction, HeadResponse, SegmentResult, TransactionRequest, TransactionResponse } from "./schemas.js";
@@ -60,10 +60,10 @@ export interface ChainRouteOptions {
    */
   readonly addressPrefix: string | null;
   /**
-   * Loads the contract states of `getBlocks`' part `contracts` from their stored nodes, refusing one over its bound
-   * with a `RangeError`: the process's shared `ContractStateReader` unless given.
+   * The bytes of a contract state of `getBlocks`' part `contracts`, asked for once the request's read ended; `signal`
+   * aborts when nobody waits for them any more. A state over the reader's bound is refused with a `RangeError`.
    */
-  readonly states?: Pick<ContractStateReader, "load">;
+  readonly rebuildState: (ref: ContractStateRef, signal?: AbortSignal) => Promise<Uint8Array>;
 }
 
 /** Bytes as a route writes them: `0x` and lowercase hex. */

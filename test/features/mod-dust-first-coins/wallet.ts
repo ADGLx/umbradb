@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 import { DUST_AREA } from "../../../src/modules/areas.js";
 import type { ReadHandle } from "../../../src/db/api.js";
-import { RouteError } from "../../../src/modules/route.js";
+import { afterRead, RouteError } from "../../../src/modules/route.js";
 import { listenModuleApi, type ModuleApiServer } from "../../../src/runner/api-socket.js";
 import { ApiRoutes, ModuleApi } from "../../../src/runner/module-api.js";
 import {
@@ -59,7 +59,7 @@ export async function serve(core: SyncModuleCore, profile: Profile): Promise<{ s
   const binary = [manifestRoute(core, toError), heightManifestRoute(core, toError), fileRoute(core, toError)];
   for (const route of binary) registration.registry.binaryRoute({ ...route, area });
   registration.registry.binaryRoute({ ...masksRoute(core.served, core.masks, toError, { profile }), area });
-  registration.registry.binaryQueryRoute({ ...queryRoute(core.served, core.answerer, toError, { profile }), area });
+  registration.registry.binaryQueryRoute({ ...queryRoute(core.served, core.answerer, toError, afterRead, { profile }), area });
   registration.close();
   routes.check();
   // The envelope's chain data view reads the block hash of the read's height: the module's routes read nothing else.

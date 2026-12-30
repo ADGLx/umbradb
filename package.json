@@ -1,6 +1,6 @@
 {
   "name": "umbradb",
-  "version": "0.10.0",
+  "version": "0.20.1",
   "description": "A standalone Midnight indexer that reads finalized blocks from a Midnight node into PostgreSQL or PGlite, with modules attached to one runner.",
   "license": "Apache-2.0",
   "type": "module",
@@ -51,7 +51,7 @@
     "vendor:web-ui": "node scripts/vendor-web-ui.mjs",
     "vendor:web-ui:check": "node scripts/vendor-web-ui.mjs --check",
     "test": "vitest run",
-    "test:dominion": "npm run build && node examples/dominion/check.mjs",
+    "test:dominion": "npm run build && node --test examples/dominion/check.mjs examples/dominion/transport-check.mjs && vitest run examples/dominion/provisional/ test/features/mod-chain/confirmations.test.ts",
     "test:conformance": "node scripts/conformance-gate.mjs",
     "test:coverage": "vitest run --coverage",
     "test:smoke": "npm run build && node test/smoke/pack-install.mjs",

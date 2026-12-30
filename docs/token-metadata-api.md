@@ -17,9 +17,9 @@ digits. A request has no body.
 
 | Selector | Parameters | Answers |
 |---|---|---|
-| Every token | no parameter, or `limit=<1–100>` and `cursor=<string>` alone | every described token, by (contract, domainSep, kind), 20 a page unless `limit` says |
+| Every token | no parameter, or `limit=<1–100>` and `cursor=<string>` alone | every described token, the last updated first, 10 a page unless `limit` says |
 | Colors | `colors=<color>,<color>,…`: 1 to 100 colors in one parameter, separated by commas; given alone | the described kind 1 and 2 tokens of each color (one color covers a token's shielded and unshielded kinds) |
-| Contract | `contract=<address>`, and optionally `limit=<1–100>` and `cursor=<string>` | the contract's described tokens by (domainSep, kind), 20 a page unless `limit` says |
+| Contract | `contract=<address>`, and optionally `limit=<1–100>` and `cursor=<string>` | the contract's described tokens by (domainSep, kind), 10 a page unless `limit` says |
 | Contract and domain separator | `contract=<address>&domainSep=<hex>` | that token's described kinds |
 | One token | `contract=<address>&domainSep=<hex>&kind=<1, 2 or 3>` | that token, or none |
 
@@ -33,7 +33,9 @@ GET /token-metadata/tokens?colors=0x5ff3…,0x827c…
 Any other parameter, a missing one, a value outside its rule, or a mix of selectors (`colors` with `contract`, `domainSep` without
 `contract`, `kind` without `domainSep`, `limit` or `cursor` with `domainSep`) is 400 `invalid-request`. A `cursor` is the
 `nextCursor` of an earlier answer of the same list (every token, or the same contract); any other is 400. An answer
-with a `nextCursor` has more: send it as `cursor` for the next page. A hundred colors make a query of about 6.7 kB, which a
+with a `nextCursor` has more: send it as `cursor` for the next page. In the list of every token, a token was last
+updated where its newest field was set (the highest `updatedAt` of its `fields`); one updated while you page moves to the
+front, so read the first page again to see it. A hundred colors make a query of about 6.7 kB, which a
 proxy in front of the listener must let through.
 
 ## Answer
@@ -42,7 +44,7 @@ proxy in front of the listener must let through.
 { "items": [ Token, … ], "nextCursor": "<string>" | null }
 ```
 
-`nextCursor` is set only for a contract's page with more tokens after it. A token that is not described (never, or
+`nextCursor` is set only for a page with more tokens after it. A token that is not described (never, or
 withdrawn) is in no answer: an empty `items` is a valid answer.
 
 **Token**

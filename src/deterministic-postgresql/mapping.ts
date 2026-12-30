@@ -100,8 +100,10 @@ function parseBoolean(text: string): boolean {
 }
 
 function parseBytea(text: string): Uint8Array {
-  if (!/^\\x(?:[0-9a-f]{2})*$/.test(text)) throw malformed("bytea", text);
-  return new Uint8Array(Buffer.from(text.slice(2), "hex"));
+  // Reading stops at the first pair that is not hex, so other text gives fewer bytes than its length says.
+  const bytes = new Uint8Array(Buffer.from(text.slice(2), "hex"));
+  if (!text.startsWith("\\x") || 2 + 2 * bytes.length !== text.length) throw malformed("bytea", text);
+  return bytes;
 }
 
 /** PostgreSQL's ISO text of a `timestamptz` under the pinned settings: date, time (fraction up to 6 digits), `+00`. */

@@ -166,8 +166,14 @@ export interface LedgerHost {
    */
   rolledBack(block: BlockId): void;
   /**
+   * The state after a block, by its key, when the worker holds it, made the committed one; null when it does not.
+   * `core-ledger-state` asks for the state at h − 1 before each apply. Stored nodes are read through `read` where the
+   * worker starts again from the state's key (`./engine.ts`, **The reset**).
+   */
+  hold(input: LoadState, read?: NodeReader): Promise<LoadedState | null>;
+  /**
    * Makes the state the database stores for a block, by its key, the committed one. It is read through `read` unless
-   * the worker holds it already; `core-ledger-state` asks for the state at h − 1 before each apply.
+   * the worker holds it already.
    */
   load(input: LoadState, read?: NodeReader): Promise<LoadedState>;
   /** A retained state's root: the state is loaded by its key, through `read`, beside the committed one. */
@@ -214,6 +220,8 @@ export interface LedgerWorkerOptions {
   readonly loaderData?: unknown;
   /** The node-store bridge's first size, in bytes. */
   readonly bridgeBytes?: number;
+  /** The node cache's limit in bytes, 0 for none: `NODE_CACHE_BYTES` (`./node-cache.ts`) unless given. */
+  readonly nodeCacheBytes?: number;
   /** The thread's entry ({@link ledgerWorkerEntry} unless given). */
   readonly entry?: URL;
   /**
@@ -282,6 +290,7 @@ function heightOf(request: LedgerRequest): bigint | null {
       return request.block.height;
     case "genesis":
     case "apply":
+    case "hold":
     case "load":
     case "retained":
     case "tasks":
@@ -453,7 +462,7 @@ export function startLedgerWorker(options: LedgerWorkerOptions = {}): LedgerHost
     const output = options.output ?? "inherit";
     const worker = new Worker(entry, {
       // `trace`: whether this process is traced (`src/trace/trace.ts`), so the thread posts its applies' entries.
-      workerData: { memory, loader, loaderData: options.loaderData, modules, trace: tracing() },
+      workerData: { memory, loader, loaderData: options.loaderData, modules, nodeCacheBytes: options.nodeCacheBytes, trace: tracing() },
       ...workerStreams(output),
     });
     drainWorkerOutput(worker, "ledger worker", output);
@@ -610,6 +619,7 @@ export function startLedgerWorker(options: LedgerWorkerOptions = {}): LedgerHost
     written: facts.written,
     committed: facts.committed,
     rolledBack: facts.rolledBack,
+    hold: (input, read) => send({ type: "hold", input }, read),
     load: (input, read) => send({ type: "load", input }, read),
     retained: (input, read) => send({ type: "retained", input }, read),
     evict: (keys) => send({ type: "evict", keys: [...keys] }),
@@ -745,6 +755,7 @@ export function inThreadLedger(options: InThreadLedgerOptions = {}): LedgerHost 
     written: facts.written,
     committed: facts.committed,
     rolledBack: facts.rolledBack,
+    hold: (input) => run({ type: "hold", input }, (e) => e.hold(input)),
     load: (input) => run({ type: "load", input }, (e) => e.load(input)),
     retained: (input) => run({ type: "retained", input }, (e) => e.retained(input)),
     evict: (keys) => run({ type: "evict", keys: [...keys] }, (e) => e.evict(keys)),

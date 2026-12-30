@@ -30,6 +30,7 @@ import type { BlockWriteHandle, ReadHandle } from "../../db/api.js";
 import type { ConsistentRead } from "../../deterministic-postgresql/catalog.js";
 import type { LedgerName, NodeBatch, ZswapEvidence } from "../../ledger/types.js";
 import { ZSWAP_CIPHERTEXT_BYTES } from "../../ledger/types.js";
+import { childListForm, EMBEDDED_NODE_BYTES, nodeSizeOf } from "../../ledger/node-refs.js";
 import { repeatedStatement } from "../../db/repeated-statements.js";
 import { BLOCKS_TABLE, RUNTIMES_TABLE } from "../core-block-commit/sql.js";
 
@@ -166,6 +167,12 @@ const STATE_AT_SQL = `SELECT s.state_key, s.state_root, b.hash,
     (SELECT r.ledger_version FROM ${RUNTIMES_TABLE} r WHERE r.height <= s.height ORDER BY r.height DESC LIMIT 1)
       AS ledger_version
   FROM ${STATES_TABLE} s JOIN ${BLOCKS_TABLE} b ON b.height = s.height WHERE s.height = $1`;
+/** The states stored after the blocks `$1` to `$2`, with their blocks and whether each one's root node is stored. */
+const STATES_FROM_SQL = `SELECT s.height, s.state_key, s.state_root, b.hash, (extract(epoch FROM b.block_time) * 1000)::bigint AS ms,
+    (SELECT r.ledger_version FROM ${RUNTIMES_TABLE} r WHERE r.height <= s.height ORDER BY r.height DESC LIMIT 1)
+      AS ledger_version,
+    EXISTS (SELECT 1 FROM ${NODES_TABLE} n WHERE n.node_key = s.state_key) AS stored
+  FROM ${STATES_TABLE} s JOIN ${BLOCKS_TABLE} b ON b.height = s.height WHERE s.height >= $1 AND s.height <= $2 ORDER BY s.height`;
 /** The contracts deployed below height `$1`: every contract a state there holds, which all get a row at F. */
 const DEPLOYED_SQL = `SELECT contract_address FROM ${CONTRACT_DEPLOYS_TABLE} WHERE height < $1`;
 /** The keys of the states stored after the blocks `$1` to `$2` − 1, in height order: a block's releases. */
@@ -291,10 +298,8 @@ export async function storedStateRoot(read: Pick<ReadHandle, "query">, height: b
   return row === undefined ? null : (row.state_root as Uint8Array);
 }
 
-/** The state stored after block `height` (see {@link STATE_AT_SQL}); throws naming the height when none is. */
-export async function stateAt(read: Pick<ReadHandle, "query">, height: bigint): Promise<StoredState> {
-  const [row] = await read.query(STATE_AT_SQL, [height]);
-  if (row === undefined) throw new Error(`${STATES_TABLE} holds no state after block ${height}`);
+/** The state of `row`, stored after block `height`. */
+function storedStateOf(row: Record<string, unknown>, height: bigint): StoredState {
   if (row.ledger_version === null) throw new Error(`${RUNTIMES_TABLE} holds no row at or below ${height}: the ledger of block ${height} is not known`);
   return {
     stateKey: bytesOf(row.state_key, `${STATES_TABLE}.state_key`),
@@ -302,6 +307,30 @@ export async function stateAt(read: Pick<ReadHandle, "query">, height: bigint): 
     hash: bytesOf(row.hash, `${BLOCKS_TABLE}.hash`),
     ledger: row.ledger_version as LedgerName,
   };
+}
+
+/** The state stored after block `height` (see {@link STATE_AT_SQL}); throws naming the height when none is. */
+export async function stateAt(read: Pick<ReadHandle, "query">, height: bigint): Promise<StoredState> {
+  const [row] = await read.query(STATE_AT_SQL, [height]);
+  if (row === undefined) throw new Error(`${STATES_TABLE} holds no state after block ${height}`);
+  return storedStateOf(row, height);
+}
+
+/** A state stored after a block, as {@link statesFrom} reads it. */
+export interface StoredBlockState extends StoredState {
+  readonly height: bigint;
+  /** The block's time, in milliseconds since 1970. */
+  readonly timestampMs: bigint;
+  /** Whether its root node is stored, and so, as every reference of a stored node is stored, the whole state. */
+  readonly stored: boolean;
+}
+
+/** The states stored after the blocks `from` to `to`, in height order; a height without a row is absent. */
+export async function statesFrom(read: Pick<ReadHandle, "query">, from: bigint, to: bigint): Promise<StoredBlockState[]> {
+  return (await read.query(STATES_FROM_SQL, [from, to])).map((row) => {
+    const height = BigInt(row.height as bigint | number | string);
+    return { ...storedStateOf(row, height), height, timestampMs: BigInt(row.ms as bigint | number | string), stored: row.stored === true };
+  });
 }
 
 /**
@@ -528,9 +557,14 @@ const CHILDREN_SQL = `SELECT node_key, children FROM ${NODES_TABLE} WHERE node_k
 /** The given nodes stored with another child list, with the stored one: the database compares the bytes. */
 const CHANGED_SQL = `SELECT b.node_key, n.children FROM unnest($1::bytea[], $2::bytea[]) AS b (node_key, children)
   JOIN ${NODES_TABLE} n USING (node_key) WHERE n.children IS DISTINCT FROM b.children`;
-/** Those of the given keys that `nodes` does not hold: for keys nearly all stored, the answer is nearly empty. */
-const MISSING_KEYS_SQL = `SELECT k.node_key FROM unnest($1::bytea[]) AS k (node_key)
-  WHERE NOT EXISTS (SELECT 1 FROM ${NODES_TABLE} n WHERE n.node_key = k.node_key)`;
+/**
+ * Those of the given keys that no child list may reference: the ones `nodes` does not hold, and its rows of `$2` bytes
+ * at most, payload and child list together, which may be small enough to be embedded. For keys nearly all stored, the
+ * answer is nearly empty.
+ */
+const MISSING_KEYS_SQL = `SELECT k.node_key, octet_length(n.data) AS payload, n.children FROM unnest($1::bytea[]) AS k (node_key)
+  LEFT JOIN ${NODES_TABLE} n ON n.node_key = k.node_key
+  WHERE n.node_key IS NULL OR octet_length(n.data) + octet_length(n.children) <= $2::integer`;
 /** The queue read of a run that sweeps, at every block: prepared on PostgreSQL (`../../db/repeated-statements.ts`). */
 const UNREFERENCED_KEYS_SQL = repeatedStatement(`SELECT node_key FROM ${UNREFERENCED_TABLE}`);
 /** Those of the given keys that `unreferenced` holds: the read of a run that does not sweep, which reads no queue whole. */
@@ -561,9 +595,26 @@ export async function storedKeys(read: Pick<ReadHandle, "query">, keys: readonly
   return keysOf(await read.query(STORED_KEYS_SQL, [[...keys]]), NODES_TABLE);
 }
 
-/** Those of `keys` that `nodes` does not hold (a key given twice and missing is answered twice). */
-export async function missingKeys(read: Pick<ReadHandle, "query">, keys: readonly Uint8Array[]): Promise<Uint8Array[]> {
-  return keysOf(await read.query(MISSING_KEYS_SQL, [[...keys]]), NODES_TABLE);
+/** A key no child list may reference: one that is no row, or, where `small`, a row small enough to be embedded. */
+export interface MissingKey {
+  readonly key: Uint8Array;
+  readonly small: boolean;
+}
+
+/**
+ * Those of `keys` that `nodes` does not hold, and those whose row the ledger would embed in its parent
+ * (`../../ledger/node-refs.ts`, **A node's stored form**), unless `forms` is false; a key given twice is answered twice.
+ */
+export async function missingKeys(read: Pick<ReadHandle, "query">, keys: readonly Uint8Array[], forms = true): Promise<MissingKey[]> {
+  // The list's own length takes 1 byte at least, and a size has 2 bytes besides the payload and the children: rows
+  // with more bytes than this, up to the 4 a length may take, are above the limit.
+  const rows = await read.query(MISSING_KEYS_SQL, [[...keys], forms ? EMBEDDED_NODE_BYTES + 2 : -1]);
+  return rows.flatMap((row): MissingKey[] => {
+    const key = bytesOf(row.node_key, `${NODES_TABLE}.node_key`);
+    if (row.children === null) return [{ key, small: false }];
+    const { childBytes } = childListForm(bytesOf(row.children, `${NODES_TABLE}.children`));
+    return nodeSizeOf(Number(row.payload), childBytes) <= EMBEDDED_NODE_BYTES ? [{ key, small: true }] : [];
+  });
 }
 
 /** Those of `nodes` that `nodes` holds with another child list, each with its stored one (see {@link CHANGED_SQL}). */

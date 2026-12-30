@@ -7,10 +7,12 @@ import {
   type RecordedHistory,
   withRecordedHistory,
 } from "../../src/config/recorded-history.js";
-import type { ModuleDeclaration } from "../../src/modules/declaration.js";
+import { validateConfig } from "../../src/config/validate.js";
+import { defineModule, type ModuleDeclaration } from "../../src/modules/declaration.js";
 import type { DeclarationSet } from "../../src/modules/validation.js";
 import { UmbraError } from "../../src/db/errors.js";
-import { build, checked, CORE, CORE_DATA, core, M_1_0, N, Simulation, withProcess } from "./history-fixtures.js";
+import { declaration } from "../modules/declarations.js";
+import { build, checked, CORE, CORE_DATA, core, FILE, M_1_0, N, Simulation, withProcess } from "./history-fixtures.js";
 
 const HEIGHT = 50n;
 const M_DATA = { limit: 10, mode: "full" };
@@ -135,6 +137,51 @@ describe("withRecordedHistory", () => {
   it("keeps a new module's entry starting above the height as written, with nothing at the height after", () => {
     const result = merged([CORE, N.entry({ start: 80, config: {} })], recordedBy([CORE], []), build([N]));
     expect(result.at("n")).toEqual([[80, null, true]]);
+  });
+});
+
+describe("a recorded module the configuration no longer runs, whose operational setting is required", () => {
+  // `pollMs` is operational and has no default, so the history cannot supply it.
+  const O = defineModule({ ...declaration("o") });
+  const declarations = build([O]);
+  const rows = recordedBy([CORE, O.entry({ start: 10, config: { pollMs: 5 } })], [O]);
+  const validated = (data: PlainObject, settledThrough?: bigint) =>
+    validateConfig({
+      config: { file: FILE, data },
+      declarations,
+      ...(settledThrough === undefined ? {} : { settledThrough }),
+    });
+  const versions = new Map([[O.id, O.version]]);
+  const written = plainData({ entries: [CORE] }) as PlainObject;
+  const mergedData = plainData(withRecordedHistory(written, checked([CORE], declarations), fileOf(rows), versions)) as PlainObject;
+  const refusal = (data: PlainObject, settledThrough?: bigint) => {
+    try {
+      validated(data, settledThrough);
+    } catch (error) {
+      return error as UmbraError;
+    }
+    throw new Error("validated");
+  };
+
+  it("is validated without it once it stops at or below the history's height, its recorded data kept", () => {
+    const o = validated(mergedData, HEIGHT).entries.find((entry) => entry.id === "o");
+    expect([o?.start, o?.stop, o?.buildVersion]).toEqual([10, 50, true]);
+    expect(o?.data).toEqual({ limit: 10 });
+    expect(o?.settings).not.toHaveProperty("pollMs");
+  });
+
+  it("is refused without the history's height, which alone allows the missing setting", () => {
+    const error = refusal(mergedData);
+    expect(error.code).toBe("invalid-configuration");
+    expect(error.message).toMatch(/pollMs/);
+  });
+
+  it("still refuses a wrong recorded data setting, and a missing setting on an entry that runs above the height", () => {
+    const entries = mergedData.entries as readonly PlainObject[];
+    const withO = (o: PlainObject) => ({ ...mergedData, entries: entries.map((entry) => (entry.id === "o" ? o : entry)) });
+    const o = entries.find((entry) => entry.id === "o") as PlainObject;
+    expect(refusal(withO({ ...o, config: { limit: "ten" } }), HEIGHT).message).toMatch(/limit/);
+    expect(refusal(withO({ ...o, stop: Number(HEIGHT) + 1 }), HEIGHT).message).toMatch(/pollMs/);
   });
 });
 

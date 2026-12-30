@@ -82,17 +82,6 @@ describe("the node-store bridge's two sides", () => {
     expect(store.lastError).toBeNull();
   });
 
-  it("the store serves first the nodes the database does not hold yet (the pending block's), without asking", () => {
-    const memory = bridgeMemory();
-    const side = answering(memory, () => [node(5)]);
-    const pending = new Map([[hex(key(4)), node(4)]]);
-    const store = bridgeStore(memory, side.ask, (k) => pending.get(hex(k)));
-    expect(store.get(key(4))?.data).toEqual(node(4).data);
-    expect(side.asked).toEqual([]);
-    expect(store.get(key(5))?.data).toEqual(node(5).data);
-    expect(side.asked).toEqual([hex(key(5))]);
-  });
-
   it("the store answers no node for a missing one, and for a failed read, whose error it keeps for the request", () => {
     const memory = bridgeMemory();
     let fail = false;

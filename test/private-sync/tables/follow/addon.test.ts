@@ -3,10 +3,11 @@ import { describe, expect, it } from "vitest";
 
 import { instantiateIpirClient, type IpirRequest } from "../../../../src/private-sync/ipir-sp/client/index.js";
 import type { IpirSpTable } from "../../../../src/private-sync/ipir-sp/index.js";
-import { type EngineTable, type ModuleFollower, type TableEngine } from "../../../../src/private-sync/tables/follow/index.js";
-import { IPIR_SP_1, placeRecord, recordOfRow, requestBytes } from "../../../../src/private-sync/tables/index.js";
+import { type EngineTable, groupsOfLeaves, type ModuleFollower, type TableEngine } from "../../../../src/private-sync/tables/follow/index.js";
+import { allocationFor, IPIR_SP_1, placeRecord, recordOfRow, requestBytes } from "../../../../src/private-sync/tables/index.js";
 import { scriptedRandom, wasmBytes } from "../../ipir-sp/client/vectors.js";
 import { addonOrSkip } from "../../ipir-sp/helpers.js";
+import { seeded } from "../random.js";
 import { type NameSpec, TestChain } from "./chain.js";
 import { deferred, follow, startFollower, wholeTables } from "./harness.js";
 
@@ -14,8 +15,9 @@ import { deferred, follow, startFollower, wholeTables } from "./harness.js";
  * The follower over the server's add-on, on the design's profile `ipir-sp-1`: a table followed block by block over a
  * test chain equals one built whole at every height, by its served blocks, its masks block by block, and its answers
  * to requests of the wallet's client (which decode to the chain's records) and to requests of pseudo-random words
- * (which read every cell and every block's compiled matrix). Skipped without the add-on unless
- * `UMBRADB_IPIR_SP_REQUIRED=1` (the `ipir-sp` workflow builds it first).
+ * (which read every cell and every block's compiled matrix). Two followers of one chain, one of them restarted several
+ * times, give the same shapes, masks and answers at every height, and at the heights of their windows from before a
+ * switch. Skipped without the add-on unless `UMBRADB_IPIR_SP_REQUIRED=1` (the `ipir-sp` workflow builds it first).
  */
 
 const { addon, skip } = addonOrSkip();
@@ -141,8 +143,9 @@ describe.skipIf(addon === undefined)(`the follower over the server's add-on${ski
   }
 
   it("switches to a layout built in the background, the first coins appended and rewritten meanwhile caught up", async () => {
-    // 900 records short of a block at 2,048 rows, a chunk of 600 and a margin of 500: the next layout starts building
-    // a few heights in, and is held while three more heights, with first coins rewritten in place, are published.
+    // 900 records short of a block at 2,048 rows, a chunk of 600 and a margin of 500: the step that ends at 130,800
+    // records is followed by one of two blocks. Its layout starts building a few heights in, and is held while three
+    // more heights, with first coins rewritten in place, are published.
     const spec: NameSpec = {
       name: "first-coins",
       layout: "records",
@@ -187,10 +190,148 @@ describe.skipIf(addon === undefined)(`the follower over the server's add-on${ski
     }
     expect(held).toBe(3);
     expect(rewritten).toBeGreaterThanOrEqual(3);
-    expect(switchedAt).toBeGreaterThan(0);
+    let reached = 1001;
+    while (chain.count("first-coins", reached) < 130_800) reached++;
+    expect(switchedAt).toBe(reached);
     const after = follower.view("first-coins");
     expect(after.rows * after.capacity).toBeGreaterThan(before.rows * before.capacity);
     follower.close();
+  }, 600_000);
+
+  /**
+   * Two servers follow one chain of `specs`, one of them restarted again and again, through three switches or more of
+   * every name. At every height both give the same shapes, masks and answers at the newest height, and at each earlier
+   * height of the window that came before a name's switch. `onlyRewrites`: a block that only rewrites first coins, while
+   * the server that runs through builds their next layout or holds it ready.
+   */
+  async function twoServers(label: string, specs: readonly NameSpec[], chunks: Readonly<Record<string, number>>, seed: number, onlyRewrites?: number) {
+    const HEIGHTS = 26;
+    const WINDOW = 3;
+    const chain = new TestChain(`addon/${label}`, specs, 1000);
+    if (onlyRewrites !== undefined) {
+      chain.grow(onlyRewrites - 1001);
+      const held = chain.count("first-coins", chain.height);
+      chain.push({ "first-coins": { rewritten: [3, held - 1].map((key) => ({ key, offset: 60, bytes: new Uint8Array([key & 0xff, 1, 3, 7]) })) } });
+    }
+    chain.grow(1000 + HEIGHTS - chain.height);
+
+    const random = seeded(seed);
+    const start = async (at: number, share: () => number): Promise<ModuleFollower> => {
+      const sizing = Object.fromEntries(specs.map(({ name }) => [name, { chunk: chunks[name]!, margin: Math.max(1, Math.floor(chunks[name]! * share())) }]));
+      return startFollower(chain, addon!, p, { sizing, window: { heights: WINDOW }, at });
+    };
+    const tables = addon!.tableCount();
+    const through = await start(1000, () => 0.9);
+    // The other's margins are drawn at each start: from none to half a chunk.
+    const otherAt = (at: number): Promise<ModuleFollower> => start(at, () => [0, 0.1, 0.5][random.int(0, 2)]!);
+    let other: ModuleFollower | undefined = await otherAt(1000);
+    let closesAt = 1000 + random.int(1, 3);
+    let startsAt = 0;
+
+    const setupIds = new Map<number, Uint8Array>();
+    const switches = new Map(specs.map(({ name }) => [name, [] as number[]]));
+    const seen = { restarts: 0, switchedOther: 0, heights: 0, masks: 0, answers: 0, acrossSwitches: 0 };
+    const equal = (a: Uint8Array, b: Uint8Array): boolean => Buffer.from(a).equals(Buffer.from(b));
+
+    /** Both answer the same: the shape, every block's masks, and the same request bytes. */
+    const compare = async (a: ModuleFollower, b: ModuleFollower): Promise<void> => {
+      expect(b.height).toBe(a.height);
+      for (let g = Math.max(a.oldest, b.oldest); g <= a.height; g++) {
+        seen.heights++;
+        await Promise.all(
+          specs.map(async ({ name }) => {
+            const switchedSince = g < (switches.get(name)!.at(-1) ?? 0);
+            // An earlier height under the layout still served was compared when it was the newest.
+            if (g < a.height && !switchedSince) return;
+            if (switchedSince) seen.acrossSwitches++;
+            const at = `${name} at ${g}, seen at ${a.height}`;
+            const [va, vb] = [a.view(name, g), b.view(name, g)];
+            expect({ tables: vb.tables, rows: vb.rows, cols: vb.cols, count: vb.count }, at).toEqual({ tables: va.tables, rows: va.rows, cols: va.cols, count: va.count });
+            for (let table = 0; table < va.tables; table++) {
+              for (let block = 0; block < va.cols / p.ring; block++, seen.masks++) {
+                const of = { name, table, block, height: g };
+                expect(equal(await b.masks(of), await a.masks(of)), `${at}: masks of block ${block}`).toBe(true);
+              }
+              const call = pseudoRandomCall(va.rows, setupIds.get(va.rows)!, `${name}/${table}/${g}`, 1);
+              const [one, two] = await Promise.all([a, b].map((f) => f.answer({ name, table, height: g }, call)));
+              expect(equal(two!, one!), `${at}: answers`).toBe(true);
+              seen.answers++;
+            }
+          }),
+        );
+      }
+    };
+
+    for (let h = 1001; h <= chain.height; h++) {
+      const published = await follow(through, chain, h);
+      for (const { name, layout, recordBytes } of specs) {
+        // The allocation is the rule's at every height, and the name switches where the rule's changes and nowhere else.
+        const rule = (at: number) => {
+          const count = chain.count(name, at);
+          return allocationFor(p, recordBytes, { entries: layout === "groups" ? groupsOfLeaves(count) : count, chunk: chunks[name]! });
+        };
+        const [now, before] = [rule(h), rule(h - 1)];
+        const view = through.view(name);
+        expect({ tables: view.tables, rows: view.rows, cols: view.capacity * p.ring }, `${name} at ${h}`).toEqual({ tables: now.tables, rows: now.rows, cols: now.cols });
+        const { switched } = published.names.find((n) => n.name === name)!;
+        expect(switched, `${name} at ${h}`).toBe(now.rows !== before.rows || now.cols !== before.cols);
+        if (switched) switches.get(name)!.push(h);
+        setupIds.set(view.rows, (through.name(name).table(0)!.table as IpirSpTable).info().setupId);
+      }
+      if (h === onlyRewrites) expect(through.name("first-coins").building).not.toBe("no");
+      if (other === undefined) {
+        if (h < startsAt) continue;
+        other = await otherAt(h);
+      } else seen.switchedOther += (await follow(other, chain, h)).names.filter((n) => n.switched).length;
+      await compare(through, other);
+      if (h >= closesAt && h < chain.height) {
+        other.close();
+        other = undefined;
+        seen.restarts++;
+        startsAt = h + random.int(1, 2);
+        closesAt = startsAt + random.int(1, 3);
+      }
+    }
+    for (const [name, heights] of switches) expect(heights.length, `${name} switches at ${heights.join(", ")}`).toBeGreaterThanOrEqual(3);
+    expect(seen.restarts).toBeGreaterThanOrEqual(5);
+    expect(seen.switchedOther, "switches the restarted server went through").toBeGreaterThanOrEqual(4);
+    expect(seen.acrossSwitches, "heights before a name's switch, compared after it").toBeGreaterThanOrEqual(8);
+    const rows = Object.fromEntries(specs.map(({ name }) => [name, through.view(name).rows]));
+    through.close();
+    other?.close();
+    await Promise.all([through, other].map((f) => f?.settled()));
+    expect(addon!.tableCount()).toBe(tables);
+    return { switches, rows };
+  }
+
+  // The chunks bring each name's next column block, or its taller tables, every few heights.
+  it("serves the same shapes, masks and answers from two servers, one of them restarted again and again, through the switches of tables of records", async () => {
+    const onlyRewrites = 1014;
+    const { switches } = await twoServers(
+      "two-servers/records",
+      [
+        { name: "commitments", layout: "records", recordBytes: 98, initial: 60_000, appended: [6500, 8500] },
+        { name: "first-coins", layout: "records", recordBytes: 64, initial: 70_000, appended: [11_500, 13_500], rewrites: { count: [1, 2], offset: 60, length: 4 } },
+      ],
+      { commitments: 14_000, "first-coins": 26_250 },
+      0x27,
+      onlyRewrites,
+    );
+    expect(switches.get("first-coins")!.some((h) => h > onlyRewrites && h <= onlyRewrites + 3), "a switch soon after the block that only rewrites").toBe(true);
+  }, 600_000);
+
+  it("serves the same shapes, masks and answers from two servers, one of them restarted again and again, through the switches of a table of groups, one of them to taller tables", async () => {
+    const { rows } = await twoServers(
+      "two-servers/groups",
+      [
+        { name: "nullifiers", layout: "records", recordBytes: 33, nullifiers: true, initial: 150_000, appended: [21_000, 25_000] },
+        { name: "paths", layout: "groups", recordBytes: 8192, initial: 1450 * 256, appended: [44_000, 50_000] },
+      ],
+      { nullifiers: 49_200, paths: 410 },
+      0x27,
+    );
+    // `paths` goes from 2,048 rows to 4,096 at its third switch.
+    expect(rows.paths).toBe(4096);
   }, 600_000);
 
   it("leaves a table that received nothing as it was, and the engine prepared nothing for it", async () => {

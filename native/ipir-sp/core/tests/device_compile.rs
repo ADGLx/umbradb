@@ -6,7 +6,7 @@
 //! - A table on the stand-in follows a run of changes (blocks compiled alone, blocks prepared and served together, a
 //!   block past the served ones) beside a table on the CPU: after each, the two have the same masks file, blocks
 //!   (cells, masks, matrix words, stored state), answers (the stand-in's answered on the device), answers at every
-//!   earlier height and stored past states; each block was compiled on the device and installed there, none copied
+//!   earlier height and past states; each block was compiled on the device and installed there, none copied
 //!   from the host.
 //! - A table's build on the stand-in (at a start, and when a table gains rows and is built again) has every served
 //!   block compiled on the device, on threads of the build's own at the build pool's priority, and installed there,
@@ -142,8 +142,8 @@ fn a_table_whose_blocks_are_compiled_on_a_device_equals_one_compiled_on_the_cpu(
         "no block compiled on the device was copied from the host"
     );
     assert_eq!(backend.building_bytes(), 0, "every copy installed is freed");
-    // Past blocks stored by both tables are the same bytes, and answer earlier heights the same.
-    t.check_stored(514);
+    // The past states both tables keep, and make again, are the same bytes, and answer earlier heights the same.
+    t.check_kept(514);
 }
 
 /// A table of `rows` rows and `capacity` blocks serving `served` blocks of cells from `salt`, built on `placement` by a
@@ -248,7 +248,7 @@ fn a_table_built_on_a_device_has_every_block_compiled_and_installed_there() {
         );
         assert_eq!(thread.priority, build_pool, "{threads:?}");
     }
-    // After a run of changes, the table built on the device answers earlier heights and stores past states as the CPU's.
+    // After a run of changes, the table built on the device answers earlier heights and keeps past states as the CPU's.
     let (counts, uploads) = (backend.compile_counts(), backend.upload_counts());
     let t = run_of_changes(&device, NAME);
     let now = backend.compile_counts();
@@ -260,7 +260,7 @@ fn a_table_built_on_a_device_has_every_block_compiled_and_installed_there() {
         (9, 9)
     );
     assert_eq!(backend.upload_counts(), uploads);
-    t.check_stored(515);
+    t.check_kept(515);
     // A table that gains rows is built again whole (a rebuild): the same build, on the device.
     let (counts, uploads) = (backend.compile_counts(), backend.upload_counts());
     let (grown, warnings) = built_on_the_build_pool(vec![device.clone(), cpu()], 4096, 3, 2, 604);
@@ -460,7 +460,7 @@ fn a_table_whose_blocks_are_compiled_on_cuda_equals_one_compiled_on_the_cpu() {
         "no block compiled on the card was copied from the host"
     );
     assert_eq!(cuda.building_bytes(), 0, "every copy installed is freed");
-    t.check_stored(514);
+    t.check_kept(514);
 }
 
 #[test]

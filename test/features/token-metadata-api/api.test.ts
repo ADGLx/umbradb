@@ -140,19 +140,20 @@ describe.each(PROCESS_BACKENDS)("token-metadata-api on $name", (backend: Process
     expect(await tokens({ contract: hex(B), cursor: first })).toMatchObject({ status: 400, json: { error: { code: "invalid-request" } } });
   }, 60_000);
 
-  it("with no parameter: every described token of every contract, by (contract, domainSep, kind); the same in pages of any limit", async () => {
+  it("with no parameter: every described token of every contract, the last updated first; the same in pages of any limit", async () => {
     const all = await tokens({});
     expect(all.status).toBe(200);
     expect(all.json.nextCursor).toBeNull();
     const keyOf = (t: { contractAddress: string; domainSep: string; kind: number }) => `${t.contractAddress}/${t.domainSep}/${t.kind}`;
     const keys: string[] = all.json.items.map(keyOf);
-    expect(keys).toEqual([...keys].sort());
+    // By the position of each token's newest field, whatever its contract: S + 2's two tokens, then S + 1's four.
+    expect(ids(all)).toEqual(["a1/08/1", "d4/07/1", "c3/07/1", "b2/07/1", "a1/07/2", "a1/07/1"]);
     // Every contract's own page is in it, and nothing else: the withdrawn token (W) is in neither.
     const perContract: string[] = [];
     for (const address of [...new Set<string>(all.json.items.map((t: { contractAddress: string }) => t.contractAddress))]) {
       perContract.push(...(await tokens({ contract: address })).json.items.map(keyOf));
     }
-    expect(perContract.sort()).toEqual(keys);
+    expect(perContract.sort()).toEqual([...keys].sort());
     expect(new Set(all.json.items.map((t: { contractAddress: string }) => t.contractAddress)).size).toBeGreaterThan(1);
     expect(keys.some((key) => key.startsWith(hex(W)))).toBe(false);
     for (const limit of [1, 2, 100]) {

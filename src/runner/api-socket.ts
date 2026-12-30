@@ -16,6 +16,10 @@
  * the body itself: a host passes the request unread (one whose body was read already is answered 400
  * `invalid-request`).
  *
+ * **A client that disconnects** before its answer was sent aborts the signal its request is answered with, within
+ * milliseconds ({@link Clients}), so a request held for the next height ends and its route never runs
+ * (`./module-api.ts`, **Middleware**). A request whose route runs already is not stopped.
+ *
  * **Every HTTP answer names its build** (`./api-answers.ts`). The core's headers — `X-Umbra-Version`, the build's
  * version, and, given the process's configuration hash, `X-Umbra-Config-Hash` — are set once on every answer,
  * replacing a header of either name in any letter case; nothing else of the answer changes:
@@ -48,11 +52,13 @@
  * **Closing** the handlers closes every WebSocket connection they opened (1001, going away; its end unsubscribes its
  * subscriptions) and takes no upgrade after. Closing the listener also stops accepting connections, ends every HTTP
  * connection, and resolves when it has closed. A request in flight keeps its read until its handler settles (bounded by
- * `apiReadTimeoutMs` on PostgreSQL); on the listener its answer goes nowhere.
+ * `apiReadTimeoutMs` on PostgreSQL); on the listener its answer goes nowhere, and its signal is aborted by the time the
+ * close resolves. Node.js reports the `close` of such a connection only after the listener has closed, so the requests
+ * held for the next height are ended before, by the module API's own close (`./api-server.ts`).
  */
 
 import { createServer, type IncomingMessage, ServerResponse, STATUS_CODES } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import { type RawData, type WebSocket, WebSocketServer } from "ws";
 import {
@@ -276,6 +282,42 @@ function readBody(request: IncomingMessage, max: number, bytes: boolean): Promis
 }
 
 /**
+ * The requests being answered, by connection, to tell each that its client left. A connection has one `close` listener
+ * for all of them: of several requests a client sent in a row without waiting for their answers (pipelining), Node.js
+ * gives only the first unanswered one's response the connection, so the others' responses never report its close.
+ */
+class Clients {
+  readonly #connections = new Map<Socket, { readonly requests: Set<AbortController>; readonly left: () => void }>();
+
+  /** A request on `socket`: `left`'s signal is aborted once its client left; `done` is called once it is answered. */
+  request(socket: Socket): { readonly left: AbortController; readonly done: () => void } {
+    let connection = this.#connections.get(socket);
+    if (connection === undefined) {
+      const requests = new Set<AbortController>();
+      connection = { requests, left: () => requests.forEach((one) => one.abort()) };
+      this.#connections.set(socket, connection);
+      socket.once("close", connection.left);
+    }
+    const { requests, left: gone } = connection;
+    const left = new AbortController();
+    // Its close was reported before this request came.
+    if (socket.closed) left.abort();
+    requests.add(left);
+    const done = (): void => {
+      if (!requests.delete(left) || requests.size > 0) return;
+      socket.off("close", gone);
+      this.#connections.delete(socket);
+    };
+    return { left, done };
+  }
+
+  /** Every connection was closed: tells the requests still being answered, before Node.js reports it. */
+  closed(): void {
+    for (const { left } of [...this.#connections.values()]) left();
+  }
+}
+
+/**
  * Answers one HTTP request through `api`, its headers given `headersOf` (the core's added, or as they are where the
  * answers' class adds them); given `corsOrigins`, a preflight from an allowed origin gets its 204. Never rejects: an
  * answer that can no longer be written (the client went away, a host's server answered the request already) is dropped.
@@ -287,7 +329,13 @@ async function serve(
   maxBody: number,
   headersOf: (headers: Readonly<Record<string, string>>) => HeadersArgument,
   corsOrigins: CorsOrigins | undefined,
+  clients: Clients,
 ): Promise<void> {
+  const { left, done } = clients.request(request.socket);
+  // Also where a client can drop one request and keep its connection (a host's HTTP/2 server).
+  response.once("close", () => {
+    if (!response.writableFinished) left.abort();
+  });
   // A server's request always has its URL and method; an absolute-form URL may not parse.
   let url: URL | undefined;
   try {
@@ -309,9 +357,11 @@ async function serve(
     } else {
       // Node.js gives each header as text; it joins repeated lines with commas, as an `If-Match` or `If-None-Match` list
       // allows (two `If-Range` lines so joined name no one tag, and never match).
-      answer = await answerRequest(api, method, url, body.body, requestHeaders((name) => request.headers[name] as string | undefined));
+      const headers = requestHeaders((name) => request.headers[name] as string | undefined);
+      answer = await answerRequest(api, method, url, body.body, headers, left.signal);
     }
   }
+  done();
   try {
     // A refused body was not read whole: the connection ends after the answer.
     if ("refused" in body) response.setHeader("Connection", "close");
@@ -335,9 +385,9 @@ export interface ModuleApiHandlers {
 
 /**
  * The module API's Node.js handlers over `api` (see the module comment): the same for UmbraDB's listener and for a
- * library host that mounts them in its own server.
+ * library host that mounts them in its own server. `clients` is the listener's, which closes its connections itself.
  */
-export function moduleApiHandlers(api: ModuleApi, options: ModuleApiHandlerOptions = {}): ModuleApiHandlers {
+export function moduleApiHandlers(api: ModuleApi, options: ModuleApiHandlerOptions = {}, clients = new Clients()): ModuleApiHandlers {
   const maxBody = options.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const rules = connectionRules(options);
   const placement = options.coreHeaders ?? "answer";
@@ -357,7 +407,7 @@ export function moduleApiHandlers(api: ModuleApi, options: ModuleApiHandlerOptio
   sockets.on("wsClientError", (error, socket, request) => refuseUpgrade(socket, request, error.message, core));
   let closed = false;
   return Object.freeze({
-    http: (request: IncomingMessage, response: ServerResponse) => void serve(api, request, response, maxBody, headersOf, options.corsOrigins),
+    http: (request: IncomingMessage, response: ServerResponse) => void serve(api, request, response, maxBody, headersOf, options.corsOrigins, clients),
     upgrade: (request: IncomingMessage, socket: Duplex, head: Buffer) => {
       if (closed) {
         socket.destroy();
@@ -397,13 +447,15 @@ export async function listenModuleApi(
   const { configHash, corsOrigins } = options;
   // The handlers leave the core's headers, and the cross-origin ones, to the answers' class, which also carries Node.js's
   // own answers.
-  const handlers = moduleApiHandlers(api, {
+  const clients = new Clients();
+  const handling: ModuleApiHandlerOptions = {
     ...(options.maxBodyBytes === undefined ? {} : { maxBodyBytes: options.maxBodyBytes }),
     ...(options.maxMessageBytes === undefined ? {} : { maxMessageBytes: options.maxMessageBytes }),
     ...(configHash === undefined ? {} : { configHash }),
     ...(corsOrigins === undefined ? {} : { corsOrigins }),
     coreHeaders: "response",
-  });
+  };
+  const handlers = moduleApiHandlers(api, handling, clients);
   const server = createServer({ ServerResponse: options.response ?? coreHeadersResponse(configHash, corsOrigins) }, handlers.http);
   // Node.js's answer to what it cannot read as a request, with the build's version. Node.js holds its own back while
   // an answer of the connection is half written; the listener writes each of its answers whole, so none is. On a
@@ -430,6 +482,7 @@ export async function listenModuleApi(
       await handlers.close();
       server.closeAllConnections();
       await closed;
+      clients.closed();
     },
   });
 }

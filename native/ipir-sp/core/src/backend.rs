@@ -200,7 +200,16 @@ pub fn encode_answers(
     count: usize,
     coefficients: &[Vec<u64>],
 ) -> Result<Vec<u8>, AnswerFailure> {
-    let cols = table.cols();
+    encode_coefficients(table.setup(), table.cols(), count, coefficients)
+}
+
+/// [`encode_answers`] for answers of `cols` columns from a table of `setup`.
+pub(crate) fn encode_coefficients(
+    setup: &NativePublicSetup,
+    cols: usize,
+    count: usize,
+    coefficients: &[Vec<u64>],
+) -> Result<Vec<u8>, AnswerFailure> {
     if coefficients.len() != count || coefficients.iter().any(|body| body.len() != cols) {
         return Err(AnswerFailure(format!(
             "answers of the wrong shape: {} answers of {:?} coefficients for {count} requests of {cols} columns",
@@ -208,7 +217,7 @@ pub fn encode_answers(
             coefficients.first().map(Vec::len)
         )));
     }
-    let p = table.setup().profile();
+    let p = setup.profile();
     let (q, bits) = (p.packing().q(), p.response_bits());
     let mut bodies = Vec::with_capacity(count * packed_len(cols, bits));
     for body in coefficients {

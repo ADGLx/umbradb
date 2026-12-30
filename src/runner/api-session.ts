@@ -12,7 +12,8 @@
  * as UTF-8 (400 `invalid-request` otherwise), and passed with the URL's path and query to `ModuleApi.answer`. Its
  * pieces are released once joined, so a request holds its body once while its handler runs; a body whose memory cannot
  * be had is answered 500 `internal-error`. A body read before the module API got the request is refused 400
- * `invalid-request`.
+ * `invalid-request`. A carrier passes a signal it aborts when the client disconnects (the fetch-style handler, its
+ * request's own), which ends a request whose route's middleware runs, a held one's included.
  *
  * **Subscriptions.** Each message is a JSON text of at most {@link ModuleApiLimits.maxMessageBytes}:
  * - `{ "type": "subscribe", "topics": [...] }` adds topics (`<area>.<name>`), all or none, and is answered
@@ -146,13 +147,14 @@ export function joinBody(chunks: Uint8Array[], size: number, bytes: boolean): Re
 
 /** The request headers a handler gets, by their lowercase names, and the names a handler reads them by. */
 const PASSED_HEADERS = Object.freeze([
+  ["accept-encoding", "acceptEncoding"],
   ["range", "range"],
   ["if-match", "ifMatch"],
   ["if-none-match", "ifNoneMatch"],
   ["if-range", "ifRange"],
 ] as const);
 
-/** The request's `Range`, `If-Match`, `If-None-Match` and `If-Range`, `get` giving a header by its lowercase name. */
+/** The request's headers a handler gets ({@link PASSED_HEADERS}), `get` giving a header by its lowercase name. */
 export function requestHeaders(get: (name: string) => string | null | undefined): RequestHeaders {
   const headers: { -readonly [name in keyof RequestHeaders]: string } = {};
   for (const [header, name] of PASSED_HEADERS) {
@@ -164,8 +166,8 @@ export function requestHeaders(get: (name: string) => string | null | undefined)
 
 /**
  * The module API's answer to a request whose body was read (`body`: text, or a binary query route's bytes): `url` its
- * URL, undefined when it cannot be read. The module API reads a POST's body only. Never rejects (`ModuleApi.answer`
- * does not).
+ * URL, undefined when it cannot be read; `signal` aborted when its client disconnects, for a carrier that can tell. The
+ * module API reads a POST's body only. Never rejects (`ModuleApi.answer` does not).
  */
 export function answerRequest(
   api: ModuleApi,
@@ -173,9 +175,10 @@ export function answerRequest(
   url: URL | undefined,
   body: string | Uint8Array,
   headers: RequestHeaders = {},
+  signal?: AbortSignal,
 ): Promise<ApiResponse> {
   if (url === undefined) return Promise.resolve(apiErrorResponse(INVALID, "the request URL cannot be read"));
-  return api.answer({ method, path: url.pathname, query: url.searchParams, body, headers });
+  return api.answer({ method, path: url.pathname, query: url.searchParams, body, headers }, signal === undefined ? {} : { signal });
 }
 
 /** The statuses whose answer has no body (a `Response` refuses one). */
@@ -234,7 +237,7 @@ export function moduleApiFetch(api: ModuleApi, options: { readonly maxBodyBytes?
     const url = new URL(request.url);
     const rule = api.bodyRule(request.method, url.pathname);
     const body = await fetchBody(request, rule.maxRequestBytes ?? max, rule);
-    const answer = "refused" in body ? body.refused : await answerRequest(api, request.method, url, body.body, requestHeaders((name) => request.headers.get(name)));
+    const answer = "refused" in body ? body.refused : await answerRequest(api, request.method, url, body.body, requestHeaders((name) => request.headers.get(name)), request.signal);
     return responseOf(answer, options.core);
   };
 }

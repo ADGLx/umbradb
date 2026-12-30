@@ -19,7 +19,9 @@
  * ({@link revisionAt}).
  */
 
-import type { ItemSink, ModuleDeclaration, PointName, Revision } from "../modules/declaration.js";
+import type { BlockContext, ItemSink, ModuleDeclaration, PointName, ProcessContext, Revision } from "../modules/declaration.js";
+import type { ResolvedGraph } from "../modules/graph.js";
+import type { BlockRef } from "./block-source.js";
 
 /** Told of a put from a sink kept past its callback: the refusal, the module and the point of that callback. */
 export type LateUse = (error: Error, module: string, point: PointName) => void;
@@ -117,4 +119,31 @@ export function revisionAt(revisions: readonly Revision[], height: bigint): Revi
     if (revision.start <= height && (revision.stop === null || height <= revision.stop)) covering = revision;
   }
   return covering;
+}
+
+/**
+ * The block context of `part`'s callback for `block`, with `items`: the settings of its revision covering the height
+ * and the modules active there. `continues` says whether the block before continues into it, and the context's
+ * `refetch` is its negation.
+ */
+export function blockContextOf(
+  process: { readonly graph: Pick<ResolvedGraph, "segments">; contextOf(id: string): ProcessContext },
+  block: BlockRef,
+  part: ModuleDeclaration,
+  items: ReadonlyMap<string, unknown>,
+  continues: boolean,
+): BlockContext {
+  const { graph, contextOf } = process;
+  return Object.freeze({
+    height: block.height,
+    hash: block.hash,
+    parentHash: block.parentHash,
+    items,
+    settings: revisionAt(contextOf(part.id).revisions, block.height)?.settings ?? Object.freeze({}),
+    active: (id: string) =>
+      (graph.segments.get(id) ?? []).some(
+        (segment) => segment.from <= block.height && (segment.to === null || block.height <= segment.to),
+      ),
+    refetch: !continues,
+  });
 }

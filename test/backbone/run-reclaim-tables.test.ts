@@ -96,7 +96,7 @@ async function settle(
   flushOfBlock: (block: ModelBlock) => NodeBatch = (block) => flushOf(block.flushed),
 ): Promise<void> {
   await db.transaction(async (tx) => {
-    const reclaim = new RunReclaim({ first: BigInt((run[0] as ModelBlock).height), on: (run[0] as ModelBlock).on });
+    const reclaim = new RunReclaim({ forms: false, first: BigInt((run[0] as ModelBlock).height), on: (run[0] as ModelBlock).on });
     for (const block of run) {
       const flushed = flushOfBlock(block);
       reclaim.collect(BigInt(block.height), flushed, block.on);
@@ -159,7 +159,7 @@ async function byStep(db: Database, flush: NodeBatch, on: boolean): Promise<stri
 async function byRun(db: Database, flush: NodeBatch, on: boolean): Promise<string> {
   try {
     await db.transaction(async (tx) => {
-      const reclaim = new RunReclaim({ first: H, on });
+      const reclaim = new RunReclaim({ forms: false, first: H, on });
       reclaim.collect(H, flush, on);
       await writeOwnRows(tx, flush);
       await writeNet(tx, (await reclaim.compute(sqlRunTables(tx))).net);
@@ -361,6 +361,39 @@ describe.each(BACKENDS)("the run computation's reads and net write on $name", (b
       }
     }, 120_000);
   });
+
+  it("the missing read answers the keys that are no row and the rows of 1,024 bytes at most, by the ledger's size, a key given twice twice", async () => {
+    const { db } = await backend.database(SCHEMA);
+    try {
+      // A size is 2, the payload and the children: 33 bytes a reference; an embedded node 1, its payload's and its
+      // children's numbers, and itself. The numbers take 1 to 4 bytes, so rows of one size differ in their bytes.
+      const embedded = { direct: { data: new Uint8Array(500), children: [] } };
+      const refs = (count: number) => Array.from({ length: count }, (_, i) => ({ ref: new Uint8Array(32).fill(i + 1) }));
+      const shapes: readonly (readonly [string, Parameters<typeof encodeChildren>[0], number])[] = [
+        ["no child", [], 2],
+        ["one reference", refs(1), 2 + 33],
+        ["30 references", refs(30), 2 + 30 * 33],
+        ["an embedded node", [embedded], 2 + 1 + 2 + 500 + 1],
+      ];
+      const nodes = shapes.flatMap(([what, children, fixed], shape) =>
+        [1_023, 1_024, 1_025, 1_026, 1_030].map((size) => ({
+          what: `${what}, ${size} bytes`,
+          small: size <= 1_024,
+          row: { key: new Uint8Array(32).fill(0x40 + shape).fill(size - 1_000, 31), data: new Uint8Array(size - fixed), children: encodeChildren(children) },
+        })),
+      );
+      const absent = new Uint8Array(32).fill(0xee);
+      await db.transaction((tx) => insertNodes(tx, nodes.map(({ row }) => row)));
+      const keys = [absent, ...nodes.map(({ row }) => row.key), absent];
+      const answered = (forms?: boolean) =>
+        db.read(async (read) => (await sqlRunTables(read, forms).missing(keys)).map(({ key, small }) => `${hex(key)} ${small}`).sort());
+      const none = [`${hex(absent)} false`, `${hex(absent)} false`];
+      expect(await answered()).toEqual([...nodes.filter(({ small }) => small).map(({ row }) => `${hex(row.key)} true`), ...none].sort());
+      expect(await answered(false)).toEqual(none);
+    } finally {
+      await db.close();
+    }
+  }, 120_000);
 
   it("rolls a run back whose net write affects other rows than computed: the tables are those before it", async () => {
     const { db } = await backend.database(SCHEMA);

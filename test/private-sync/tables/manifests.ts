@@ -1,17 +1,31 @@
 import { readFileSync } from "node:fs";
 
 import {
+  type Allocation,
   changesSince,
   type Manifest,
   type MaskPart,
   masksToDownload,
   type NameEntry,
   parseManifest,
+  type Profile,
+  shapeFor,
   type SyncModule,
+  tablesFor,
   writeManifest,
 } from "../../../src/private-sync/tables/index.js";
 
 const VECTORS = new URL("../vectors/manifest/", import.meta.url);
+
+/**
+ * A layout of `records` records in at least `atLeast` tables: a wallet reads the tables a manifest gives, also when the
+ * records would fit in fewer.
+ */
+export function tablesAtLeast(profile: Profile, recordBytes: number, records: number, atLeast: number): Allocation {
+  const fewest = tablesFor(profile, recordBytes, records);
+  if (fewest.tables >= atLeast) return fewest;
+  return { tables: atLeast, ...shapeFor(profile, recordBytes, Math.ceil(records / atLeast))! };
+}
 
 /** A vector file of `test/private-sync/vectors/manifest/`, as text. */
 export function vectorText(file: string): string {

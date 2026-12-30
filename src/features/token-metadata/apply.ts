@@ -10,7 +10,8 @@
  * - **Records.** Only a defined key's record is kept (`isDefinedKey`; MIP "Keys"): a non-Null record sets its field
  *   (latest wins), creating the token's row with its first field; a Null record deletes it (nothing for a key without
  *   a field), and the token's row with its last field (a withdrawal: a later record starts it afresh). The token's
- *   `symbol` follows its usable `symbol` field. Values are stored whole: nothing here cuts a name or symbol, so nothing
+ *   `symbol` follows its usable `symbol` field, and where it was last updated its newest field, once the event's
+ *   records are applied. Values are stored whole: nothing here cuts a name or symbol, so nothing
  *   here uses `Intl`.
  * - **Positions.** A field's `set_event` is its log's position among its transaction's log sites, unresolved ones
  *   included (`eventIndex` in the API): `contract-logs` numbers a block's logs and unresolved sites by one count in emission
@@ -31,6 +32,7 @@ import {
   type Position,
   setField,
   setTokenSymbol,
+  setTokenUpdated,
   type TokenRef,
   tokenHasFields,
 } from "./sql.js";
@@ -133,10 +135,11 @@ async function applyRecords(w: Pick<BlockWriteHandle, "execute" | "query">, toke
       continue;
     }
     const usable = fieldUsable(keyHex, record.valType, record.value) ?? null;
-    await insertToken(w, token);
+    await insertToken(w, token, at);
     await setField(w, token, at, { key: record.key, valType: record.valType, value: record.value, uint: record.integer ?? null, usable, record: index });
     if (keyHex === SYMBOL_HEX) await setTokenSymbol(w, token, usable === true ? record.value : null);
   }
+  await setTokenUpdated(w, token);
 }
 
 /** Applies block `height`'s accepted events, in chain order; resolves with how many it applied. */

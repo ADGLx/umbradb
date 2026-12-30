@@ -513,11 +513,12 @@ describe("decoding and authentication", () => {
 /** What a client page says of the server's admission of calls, which only the server's pages may. */
 function networkWords(file: string, body: string): string[] {
   // Busy, queues, gates and answers in flight; a rate ("at most … a second", "calls a second", a rate limit); a wait
-  // or a retry in seconds. The refusals' `Retry-After` is the routes' own, and a line that gives it is not counted.
+  // or a retry in seconds. The refusals' `Retry-After` is the routes' own, and a line that gives it is not counted; nor
+  // are the codes `server-busy` and `height-busy`.
   const words =
     /\bbusy\b|\bqueue[ds]?\b|\bgates?\b|\bin flight\b|\bat most\b[^.]*?\b(?:a|per) second\b|\b(?:requests?|calls?) (?:a|per) second\b|\brate[- ]limit\w*|\bwait\w*\s+(?:[\w`-]+\s+){0,3}?seconds?\b|\bretr(?:y|ies|ied|ying)\b(?!-After)[^.]*?\bseconds?\b/i;
   return proseLines(body)
-    .filter(({ text: t }) => words.test(t) && !t.includes("Retry-After"))
+    .filter(({ text: t }) => words.test(t.replaceAll(/\b(?:server|height)-busy\b/g, "")) && !t.includes("Retry-After"))
     .map(({ line }) => `${file}:${line}`);
 }
 
@@ -529,6 +530,7 @@ describe("network rules", () => {
   it("outside the server's pages, no page mentions busy, a queue, a gate or answers in flight", () => {
     expect(CLIENT.flatMap((p) => networkWords(p, page(p)))).toEqual([]);
     expect(networkWords("x", "A call is refused as busy.")).toEqual(["x:1"]);
+    expect(networkWords("x", "A call is refused `503 height-busy`, or `503 server-busy`.")).toEqual([]);
     // Negative controls on copies of pages: a rate and a retry after a delay, each found.
     for (const [p, line] of [
       ["reaching-a-server.md", "A server admits at most 4 calls a second from one address."],
@@ -539,11 +541,12 @@ describe("network rules", () => {
     }
   });
 
-  it("no page says a route answers the add-on's busy with 503 or Retry-After: the routes have no refusal for it", () => {
+  it("no page says a route answers the add-on's busy as a failure of the server: it is refused 503 server-busy", () => {
     const files = [...ALL, "docs/operator-guide.md"];
     expect(files.flatMap((f) => busyAnswers(f, read(f)))).toEqual([]);
-    expect(busyAnswers("x", "A call refused as busy is answered 503 with Retry-After.")).toEqual(["x:1"]);
-    expect(busyAnswers("x", "A call refused as busy reaches the client as 500.")).toEqual([]);
+    expect(busyAnswers("x", "A call refused as busy reaches the client as 500.")).toEqual(["x:1"]);
+    expect(busyAnswers("x", "Above the bound of answers in flight a call gets `internal-error`.")).toEqual(["x:1"]);
+    expect(busyAnswers("x", "A call refused as busy is answered `503 server-busy` with Retry-After.")).toEqual([]);
   });
 
   /**
@@ -552,7 +555,7 @@ describe("network rules", () => {
    */
   const wrongStatuses = (file: string, body: string): string[] =>
     sentences(body).flatMap(({ line, text: t }) =>
-      [...t.matchAll(/\b(\d{3})`?(?: with the code|, the code|,)?\s+`?(not-ready|chain-changed|era-changed|height-gone|height-ahead|bad-call|invalid-request)\b/g)]
+      [...t.matchAll(/\b(\d{3})`?(?: with the code|, the code|,)?\s+`?(not-ready|chain-changed|era-changed|height-gone|height-ahead|server-busy|height-busy|bad-call|invalid-request)\b/g)]
         .filter((m) => STATUS_OF.get(m[2]!) !== Number(m[1]))
         .map((m) => `${file}:${line}: ${m[1]} ${m[2]}`),
     );
@@ -583,7 +586,7 @@ describe("network rules", () => {
     expect([...withRetry].sort()).toEqual([409, 503]);
     const wrong = CLIENT.flatMap((p) =>
       proseLines(page(p))
-        .filter(({ text: t }) => t.includes("Retry-After") && !/\b(409|503)\b|not-ready|height-ahead/.test(t))
+        .filter(({ text: t }) => t.includes("Retry-After") && !/\b(409|503)\b|not-ready|height-ahead|server-busy|height-busy/.test(t))
         .map(({ line }) => `${p}:${line}`),
     );
     expect(wrong).toEqual([]);
@@ -650,14 +653,14 @@ const AFTER_FAILURE = /\bfail(?:s|ed|ing|ure)?\b|\brefus(?:e|es|ed)\b|\bwrong\b/
 const CALL_PHRASE_EXEMPT: readonly (readonly [page: string, line: number, why: string])[] = [
   ["README.md", 184, "at once: the requests of one call, together"],
   ["common/binary-routes.md", 66, "at once: one answer's bytes"],
-  ["common/generations.md", 81, "the latest manifest read again after an interruption: a public route"],
+  ["common/generations.md", 83, "the latest manifest read again after an interruption: a public route"],
   ["common/manifest.md", 103, "a block's masks read again by `changed`: the same list for every wallet with that copy"],
   ["common/manifest.md", 199, "the nullifier table's masks downloaded again at the next read's own height"],
   ["common/manifest.md", 238, "the halves of a group read again by a returning wallet: the same list for every wallet with that copy"],
   ["common/manifest.md", 239, "group roots of a changed unit read again: the same list for every wallet with that copy"],
   ["common/manifest.md", 283, "the vectors of what a returning wallet reads again"],
   ["common/merkle-path.md", 116, "a group's record read again must equal the one held: a check of what a read gave"],
-  ["common/public-files.md", 153, "a public file read whole again when its etag differs: a public route, the same for every wallet"],
+  ["common/public-files.md", 154, "a public file read whole again when its etag differs: a public route, the same for every wallet"],
   ["dust/commitment-path.md", 134, "at once: the chains a call holds together"],
   ["dust/first-coins.md", 154, "a candidate read again only inside the next sync's own calls"],
   ["dust/first-coins.md", 160, "the generation group the next sync reads, as every sync does"],

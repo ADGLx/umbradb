@@ -52,7 +52,6 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import type { ReadHandle } from "../../db/api.js";
 import { type DustParameterValues, FEE_PRICES_BYTES, type FeePriceValues } from "../../ledger/types.js";
 import {
@@ -254,7 +253,7 @@ export function ledgerParameterReaderOf(p: ProcessContext): LedgerParameterReade
 export function coreLedgerParameters(): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: CORE_LEDGER_PARAMETERS_ID,
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: [LEDGER_STATE_ITEM],
     provides: [
       {

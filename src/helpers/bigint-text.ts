@@ -31,6 +31,9 @@ export function writtenSide(context: { zodSchema: object; jsonSchema: object }):
   Object.assign(schema, written);
 }
 
+/** Whether `def` is a codec of these: it writes each `bigint` its checks take as its decimal text. */
+export const writesDigits = (def: z.core.$ZodPipeDef): boolean => WRITTEN.has(def.in);
+
 /** The most digits of an integer these schemas take. */
 export const MAX_DIGITS = 78;
 /** The most bits of {@link uintText}: 2^256 − 1 has {@link MAX_DIGITS} digits. */

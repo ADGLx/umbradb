@@ -1,42 +1,38 @@
 /**
  * A column block a serve replaced (`IpirSpServed.previous`), kept for the answers at the heights it served
- * (`IpirSpTable.answerPast`). It starts whole: its cells and its compiled state as they were served.
- * {@link IpirSpPastBlock.store} writes its compiled state to a file and keeps only that state in memory;
- * {@link IpirSpPastBlock.unload} lets the state go too (the next answer reads the file and keeps the state read in
- * memory, `info().loaded`); {@link IpirSpPastBlock.load}
- * reads a stored state back; {@link IpirSpPastBlock.release} frees it. The add-on knows nothing of heights or files'
- * names: the caller chooses the path and the label, and removes the file.
+ * (`IpirSpTable.answerPast`): its masks and its compiled state, not its cells. {@link IpirSpPastBlock.letGo} lets the
+ * state go from memory; the next answer that needs it makes it again, once for the answers that need it meanwhile, and
+ * leaves it in memory. {@link IpirSpPastBlock.release} frees the block. The add-on knows nothing of heights: the caller
+ * says which states stay.
  */
 
-import { addonError, IpirSpError } from "./errors.js";
+import { IpirSpError } from "./errors.js";
 import { plain } from "./table.js";
 
 /** What a past block holds now. */
 export interface IpirSpPastInfo {
   readonly block: number;
   readonly rows: number;
-  /** Its cells and compiled state are in memory: it was not stored yet. */
-  readonly whole: boolean;
   /** Its compiled state is in memory. */
   readonly loaded: boolean;
-  /** It has a file: stored, or loaded from one. */
-  readonly stored: boolean;
-  /** Bytes it holds in memory: its cells and state while whole, its state once stored, none once unloaded. */
+  /** Its compiled state is being made again. */
+  readonly making: boolean;
+  /**
+   * Bytes of its compiled state while it is in memory: at most 33,587,200 a block under `ipir-sp-1`. A processor with
+   * AVX-512 VBMI keeps it smaller, about 28.3 MB.
+   */
   readonly bytes: number;
-}
-
-/** What a store or a load moved. */
-export interface IpirSpPastFile {
-  /** Bytes written or read: 33,587,488 a block of 2,048 columns under `ipir-sp-1`. */
-  readonly bytes: number;
-  readonly ms: number;
+  /** Times its state was made again: the answers that need it at once share one making. */
+  readonly made: number;
+  /** How long that took, all of them together. */
+  readonly madeMs: number;
+  /** Times making it failed: nothing was kept, and the answers that waited failed. */
+  readonly failed: number;
 }
 
 /** The add-on's functions of past blocks (`native/ipir-sp/node/src/lib.rs`). Internal. */
 export interface PastModule {
-  storePast(handle: number, path: string, label: string): Promise<IpirSpPastFile>;
-  loadPast(handle: number, path: string, label: string): Promise<IpirSpPastFile>;
-  unloadPast(handle: number): boolean;
+  letGoPast(handle: number): boolean;
   releasePast(handle: number): boolean;
   pastInfo(handle: number): IpirSpPastInfo | null;
   pastCount(): number;
@@ -81,46 +77,11 @@ export class IpirSpPastBlock {
   }
 
   /**
-   * Writes the block's compiled state to `path` (created or replaced) under `label`, off the JavaScript thread, and
-   * keeps only that state in memory, the cells let go. The label names the table, the block and the heights the state
-   * belongs to; {@link IpirSpPastBlock.load} reads it back only under the same label. Answers meanwhile use the block
-   * as it is.
+   * Lets the block's compiled state go from memory, at once or when the last answer that took it ends; the next answer
+   * makes it again. Returns whether it was there. A state being made now stays once it is done.
    */
-  async store(path: string, label: string): Promise<IpirSpPastFile> {
-    return this.#file(path, label, (handle) => this.#module.storePast(handle, path, label));
-  }
-
-  /**
-   * Reads a state stored under `label` from `path`, off the JavaScript thread, and keeps it in memory as this block's.
-   * Refused (kind `invalid`) when it is not a state of this block's rows and setup, was written under another label,
-   * or is cut short or damaged; kind `failed` when the file cannot be read.
-   */
-  async load(path: string, label: string): Promise<IpirSpPastFile> {
-    return this.#file(path, label, (handle) => this.#module.loadPast(handle, path, label));
-  }
-
-  async #file(path: string, label: string, body: (handle: number) => Promise<IpirSpPastFile>): Promise<IpirSpPastFile> {
-    if (typeof path !== "string" || path.length === 0) throw new IpirSpError("invalid", "a past block's file is a path");
-    if (typeof label !== "string" || label.length === 0) throw new IpirSpError("invalid", "a past block's label is a string, not empty");
-    const handle = this.handle();
-    try {
-      return await body(handle);
-    } catch (error) {
-      throw addonError(error);
-    }
-  }
-
-  /**
-   * Lets the block's compiled state go from memory; the next answer reads its file and keeps the state read in memory
-   * until it is unloaded again. Refused (kind `invalid`) for a block never stored. Returns whether anything was let go.
-   */
-  unload(): boolean {
-    const handle = this.handle();
-    try {
-      return this.#module.unloadPast(handle);
-    } catch (error) {
-      throw addonError(error);
-    }
+  letGo(): boolean {
+    return this.#module.letGoPast(this.handle());
   }
 
   info(): IpirSpPastInfo {
@@ -129,7 +90,7 @@ export class IpirSpPastBlock {
     return info;
   }
 
-  /** Frees the block; an answer that took its state keeps it until it ends. Idempotent. Its file is the caller's. */
+  /** Frees the block; an answer that took its state, or waits for it, is finished with it. Idempotent. */
   release(): void {
     if (this.#handle === undefined) return;
     unreleased.unregister(this);

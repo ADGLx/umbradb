@@ -9,7 +9,8 @@
  * gives a raw HTTP handler, for what is HTTP by nature (a GraphQL endpoint, a file): the module owns its path, its
  * status and its headers. `registry.binaryRoute(route)` gives a route that answers bytes, and
  * `registry.binaryQueryRoute(route)` one whose body is bytes too (`./route-binary.ts`). All end as HTTP routes here,
- * matched and answered alike. A handler gets the request's `Range`, `If-Match`, `If-None-Match` and `If-Range` only.
+ * matched and answered alike. A handler gets the request's `Accept-Encoding`, `Range`, `If-Match`, `If-None-Match` and
+ * `If-Range` only.
  *
  * **Registration.** {@link registerModuleApis} runs `on-start-api` once, at startup, after the process contexts are
  * sealed. It runs for the parts this process may run: those active in a range of the graph's `ranges`, the cursor's
@@ -30,6 +31,31 @@
  * `db.read` from a handler fails with `nested-call` rather than waiting. What the handler queued to write
  * (`RequestWrites`) runs after the read ended, as PGlite runs no transaction inside a read, and the answer waits for
  * its commit (`../db/request-writes.ts`).
+ *
+ * **After the read.** A route's handler may leave its answer to finish once the read ended and its database session was
+ * given back (`afterRead`, `../modules/route.ts`). That part is bounded by `apiFinishTimeoutMs`, counted from the end of
+ * the read. Past it the answer is 504 `query-timeout`, the part's signal is aborted, and what was queued to write is
+ * dropped. A raw handler's answer is made inside its read.
+ *
+ * **Middleware** (`../modules/middleware.ts`) runs before that read opens, in the route's order, once the request and
+ * its input are read. A route without any answers as if there were none:
+ * - an input the route's schema refuses runs no middleware: the route answers its 400;
+ * - a middleware that returns lets the next one run, then the read open;
+ * - a `RouteError` it throws is answered as a route's is, without the chain-data headers, and no read is opened;
+ * - anything else it throws is 500 `internal-error`, reported to `onError`;
+ * - once the request's `signal` is aborted (the client left), nothing more runs, the route included, and nothing is
+ *   reported. A caller that gives no `signal` has one that is never aborted.
+ *
+ * **The next height.** A middleware can hold its request until the module serves a height (`untilHeight`), for
+ * `apiNextHeightWaitMs` at most, holding no read (`./height-holds.ts`, one for each module API). A hold its middleware
+ * did not wait out ends with the middleware, so a request keeps no place once its route runs. The height a module serves
+ * is the one it gives with `registry.servedHeight(read)`, once in its `on-start-api`, `null` when `read` throws
+ * or gives no height; a module that gives none serves the topic bus's, the last committed one.
+ *
+ * **Closing** ({@link ModuleApi.close}) ends the holds and waits for the requests they held to be answered,
+ * {@link RELEASED_WAIT_MS} at most. The listener closes after, so those still running on it then answer no one: a
+ * failure of theirs is not reported. One whose client is still there, as on a host's own server, fails as any request
+ * does. The module API still answers after it, and holds nothing.
  *
  * **The answer is the module's.** The module API adds no header and no `extensions` to it, treats a GraphQL response
  * like any other, and calls the handler before block S commits too. Only its HTTP listener sets `X-Umbra-Version`, the
@@ -64,7 +90,8 @@
  * - a method the path lacks: 405 `method-not-allowed`, with `Allow`;
  * - a path or body that cannot be read: 400 `invalid-request`;
  * - a body over the route's or the transport's limit: 413 `request-too-large`;
- * - the read's timeout, or the queued writes': 504 `query-timeout`, with the database API's message;
+ * - the read's timeout, or the queued writes': 504 `query-timeout`, with the database API's message; the timeout of
+ *   what a route finishes after its read: the same;
  * - a `no-committed-height` the handler did not catch: 503 `no-committed-height`, with the envelope's message;
  * - anything else (a handler that throws or answers what is no answer, a database error): 500 `internal-error` with a
  *   fixed message, so no exception text, which may hold a credential, reaches a client. The error itself goes to
@@ -78,22 +105,32 @@
  */
 
 import type { ReadHandle, ReadOptions, RequestWrites } from "../db/api.js";
-import { UmbraError } from "../db/errors.js";
+import { finishTimeout, UmbraError } from "../db/errors.js";
 import type { RequestWriter } from "../db/request-writes.js";
 import { parseJsonLossless } from "../deterministic-postgresql/index.js";
-import type { ApiRegistry, RequestHeaders } from "../modules/declaration.js";
+import type { ApiRegistry, ModuleDeclaration, RequestHeaders } from "../modules/declaration.js";
 import { mergeAreas } from "../modules/area.js";
 import type { ResolvedGraph } from "../modules/graph.js";
-import { type BinaryQueryRoute, type BinaryRoute, DEFAULT_RANGE_BOUNDS, type RangeBounds, type Route } from "../modules/route.js";
+import type { MiddlewareContext } from "../modules/middleware.js";
+import { type BinaryQueryRoute, type BinaryRoute, DEFAULT_RANGE_BOUNDS, type RangeBounds, type Route, RouteError } from "../modules/route.js";
 import { type ApiDocs, DocsAnswers, docsPaths } from "./api-docs.js";
 import { encodeJson, readExactNumber, UnreadableNumber } from "./api-json.js";
 import { runSchedule, seriesOf } from "./dispatch.js";
 import type { ChainDataAnswer } from "./envelope.js";
+import { HeightHolds } from "./height-holds.js";
 import type { ProcessContexts } from "./process-context.js";
 import { topicId, TopicBus } from "./topic-bus.js";
 import type { DeclaredTopic } from "./asyncapi.js";
 import { bindBinaryQueryRoute, bindBinaryRoute } from "./route-binary.js";
-import { type BoundRoute, bindRoute, type RouteEntry } from "./route-http.js";
+import {
+  AnswerAfterRead,
+  type BoundHandler,
+  type BoundMiddleware,
+  type BoundRoute,
+  bindRoute,
+  routeErrorAnswer,
+  type RouteEntry,
+} from "./route-http.js";
 import { WriteQueue } from "./write-queue.js";
 
 export { encodeJson } from "./api-json.js";
@@ -115,13 +152,15 @@ export interface HttpRoute {
   /** As registered. */
   readonly path: string;
   readonly segments: readonly PathSegment[];
-  readonly handler: HttpHandler;
+  readonly handler: HttpHandler | BoundHandler;
   /** A route's (`registry.route`): the numbers of its JSON body are read exactly (`readExactNumber`, `./api-json.ts`). */
   readonly exact: boolean;
   /** How it takes its body: as bytes (a binary query route's), or as text read as JSON. */
   readonly body: "json" | "bytes";
   /** Its own body limit (a binary query route's `maxRequestBytes`); undefined for the transport's. */
   readonly maxRequestBytes: number | undefined;
+  /** What runs before its read opens; undefined for none, and for a raw handler. */
+  readonly middleware: BoundMiddleware | undefined;
 }
 
 /** How a transport reads a request's body, before it reads it ({@link ModuleApi.bodyRule}). */
@@ -176,7 +215,7 @@ export interface ApiRequest {
   readonly query?: Iterable<readonly [string, string]>;
   /** The body, a POST's only: text, or bytes. A binary query route takes text as its UTF-8 bytes; any other route reads bytes as UTF-8 (400 when they are none). */
   readonly body?: string | Uint8Array;
-  /** `Range`, `If-Match`, `If-None-Match` and `If-Range`, passed to the handler. */
+  /** `Accept-Encoding`, `Range`, `If-Match`, `If-None-Match` and `If-Range`, passed to the handler. */
   readonly headers?: RequestHeaders;
 }
 
@@ -193,18 +232,48 @@ export interface ModuleApiOptions {
   readonly db: { read<T>(body: (read: ReadHandle) => Promise<T>, options?: ReadOptions): Promise<T> };
   /** `apiReadTimeoutMs`: each request's read is bounded by it. */
   readonly timeoutMs: number;
+  /** `apiFinishTimeoutMs`: how long a route may take after its read; {@link DEFAULT_FINISH_TIMEOUT_MS} unless given. */
+  readonly finishTimeoutMs?: number;
   /** Runs what a request queued to write; without it, such a request fails. */
   readonly write?: RequestWriter;
   /** Told of every failure answered 500, with the route: the runner logs it (redacted). */
   readonly onError?: (error: unknown, where: { readonly module: string; readonly route: string }) => void;
   /** The process's topic bus; one with no topics unless given. */
   readonly topics?: TopicBus;
+  /**
+   * `apiNextHeightWaitMs`: how long a request for exactly the next height is held at most, in milliseconds. With 0, or
+   * without it, no request is held.
+   */
+  readonly nextHeightWaitMs?: number;
 }
+
+/** How long a route may take to finish its answer after its read, unless the core entry's `apiFinishTimeoutMs` sets it. */
+export const DEFAULT_FINISH_TIMEOUT_MS = 20_000;
+
+/** How long {@link ModuleApi.close} waits for the requests it released to be answered, in milliseconds. */
+export const RELEASED_WAIT_MS = 50;
+
+/** One request of a route with middleware, while it is answered. */
+interface Call {
+  /** Resolves once its answer is made. */
+  readonly answered: Promise<void>;
+  /** How many holds it has now: one, unless its middleware waits for several heights at once. */
+  holds: number;
+  /** Set when a close waited for it no longer: once its client is gone too, its failure is reported to no one. */
+  abandoned: boolean;
+  /** Aborted when its client left, or its connection was closed. */
+  readonly signal: AbortSignal;
+}
+
+/** A request's body, parameters and headers, as a handler gets them. */
+type HandlerRequest = Parameters<HttpHandler>[0] & { readonly headers: RequestHeaders };
 
 /** The content type of every JSON body the module API writes. */
 export const JSON_CONTENT_TYPE = "application/json; charset=utf-8";
 
 const INTERNAL = "the module API could not answer the request";
+/** What a request whose client left while its middleware ran is answered; no one reads it. */
+const CLIENT_LEFT = "the client disconnected before the request was answered";
 const LITERAL = /^[A-Za-z0-9\-._~!$&'()*+,;=@]+$/;
 const PARAMETER = /^:([A-Za-z_][A-Za-z0-9_]*)$/;
 /** A header's name (RFC 9110 §5.1, a token) and value (tabs, visible ASCII and obs-text), as Node.js checks them. */
@@ -213,7 +282,7 @@ const HEADER_VALUE = /^[\t\x20-\x7e\x80-\xff]*$/;
 /** The statuses whose answer has no body (RFC 9110 §15.3.5, §15.3.6, §15.4.5): sent with none, and no `Content-Type`. */
 const NO_BODY_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
 /** The request headers a handler gets (see the module comment). */
-const HANDLER_HEADERS: readonly (keyof RequestHeaders)[] = Object.freeze(["range", "ifMatch", "ifNoneMatch", "ifRange"]);
+const HANDLER_HEADERS: readonly (keyof RequestHeaders)[] = Object.freeze(["acceptEncoding", "range", "ifMatch", "ifNoneMatch", "ifRange"]);
 const PATH_RULE =
   `"/" or "/" and segments, each of letters, digits and -._~!$&'()*+,;=@, or :name for a parameter`;
 
@@ -243,6 +312,15 @@ function ownBytes(body: string | Uint8Array | undefined): Uint8Array {
   if (body === undefined) return new Uint8Array(0);
   if (typeof body === "string") return new TextEncoder().encode(body);
   return body.byteOffset === 0 && body.buffer.byteLength === body.byteLength ? body : body.slice();
+}
+
+/** How many bytes `body` takes as UTF-8. */
+const bodyBytes = (body: ApiRequest["body"] = ""): number => (typeof body === "string" ? new TextEncoder().encode(body) : body).byteLength;
+
+/** `value` as a height: a `bigint`, or a number that is a safe integer, from 0; null for anything else. */
+function heightOf(value: unknown): bigint | null {
+  if (typeof value === "number") return Number.isSafeInteger(value) && value >= 0 ? BigInt(value) : null;
+  return typeof value === "bigint" && value >= 0n ? value : null;
 }
 
 /** The segments of `path`, registered by `module` with `method`; throws a `TypeError` for a path that is none. */
@@ -280,6 +358,8 @@ export class ApiRoutes {
   readonly #routes = new Map<string, RouteEntry>();
   /** Routes of one id registered by two modules: the first and the later one. */
   readonly #clashes: (readonly [RouteEntry, RouteEntry])[] = [];
+  /** What each module that gave one reads the height it serves with. */
+  readonly #served = new Map<string, () => unknown>();
   /** The `apiDocs` setting: what documentation the module API serves. */
   readonly docs: ApiDocs;
   /** The `apiRangeHeights` and `apiRangeBytes` settings, given to every route's handler in its context. */
@@ -302,15 +382,17 @@ export class ApiRoutes {
     return Object.freeze(this.#registrations.map((r) => r.route));
   }
 
+  /** What each module that gave one (`registry.servedHeight`) reads the height it serves with, by module. */
+  get servedHeights(): ReadonlyMap<string, () => unknown> {
+    return new Map(this.#served);
+  }
+
   /** A registry for `module`'s `on-start-api`, valid until {@link ModuleRegistration.close}. */
   open(module: string): ModuleRegistration {
     let open = true;
     const after = (what: string) =>
-      new Error(
-        `${module} registered ${what} after its on-start-api callback ended: modules register their API once, at ` +
-          "startup",
-      );
-    const http = (method: HttpMethod, path: string, handler: HttpHandler, exact = false, rule?: BodyRule): void => {
+      `${module} registered ${what} after its on-start-api callback ended: modules register their API once, at startup`;
+    const http = (method: HttpMethod, path: string, handler: HttpHandler | BoundHandler, exact = false, rule?: BodyRule, middleware?: BoundMiddleware): void => {
       if (method !== "GET" && method !== "POST") {
         throw new TypeError(`${module} registered the method ${String(method)}, which is neither GET nor POST`);
       }
@@ -332,16 +414,17 @@ export class ApiRoutes {
           exact,
           body: rule?.bytes === true ? "bytes" : "json",
           maxRequestBytes: rule?.maxRequestBytes,
+          middleware,
         }),
       });
     };
     const route = (declared: Route | BinaryRoute | BinaryQueryRoute, bind: (module: string, route: never, range: RangeBounds) => BoundRoute): void => {
-      if (!open) throw after(`the route ${String((declared as { name?: unknown } | null)?.name)}`);
+      if (!open) throw new Error(after(`the route ${String((declared as { name?: unknown } | null)?.name)}`));
       const bound = bind(module, declared as never, this.range);
       const { id, kind, maxRequestBytes } = bound.entry;
       const known = this.#routes.get(id);
       if (known?.module === module) throw new TypeError(`${module} registered the route ${id} twice: a route's name is registered once in its area`);
-      http(bound.entry.http.method, bound.entry.http.path, bound.handler, true, { bytes: kind === "binary-query", maxRequestBytes });
+      http(bound.entry.http.method, bound.entry.http.path, bound.handler, true, { bytes: kind === "binary-query", maxRequestBytes }, bound.middleware);
       // Another module's route of this id is refused by `check`, as a duplicate path is.
       if (known === undefined) this.#routes.set(id, bound.entry);
       else this.#clashes.push([known, bound.entry]);
@@ -350,8 +433,14 @@ export class ApiRoutes {
       route: (declared: Route): void => route(declared, bindRoute),
       binaryRoute: (declared: BinaryRoute): void => route(declared, bindBinaryRoute),
       binaryQueryRoute: (declared: BinaryQueryRoute): void => route(declared, bindBinaryQueryRoute),
+      servedHeight: (read: () => number | bigint | null | undefined): void => {
+        if (!open) throw new TypeError(after("the height it serves"));
+        if (typeof read !== "function") throw new TypeError(`${module} registered the height it serves with something that is not a function`);
+        if (this.#served.has(module)) throw new TypeError(`${module} registered the height it serves twice: it is given once, for all the module's routes`);
+        this.#served.set(module, read);
+      },
       http: (method: HttpMethod, path: string, handler: HttpHandler): void => {
-        if (!open) throw after(`${String(method)} ${String(path)}`);
+        if (!open) throw new Error(after(`${String(method)} ${String(path)}`));
         http(method, path, handler);
       },
     });
@@ -438,6 +527,10 @@ export class ModuleApi {
   readonly #http: readonly HttpRoute[];
   readonly #docs: DocsAnswers;
   readonly #options: ModuleApiOptions;
+  readonly #served: ReadonlyMap<string, () => unknown>;
+  readonly #holds: HeightHolds;
+  /** The requests that have a hold now. */
+  readonly #held = new Set<Call>();
   /** The process's topic bus, which subscriptions are served from. */
   readonly topics: TopicBus;
 
@@ -446,6 +539,13 @@ export class ModuleApi {
     this.topics = options.topics ?? new TopicBus();
     this.#docs = new DocsAnswers(routes.docs, routes.routes, this.topics.declared);
     this.#options = options;
+    this.#served = routes.servedHeights;
+    this.#holds = new HeightHolds({ limitMs: options.nextHeightWaitMs });
+  }
+
+  /** How many requests are held until a height is served, now. */
+  get held(): number {
+    return this.#holds.size;
   }
 
   /** The route that answers `method` at `path` (percent-encoded, as sent) and the path's segments, or the refusal. */
@@ -490,8 +590,11 @@ export class ModuleApi {
     return { bytes: resolved.route.body === "bytes", maxRequestBytes: resolved.route.maxRequestBytes };
   }
 
-  /** Answers `request` (see the module comment); never rejects. */
-  async answer(request: ApiRequest): Promise<ApiResponse> {
+  /**
+   * Answers `request` (see the module comment); never rejects. `signal` is aborted by a caller whose client left: it ends
+   * a request whose middleware runs, and changes nothing of any other.
+   */
+  async answer(request: ApiRequest, options: { readonly signal?: AbortSignal } = {}): Promise<ApiResponse> {
     const resolved = this.#resolve(request.method, request.path);
     if ("refused" in resolved) return resolved.refused;
     const { route, segments } = resolved;
@@ -521,12 +624,113 @@ export class ModuleApi {
       const value = request.headers?.[name];
       if (value !== undefined) headers[name] = value;
     }
-    const req = Object.freeze({ params: Object.freeze(params), body, headers: Object.freeze(headers) });
+    const req: HandlerRequest = Object.freeze({ params: Object.freeze(params), body, headers: Object.freeze(headers) });
+    if (route.middleware === undefined) return this.#run(route, req);
+    let answered: () => void = () => undefined;
+    const signal = options.signal ?? new AbortController().signal;
+    const call: Call = { answered: new Promise((resolve) => (answered = resolve)), holds: 0, abandoned: false, signal };
+    try {
+      const ended = await this.#before(route, route.middleware, req, request.body, call);
+      return ended ?? (await this.#run(route, req, call));
+    } finally {
+      answered();
+    }
+  }
+
+  /**
+   * Runs `route`'s middleware for `req`, sent with `body` (see the module comment): undefined when the request goes on to
+   * the route, else its answer. Never rejects.
+   */
+  async #before(
+    route: HttpRoute,
+    middleware: BoundMiddleware,
+    req: HandlerRequest,
+    body: ApiRequest["body"],
+    call: Call,
+  ): Promise<ApiResponse | undefined> {
+    const { signal } = call;
+    let input: unknown;
+    try {
+      input = middleware.inputOf(req);
+    } catch {
+      // An input the schema refuses: the route reads it again and answers its refusal.
+      return undefined;
+    }
+    const latestHeight = () => this.#latest(route.module);
+    const over = new AbortController();
+    const context: MiddlewareContext = Object.freeze({
+      input,
+      route: middleware.route,
+      headers: req.headers,
+      signal,
+      latestHeight,
+      untilHeight: async (height: number | bigint): Promise<void> => {
+        const asked = heightOf(height);
+        if (asked === null) return;
+        call.holds++;
+        this.#held.add(call);
+        await this.#holds.wait(asked, latestHeight, bodyBytes(body), AbortSignal.any([signal, over.signal]));
+        if (--call.holds === 0) this.#held.delete(call);
+      },
+    });
+    const left = () => apiErrorResponse("invalid-request", CLIENT_LEFT);
+    try {
+      for (const step of middleware.steps) {
+        if (signal.aborted) return left();
+        await step(context);
+      }
+      return signal.aborted ? left() : undefined;
+    } catch (error) {
+      if (signal.aborted) return left();
+      if (!(error instanceof RouteError)) return this.#failed(route, error, call);
+      try {
+        return this.#encode(routeErrorAnswer(error));
+      } catch (unsendable) {
+        // A hint's body JSON has no value for.
+        return this.#failed(route, unsendable, call);
+      }
+    } finally {
+      over.abort();
+    }
+  }
+
+  /** The newest height `module`'s routes serve, from memory; null for none. Never throws. */
+  #latest(module: string): bigint | null {
+    const read = this.#served.get(module);
+    if (read === undefined) return this.topics.height;
+    try {
+      return heightOf(read());
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Ends the holds, then waits for the requests they held to be answered, {@link RELEASED_WAIT_MS} at most (see the
+   * module comment). For a carrier that closes next; closing twice is harmless.
+   */
+  async close(): Promise<void> {
+    const released = [...this.#held];
+    this.#holds.close();
+    if (released.length === 0) return;
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      // A turn after the last answer is made, so that its carrier has written it.
+      Promise.all(released.map((call) => call.answered)).then(() => new Promise<void>((resolve) => setTimeout(resolve, 0))),
+      new Promise<void>((resolve) => (limit = setTimeout(resolve, RELEASED_WAIT_MS))),
+    ]);
+    clearTimeout(limit);
+    for (const call of released) call.abandoned = true;
+  }
+
+  /** Runs `route`'s handler for `req` in a read of its own, then what it queued to write; `call` when middleware ran. Never rejects. */
+  async #run(route: HttpRoute, req: HandlerRequest, call?: Call): Promise<ApiResponse> {
     try {
       const queue = new WriteQueue();
-      const answered = await this.#options.db.read((read) => this.handle(route, req, read, queue), {
+      const inRead = await this.#options.db.read((read) => this.handle(route, req, read, queue), {
         timeoutMs: this.#options.timeoutMs,
       });
+      const answered = inRead instanceof AnswerAfterRead ? await this.#finish(inRead) : inRead;
       const writes = queue.close();
       // Before the writes, so that an answer that cannot be sent writes nothing.
       const response = this.#encode(answered);
@@ -541,9 +745,34 @@ export class ModuleApi {
       if (error instanceof UmbraError && error.code === "no-committed-height") {
         return apiErrorResponse("no-committed-height", error.message);
       }
-      this.#report(error, { module: route.module, route: `${route.method} ${route.path}` });
-      return apiErrorResponse("internal-error", INTERNAL);
+      return this.#failed(route, error, call);
     }
+  }
+
+  /** `answer` finished, its request's read having ended: `query-timeout` past `finishTimeoutMs`, its signal aborted. */
+  async #finish(answer: AnswerAfterRead): Promise<ChainDataAnswer> {
+    const ms = this.#options.finishTimeoutMs ?? DEFAULT_FINISH_TIMEOUT_MS;
+    const over = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        const error = finishTimeout(ms);
+        // First the answer, so that what `finish` throws once aborted does not take its place.
+        reject(error);
+        over.abort(error);
+      }, ms);
+    });
+    try {
+      return await Promise.race([answer.finish(over.signal), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** The answer to a request of `route` that failed with `error`, reported unless a close abandoned it and its client is gone. */
+  #failed(route: HttpRoute, error: unknown, call?: Call): ApiResponse {
+    if (call?.abandoned !== true || !call.signal.aborted) this.#report(error, { module: route.module, route: `${route.method} ${route.path}` });
+    return apiErrorResponse("internal-error", INTERNAL);
   }
 
   /** Tells `onError` of `error`; an `onError` that throws is ignored, so nothing it does fails an answer. */
@@ -557,11 +786,13 @@ export class ModuleApi {
 
   /**
    * `route`'s handler called with `req` and `read`, its answer checked and returned as the handler wrote it: the module
-   * API adds nothing to it. The listener's `X-Umbra-Version` is set where it sends. Protected for the negative
-   * controls, which add the envelope back or set the version here.
+   * API adds nothing to it. The listener's `X-Umbra-Version` is set where it sends. A route's answer that finishes after
+   * the read is returned as it is. Protected for the negative controls, which add the envelope back or set the version
+   * here.
    */
-  protected async handle(route: HttpRoute, req: Parameters<HttpHandler>[0], read: ReadHandle, writes: RequestWrites): Promise<ChainDataAnswer> {
+  protected async handle(route: HttpRoute, req: Parameters<HttpHandler>[0], read: ReadHandle, writes: RequestWrites): Promise<ChainDataAnswer | AnswerAfterRead> {
     const answer: unknown = await route.handler(req, read, writes);
+    if (answer instanceof AnswerAfterRead) return answer;
     const where = `the handler of ${route.method} ${route.path}`;
     if (typeof answer !== "object" || answer === null) {
       throw new Error(`${where} answered ${answer === null ? "null" : String(answer)}, not { status, headers?, body }`);
@@ -604,6 +835,18 @@ export interface ApiStartup {
   readonly graph: Pick<ResolvedGraph, "modules" | "ranges">;
   /** The process contexts, sealed. */
   readonly contexts: ProcessContexts;
+  /** The database's cursor; null or absent for a new database. */
+  readonly cursor?: bigint | null;
+}
+
+/**
+ * The modules that run: those active at a height above the cursor. One whose revisions end at the cursor is in the
+ * range that holds it only so that the cursor's callbacks are delivered again; it registers no API and no topic.
+ */
+export function runningModules(graph: Pick<ResolvedGraph, "modules" | "ranges">, cursor: bigint | null): ModuleDeclaration[] {
+  const above = graph.ranges.filter(({ range }) => cursor === null || range.to === null || range.to > cursor);
+  const running = new Set(above.flatMap((range) => range.order.map((part) => part.id)));
+  return graph.modules.filter((part) => running.has(part.id));
 }
 
 /**
@@ -620,12 +863,9 @@ export async function registerModuleApis(startup: ApiStartup, routes: ApiRoutes 
   if (!contexts.sealed) {
     throw new Error("registerModuleApis: on-start-api runs once the process contexts are sealed, after every on-start-db");
   }
-  const running = new Set(graph.ranges.flatMap((range) => range.order.map((part) => part.id)));
+  const running = runningModules(graph, startup.cursor ?? null);
   await runSchedule(
-    seriesOf(
-      "on-start-api",
-      graph.modules.filter((part) => running.has(part.id)),
-    ),
+    seriesOf("on-start-api", running),
     {
       contextOf: (id) => contexts.of(id),
       invoke: async (part, call) => {
@@ -641,6 +881,6 @@ export async function registerModuleApis(startup: ApiStartup, routes: ApiRoutes 
     },
   );
   contexts.check();
-  routes.check(graph.modules.filter((part) => running.has(part.id)).flatMap((part) => (part.topics ?? []).map((topic) => ({ module: part.id, topic }))));
+  routes.check(running.flatMap((part) => (part.topics ?? []).map((topic) => ({ module: part.id, topic }))));
   return routes;
 }

@@ -649,8 +649,6 @@ describe("the module's record and a restart", () => {
     const path = folder();
     mkdirSync(join(path, "all"), { recursive: true });
     writeFileSync(join(path, "all", "commitments"), "not this chain's");
-    mkdirSync(join(path, "window"), { recursive: true });
-    writeFileSync(join(path, "window", "old.past"), "x");
     writeFileSync(join(path, "notes.txt"), "the operator's");
     writeFileSync(join(path, MODULE_RECORD), JSON.stringify({ format: MODULE_RECORD_FORMAT, module: "mod-shielded", genesis: "ab".repeat(32), first: 0, height: 5, hash: "cd".repeat(32) }));
     const a = makeCore({ model, submodules: [new ModelSubmodule(model, { id: "all", names: ALL_NAMES })], folder: path });
@@ -658,7 +656,6 @@ describe("the module's record and a restart", () => {
     await a.core.idle();
     expect(a.logs.some((l) => l.includes("is emptied of what mod-shielded owns: the folder's files are of another genesis"))).toBe(true);
     await expectGeneration(a.core, model, 10);
-    expect(readdirSync(join(path, "window"))).toEqual([]);
     expect(readFileSync(join(path, "notes.txt"), "utf8")).toBe("the operator's");
     await follow(a.core, 11, 15);
     await a.core.close();
@@ -724,7 +721,7 @@ describe("the module's record and a restart", () => {
   it("empties a folder with no record that holds only what it owns: a first start cut short", async () => {
     const model = new ChainModel("cut short");
     const path = folder();
-    for (const own of ["all", "date-map", "window"]) {
+    for (const own of ["all", "date-map"]) {
       mkdirSync(join(path, own), { recursive: true });
       writeFileSync(join(path, own, "left"), "from a start cut short");
     }
@@ -734,7 +731,7 @@ describe("the module's record and a restart", () => {
     await core.idle();
     expect(logs.some((l) => l.includes("is emptied of what mod-shielded owns: the folder holds no record of mod-shielded that can be read"))).toBe(true);
     await expectGeneration(core, model, 10);
-    for (const own of ["all", "date-map", "window"]) expect(existsSync(join(path, own, "left"))).toBe(false);
+    for (const own of ["all", "date-map"]) expect(existsSync(join(path, own, "left"))).toBe(false);
     await core.close();
   });
 });
@@ -880,37 +877,5 @@ describe("the window of past heights", () => {
     expect(long.core.published().manifestAt(20)).toBeUndefined();
     await short.core.close();
     await long.core.close();
-  });
-
-  it("a close waits for the window's files being written, and leaves the window's folder empty when it resolves", async () => {
-    const model = new ChainModel("close while storing");
-    const path = folder();
-    let hold: ReturnType<typeof deferred<void>> | undefined;
-    let held = 0;
-    const storeHook = (): Promise<void> | undefined => {
-      if (hold === undefined) return undefined;
-      held++;
-      return hold.promise;
-    };
-    const { core } = makeCore({ model, submodules: [new ModelSubmodule(model, { id: "all", names: ALL_NAMES })], folder: path, engineOptions: { storeHook } });
-    core.head(40, 10);
-    await core.idle();
-    await follow(core, 11, 12);
-    await core.follower!.settled();
-    // From here every store of a replaced block waits: the heights until one replaced a block.
-    hold = deferred();
-    for (let h = 13; held === 0; h++) {
-      expect(h).toBeLessThan(30);
-      await follow(core, h, h);
-    }
-    let closed = false;
-    const closing = core.close().then(() => {
-      closed = true;
-    });
-    for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
-    expect(closed).toBe(false);
-    hold.resolve();
-    await closing;
-    expect(readdirSync(join(path, "window"))).toEqual([]);
   });
 });

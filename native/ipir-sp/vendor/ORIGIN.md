@@ -107,6 +107,8 @@ changes and why in `../patches/README.md`:
 - `0008-narrow-matrix-words.patch`: `reinspiring` gains two hidden read-only accessors, `NativeMatrix::narrow_words`
   and `unpack_rows`, a compiled matrix's entries as 32-bit words in place or unpacked into a buffer, for the CPU's
   answer to a call in one pass; no computation changes.
+- `0009-packed-matrix-words.patch`: `reinspiring` gains a hidden read-only accessor, `NativeMatrix::packed_words`, a
+  bit-packed compiled matrix's bytes where they are, for the same answer; no computation changes.
 
 `check-copy.sh` (below) finds the copy equal to a fresh archive of the commit, less the paths left out above, the
 two files renamed above under their name here, with those patches applied.

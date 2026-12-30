@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
+  allocationFor,
   answerBytes,
   blocksHoldingRecords,
   callSize,
@@ -17,7 +18,6 @@ import {
   mostRecordsPerTable,
   namedTable,
   placeRecord,
-  planBuild,
   recordGeometry,
   recordsInTable,
   recordsPerBlock,
@@ -54,7 +54,7 @@ describe("the table-layout vectors", () => {
     }
   });
 
-  it("shapes.json: the shape rule, balanced tables and the allocations at a start", () => {
+  it("shapes.json: the shape rule, balanced tables and the allocations of the six names today", () => {
     const v = read("shapes.json");
     for (const r of v.records) expect({ recordBytes: r.recordBytes, records: r.records, ...tablesFor(p, r.recordBytes, r.records) }).toEqual(r);
     expect(v.records.some((r: any) => r.recordBytes === namedTable("mod-shielded", "nullifiers").recordBytes)).toBe(true);
@@ -63,7 +63,7 @@ describe("the table-layout vectors", () => {
       expect(t.recordBytes).toBe(b.recordBytes);
       expect(t.defaultChunk).toBe(b.chunk);
       const at = { entries: b.entries, chunk: b.chunk };
-      expect({ module: b.module, name: b.name, recordBytes: b.recordBytes, ...at, ...planBuild(p, t.recordBytes, at) }).toEqual(b);
+      expect({ module: b.module, name: b.name, recordBytes: b.recordBytes, ...at, ...allocationFor(p, t.recordBytes, at) }).toEqual(b);
     }
   });
 
@@ -201,8 +201,8 @@ describe("the table-layout vectors", () => {
       columns: [at.firstColumn, at.lastColumn],
     }).toEqual(f.expect);
 
-    // The Dust commitment groups at their starting shape: today's groups plus one chunk.
-    const { capacity: _capacity, ...pa } = planBuild(p, paths.recordBytes, { entries: paths.groupsToday, chunk: paths.chunk });
+    // The Dust commitment groups at the allocation of today's groups.
+    const { capacity: _capacity, ...pa } = allocationFor(p, paths.recordBytes, { entries: paths.groupsToday, chunk: paths.chunk });
     const group = groupOf(paths.position);
     const pat = placeRecord(p, paths.recordBytes, pa, group.group);
     expect({

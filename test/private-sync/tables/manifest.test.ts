@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
+  type Allocation,
+  allocationFor,
   describeName,
   IPIR_SP_1,
   type Manifest,
@@ -12,7 +14,7 @@ import {
   NAME_FIELDS,
   namedTable,
   parseManifest,
-  planBuild,
+  servedCols,
   type SyncModule,
   tableOfName,
   writeManifest,
@@ -169,10 +171,10 @@ describe("the design's two examples", () => {
     expect(writeManifest(m)).toBe(vector("shielded-mainnet.json"));
   });
 
-  it("the Dust example as printed is refused, its paths 14 blocks wide; at 12,288 × 16,384 it parses, and the server writes the served 4,096", () => {
+  it("the Dust example as printed is refused, its paths 14 blocks wide; at 10,240 × 16,384 it parses, and the server writes the served 4,096", () => {
     refused("mod-dust", PRINTED_DUST, /paths\.cols: 28672 columns are more than a group table's 16384 \(8 column blocks\)/);
-    const allocated = parseManifest("mod-dust", PRINTED_DUST.replace('"rows": 6144, "cols": 28672', '"rows": 12288, "cols": 16384'));
-    expect(allocated.names.paths).toMatchObject({ rows: 12288, cols: 16384 });
+    const allocated = parseManifest("mod-dust", PRINTED_DUST.replace('"rows": 6144, "cols": 28672', '"rows": 10240, "cols": 16384'));
+    expect(allocated.names.paths).toMatchObject({ rows: 10240, cols: 16384 });
     expect(allocated.eraFirstHeight).toBe(3346139);
     expect(allocated.parameters).toEqual({ nightDustRatio: "5000000000", generationDecayRate: "8267", dustGracePeriodSeconds: "10800" });
     const served: Manifest = { ...allocated, names: { ...allocated.names, paths: { ...allocated.names.paths!, cols: 4096 } } };
@@ -206,19 +208,26 @@ describe("the design's two examples", () => {
     expect(writeManifest(other)).toBe(writeManifest(m));
   });
 
-  it("is canonical for given values only: two servers at one count with other build histories write other bytes", () => {
-    // At 400,000 commitments with the default chunk: a server that started at 0 last built at 335,872 records
-    // (2,048 rows, 10,240 columns allocated), one that started at 400,000 built then (4,096 × 6,144).
-    const chunk = namedTable("mod-shielded", "commitments").defaultChunk;
-    const early = planBuild(IPIR_SP_1, 98, { entries: 335_872, chunk });
-    const late = planBuild(IPIR_SP_1, 98, { entries: 400_000, chunk });
-    expect([early, late].map((b) => [b.tables, b.rows, b.cols])).toEqual([
-      [1, 2048, 10_240],
-      [1, 4096, 6144],
-    ]);
+  it("two servers at one count with one chunk write the same bytes, whenever each built its tables; their starts differ", () => {
+    // At 400,000 commitments with the default chunk, one server built at 392,000 records and the other started at
+    // 400,000: both have the allocation of the step that ends at 420,000, and serve 3 blocks of it.
+    const { defaultChunk: chunk, recordBytes } = namedTable("mod-shielded", "commitments");
+    const early = allocationFor(IPIR_SP_1, recordBytes, { entries: 392_000, chunk });
+    const late = allocationFor(IPIR_SP_1, recordBytes, { entries: 400_000, chunk });
+    expect([early, late]).toEqual([1, 2].map(() => ({ tables: 1, rows: 4096, cols: 6144, capacity: 420_000 })));
     const m = parseManifest("mod-shielded", vector("shielded-mainnet.json"));
-    const at = (b: { rows: number }, cols: number): Manifest => ({ ...m, names: { ...m.names, commitments: { ...m.names.commitments!, entries: 400_000, rows: b.rows, cols } } });
-    expect(writeManifest(at(early, 10_240))).not.toBe(writeManifest(at(late, 6144)));
+    const at = (b: Allocation, more: Partial<Manifest> = {}): Manifest => {
+      const cols = servedCols(IPIR_SP_1, recordBytes, b, 400_000);
+      return { ...m, names: { ...m.names, commitments: { ...m.names.commitments!, entries: 400_000, tables: b.tables, rows: b.rows, cols } }, ...more };
+    };
+    expect(writeManifest(at(late))).toBe(writeManifest(at(early)));
+    // The window of the server that started later goes less far back.
+    const later = at(late, { oldestHeight: m.height });
+    expect(m.oldestHeight).toBeLessThan(m.height);
+    expect(writeManifest(later)).not.toBe(writeManifest(at(early)));
+    expect(JSON.parse(writeManifest(later))).toEqual({ ...JSON.parse(writeManifest(at(early))), oldestHeight: m.height });
+    // Another chunk is another shape.
+    expect(allocationFor(IPIR_SP_1, recordBytes, { entries: 400_000, chunk: 5000 })).toMatchObject({ rows: 2048, cols: 10_240 });
   });
 
   it("an absent name is not in the document; the rest still parses", () => {

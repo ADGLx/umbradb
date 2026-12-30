@@ -215,8 +215,10 @@ issue_cert() {
 }
 
 # The site: HTTP for the ACME challenge (and a redirect once there is a certificate), HTTPS with the token explorer at
-# the root, each network's module API under /<network>/ and its admin endpoints under /<network>/admin/. On
-# <network>.$DOMAIN, the root without ?network= redirects to the explorer's link to that network.
+# the root and each network's module API under /<network>/, WebSocket upgrades passed through (held for an hour, as
+# the API sends no pings). /<network>/admin/ answers 404: the admin endpoints show the host's layout (database, ports,
+# versions), so they answer only on the host itself, at 127.0.0.1:808N. On <network>.$DOMAIN, the root without
+# ?network= redirects to the explorer's link to that network.
 # shellcheck disable=SC2016 # nginx's variables, in single quotes
 write_nginx() {
   local cert=/etc/letsencrypt/live/$DOMAIN net i
@@ -232,6 +234,10 @@ map "$umbradb_host_network:$arg_network" $umbradb_network_redirect {
 map $args $umbradb_more_args {
     "" "";
     default "&$args";
+}
+map $http_upgrade $umbradb_site_connection_upgrade {
+    default upgrade;
+    ""      close;
 }
 '
     cat <<EOF
@@ -268,10 +274,21 @@ EOF
       for net in "${NETWORKS[@]}"; do
         i=$(index_of "$net")
         cat <<EOF
-    location /$net/admin/ { proxy_pass http://127.0.0.1:808$i/; }
-    # /config shows the host's layout (database, ports, versions): for operators, over ssh.
-    location = /$net/admin/config { return 404; }
-    location /$net/ { proxy_pass http://127.0.0.1:809$i/; }
+    # The admin endpoints: on the host only, at 127.0.0.1:808$i.
+    location /$net/admin/ { return 404; }
+    location /$net/ {
+        proxy_pass http://127.0.0.1:809$i/;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection \$umbradb_site_connection_upgrade;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+        # A wallet's private sync call: the API's own bound is 8,221,968 bytes (36 requests to the largest table).
+        client_max_body_size 8m;
+    }
 EOF
       done
     else
@@ -332,6 +349,8 @@ server {
     proxy_set_header X-Forwarded-Proto \$scheme;
     proxy_read_timeout 1h;
     proxy_send_timeout 1h;
+    # A wallet's private sync call: the API's own bound is 8,221,968 bytes (36 requests to the largest table).
+    client_max_body_size 8m;
 
     location / { proxy_pass http://127.0.0.1:809$i; }
 }

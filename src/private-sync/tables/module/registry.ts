@@ -10,7 +10,7 @@
 
 import { describeName, type SyncModule, tableOfName } from "../manifest.js";
 import type { SubmoduleBuilder } from "./builder.js";
-import { MODULE_RECORD, WINDOW_FOLDER } from "./record.js";
+import { MODULE_RECORD } from "./record.js";
 
 /** A part of a name: its public file, or its table. */
 export type NamePart = "file" | "table";
@@ -19,7 +19,7 @@ export type NamePart = "file" | "table";
 export const MODULE_OWN_NAMES: readonly string[] = Object.freeze(["date-map"]);
 
 /** What the sync module keeps in its folder under its own names: a submodule's folder, named by its id, cannot be one. */
-const MODULE_OWN_ENTRIES: readonly string[] = Object.freeze([...MODULE_OWN_NAMES, MODULE_RECORD, WINDOW_FOLDER]);
+const MODULE_OWN_ENTRIES: readonly string[] = Object.freeze([...MODULE_OWN_NAMES, MODULE_RECORD]);
 
 /** What a submodule registers. */
 export interface SubmoduleRegistration {

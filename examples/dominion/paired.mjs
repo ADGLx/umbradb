@@ -20,7 +20,7 @@ for(let i=0;i<20;i++){
   const {data:{block,contractAction}}=await response.json();
   const graphql=performance.now()-t;
   const start=performance.now();
-  const res=await fetch(api+"/contracts/state?address=0x"+address+"&height="+block.height,{signal});
+  const res=await fetch(api+"/contracts/state?format=json&address=0x"+address+"&height="+block.height,{signal});
   const result=await res.json();
   const umbra=performance.now()-start;
   if(result.error?.code==="height-ahead"){behind++;continue;}

@@ -92,12 +92,16 @@ describe("the shape rule, column block first", () => {
     expect(shape(Math.ceil(5e7 / 256), 8192)).toBeUndefined();
   });
 
-  it("gives the three group tables on Mainnet today and at a start, their six-month chunk added", () => {
+  it("gives the three group tables at the groups of Mainnet today and at their capacities, the first multiple of each chunk above them", () => {
     // Today: shielded `paths` 149 groups, Dust `paths` 3,647, `generation-paths` 41.
     expect(shape(149, 8192)).toEqual({ rows: 2048, cols: 4096 });
     expect(shape(3647, 8192)).toEqual({ rows: 2048, cols: 8192 });
     expect(shape(41, 8192)).toEqual({ rows: 2048, cols: 4096 });
-    // At a start: 259, 41,647 and 461 groups. Without the cap the Dust table would be 6,144 × 28,672 (14 blocks).
+    // Their capacities: 220, 38,000 and 420 groups.
+    expect(shape(220, 8192)).toEqual({ rows: 2048, cols: 4096 });
+    expect(shape(38_000, 8192)).toEqual({ rows: 10_240, cols: 16_384 });
+    expect(shape(420, 8192)).toEqual({ rows: 2048, cols: 4096 });
+    // Without the cap 41,647 groups would take 6,144 × 28,672 (14 blocks).
     expect(shape(259, 8192)).toEqual({ rows: 2048, cols: 4096 });
     expect(shape(41_647, 8192)).toEqual({ rows: 12_288, cols: 16_384 });
     expect(shape(461, 8192)).toEqual({ rows: 2048, cols: 4096 });

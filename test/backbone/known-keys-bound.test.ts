@@ -74,7 +74,7 @@ describe("the computation over a set at its bound", () => {
     const stored = Array.from({ length: 200_000 }, (_, n) => keyOf(n));
     // 200 new nodes, each persisted, each referencing 1,000 of the stored keys.
     const parents = Array.from({ length: 200 }, (_, i) => made(`parent ${i}`, stored.slice(i * 1_000, (i + 1) * 1_000).map((key) => ({ ref: key }))));
-    const first = new RunReclaim({ first: 1n, on: true });
+    const first = new RunReclaim({ forms: false, first: 1n, on: true });
     first.collect(1n, flush(parents, parents), true);
     await first.compute(everyReferenceStored(reads), watched(known, seen));
     expect([reads.calls, reads.keys]).toEqual([1, 200_000]);
@@ -83,7 +83,7 @@ describe("the computation over a set at its bound", () => {
     // Five runs, each a new node referencing 1,100 of them: answered from the set, the set unchanged.
     for (let height = 2; height <= 6; height++) {
       const node = made(`node ${height}`, stored.slice(height * 1_000, height * 1_000 + 1_100).map((key) => ({ ref: key })));
-      const run = new RunReclaim({ first: BigInt(height), on: true });
+      const run = new RunReclaim({ forms: false, first: BigInt(height), on: true });
       run.collect(BigInt(height), flush([node], [node]), true);
       await run.compute(everyReferenceStored(reads), watched(known, seen));
     }

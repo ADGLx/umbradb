@@ -110,7 +110,7 @@ describe("the computation over a set kept from one run to the next", () => {
     const asked: string[][] = [];
     const settle = (height: bigint, node: MadeNode): Promise<unknown> => {
       const read = runTables(tables, new Map([[node.key, 1]]));
-      const run = new RunReclaim({ first: height, on: true });
+      const run = new RunReclaim({ forms: false, first: height, on: true });
       run.collect(height, flush([node], [node]), true);
       return run.compute({ ...read, missing: async (keys) => (asked.push(keys.map(hex).sort()), read.missing(keys)) }, known).catch((error: unknown) => error);
     };
@@ -134,7 +134,7 @@ describe("a key the set holds whose row was deleted by hand", () => {
       const k = made("k");
       const p1 = made("p1", [ref(k)]);
       const known = new KnownKeySet();
-      const runOf = (height: bigint): RunReclaim => new RunReclaim({ first: height, on: true, ...(fault === undefined ? {} : { fault }) });
+      const runOf = (height: bigint): RunReclaim => new RunReclaim({ forms: false, first: height, on: true, ...(fault === undefined ? {} : { fault }) });
       // Run 1: p1, new and persisted, references k, a row: the missing read finds k stored, and the set learns it.
       const first = runOf(1n);
       first.collect(1n, flush([p1], [p1]), true);
@@ -163,7 +163,7 @@ describe("a key found stored, deleted, and referenced again: three runs on one s
     const known = new KnownKeySet();
     const asked: string[][] = [];
     const settle = (height: bigint, tables: NodeTables, roots: ReadonlyMap<string, number>, inserts: readonly MadeNode[]) => {
-      const run = new RunReclaim({ first: height, on: true, ...(fault === undefined ? {} : { fault }) });
+      const run = new RunReclaim({ forms: false, first: height, on: true, ...(fault === undefined ? {} : { fault }) });
       run.collect(height, flush(inserts, inserts), true);
       const read = runTables(tables, roots);
       return run.compute({ ...read, missing: async (keys) => (asked.push(keys.map(hex)), read.missing(keys)) }, known);

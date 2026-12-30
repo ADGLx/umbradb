@@ -7,12 +7,13 @@ import { IPIR_SP_1, requestsPerTable } from "../../../src/private-sync/tables/in
 import { inMemoryBlock } from "../../../src/runner/in-memory-source.js";
 import { etagOf } from "../../private-sync/file-etag.js";
 import { addonOrSkip } from "../../private-sync/ipir-sp/helpers.js";
+import { StandInEngine } from "../../private-sync/tables/follow/stand-in-engine.js";
 import { standInRequest } from "../../private-sync/tables/stand-in.js";
 import { expectedDateMap, sha256, tempFolder } from "../../private-sync/tables/module/harness.js";
 import { ALL_NAMES, ChainModel, ModelSubmodule } from "../../private-sync/tables/module/model.js";
 import { CALL_WARNING, PICKED, PROBE_WARNING, ReportingEngine } from "../../private-sync/tables/module/reporting-engine.js";
 import { PROCESS_BACKENDS } from "../../runner/process-backends.js";
-import { cursorReaches, manifestReaches, type Run, startRun, TEST_GLOBAL_TTL } from "./harness.js";
+import { cursorReaches, manifestReaches, type Run, standInShielded, startRun, TEST_GLOBAL_TTL } from "./harness.js";
 
 /**
  * `mod-shielded` in the process, on both backends, over the in-memory chain and test submodules: a generation per
@@ -65,12 +66,14 @@ describe.each(PROCESS_BACKENDS)("mod-shielded on $name", (backend) => {
   it("publishes a generation per block and serves it: the manifest, its files, a call and a block's masks, at every height of its window", async () => {
     const model = new ChainModel("module");
     const db = await backend.database();
+    const engine = new StandInEngine({ profile: IPIR_SP_1 });
     const run: Run = await startRun(db, {
       head: HEAD,
       folder: folder(),
       serve: true,
+      module: standInShielded(engine),
       // Started at the head, with a window of 3 heights, so which heights are served is known.
-      settings: { chunks: CHUNKS, startWithin: 0, windowHeights: 3 },
+      settings: { chunks: CHUNKS, startWithin: 0, windowHeights: 3, loadedHeights: 1, recentCopies: 0 },
       submodules: [new ModelSubmodule(model, { id: "test-shielded-all", names: ALL_NAMES })],
     });
     try {
@@ -116,11 +119,13 @@ describe.each(PROCESS_BACKENDS)("mod-shielded on $name", (backend) => {
       // The window starts at the module's start: a height before it is gone.
       expect((await get(`${origin}/shielded/${HEAD - 1}/manifest`)).json).toMatchObject({ code: "height-gone", latest: HEAD });
       expect((await get(`${origin}/shielded/${HEAD}/manifest`)).bytes).toEqual(latest.bytes);
-      // Three blocks more: each height's manifest and answer as served when it was the latest.
+      // Five blocks more, the last two with outputs and nullifiers: each height's manifest and answer as served when it
+      // was the latest.
+      const last = HEAD + 5;
       const then = new Map<number, { manifest: Uint8Array; answer: Uint8Array }>([[HEAD, { manifest: latest.bytes, answer: answer.bytes }]]);
       const callAt = (m: Record<string, any>) =>
         Buffer.concat(Array.from({ length: requestsPerTable(IPIR_SP_1, m.nullifiers.tables) }, () => standInRequest(IPIR_SP_1, m.nullifiers.rows as number, 0)));
-      for (let h = HEAD + 1; h <= HEAD + 3; h++) {
+      for (let h = HEAD + 1; h <= last; h++) {
         run.source.finalize(BigInt(h));
         const m = await manifestReaches(origin, h);
         const bytes = (await get(`${origin}/shielded/manifest`)).bytes;
@@ -128,9 +133,12 @@ describe.each(PROCESS_BACKENDS)("mod-shielded on $name", (backend) => {
         expect(answered.status).toBe(200);
         then.set(h, { manifest: bytes, answer: answered.bytes });
       }
+      // `loadedHeights` of 1 and `recentCopies` of 0: no copy of a past height is in memory.
+      await expect.poll(() => [...engine.past].filter((b) => b.info().loaded)).toEqual([]);
+      expect(engine.past.size).toBeGreaterThan(0);
       // The window is the last 3 heights: the past ones answered as they were, the start's height gone.
-      expect(JSON.parse(Buffer.from(then.get(HEAD + 3)!.manifest).toString("utf8")).oldestHeight).toBe(HEAD + 1);
-      for (let h = HEAD + 1; h <= HEAD + 2; h++) {
+      expect(JSON.parse(Buffer.from(then.get(last)!.manifest).toString("utf8")).oldestHeight).toBe(last - 2);
+      for (let h = last - 2; h < last; h++) {
         const past = await get(`${origin}/shielded/${h}/manifest`);
         expect(hex(past.bytes), `the manifest of ${h}`).toBe(hex(then.get(h)!.manifest));
         const m = past.json as Record<string, any>;
@@ -138,8 +146,10 @@ describe.each(PROCESS_BACKENDS)("mod-shielded on $name", (backend) => {
         expect([again.status, hex(again.bytes)], `the call at ${h}`).toEqual([200, hex(then.get(h)!.answer)]);
         expect((await get(`${origin}/shielded/${h}/masks/commitments/0/0?genesis=${genesis}`)).status, `the masks at ${h}`).toBe(200);
       }
+      // The past heights' calls made what they needed again.
+      expect(engine.pastMade).toBeGreaterThan(0);
       const gone = await get(`${origin}/shielded/${HEAD}/query/nullifiers?genesis=${genesis}`, { method: "POST", body: call });
-      expect([gone.status, gone.json.code, gone.json.latest]).toEqual([410, "height-gone", HEAD + 3]);
+      expect([gone.status, gone.json.code, gone.json.latest]).toEqual([410, "height-gone", last]);
       expect((await get(`${origin}/shielded/${HEAD}/masks/commitments/0/0?genesis=${genesis}`)).status).toBe(410);
       expect((await get(`${origin}/shielded/${HEAD}/manifest`)).status).toBe(410);
     } finally {

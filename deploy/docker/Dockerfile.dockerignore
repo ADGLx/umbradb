@@ -1,0 +1,26 @@
+# Build context of deploy/docker/Dockerfile: only what `npm run build` and `npm pack` read, the images' files, and the
+# IPIR+SP sources.
+*
+!package.json
+!package-lock.json
+!.npmrc
+!tsconfig.json
+!tsconfig.build.json
+!src
+src/**/*.test.ts
+!vendor/ledger/*/pkg
+!vendor/ledger/*/SHA256SUMS
+!vendor/ledger/*/upstream.json
+!vendor/swagger-ui
+!vendor/asyncapi-react
+!README.md
+!CHANGELOG.md
+!LICENSE
+!NOTICE
+!deploy/docker/umbradb.config.ts
+!deploy/docker/healthcheck.mjs
+!deploy/docker/start.sh
+!deploy/docker/restore-snapshot.mjs
+!native/ipir-sp
+native/ipir-sp/target
+native/ipir-sp/node/ipir-sp-server.node*

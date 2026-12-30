@@ -95,6 +95,16 @@ describe.each(PROCESS_BACKENDS)("the API's edges on $name", (backend: ProcessBac
     for (const cursor of refused) expect([cursor, (await tokens({ contract: hex(A), cursor })).status]).toEqual([cursor, 400]);
   }, 60_000);
 
+  it("a cursor of the list of every token holds a position its columns can: any other is refused", async () => {
+    const cursor = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const status = async (value: unknown) => (await tokens({ cursor: cursor(value) })).status;
+    expect(await status({ u: [String(2n ** 63n - 1n), 2 ** 31 - 1, 2 ** 31 - 1] })).toBe(200);
+    expect(await status({ u: [String(2n ** 63n), 0, 0] })).toBe(400);
+    expect(await status({ u: ["1", 2 ** 31, 0] })).toBe(400);
+    expect(await status({ u: ["1", 0, -1] })).toBe(400);
+    expect(await status({ a: [hex(A), hex(domain(1)), 1] })).toBe(400);
+  }, 60_000);
+
   it("a read that fails is passed on (the module API answers it 500), never answered as the handler's own error", async () => {
     const failing: ReadHandle = {
       height: 5n,

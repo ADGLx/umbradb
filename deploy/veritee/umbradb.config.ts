@@ -24,10 +24,10 @@
 // An empty variable counts as unset. In a TEE, set these where they are measured (for Veritee, the compose file's
 // `environment`), never from a file on an unmeasured disk.
 //
-// A new database may start from the umbradb host's snapshot (restore-snapshot.mjs). So this build loads every module
-// the host's history names, and runs the host's modules (deploy/umbradb.config.ts); what it runs above the snapshot's
-// height is this file's (the history file's rule: a recorded module this file does not run stops at the snapshot's
-// height, and an entry whose recorded settings differ starts a new revision at the next height).
+// A new database may start from the umbradb host's snapshot (restore-snapshot.mjs), so this file runs the host's
+// modules (deploy/umbradb.config.ts). What it runs above the snapshot's height is this file's: a recorded module it
+// does not enable is skipped, such as the private-sync modules of Preprod's snapshot, and an entry whose recorded
+// settings differ starts a new revision at the next height.
 import {
   CONFIDENTIAL_HOLDINGS,
   CORE_BLOCK_PARSED,
@@ -44,7 +44,6 @@ import {
   CORE_UNSHIELDED,
   coreEntry,
   defineConfig,
-  defineModule,
   HOLDINGS_EVM_RPC,
   HOLDINGS_OZ_CFT,
   HOLDINGS_PASSPORT,
@@ -154,36 +153,6 @@ const holdingsEntries =
         }),
       ];
 
-// Private shielded and Dust sync (PIR), as deploy/umbradb.config.ts has it: Preprod's snapshot names these ten
-// modules, stopped at 3762639. The build loads every module a history names, and the real mod-shielded and mod-dust
-// need the native IPIR+SP add-on, which this image does not build: these stand-ins have the same ids and the version
-// the snapshot recorded, and no settings, tables or callbacks (the real ones have no tables or migrations either).
-const PIR_IDS = [
-  "mod-shielded",
-  "mod-shielded-commitments",
-  "mod-shielded-outputs",
-  "mod-shielded-nullifiers",
-  "mod-shielded-paths",
-  "mod-dust",
-  "mod-dust-spends",
-  "mod-dust-first-coins",
-  "mod-dust-paths",
-  "mod-dust-generation-paths",
-];
-const pirStandIns = PIR_IDS.map((id) =>
-  defineModule({
-    id,
-    version: "0.10.0", // as the snapshot recorded it
-    requires: ["blocks"],
-    provides: [],
-    startsMidChain: true,
-    configSchema: CORE_DUST_SPENDS.configSchema, // an empty settings object
-    migrations: [],
-    points: {},
-  }),
-);
-
-// Every module the umbradb host's snapshots name, whether this file runs it or not.
 export const modules = [
   MOD_CHAIN,
   MOD_CONTRACTS,
@@ -195,7 +164,6 @@ export const modules = [
   HOLDINGS_REST_API,
   HOLDINGS_PASSPORT,
   HOLDINGS_EVM_RPC,
-  ...pirStandIns,
 ];
 
 export default defineConfig({
@@ -209,8 +177,7 @@ export default defineConfig({
     CORE_TX_RESULTS.entry({ start: 0, config: {} }),
     CORE_LEDGER_STATE.entry({ start: 0, config: {} }),
     CORE_CONTRACT_STATES.entry({ start: 0, config: {} }),
-    // As deploy/umbradb.config.ts: only the host's Preprod database records core-contract-tx-states from genesis.
-    ...(network === "preprod" ? [CORE_CONTRACT_TX_STATES.entry({ start: 0, config: {} })] : []),
+    CORE_CONTRACT_TX_STATES.entry({ start: 0, config: {} }),
     CORE_CONTRACT_LOGS.entry({ start: 0, config: {} }),
     CORE_DUST_SPENDS.entry({ start: 0, config: {} }),
     CORE_DUST_GENERATIONS.entry({ start: 0, config: {} }),

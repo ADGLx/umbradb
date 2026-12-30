@@ -46,7 +46,7 @@ The full calls, from [layouts.json](../../../test/private-sync/vectors/calls/lay
 | Shielded, Mainnet | `commitments` | 1 | 32 | 2,048 × 2,048 | 40,228 | 5,700 | 1,287,296 | 182,400 |
 | Shielded, Mainnet | `nullifiers` | 1 | 32 | 2,048 × 2,048 | 40,228 | 5,700 | 1,287,296 | 182,400 |
 | Shielded, Mainnet | `paths` | 1 | 32 | 2,048 × 4,096 | 40,228 | 11,332 | 1,287,296 | 362,624 |
-| Dust, Mainnet | `paths` | 1 | 32 | 12,288 × 4,096 | 102,948 | 11,332 | 3,294,336 | 362,624 |
+| Dust, Mainnet | `paths` | 1 | 32 | 10,240 × 4,096 | 90,404 | 11,332 | 2,892,928 | 362,624 |
 | Dust, Mainnet | `first-coins` | 1 | 32 | 2,048 × 2,048 | 40,228 | 5,700 | 1,287,296 | 182,400 |
 | Dust, Mainnet | `generation-paths` | 1 | 32 | 2,048 × 4,096 | 40,228 | 11,332 | 1,287,296 | 362,624 |
 | Shielded, 50 million outputs | `commitments` | 3 | 11 | 20,480 × 40,960 | 153,124 | 112,708 | 5,053,092 | 3,719,364 |

@@ -163,7 +163,7 @@ import type {
   ProcessContext,
 } from "../modules/declaration.js";
 import type { HeightRange, ResolvedGraph, ResolvedRange } from "../modules/graph.js";
-import { BlockItems, revisionAt } from "./block-context.js";
+import { blockContextOf, BlockItems } from "./block-context.js";
 import type { BlockRef, BlockSource, PreparedBlock, QueueRunner } from "./block-source.js";
 import {
   CallbackFailure,
@@ -1359,20 +1359,7 @@ export class FinalizedLoop {
     items: ReadonlyMap<string, unknown>,
     continues: boolean,
   ): BlockContext {
-    const { block } = run;
-    const { graph, contextOf } = this.input;
-    return Object.freeze({
-      height: block.height,
-      hash: block.hash,
-      parentHash: block.parentHash,
-      items,
-      settings: revisionAt(contextOf(part.id).revisions, block.height)?.settings ?? Object.freeze({}),
-      active: (id: string) =>
-        (graph.segments.get(id) ?? []).some(
-          (segment) => segment.from <= block.height && (segment.to === null || block.height <= segment.to),
-        ),
-      refetch: !continues,
-    });
+    return blockContextOf(this.input, run.block, part, items, continues);
   }
 
   /**

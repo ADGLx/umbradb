@@ -64,7 +64,7 @@ export function routesOf(options: ChainRouteOptions) {
     area: CHAIN_AREA,
     name: "getBlocks",
     description:
-      "A range of blocks in height order, each with its header and transactions and the parts include names, read at one committed height; it covers at most the core's apiRangeHeights heights, stops after the block with which it reaches apiRangeBytes, and gives the height to ask from next. A contract state given without its bytes (refused) is read, when it is the state after the block, through mod-contracts' getState at the block's height; a refused state after an earlier transaction of the block has no other route yet.",
+      "A range of blocks in height order, each with its header and transactions and the parts include names, read at one committed height; it covers 10 heights at most without to, and the core's apiRangeHeights with it, stops after the block with which it reaches apiRangeBytes, and gives the height to ask from next. A contract state given without its bytes (refused) is read, when it is the state after the block, through mod-contracts' getState at the block's height; a refused state after an earlier transaction of the block has no other route yet.",
     input: BlocksRequest,
     output: BlocksResponse,
     http: { method: "GET", path: "/blocks" },

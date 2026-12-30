@@ -51,6 +51,11 @@ export interface SweepComparisonSeen {
  * row or embedded in a row ({@link nodeSet}). The comparison holds only while every key is written in one form; a key
  * written with another child list than before is reported, and so is, for `equal`, a cycle that does not end in its
  * block (the budget then does not fit).
+ *
+ * A run that keeps, for a restart, the states since the last height that is a multiple of 10 holds more than the root
+ * counts alone reach. For such a run each block's state key is given too, and the sweep's model takes it as a root of
+ * its own until the next multiple of 10: its root is dropped before that block, so that the block deletes what only
+ * the states before it reached.
  */
 export class SweepComparison {
   readonly #model: SweepModel;
@@ -58,6 +63,8 @@ export class SweepComparison {
   readonly #relation: "equal" | "subset";
   /** Each key's child list, the one every batch writes for it. */
   readonly #lists = new Map<string, Uint8Array>();
+  /** The states the model holds as roots of their own: those since the last multiple of 10. */
+  #kept: string[] = [];
   /** Each row's embedded keys, by key, with the child list they were read from. */
   readonly #embedded = new Map<string, { readonly children: Uint8Array; readonly keys: readonly string[] }>();
   readonly seen: SweepComparisonSeen = {
@@ -79,9 +86,10 @@ export class SweepComparison {
 
   /**
    * Feeds block `height`'s `batch` to the sweep's model (`sweep` as `on` says) and compares the node sets after it,
-   * `rows` the counting run's rows after the block with their child lists. The problem at `height`, or null.
+   * `rows` the counting run's rows after the block with their child lists, `state` the key of the state after it for a
+   * run that keeps the states a restart needs (see the class). The problem at `height`, or null.
    */
-  block(height: bigint, batch: NodeBatch, rows: Iterable<readonly [string, Uint8Array]>, on = true): string | null {
+  block(height: bigint, batch: NodeBatch, rows: Iterable<readonly [string, Uint8Array]>, on = true, state?: string): string | null {
     for (const { key, children } of batch.inserts) {
       const k = hex(key);
       const first = this.#lists.get(k);
@@ -92,7 +100,14 @@ export class SweepComparison {
       }
     }
     const { inserts, rootCounts } = modelBatch(batch);
-    const swept = this.#model.block({ inserts, deltas: rootCounts }, on);
+    if (state !== undefined && height % 10n === 0n) {
+      // A block of its own with the sweep off: it changes the counts, and deletes nothing.
+      this.#model.block({ inserts: [], deltas: this.#kept.map((key) => ({ key, delta: -1 })) }, false);
+      this.#kept = [];
+    }
+    if (state !== undefined) this.#kept.push(state);
+    const deltas = state === undefined ? rootCounts : [...rootCounts, { key: state, delta: 1 }];
+    const swept = this.#model.block({ inserts, deltas }, on);
     if (on && swept.phase !== "idle") {
       if (this.#relation === "equal") return `height ${height}: the sweep's cycle does not end in its block (budget ${this.#budget})`;
       this.seen.cycleUnfinished += 1;
@@ -194,7 +209,8 @@ export function tapeSettings(found: FoundTape): Readonly<Record<string, unknown>
 /**
  * R4 on a recorded tape: the counting build runs `found` from genesis to its range's end on `db` (the ledger core with
  * `core-contract-states`, `retainStates` 0, `sweep` on), and each block's batch is fed to the sweep's model with
- * {@link WHOLE_CYCLE}, its node set compared with the counting run's after every block. The counting run's rows after
+ * {@link WHOLE_CYCLE} and its state's key, its node set compared with the counting run's after every block. The
+ * counting run's rows after
  * each block are the rows after the block before with the block's batch written and its evictions deleted; a watcher
  * module holds them to the database's after every block ({@link ROWS_DIGEST_SQL} at the next block's `on-compute`, and
  * once the process stopped for the last). Each block is compared once the next block's `on-compute` shows it
@@ -222,10 +238,11 @@ export async function sweepTapeComparison(db: ProcessDatabase, found: FoundTape,
     }
     const tracked = rowsDigest(rows);
     if (tracked !== stored) problems.push(`the rows stored after ${h} (${stored}) are not those the batches and evictions give (${tracked})`);
-    const problem = comparison.block(h, batch, rows);
+    const problem = comparison.block(h, batch, rows, true, record.states.get(h));
     if (problem !== null) problems.push(problem);
     record.batches.delete(h);
     record.evicted.delete(h);
+    record.states.delete(h);
     next = h + 1n;
   };
   const read = async (reader: { query(sql: string): Promise<Record<string, unknown>[]> }): Promise<string> => {

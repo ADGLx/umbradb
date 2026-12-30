@@ -1,5 +1,5 @@
 {
-  "description": "The shape rule, column block first, and balanced tables: for records of recordBytes bytes, the fewest tables N whose shape holds ceil(records / N). Records of 8192 bytes are group records: a group table is at most 8 column blocks wide (16384 columns), 4 groups a row. Records of 33 bytes are the nullifier records, a table of records by the entry's position in the nullifier file. builds: the allocation at a start, for entries plus one chunk.",
+  "description": "The shape rule, column block first, and balanced tables: for records of recordBytes bytes, the fewest tables N whose shape holds ceil(records / N). Records of 8192 bytes are group records: a group table is at most 8 column blocks wide (16384 columns), 4 groups a row. Records of 33 bytes are the nullifier records, a table of records by the entry's position in the nullifier file. builds: the allocation of each named table at Mainnet's records, for its capacity: the next multiple of the chunk above entries.",
   "records": [
     {
       "recordBytes": 98,
@@ -355,7 +355,7 @@
       "tables": 1,
       "rows": 2048,
       "cols": 2048,
-      "capacity": 66053
+      "capacity": 56000
     },
     {
       "module": "mod-shielded",
@@ -366,7 +366,7 @@
       "tables": 1,
       "rows": 2048,
       "cols": 2048,
-      "capacity": 66053
+      "capacity": 56000
     },
     {
       "module": "mod-shielded",
@@ -377,7 +377,7 @@
       "tables": 1,
       "rows": 2048,
       "cols": 4096,
-      "capacity": 259
+      "capacity": 220
     },
     {
       "module": "mod-dust",
@@ -386,9 +386,9 @@
       "entries": 3647,
       "chunk": 38000,
       "tables": 1,
-      "rows": 12288,
+      "rows": 10240,
       "cols": 16384,
-      "capacity": 41647
+      "capacity": 38000
     },
     {
       "module": "mod-dust",
@@ -399,7 +399,7 @@
       "tables": 1,
       "rows": 2048,
       "cols": 2048,
-      "capacity": 120410
+      "capacity": 110000
     },
     {
       "module": "mod-dust",
@@ -410,7 +410,7 @@
       "tables": 1,
       "rows": 2048,
       "cols": 4096,
-      "capacity": 461
+      "capacity": 420
     }
   ]
 }

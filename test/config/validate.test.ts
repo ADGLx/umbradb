@@ -455,6 +455,12 @@ const A28: readonly Row[] = [
     ],
   },
   {
+    name: "apiNextHeightWaitMs above 20,000",
+    rule: "settings-schema",
+    config: () => withCore({ ...CORE_SETTINGS, apiNextHeightWaitMs: 20_001 }),
+    findings: [{ path: "entries[0].config.apiNextHeightWaitMs", entry: core0, field: "apiNextHeightWaitMs", says: ["<=20000"] }],
+  },
+  {
     name: "a database given as a connection string",
     rule: "settings-schema",
     config: () => withCore({ ...CORE_SETTINGS, database: "mysql://db/umbradb" }),
@@ -817,6 +823,8 @@ describe("absent fields take their declared defaults", () => {
       backoffCeilingMs: 30_000,
       livenessTimeoutMs: 30_000,
       apiReadTimeoutMs: 30_000,
+      apiFinishTimeoutMs: 20_000,
+      apiNextHeightWaitMs: 10_000,
       apiRangeHeights: 1_000,
       apiRangeBytes: 16_777_216,
       apiDocs: "off",
@@ -825,6 +833,7 @@ describe("absent fields take their declared defaults", () => {
       fullPageWritesOffAllowed: false,
       developmentOptIn: false,
       reclamationCache: { keys: 100_000, verify: false },
+      ledgerNodeCacheBytes: 201_326_592,
     });
   });
 
@@ -1059,10 +1068,28 @@ describe("what needs the cursor", () => {
     readonly rule: string;
     readonly config: () => unknown;
     readonly cursor: bigint | null;
+    /** The modules the recorded history names and the configuration does not enable; none unless given. */
+    readonly skipped?: readonly string[];
     readonly finding: Expected;
   }
 
+  const checkedOf = (row: CursorRow) =>
+    validateConfig({ ...input(row.config()), ...(row.skipped === undefined ? {} : { skipped: new Set(row.skipped) }) });
+
   const ROWS: readonly CursorRow[] = [
+    {
+      name: "a skipped module recorded above the cursor",
+      rule: "history-above-cursor",
+      config: () => ({ entries: [CORE, versionEntry({ id: "gone", start: 0, stop: 50, version: "1.0.0", config: {} })] }),
+      cursor: 20n,
+      skipped: ["gone"],
+      finding: {
+        path: "history",
+        entry: null,
+        field: null,
+        says: ["records gone at heights above the cursor 20", "umbradb history export"],
+      },
+    },
     {
       name: "a scheduled versionEntry carrying a config",
       rule: "scheduled-config",
@@ -1101,7 +1128,7 @@ describe("what needs the cursor", () => {
         path: "entries[0].config",
         entry: core0,
         field: "config",
-        says: ["core with UmbraDB 0.9.4 is a version this build does not carry", "at or below the cursor 20"],
+        says: ["core 0.9.4 is a version this build does not carry", "at or below the cursor 20"],
       },
     },
     {
@@ -1120,7 +1147,7 @@ describe("what needs the cursor", () => {
 
   for (const row of ROWS) {
     it(`${row.name}: ${row.rule}`, () => {
-      const checked = validateConfig(input(row.config()));
+      const checked = checkedOf(row);
       const error = refusal(() => entriesAtCursor(checked, row.cursor));
       expect(error.code).toBe("invalid-configuration");
       expect(error.details).toMatchObject({ file: FILE, reason: "invalid-entries" });
@@ -1136,7 +1163,7 @@ describe("what needs the cursor", () => {
     for (const removed of CURSOR_RULES) {
       const rules: readonly CursorRule[] = CURSOR_RULES.filter((rule) => rule !== removed);
       for (const row of ROWS) {
-        const checked = validateConfig(input(row.config()));
+        const checked = checkedOf(row);
         const all = cursorFindings(checked, row.cursor);
         expect(all.map((finding) => finding.rule)).toEqual([row.rule]);
         expect(cursorFindings(checked, row.cursor, rules), row.name).toEqual(

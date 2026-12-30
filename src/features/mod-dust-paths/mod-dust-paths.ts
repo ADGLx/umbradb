@@ -32,7 +32,6 @@ import { z } from "zod";
 import { DUST_GENERATIONS_ITEM } from "../../backbone/core-dust-generations/core-dust-generations.js";
 import { DUST_SPENDS_ITEM } from "../../backbone/core-dust-spends/core-dust-spends.js";
 import { LEDGER_STATE_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { loadLedgerTreeHash } from "../../ledger/tree-hash.js";
 import { type DefinedModule, defineModule, type ModuleDeclaration } from "../../modules/declaration.js";
 import type { TreeHash } from "../../private-sync/merkle/index.js";
@@ -59,7 +58,7 @@ export function modDustPaths(options: ModDustPathsOptions = {}): DefinedModule<M
   const hash = options.hash ?? loadLedgerTreeHash;
   return defineModule({
     id: MOD_DUST_PATHS_ID,
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: [MOD_DUST_REGISTRY_ITEM, LEDGER_STATE_ITEM, DUST_GENERATIONS_ITEM, DUST_SPENDS_ITEM],
     provides: [],
     startsMidChain: true,

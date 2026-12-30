@@ -47,7 +47,7 @@ import {
   writeManifest,
 } from "../../../src/private-sync/tables/index.js";
 import { labelEtagOf } from "../file-etag.js";
-import { dustMainnet, patched, shielded50Million, shieldedMainnet, vectorJson, vectorManifest } from "./manifests.js";
+import { dustMainnet, patched, shielded50Million, shieldedMainnet, tablesAtLeast, vectorJson, vectorManifest } from "./manifests.js";
 import { seeded } from "./random.js";
 
 /** What a place and its name give, in the examples' terms. */
@@ -125,8 +125,8 @@ describe("the recorded examples, from the library's functions", () => {
       const t = tablesOf(m, s.name);
       expect({ module: s.module, name: s.name, ...tablesFor(m.profile, t.recordBytes, t.records) }).toEqual(s);
     }
-    // What the Mainnet manifests serve: the same shapes, but the Dust paths at the allocation's 12,288 rows.
-    expect(tablesOf(dustMainnet(), "paths")).toMatchObject({ tables: 1, rows: 12_288, cols: 4096, records: 3647 });
+    // What the Mainnet manifests serve: the same shapes, but the Dust paths at the allocation's 10,240 rows.
+    expect(tablesOf(dustMainnet(), "paths")).toMatchObject({ tables: 1, rows: 10_240, cols: 4096, records: 3647 });
     expect(shapeFor(dustMainnet().profile, 8192, 3647)).toEqual({ rows: 2048, cols: 8192 });
   });
 });
@@ -264,8 +264,8 @@ describe("records, blocks and masks of each name", () => {
     const rng = seeded(0x3a5c);
     for (let i = 0; i < 100; i++) {
       const outputs = rng.int(0, 40_000_000);
-      const c = tablesFor(IPIR_SP_1, 98, outputs, rng.int(1, 4));
-      const g = tablesFor(IPIR_SP_1, 8192, Math.ceil(outputs / 256), rng.int(1, 4));
+      const c = tablesAtLeast(IPIR_SP_1, 98, outputs, rng.int(1, 4));
+      const g = tablesAtLeast(IPIR_SP_1, 8192, Math.ceil(outputs / 256), rng.int(1, 4));
       const m = patched(shieldedMainnet(), { names: { commitments: { entries: outputs, ...c }, paths: g } });
       expect(masksToDownload(m).map((p) => p.route), JSON.stringify(m.names)).toEqual(everyBlockServed(m));
     }
@@ -574,7 +574,7 @@ describe("generated manifests (fixed seed)", () => {
     /** A shape of N tables for `records`, N at least the fewest plus 0 to 2, with 0 to 2 more units than served. */
     const layout = (recordBytes: number, records: number, r = rng) => {
       const fewest = tablesFor(shielded.profile, recordBytes, records).tables;
-      const a = tablesFor(shielded.profile, recordBytes, records, fewest + r.int(0, 2));
+      const a = tablesAtLeast(shielded.profile, recordBytes, records, fewest + r.int(0, 2));
       const unit = recordBytes === 8192 ? 4096 : 2048;
       const widest = Math.min(shielded.profile.maxCells / a.rows, maxColsFor(shielded.profile, recordGeometry(shielded.profile, recordBytes)));
       const cols = Math.min(a.cols + r.int(0, 2) * unit, Math.floor(widest / unit) * unit);

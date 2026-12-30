@@ -33,7 +33,6 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import type { BlockWriteHandle } from "../../db/api.js";
 import type { ChainOutcome, ParsedTransaction } from "../../ledger/types.js";
 import type { LedgerHost } from "../../ledger/worker/host.js";
@@ -211,7 +210,7 @@ export async function writeTransactionRows(w: Pick<BlockWriteHandle, "execute">,
  */
 export const CORE_BLOCK_PARSED = defineModule({
   id: CORE_BLOCK_PARSED_ID,
-  version: UMBRADB_VERSION,
+  version: "0.10.0",
   requires: ["block-body", "runtime-metadata", "ledger-version", "chain-events"],
   provides: [
     {

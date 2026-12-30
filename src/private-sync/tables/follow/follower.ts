@@ -4,7 +4,7 @@
  *
  * - **A start** builds every name's tables at one height (on the main pool before any route opens) and serves it.
  * - **`prepare(height, changes)`** compiles every changed block of every table of every name aside, all dispatched
- *   together, once every name has placed its changes (waiting, if a block does not fit, for the layout it needs);
+ *   together, once every name has placed its changes (waiting, if a block switches it to a layout, for that layout);
  *   nothing served changes. It resolves when the last compile ends, with the height's timings. A failure
  *   serves nothing: it is told once every name's placement has ended, every block prepared is discarded, every layout
  *   built for the block released, and the follower stays at the height before, so the same chain block can be given
@@ -22,16 +22,17 @@
  *   served until they leave. A publication says which heights left (`left`), so the sync module drops their
  *   manifests. Without the option the window is the height served alone, and nothing is kept past a publication.
  * - **The seams.** `answer(at, requests)`: a call enters when it is made; the follower holds, orders or limits no call.
- *   When it is processed, table `at.table` of `at.name` answers if `at.height` is in the window, as the table was then;
- *   a height outside it, or an answer the tables changed under, is `HeightLeft`, the outcome of a height that left; a
- *   request the scheme refuses is `BadRequest`; the engine's bound of answers in flight is `FollowError` of kind
- *   `busy`, mapped to nothing; any other failure is rethrown, a failure of the server. An answer that started finishes
- *   when its height leaves while it runs: the engine took what it needs at the call. `masks(at)`: the block's masks at
- *   that height from memory, or `HeightLeft`.
+ *   When it is processed, table `at.table` of `at.name` answers if `at.height` is in the window, as the table was then
+ *   (by the device that answers it, if one does and it did not change since); a height outside it, or an answer the
+ *   tables changed under, is `HeightLeft`, the outcome of a height that left; a request the scheme refuses is
+ *   `BadRequest`; a call made while the engine has as many answers in flight as it takes is `ServerBusy`; an answer that
+ *   needs a copy made again while the engine makes as many as it does at a time is `HeightBusy`; any other failure is
+ *   rethrown, a failure of the server. An answer that started finishes when its height leaves while it runs: the engine
+ *   took what it needs at the call. `masks(at)`: the block's masks at that height from memory, or `HeightLeft`.
  * - **A failure while serving** (a table refusing its serve after another was served) stops the follower: every
  *   answer, masks read and preparation is then a failure of the server until the module starts it again.
  * - **A name no allowed layout holds** (more tables than `maxTables`, the most a call takes) stops following at the
- *   height its records stop fitting: that is reported through `onBuildError` once and in `view(name).stopped`, its
+ *   height its records reach that count: that is reported through `onBuildError` once and in `view(name).stopped`, its
  *   calls and masks reads are refused at every height with the table layer's `NoTable` (its routes answer them as for
  *   an absent name, 404), and the other names go on. Nothing throws after a height is served: what the publication's
  *   end finds is reported, not thrown.
@@ -41,15 +42,15 @@
  * - `close()` releases every table.
  */
 
-import { BadRequest, type BlockAt, HeightLeft, type MasksSource, NoTable, type TableAnswerer, type TableAt } from "../routes.js";
+import { BadRequest, type BlockAt, HeightBusy, HeightLeft, type MasksSource, NoTable, ServerBusy, type TableAnswerer, type TableAt } from "../routes.js";
 import { MAX_CALL_TABLES } from "../call.js";
 import { IPIR_SP_1, type Profile } from "../profile.js";
-import { isBusy, isRefused, type EnginePool, type TableEngine } from "./engine.js";
+import { isBusy, isPastBusy, isRefused, type EnginePool, type TableEngine } from "./engine.js";
 import { FollowError } from "./errors.js";
 import { now } from "./fill.js";
 import { FollowedName, type NameOptions, type NameTiming, type NameView, type PreparedName } from "./name.js";
 import type { BlockChanges } from "./source.js";
-import { DEFAULT_LOADED_BYTES, DEFAULT_WINDOW_HEIGHTS, PastFiles, windowOf, type WindowOptions } from "./window.js";
+import { Copies, type CopiesReport, DEFAULT_LOADED_HEIGHTS, DEFAULT_RECENT_COPIES, DEFAULT_WINDOW_HEIGHTS, windowOf, type WindowOptions } from "./window.js";
 
 /** How a sync module's tables are followed. */
 export interface FollowerOptions {
@@ -73,8 +74,8 @@ export interface FollowerOptions {
   /** The most tables a name has: `MAX_CALL_TABLES` by default, the most its query route takes. */
   readonly maxTables?: number;
   /**
-   * The window of past heights answered, and the folder of its files. Without it, the follower answers the height it
-   * serves alone and keeps nothing past a publication.
+   * The window of past heights answered. Without it, the follower answers the height it serves alone and keeps nothing past
+   * a publication.
    */
   readonly window?: WindowOptions;
 }
@@ -114,18 +115,15 @@ export interface FollowerMemory {
   readonly total: number;
 }
 
-/** What the window keeps: its heights, and in memory and on disk per name and table. */
-export interface WindowReport {
+/** What the window keeps in memory: its heights, its copies, and what it holds per name and table. */
+export interface WindowReport extends CopiesReport {
   readonly oldest: number;
   readonly latest: number;
   /** The heights it holds when full. */
   readonly heights: number;
-  /** The replaced blocks' states kept loaded, and the budget they are kept within. */
-  readonly loadedBytes: number;
-  readonly budget: number;
-  /** The replaced blocks' files. */
-  readonly files: number;
-  readonly fileBytes: number;
+  /** The settings in force: the latest heights whose copies are always in memory, and the others kept for each block. */
+  readonly loadedHeights: number;
+  readonly recentCopies: number;
   readonly names: Readonly<
     Record<
       string,
@@ -149,7 +147,7 @@ export class ModuleFollower implements TableAnswerer, MasksSource {
   readonly #first: number;
   /** The heights the window holds when full. */
   readonly #heights: number;
-  readonly #files: PastFiles | undefined;
+  readonly #copies: Copies | undefined;
   #preparing = false;
   /** The height prepared and neither published nor discarded yet. */
   #waiting: PreparedHeight | undefined;
@@ -165,7 +163,7 @@ export class ModuleFollower implements TableAnswerer, MasksSource {
     height: number,
     onBuildError: ((name: string, error: unknown) => void) | undefined,
     heights: number,
-    files: PastFiles | undefined,
+    copies: Copies | undefined,
   ) {
     this.profile = profile;
     this.#names = names;
@@ -173,13 +171,10 @@ export class ModuleFollower implements TableAnswerer, MasksSource {
     this.#first = height;
     this.#onBuildError = onBuildError;
     this.#heights = heights;
-    this.#files = files;
+    this.#copies = copies;
   }
 
-  /**
-   * Builds every name's tables at `height` and serves that height. With a window, its folder is made if absent and
-   * its files of an earlier process removed first.
-   */
+  /** Builds every name's tables at `height` and serves that height. */
   static async start(options: FollowerOptions, height: number): Promise<ModuleFollower> {
     const profile = options.profile ?? IPIR_SP_1;
     if (!Number.isSafeInteger(height) || height < 0) throw new RangeError(`a height is a whole number, got ${height}`);
@@ -188,9 +183,10 @@ export class ModuleFollower implements TableAnswerer, MasksSource {
     const window = options.window;
     const heights = window === undefined ? 1 : (window.heights ?? DEFAULT_WINDOW_HEIGHTS);
     if (!Number.isSafeInteger(heights) || heights < 1) throw new RangeError(`a window holds a whole number of 1 or more heights, got ${heights}`);
-    const budget = window?.loadedBytes ?? DEFAULT_LOADED_BYTES;
-    if (!Number.isSafeInteger(budget) || budget < 0) throw new RangeError(`the window's loaded bytes are a whole number, got ${budget}`);
-    if (window !== undefined && (typeof window.folder !== "object" || window.folder === null)) throw new RangeError("a window needs its folder");
+    const loadedHeights = window?.loadedHeights ?? DEFAULT_LOADED_HEIGHTS;
+    if (!Number.isSafeInteger(loadedHeights) || loadedHeights < 1) throw new RangeError(`the heights kept loaded are a whole number of 1 or more, got ${loadedHeights}`);
+    const recentCopies = window?.recentCopies ?? DEFAULT_RECENT_COPIES;
+    if (!Number.isSafeInteger(recentCopies) || recentCopies < 0) throw new RangeError(`the recent copies kept are a whole number of 0 or more, got ${recentCopies}`);
     const seen = new Set<string>();
     for (const n of options.names) {
       if (seen.has(n.name)) throw new RangeError(`the name ${n.name} is followed twice`);
@@ -198,21 +194,19 @@ export class ModuleFollower implements TableAnswerer, MasksSource {
       FollowedName.check(n);
     }
     const tell = (error: unknown): void => report(options.onBuildError, "the window", error);
-    const files = window === undefined || heights === 1 ? undefined : new PastFiles(window.folder, budget, tell);
-    await files?.open();
+    const copies = window === undefined || heights === 1 ? undefined : new Copies(loadedHeights, recentCopies, tell);
     const names = new Map<string, FollowedName>();
     try {
       for (const n of options.names) {
         const handler = options.onBuildError;
         const onBuildError = handler === undefined ? undefined : (error: unknown): void => handler(n.name, error);
-        names.set(n.name, await FollowedName.start(profile, options.engine, n, height, options.pool ?? "main", onBuildError, maxTables, files));
+        names.set(n.name, await FollowedName.start(profile, options.engine, n, height, options.pool ?? "main", onBuildError, maxTables, copies));
       }
     } catch (error) {
       for (const name of names.values()) name.close();
-      files?.close();
       throw error;
     }
-    return new ModuleFollower(profile, names, height, options.onBuildError, heights, files);
+    return new ModuleFollower(profile, names, height, options.onBuildError, heights, copies);
   }
 
   /** The height served: the newest of the window. */
@@ -234,8 +228,8 @@ export class ModuleFollower implements TableAnswerer, MasksSource {
    * Stops following `name`, which its sync module no longer publishes: from the next height on it takes no change and
    * is not in `names`, and a layout being built for it is released. The heights of the window that published it go
    * on answering it as they did; a call or a masks read at a later height is refused with `NoTable`. Once the last
-   * height that published it leaves the window, its tables and what the window keeps of it are released and its files
-   * removed (at the next publication with a window of one height). Refused (`pending`) while a height is being
+   * height that published it leaves the window, its tables and what the window keeps of it are released
+   * (at the next publication with a window of one height). Refused (`pending`) while a height is being
    * prepared or waits to be published; a name not followed is a `RangeError`. Idempotent; nothing once closed.
    */
   drop(name: string): void {
@@ -382,6 +376,7 @@ export class ModuleFollower implements TableAnswerer, MasksSource {
         }
       }
     }
+    this.#copies?.published(prepared.height);
     const left = Array.from({ length: Math.max(0, oldest - before) }, (_, i) => before + i);
     return { height: prepared.height, oldest, left, prepareMs: prepared.prepareMs, serveMs, totalMs: now() - prepared.startedAt, names: prepared.names };
   }
@@ -413,8 +408,9 @@ export class ModuleFollower implements TableAnswerer, MasksSource {
       return await name.answerAt(at.table, at.height, requests);
     } catch (error) {
       if (isRefused(error)) throw new BadRequest("the scheme refused a request of the call", { cause: error });
+      if (isPastBusy(error)) throw new HeightBusy(`${at.name} table ${at.table}: the engine makes as many copies of earlier heights as it does at a time`, { cause: error });
       if (isBusy(error)) {
-        throw new FollowError("busy", `${at.name} table ${at.table}: the engine has as many answers in flight as it takes; ask again later`, { cause: error });
+        throw new ServerBusy(`${at.name} table ${at.table}: the engine has as many answers in flight as it takes`, { cause: error });
       }
       throw error;
     }
@@ -432,17 +428,18 @@ export class ModuleFollower implements TableAnswerer, MasksSource {
     return masks;
   }
 
-  /** What the window keeps now: its heights, the loaded states and the files, and per name what it holds. */
+  /** What the window keeps now: its heights, its copies in memory, and per name what it holds. */
   window(): WindowReport {
-    const files = this.#files?.report() ?? { loadedBytes: 0, files: 0, fileBytes: 0 };
+    const copies = this.#copies?.report() ?? { copies: 0, copyBytes: 0, copiesMade: 0, copiesMadeMs: 0, copiesRefused: 0 };
     const names: Record<string, ReturnType<FollowedName["windowReport"]>> = {};
     for (const [name, followed] of this.#names) names[name] = followed.windowReport();
     return {
       oldest: this.oldest,
       latest: this.#height,
       heights: this.#heights,
-      budget: this.#files?.budget ?? 0,
-      ...files,
+      loadedHeights: this.#copies?.loadedHeights ?? 0,
+      recentCopies: this.#copies?.recentCopies ?? 0,
+      ...copies,
       names,
     };
   }
@@ -459,21 +456,16 @@ export class ModuleFollower implements TableAnswerer, MasksSource {
     return { names, total };
   }
 
-  /** Waits for every background build under way to be built or to fail, and for the window's files being written. */
+  /** Waits for every background build under way to be built or to fail. */
   async settled(): Promise<void> {
     await Promise.all([...this.#names.values()].map((n) => n.settled()));
-    await this.#files?.settled();
   }
 
-  /**
-   * Releases every table, those of a height prepared and not published and those the window keeps included, and
-   * removes the window's files (a file still being written is removed when its store ends; `settled()` waits for it).
-   */
+  /** Releases every table, those of a height prepared and not published and those the window keeps included. */
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
     if (this.#waiting !== undefined) this.discard(this.#waiting);
-    this.#files?.close();
     for (const name of this.#names.values()) name.close();
   }
 }

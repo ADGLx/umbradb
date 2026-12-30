@@ -2,6 +2,35 @@
 
 For the operator who runs an UmbraDB indexer: the commands it ships and what each needs on the machine.
 
+## The `umbradb` command
+
+- `umbradb run [--config <file>]`: runs the process of the configuration until SIGTERM or SIGINT, which let the height
+  in progress finish.
+- `umbradb config check <file> [--database]`: type-checks and validates the file without starting anything; with
+  `--database`, also checks it against the configuration history of the database the file names, read-only.
+- `umbradb backup --out <file> [--config <file>]`: writes a backup of the configuration's database.
+- `umbradb restore <file> [--config <file>] [--overwrite-history]`: restores a backup into the configuration's
+  database, which must be empty.
+- `umbradb history export [--out <file>] [--config <file>]`: writes the database's recorded history to the
+  configuration's history file ([Recorded history](#recorded-history)).
+- `umbradb --help`: the usage.
+
+`--config` defaults to `umbradb.config.ts` in the working directory: [Configuring UmbraDB](configuration.md) describes
+that file. In a project that installed the package, run the command as `npx umbradb`.
+
+| Exit | `run` | `config check` | `backup` | `restore` |
+|---|---|---|---|---|
+| 0 | Stopped by a signal | Every check passed | Written | Committed |
+| 1 | Startup refused, or processing halted | A finding, or the check could not finish | Refused | Refused |
+| 2 | Wrong argument | Wrong argument | Wrong argument | Wrong argument |
+
+`run` exits 1 at once, without a signal, when the configuration cannot be loaded or fails its schemas, or when
+`UMBRADB_TRACE` names a file it cannot open. A refused backup writes no file, and a refused restore commits nothing.
+No command or an unknown one prints the usage and exits 2; 3 is kept for a command a build does not provide.
+
+`UMBRADB_TRACE` and `UMBRADB_TRACE_STEPS` in `umbradb run`'s environment write a
+[block trace](#measuring-a-sync-the-block-trace).
+
 ## The database
 
 The `core` entry's `database` names where the indexer keeps its data, as parts, never a connection string
@@ -23,8 +52,9 @@ database: { kind: "pglite", memory: true },
 - A PGlite `path` is a directory, a relative one read from the process's working directory (a host program's
   `startUmbraDB` reads it from its `cwd`).
 - Only `password` is secret: `/config` shows it as `[redacted]`, and every log line and error hides it wherever it
-  appears. The host, port, user, name, `ssl` and a PGlite `path` are shown in `/config` and in the log, so a mistyped
-  host or directory can be seen.
+  appears. So choose one that is no word of the logs: `umbradb` would be hidden in their file paths too. The host, port,
+  user, name, `ssl` and a PGlite `path` are shown in `/config` and in the log, so a mistyped host or directory can be
+  seen.
 
 ### TLS to PostgreSQL: `ssl`
 
@@ -73,6 +103,55 @@ database, write a file that names it. On PostgreSQL the check uses one read conn
 runs beside the process that writes the database; on PGlite it needs the file's development opt-in and the
 directory's lock, so it cannot run while a process has the directory open. A PGlite database in memory cannot be read
 from outside its process, and the check says so.
+
+## Admin endpoints
+
+The admin endpoints listen on `listen.admin` (default `0.0.0.0:8081`: set `127.0.0.1:8081` to keep them local). They
+run in a worker thread of their own, so they answer while a block holds the database.
+
+- `GET /health/live`: 200 while the process's main loop ticks within `livenessTimeoutMs`, in every state; 503 when
+  it is stuck.
+- `GET /health/ready`: 200 when the process should get traffic: `syncing` or `following` within `readinessLag` (if
+  set), or `stopped`; 503 otherwise.
+- `GET /status`: the state, conditions, cursor, node head and lag; the `reason` of a refusal or halt (its code,
+  height, module and point); the node, with the calls the process sent it per method since it started
+  (`node.calls`: calls, tries, frames and failed calls by code, for measuring a provider's request quota, and
+  `node.batches`: the request frames sent and whether the node refused a batch); every module
+  with its tables' digests; the ledger (`ledger.lastRootMatch`: the last height whose ledger state root matched the
+  node's, `ledgerRootInterval`).
+- `GET /config`: the configuration as validated (secrets `[redacted]`), its history, every module's declaration
+  without its callbacks, the chain, the ledger table, the database, and how each surface is served (`network`:
+  `listening`, `connecting`, `mounted`, `channels`, `connect` or `none`).
+
+## Process states and conditions
+
+A process is in one state at a time:
+
+- `starting`: startup (the checks, the migrations, `on-start-db`, `on-start-api`). Wait; a `waiting-for-node`
+  condition says what it waits for.
+- `refused`: startup refused; the process stays up and live. Read `reason` and the log, fix the cause, restart.
+- `syncing`: processing, the lag above `followingThreshold` (3). Wait.
+- `following`: processing, the lag at or below it.
+- `stopped`: at the core's `stop`, or before an upgrade boundary; it serves reads at its height. Raise or remove
+  `stop`, or deploy the build that an `upgrade-required` condition asks for.
+- `halted`: a callback or a check failed, and nothing of that height was stored; the API serves the last committed
+  height. Read `reason` and the log, fix the cause, restart.
+- `stopping`: after SIGTERM or SIGINT, the height in progress finishes. The log names that height when the stop
+  begins, and once processing has ended, the last height the process saw committed; a restart resumes after the cursor
+  the database stored. A second signal ends the process at once.
+
+A configuration that cannot be loaded or fails its schemas is no state: `umbradb run` logs every finding with its path
+and exits 1 at once, without opening the admin listener.
+
+| Condition | Meaning |
+|---|---|
+| `waiting-for-node` | Startup waits for the node's finalized head to reach S (a new database) or the cursor |
+| `node-retrying` | The node is unreachable; retried with back-off up to `backoffCeilingMs`, never a failure |
+| `database-retrying` | The database connection was lost; retried |
+| `finality-stall` | `tipCap` best blocks are queued and none is finalized: the node's finality has stalled |
+| `slow-block` | The height in progress has run longer than `slowBlockMs`; names the point and module |
+| `upgrade-required` | The next height's revision needs a module version this build lacks; it stops before it |
+| `paused` | The loop is paused between two heights, by a host program or for a backup on SIGUSR2 |
 
 ## The node on `/status`
 
@@ -187,6 +266,29 @@ process does not rewind them: restore a backup taken at or below `lastMatchedHei
 `/status`'s `ledger` shows `{ "lastRootMatch": "<height>" }`, the last height whose root matched in this process; it is
 null before the first check passes, and without `core-ledger-state`.
 
+## The ledger worker's memory
+
+The ledger runs in a worker thread, which holds three kinds of ledger nodes. The database holds every node, so none of
+this memory is needed to keep the data.
+
+| What it holds | Bounded by |
+|---|---|
+| The nodes of the state the blocks use, unpacked in the ledger package's WebAssembly memory | A reset after each block whose height is a multiple of 10: the worker frees them and starts again from the state's key |
+| The stored bytes of the nodes used last | The `core` entry's `ledgerNodeCacheBytes`, 192 MiB by default; resets leave it. 0 keeps none |
+| The key of each contract's shielded state | The 16,384 used last |
+
+- **After a restart** the worker loads the state of the last multiple of 10 and applies the blocks after it again, at
+  most nine, so it holds the same nodes as a process that never stopped. It asks the node for those blocks and writes
+  nothing. A block whose state differs from the stored one halts the start. The same happens when the worker thread is
+  replaced.
+- **For that** the states since the last multiple of 10 stay stored, whatever `retainStates` says.
+- **On a small host** set `ledgerNodeCacheBytes` lower. The cost is more database reads per block. The setting is
+  operational: change it at any restart.
+- **Each node has one stored form**, decided by its size: up to 1,024 bytes it is inside its parent's row, above that it
+  is a row of its own. Every block's nodes are checked against this before they are written; one in the other form
+  halts the block (`ledger-refcount-invalid`, reason `node-form`). So two databases of one chain and configuration hold
+  the same rows at each multiple of 10, however often either process was restarted.
+
 ## A paused loop on `/status`
 
 The loop that processes finalized blocks can be paused between two heights: by a host program through its handle's
@@ -264,7 +366,8 @@ TOKEN_METADATA_API.entry({ start, config: {} }),
 - **A database that ran `core-contract-logs-full` or `core-contract-logs-fast`.** The two are now one module,
   `core-contract-logs`. A database whose history records either is refused at startup, before any migration
   (`missing-entry`, or an unknown module id while the configuration still names it). Renaming the entry is not
-  enough: delete the database and sync it again.
+  enough, nor is a history file, with which the old module's logs are left behind: delete the database and sync it
+  again.
 - **The API holds no state.** It requires the indexer's tables (startup refuses it without `token-metadata`), and can be
   added to a database whose indexer already ran, from a height above the cursor like any added entry.
 - **What it stores and serves** is what contracts published: untrusted text and URIs. It fetches nothing.
@@ -326,6 +429,21 @@ MOD_CHAIN.entry({ start, config: {} }),
 - **One index.** At startup UmbraDB builds the index the module declares on `core_block_parsed.transactions (tx_hash)`;
   a database that ran without the module gets it at its first start with it.
 
+## Contract states in memory
+
+A contract state is rebuilt from its stored nodes the first time it is asked for, and the states used last are kept in
+memory. Two parts of a process keep states, each up to 64 MiB, so a server that is asked for contract states can use up
+to 128 MiB more:
+
+- `mod-contracts`, for `GET /contracts/state`: its setting `stateCacheBytes` changes the limit, and 0 keeps none. A
+  state is kept in the forms clients ask for, compressed, plain or both, and each counts;
+- the reader the other modules share, for `GET /chain/blocks` with `include=contracts` and the confidential holdings:
+  its limit is fixed.
+
+A request that waits for a state to be rebuilt holds no database session. It waits up to the core's
+`apiFinishTimeoutMs` (20 s by default), then is answered 504 `query-timeout`. Many such answers mean that clients ask
+for many different old states at once: the server rebuilds them one after the other.
+
 ## Web pages on another origin: `apiCorsOrigins`
 
 A browser lets a page call a server of another origin only when the server's answers allow the page's origin (CORS).
@@ -371,12 +489,38 @@ HTTP/1.1 204 No Content
 Access-Control-Allow-Methods: GET
 Access-Control-Allow-Headers: Content-Type, If-Match, If-None-Match, If-Range, Range
 Access-Control-Max-Age: 7200
-X-Umbra-Version: 0.10.0
+X-Umbra-Version: 0.20.1
 X-Umbra-Config-Hash: 0xbe1cfe852fbf5c1ca04b855da86b697bf9d5bba861330d83f9e1834d7a7d12f7
 Access-Control-Allow-Origin: https://wallet.example
-Access-Control-Expose-Headers: Accept-Ranges, Allow, Content-Range, ETag, Retry-After, X-Umbra-Config-Hash, X-Umbra-Hash, X-Umbra-Height, X-Umbra-Version, X-Umbra-View
+Access-Control-Expose-Headers: Accept-Ranges, Allow, Content-Range, ETag, Retry-After, X-Umbra-Block-Hash, X-Umbra-Block-Height, X-Umbra-Block-Version, X-Umbra-Config-Hash, X-Umbra-Hash, X-Umbra-Height, X-Umbra-State-Hash, X-Umbra-State-Height, X-Umbra-State-Version, X-Umbra-Version, X-Umbra-View
 Vary: Origin
 ```
+
+## Requests for the next height: `apiNextHeightWaitMs`
+
+A client that learns of a new height from one server and asks another for it may come a moment before that server serves
+it. On the routes that wait, such a request is held until the height is served, instead of being refused:
+
+```ts
+apiNextHeightWaitMs: 10_000, // the default; 0 holds nothing
+```
+
+- **Which routes**: those of private sync that name a height (a height's manifest, a height's file, a call and a block's
+  masks), and those of any other module that list `waitForHeight` (module guide §7).
+- **Which requests**: one for exactly the height after the latest the module serves. A height already served, one further
+  ahead and any request before the first height are answered at once, as without the setting.
+- **The limit**: from 0 to 20,000 ms, 10,000 by default. UmbraDB reads the module's latest height again every 100 ms, and
+  answers the request once it reaches the one asked. After the limit the client gets the route's own refusal
+  (`409 height-ahead` on private sync's).
+- **The bounds**: at most 256 requests are held at once, with at most 64 MiB of request bodies between them. A request
+  past either bound is answered at once. Neither is a setting.
+- **What a held request costs**: its connection and its body in memory. It holds no database session, and the time it is
+  held does not count towards `apiReadTimeoutMs`. A client that disconnects gives its places back at once.
+- **Behind a proxy or a load balancer**: an answer may take the limit, plus its own time, to begin. A proxy's read
+  timeout must be above that: 30 seconds is enough at the default.
+- **At a stop**: the held requests are released first, and those answered within 50 ms get what the route answers then.
+  The others lose their connection, as any request in flight does. With 256 held, a stop takes 0.1 to 0.2 s longer.
+- The setting is operational: change it at any restart.
 
 ## The IPIR+SP add-on (private sync)
 
@@ -431,9 +575,8 @@ npm run build:native    # native/ipir-sp/node/ipir-sp-server.node
     of the cores would make a build about twice as long as half: an estimate, not a measurement. Run the script on the
     server itself (`--build-threads N` for another size) to see what its cores do.
 - **Answers in flight** are bounded per process: 64 by default (the layer's `load({ maxAnswersInFlight })`). Above the
-  bound a call is refused at once, nothing answered; the query route has no refusal of its own for it, so the wallet
-  gets a failure of the server, 500 (below, "What bounds the calls"). A call of more than 32 requests is refused as
-  malformed.
+  bound a call is refused at once, nothing answered, and the wallet is told to send it again: `503 server-busy` (below,
+  "What bounds the calls"). A call of more than 32 requests is refused as malformed.
 - **Memory.** A table holds the cells of its whole capacity (2 bytes a cell, committed by the operating system as
   they are written) and 33.6 MB of compiled state per column block it serves; a block prepared for the next height
   holds its own cells and compiled state until it is served, and a table keeps at most its capacity of them. The
@@ -520,9 +663,8 @@ are held there once more for the copy's length (`rows × 4 KiB` and 32 MiB a blo
 time), outside the budget; a table's build is copied a block at a time, so it holds one block's more.
 
 **What a table on the GPU costs the host.** Each table keeps its cells and compiled state on the host as well, whatever
-answers it: the CPU must be able to answer at any moment, and answers at earlier heights, stored states and the masks
-read them. A block compiled on the GPU, a build's included, has its compiled state read back to the host at once, for
-the same reason.
+answers it: the CPU must be able to answer at any moment, and answers at earlier heights and the masks read them. A
+block compiled on the GPU, a build's included, has its compiled state read back to the host at once, for the same reason.
 On Apple hardware host and GPU memory are one, so a table answered by the GPU takes its device bytes on top of its
 host bytes.
 
@@ -567,8 +709,8 @@ checks the card's compile as it checks Metal's (above, "Checked at the start"), 
 name. Each compile runs on a thread of its own and on a stream of its
 own on the card, apart from the calls', so a table's calls are answered while its block compiles, and the compiles of
 several tables (a chain block's) run on the card side by side. The block's two masks and its compiled matrix are read
-back to the host at once (the table keeps its CPU state: the CPU's fallback, answers at an earlier height, stored
-states and the masks file read it); its cells and matrix stay on the card until the step that serves it puts them in
+back to the host at once (the table keeps its CPU state: the CPU's fallback, answers at an earlier height and the masks
+file read it); its cells and matrix stay on the card until the step that serves it puts them in
 place there, with no copy from the host. While it runs a compile holds 256 MiB on the card and the constant tables of
 its table's rows (under 1 MiB), and its block holds its cells and matrix (`rows × 4 KiB` and 32 MiB: 48 MiB at 4,096
 rows) until the step that serves it is on the card; nothing stays on the card between compiles. With a memory budget
@@ -796,9 +938,9 @@ A sync module's tables follow the chain through the table layer's follower (`src
 name (`commitments`, `nullifiers`, `paths`; for Dust `paths`, `first-coins`, `generation-paths`) is one or more
 tables of the add-on, built at a start and changed at each chain block.
 
-- **A start** builds every name from the records the database holds at the start's height, with room for one chunk
-  (below), on the main pool, before any route answers: the start uses every core. That holds for the first sync module
-  of a process; a module started beside other answers (the second sync module, or a follower started again after it
+- **A start** builds every name from the records the database holds at the start's height, at the shape of those
+  records (below), on the main pool, before any route answers: the start uses every core. That holds for the first sync
+  module of a process; a module started beside other answers (the second sync module, or a follower started again after it
   stopped) passes `pool: "build"`, so that its full builds do not slow them. It is a full build every time; a restart
   builds again (column blocks stored on disk and loaded at a restart come later).
 - **A chain block** compiles again only the column blocks its records change, on the main pool: one table's blocks
@@ -814,61 +956,114 @@ tables of the add-on, built at a start and changed at each chain block.
   a module publishes its next height, a call already processed is answered with the tables of the height it read; a
   call processed after, for the height before, is answered `410 height-gone` with the new height, and the wallet asks
   again.
-- **What bounds the calls.** The core's read pool (10 sessions by default): every route handler runs inside a read and
-  makes one add-on call per table of the name, so a name of N tables can have 10 × N calls in flight, past the add-on's
-  bound of 64 answers in flight when N is 7 or more. A call refused by that bound (`busy`) reaches the query route as a
-  failure of the server (500): the route has no refusal of its own for it.
-- **When a table is rebuilt or split.** When a name's room left falls under its margin, its next layout is built in
-  the background on the build pool from the database at the height just published: a new chunk at a larger shape, or
-  one more table when no shape within 2^30 cells holds the records. The chain goes on meanwhile on the current tables;
-  at the first height after the build ends, the chain blocks since are written to the new tables and the name switches
-  to them at once, every table together. Every wallet then downloads that name's masks again. Until the switch the
-  process holds both layouts (that name's memory twice); with the window (below) the old tables are kept after the
-  switch for the heights they served, and released once the last of them leaves the window (19 heights, about 114
-  seconds, later); without it they are released at the switch. An answer in flight keeps a table until it ends. A chain block that does not fit before the build ends waits for it; with none under way, a build sized
-  for the block runs on the main pool and the height waits for it. A background build that fails is reported to the
-  module (with no handler, the first failure of a run is written to the console) and tried again 2, 4, 8, … heights
-  later, at most 128 apart.
-- **A name no allowed layout holds.** A name has at most 8 tables, the most a call takes. When its next layout would
-  need more, that is reported and the name goes on while its tables hold its records. At the chain block they no longer
-  hold, the name stops following: that is reported once, its tables are released, its calls and masks reads are
-  answered `404 not-found` at every height (those of the window before the stop included), and the module's other
-  names go on. A start in that state starts the other names.
+- **What bounds the calls.** The add-on's 64 answers in flight, one for each table a call asks. A call that waits for a
+  copy (below) counts too. A call above the bound is refused at once with `503 server-busy` and `Retry-After: 2`; none
+  waits in line. Calls at older heights have a second bound, the copies made again at a time (below).
+  - **A call holds no database session while its answer is made.** It holds one of the core's 10 only while its height,
+    its name and its length are checked, so other routes answer meanwhile.
+  - **An answer may take the core's `apiFinishTimeoutMs`** (20 s by default). Past it the client gets 504 `query-timeout`.
+    The add-on finishes its work all the same, and the answer counts among the 64 until then. So does the answer of a
+    client that disconnected.
+- **When a table is rebuilt or split.** A name's tables are allocated for the next multiple of its `chunk` (below)
+  above its records: (⌊records / chunk⌋ + 1) × chunk. When a chain block's records reach a multiple whose allocation is
+  another one (a larger shape, or one more table when no shape within 2^30 cells holds the records), the name switches
+  to it at that height, every table together, and at no other: neither the instance's start nor the time its builds take
+  moves it. When its rows or its tables change, every wallet downloads that name's masks again; for `first-coins` and
+  `generation-paths` also when only the columns allocated change, since a switch moves every block's `changed`.
+  - The next layout is built before it is needed: once `margin` records or fewer are left to such a multiple, in the
+    background, on the build pool, from the database at the height just published. The chain goes on meanwhile on the
+    current tables; the changes of the chain blocks since are written to the new ones at the switch. A layout that is
+    ready early waits for its block.
+  - From the start of that build to the switch the process holds both layouts (that name's memory twice); with the
+    window (below) the old tables are kept after the switch for the heights they served, and released once the last of
+    them leaves the window (19 heights, about 114 seconds, later); without it they are released at the switch. An answer
+    in flight keeps a table until it ends.
+  - A block that switches before the build ends waits for it. When that layout is not the one it needs (it goes past the
+    step), it is released, and as when there is none, one is built for the block on the main pool and the height waits
+    for that: a name has one build at a time. The heights already published are answered meanwhile. When that build fails
+    the height is not published, in the old shape either, and is tried again.
+  - A background build that fails is reported to the module (with no handler, the first failure of a run is written to
+    the console) and tried again 2, 4, 8, … heights later, at most 128 apart.
+- **A name no allowed layout holds.** A name has at most 8 tables, the most a call takes. When its next multiple needs
+  more, that is reported as a background build that fails is, from `margin` records before it. At the chain block whose
+  records reach it, the name stops following: that is reported once, its tables are released, its calls and masks reads
+  are answered `404 not-found` at every height (those of the window before the stop included), and the module's other
+  names go on. A start past it starts the other names.
 - **The window of past heights.** A module's follower answers every height published since the process started, up to
   the last 20 (about 2 minutes at 6-second blocks): the latest and the 19 before it, the manifests' `oldestHeight` to
-  `height` (`docs/private-sync/common/window.md`). A module turns it on with the follower's option `window: { folder:
-  windowFolder(path) }` (`src/private-sync/tables/window-folder.ts`); `window.heights` sets another length. Without
-  the option the follower answers the latest height alone. A restart starts the window again at one height.
-  - **What an answer at an earlier height costs.** The add-on answers it from the current tables: the first pass over
-    the current cells of the blocks served then, one multiply-add a cell written since, and each block that changed
-    since packed with its compiled state of then, on the CPU (whatever answers the latest height, a GPU included) on
-    the main pool. A state not loaded is read from its file first, and stays loaded within the budget below. No such
-    answer has been timed yet.
-  - **The folder** holds the compiled state of every column block a publication replaced, one file a block (`*.past`,
-    33,587,488 bytes each under `ipir-sp-1`), written after the publication off the JavaScript thread and removed when
-    the last height it served leaves the window. When every chain block changes one block of each table, a table has
-    at most 19 files, about 640 MB; `mod-shielded`'s three tables about 2 GB. Give each module a folder of its own on a
-    disk with that room: the follower removes the `*.past` files it finds there when it starts (so nothing of a killed
-    process is read) and when it closes, and touches nothing else. Two followers given one folder remove each other's
-    files.
-  - **The loaded budget** (`window.loadedBytes`, 512 MiB a follower by default, about 15 blocks' states): the states
-    stored or answered with most recently stay in memory, the least recently used unloaded first. An answer that needs
-    a state not loaded reads its file and keeps the state read within the budget, so the first call at one of the
-    oldest heights waits for a read of 34 MB a block that changed, and the calls after it at that height read no file
-    while the budget holds the state. A first value, to be set again from measured calls.
+  `height` (`docs/private-sync/common/window.md`). A module turns it on with the follower's option `window: {}`;
+  `window.heights` sets another length, and `window.loadedHeights` and `window.recentCopies` which copies stay in memory
+  (below). Without the option the follower answers the latest height alone. A restart starts the window again at one
+  height. Nothing of the window is written to disk.
+  - **On a GPU, an answer at an earlier height of a table that did not change since costs what one at the latest height
+    does:** the GPU makes it. A table changed if any of its cells was written or it gained a column block; a height
+    before a rebuild or a split is not answered this way.
+  - **What any other answer at an earlier height costs.** The add-on answers it from the current tables: the first pass
+    over the current cells of the blocks served then, one multiply-add a cell written since and request, and each block
+    that changed since packed with its compiled state of then, every request of the call in one pass, on the CPU (whatever
+    answers the latest height, a GPU included) on the main pool. That state is the block's **copy**: at most 32 MiB for
+    each block a chain block changed, 27 or 28 MiB on a processor with AVX-512 VBMI. With its copies in memory, a call
+    takes about what one at the latest height takes on the CPU.
+  - **Which copies stay in memory**, for each block of each table:
+    - those the latest `loadedHeights` heights need (3 by default). The latest needs none, so that is 2 copies of a block
+      that every chain block changes;
+    - of the others, the `recentCopies` most recently used (3 by default). A copy that the latest heights stop needing
+      counts as used then, and each call that uses it counts too.
+
+    So the copies take at most 32 MiB × the blocks that change × (`loadedHeights` − 1 + `recentCopies`):
+
+    | `loadedHeights` | `recentCopies` | Copies of a block | One block changes | Four blocks change |
+    |---|---|---|---|---|
+    | 1 | 0 | 0 | 0 | 0 |
+    | 3 | 0 | 2 | 64 MiB | 256 MiB |
+    | 3 | 3 | 5 | 160 MiB | 640 MiB |
+    | 6 | 3 | 8 | 256 MiB | 1 GiB |
+    | 20 | 0 | 19 | 608 MiB | 2.4 GiB |
+
+  - **A copy not in memory is made again when a call needs it**, from the cells in memory: the call waits, the calls that
+    need the same copy meanwhile wait for the same work, and the copy then stays as the most recently used. It is
+    compared with the block's masks, which are kept: a copy that differs fails the calls that wait for it (500), is
+    reported to the module, and is not kept. A call at one of the latest `loadedHeights` heights never waits for one.
+  - **At most one is made at a time for each processor the process has, and never more than 4**, over all its modules
+    (`pools().past`): each on one thread, at the build pool's priority, so chain blocks and answers go first, and with
+    about 120 MB more until it is done. A call that needs another meanwhile is refused `503 height-busy`: ask at the
+    latest height, or again after 2 seconds. Measured on 2026-12-23 beside other work: the time to compile a chain
+    block's four tables (one of 10,240 rows, three of 2,048) while calls of one request make copies of 10,240 rows
+    without a pause, and the time of such a call:
+
+    | Copies at a time | 4 processors (Xeon 8581C): the chain block | One call | 16 processors (Ryzen 7 2700X): the chain block | One call |
+    |---|---|---|---|---|
+    | None | 1.4 s | | 1.1 s | |
+    | 1 | 1.7 s | 1.0 to 1.2 s | 1.0 s | 1.2 s |
+    | 4 | 3.0 to 3.3 s | 2.1 to 2.6 s | 1.2 s | 1.4 s |
+
+    A server whose wallets often ask at older heights does less work with larger values of the two settings.
   - **Memory.** Beside the current tables: the cells each height of the window wrote, with their values before (a few
-    kilobytes a height); a replaced block whole (its cells and compiled state, about 100 MB at 16,384 rows) from its
-    publication until its file is written; the loaded states within the budget; and after a rebuild or a split, the old
-    layout whole, frozen at its last height, until that height leaves: that name's memory twice for 19 heights.
-  - **What it reports**: the follower's `window()` gives the window's heights, the loaded states' bytes, the files'
-    count and bytes, and per name and table the replaced blocks kept, their bytes in memory and the cells kept;
-    `memory()` gives an old layout's bytes while it is kept (`kept`). A store that fails is reported to the module (with
-    no handler, written to the console); the block then stays whole in memory and answers from there.
-- **The options of a followed name**: `chunk`, the room a build adds, in records (groups of 256 leaves for a group
-  table); the defaults are about 6 months of Mainnet's growth (`NAMED_TABLES`): 28,000 outputs, 28,000 nullifiers, 110
-  groups of shielded leaves, 38,000 groups of Dust commitments, 110,000 first coins, 420 groups of generation leaves.
-  `margin`, the room left under which the next layout is built: by default a twentieth of the chunk, at least 2,400
-  records or 10 groups and at most half the chunk. Both are first values, to be set again from measured fills.
+    kilobytes a height); each replaced block's masks; the copies, above; and after a rebuild or a split, the old layout
+    whole, frozen at its last height, until that height leaves: that name's memory twice for 19 heights.
+  - **What it reports**: the follower's `window()` gives the window's heights, the two settings, the copies in memory
+    and their bytes, how many were made again and how long that took, how many times one table's part of a call was
+    refused since as many were being made as are made at a time, and per name and table the replaced blocks kept,
+    their bytes in memory and the cells kept; `memory()` gives an old layout's bytes while it is kept (`kept`).
+- **The options of a followed name**: `chunk`, the step its shape changes by, in records (groups of 256 leaves for a
+  group table); the defaults are about 6 months of Mainnet's growth (`NAMED_TABLES`): 28,000 outputs, 28,000
+  nullifiers, 110 groups of shielded leaves, 38,000 groups of Dust commitments, 110,000 first coins, 420 groups of
+  generation leaves. It is part of the shape: another value gives other tables at the same records. `margin`, the
+  records (or groups) left to the next multiple at which the next layout starts building: by default 1,024 records or 4
+  groups, at most half the chunk. It decides only how early that build starts, never a shape. Both are first values,
+  to be set again from measured fills.
+- **Several instances behind one address.** Instances that run the same version, the same modules and the same `chunks`
+  serve the same shapes, masks and answers at every height, whenever each was started, so one address can send a
+  client's calls to any of them:
+  - Give every instance the same `chunks`, or none. `margins` may differ.
+  - An instance one block behind the manifest the client read from another holds the request until it serves that height
+    ([the next height](#requests-for-the-next-height-apinextheightwaitms)): the client gets its answer a little later,
+    not a refusal.
+  - An instance answers only the heights it holds: `409 height-ahead`, tried again after 2 seconds, while it is two
+    blocks or more behind, and `410 height-gone` for a height from before its start. Send clients to an instance once it
+    has published `windowHeights` heights.
+  - During an update from a version whose shapes followed each instance's own starts, keep each client on one instance
+    until all of them run the new one.
 - **Memory.** Every table is resident: its cells for its whole capacity and 33.6 MB a served column block (the add-on's
   memory, above). The follower reports the bytes of each table, and of a layout being built (`memory()`). A full build
   reads the database one unit of column blocks at a time; the JavaScript side holds one unit (a block of records:
@@ -877,11 +1072,11 @@ tables of the add-on, built at a start and changed at each chain block.
   rebuild is filled.
 - **What a chain block costs, measured** on 2026-11-26 on an Apple M4 Max (16 cores, 48 GB; load 17, 14 and 10 from
   other work when it started) with `npx tsx bench/private-sync/table-follow.ts --out results.json`: each sync module
-  alone, its tables at the shapes of 10 million records plus the default chunk (`commitments` 16,384 × 30,720,
+  alone, its tables at the shapes of 10 million records with the default chunk (`commitments` 16,384 × 30,720,
   `nullifiers` 8,192 × 34,816, the shielded `paths` 10,240 × 16,384; the Dust `paths` 20,480 × 16,384, `first-coins`
   12,288 × 26,624, `generation-paths` 10,240 × 16,384), on the CPU, from the preparation called to the height served.
   The budget is 1 s. The nullifier table measured was the earlier one of buckets (36-byte records); it is now a table of
-  33-byte records by the entry's position, 8,192 × 22,528 at 10 million plus its chunk, not timed since.
+  33-byte records by the entry's position, 8,192 × 22,528 at 10 million, not timed since.
 
   | Chain block | `mod-shielded`, median (largest) | `mod-dust`, median (largest) |
   |---|---|---|
@@ -938,21 +1133,32 @@ MOD_SHIELDED.entry({ start: 0, config: { folder: "data/mod-shielded" } }),
   ```
 
 - **Its settings**, all operational (none changes what the database holds):
-  - `folder` (required): its public files, the date map, its record, and its window's files (`window/`, the window of
-    past heights above). The public files grow with the chain: 36 bytes a shielded output and 7 a nullifier, so about
-    430 MB at 10 million outputs and nullifiers, plus a few bytes a day for the date map. The window's files come and
-    go with the window: up to about 2 GB for the three tables when every block changes a block of each. The folder is
-    the module's own: give each module, and each process, a folder of its own that holds nothing else. A start removes
-    only what the module owns there (`module.json`, `date-map/`, `window/` and a folder per submodule), and refuses to
-    start (logged, its routes answering `503 not-ready`, tried again at each block) when the folder holds another
-    module's record, or no record and anything it does not own; move that away, or name another folder.
+  - `folder` (`$HOME/.umbradb-data/mod-shielded`): its public files, the date map and its record. It is made, with its
+    parents, when absent. A `window/` folder there is an earlier build's and no longer used: delete it. The public files
+    grow with the chain: 36 bytes a shielded output and 7 a nullifier, so about 430 MB at 10 million outputs and
+    nullifiers, plus a few bytes a day for the date map. The folder is the module's own: give each module, and each
+    process, a folder of its own that holds nothing else. The default is one folder a user, whatever the network, so
+    name a folder in each configuration when one machine runs several processes: on a shared one they remove each
+    other's files. A start removes only what the module owns there (`module.json`, `date-map/` and a folder per
+    submodule), and refuses to start (logged, its routes answering `503 not-ready`, tried again at each block) when the
+    folder holds another module's record, or no record and anything it does not own; move that away, or name another
+    folder.
   - `startWithin` (100): how many heights behind the chain's head it starts. During a long sync it does nothing, and
     its routes answer `503 not-ready`; once within the distance it builds its tables and follows every block. The
     default is a first value.
   - `windowHeights` (20): how many published heights it serves: its tables answer each of them as they were, their
-    manifests are kept, and each public file keeps their states. The window's files and memory grow with it.
-  - `chunks` and `margins`: per table (`commitments`, `nullifiers`, `paths`), the room a build adds and the room left
-    under which the next layout is built (the tables, above). The defaults are about 6 months of Mainnet's growth.
+    manifests are kept, and each public file keeps their states.
+  - `loadedHeights` (3) and `recentCopies` (3): which copies of its tables stay in memory: those the latest
+    `loadedHeights` heights need, and for each block of each table the `recentCopies` most recently used of the others.
+    A call at a height whose copy is not in memory waits about a second until it is made again, or is refused `503
+    height-busy` ("Which copies stay in memory", above). They decide memory and speed, never what is served, so
+    instances behind one address may differ in them. One more of either takes at most 32 MiB for every block that a
+    chain block changes: on Mainnet, where most chain blocks change the Dust `paths` table, about that for `mod-dust`.
+    `loadedHeights` is 1 or more and `recentCopies` 0 or more; `loadedHeights` of `windowHeights` or more keeps every
+    height's.
+  - `chunks` and `margins`: per table (`commitments`, `nullifiers`, `paths`). `chunks` is the step the table's shape
+    changes by, a part of the shape: instances behind one address use the same values. `margins` decides only how early
+    the next tables are built (the tables, above). The default chunks are about 6 months of Mainnet's growth.
   - `answerBackends` and `deviceMemoryBudget` (neither by default): the add-on's answer backends to try, in order, and
     the bytes it may hold on a GPU ("Answer backends", above: forcing one version, and the start refused when
     `mod-dust` in the same process gives other values). Without them the add-on's defaults hold, `cuda,metal,wgpu,cpu`
@@ -970,14 +1176,13 @@ MOD_SHIELDED.entry({ start: 0, config: { folder: "data/mod-shielded" } }),
   height empty what the module owns there, and its files are written again from the database), each submodule brings its files from their records to
   the height, the date map is brought to it, and every table is built from the database, on the main pool. The
   window then holds one height and grows to `windowHeights`; a restart starts it again, and a height from before it
-  answers `410 height-gone`. A restart continues the files from their records and builds every table again; the
-  window's files of the earlier process are removed.
+  answers `410 height-gone`. A restart continues the files from their records and builds every table again.
   - **The date map at a first start** reads the time of every block since genesis: about 41 s on Preprod at 3.6
     million blocks, most of a first start there. A restart reads only the blocks after its file's height.
 - **Added to a database that already runs**, its entries start above the database's cursor, as any added entry:
   each with a start above it, or with `start: 0` and the database's own history file (`umbradb history export`, with
   the process stopped), from which `start: 0` resolves to the height after the file's ([Recorded
-  history](../README.md#recorded-history)). A history file older than the database resolves it to a height the
+  history](#recorded-history)). A history file older than the database resolves it to a height the
   database has passed, and the entry is refused (`changes-past recorded`). Whatever height its entry starts at, the
   module serves from genesis: its files and date map count from block 0, read from what the core stored.
 - **A block's work runs behind the indexer.** The after-commit callback only tells the module the committed height;
@@ -1056,13 +1261,15 @@ MOD_DUST.entry({ start: 0, config: { folder: "data/mod-dust" } }),
   stored, or may not be): it logs the stored blocks' first height and why. Sync the database from height 0 to serve it.
 - **Added to a database that already runs**, its entries start above the database's cursor, as `mod-shielded`'s do
   (above): each with a start above it, or with `start: 0` and the database's own history file, from which `start: 0`
-  resolves to the height after the file's ([Recorded history](../README.md#recorded-history)). Whatever height its
+  resolves to the height after the file's ([Recorded history](#recorded-history)). Whatever height its
   entry starts at, the module serves from the era's first block: its files, tree positions and date map count from
   there, read from what the core stored.
-- **Its settings**, all operational: `folder` (required), `startWithin` (100), `windowHeights` (20), and `chunks` and
-  `margins` per table (`paths`, `first-coins`, `generation-paths`), as `mod-shielded`'s.
-  - `folder` holds one folder per ledger era, `era-<first block>`, each with the era's public files, its date map, its
-    record and its window's files (`window/`). Opening an era's folder removes the folders of other eras. The folder is
+- **Its settings**, all operational: `folder` (`$HOME/.umbradb-data/mod-dust`), `startWithin` (100), `windowHeights`
+  (20), `loadedHeights` (3), `recentCopies` (3), and `chunks` and `margins` per table (`paths`, `first-coins`,
+  `generation-paths`), as `mod-shielded`'s.
+  - `folder` is made when absent, and its default is one folder a user, as `mod-shielded`'s (above). It holds one folder
+    per ledger era, `era-<first block>`, each with the era's public files, its date map and its record. Opening an era's
+    folder removes the folders of other eras. The folder is
     the module's own, as `mod-shielded`'s is: a start refuses (logged, its routes answering `503 not-ready`, tried again
     at each block) a folder that holds anything but era folders, removing nothing, and checks the era's folder as
     `mod-shielded` checks its own. The public files grow with the era: about 9 bytes a Dust spend, 4 a first coin and 8
@@ -1231,17 +1438,18 @@ wrote (the threat model's [Backups and restore](THREAT_MODEL.md#backups-and-rest
 
 The command restores into the configuration file's database, which must be empty — a new PostgreSQL database, or a
 PGlite directory with no database in it (the command creates it, with any missing parent directory, once the checks
-before loading have passed: a refused restore creates nothing). The configuration must be the one the backup's indexer
-ran with: the same S and the same entries up to the backup's height (later changes, above it, are allowed), and a
-build that carries their versions and every migration the backup's database applied. The command reads the
-configuration's node to check the chain. It refuses, and leaves the target as it was, when:
+before loading have passed: a refused restore creates nothing). The configuration must have the backup's S, and it must
+name a history file ([Recorded history](#recorded-history)) or list the entries the backup's indexer ran with up to the
+backup's height (later changes, above it, are allowed). Its build must carry the versions of the modules it enables and
+every migration they applied in the backup's database. The command reads the configuration's node to check the chain. It
+refuses, and leaves the target as it was, when:
 
 | Code | Why |
 |---|---|
 | `restore-target-not-empty` | the target holds a schema, or anything in `public` |
 | `backup-format-unknown` | the file is no backup of format 1, or its SQL holds what a restore does not run (a `psql` meta-command other than `\restrict`/`\unrestrict`, a cut-off end) |
 | `backup-history-mismatch` | the configuration's S or its history up to the backup's height differs from the backup's |
-| `backup-build-mismatch` | the build lacks the version of an entry at the backup's height + 1, or a migration the backup applied |
+| `backup-build-mismatch` | the build lacks the version of an entry at the backup's height + 1, or a migration an enabled module applied |
 | `backup-genesis-mismatch` | the node serves another chain |
 | `backup-block-not-finalized` | the node has not finalized the backup's block, or finalized another one at its height |
 | `backup-root-mismatch` | with `core-ledger-state`, the stored ledger state root at the backup's height is not the node's |
@@ -1251,6 +1459,90 @@ which then rolls back. A restore interrupted halfway — a crash, a kill — lea
 The restored database gets UmbraDB's module roles (created on the server if missing: the login needs `CREATEROLE`, as
 for a first start) and the owners and grants a database built by migrations has. Start the indexer on it with the same
 configuration: it keeps the backup's S and resumes from the backup's height + 1.
+
+### Starting from a public snapshot
+
+[Public snapshots](https://snapshots.umbradb.com) are backups of databases synced from block 0, one for each network.
+This configuration restores Preview's: S is 0, and `history` names a file that does not exist yet.
+
+```ts
+import { CORE_BLOCK_PARSED, CORE_CHAIN_EVENTS, coreEntry, defineConfig, MOD_CHAIN } from "umbradb";
+
+export const modules = [MOD_CHAIN]; // the optional modules, UmbraDB's or yours
+
+const start = 0; // a snapshot's database starts at block 0
+
+export default defineConfig({
+  history: "./umbradb.history.json", // the restore writes it
+  entries: [
+    coreEntry({
+      start,
+      config: {
+        network: "preview",
+        node: "wss://rpc.preview.midnight.network",
+        database: { kind: "pglite", path: "data" },
+        listen: { api: "127.0.0.1:8080", admin: "127.0.0.1:8081" },
+        apiDocs: "ui",
+        developmentOptIn: true, // PGlite is a development database
+      },
+    }),
+    CORE_CHAIN_EVENTS.entry({ start, config: {} }),
+    CORE_BLOCK_PARSED.entry({ start, config: {} }),
+    MOD_CHAIN.entry({ start, config: {} }),
+  ],
+});
+```
+
+```sh
+zstd -d <file>.backup.zst                # the page gives the file's SHA-256
+npx umbradb restore <file>.backup
+npx umbradb run
+```
+
+- **For Preprod or Mainnet**, change `network`, `node` and `database`: their snapshots hold tens of gigabytes, so use
+  PostgreSQL.
+- **The modules the snapshot ran and this file does not enable** are skipped: the restore and each start name them in
+  one line. Their tables are restored and then stay as they are, up to the snapshot's height
+  ([Recorded history](#recorded-history)).
+- **Enable now what you will need.** A module enabled here continues the snapshot's tables without a gap. One enabled
+  after the database has moved on misses the heights between.
+- **`GET /contracts/…`, token metadata and unshielded outputs** need their modules enabled:
+  [optional modules](configuration.md#optional-modules).
+
+### Recorded history
+
+A database records every revision it ran, and its configuration must normally list them all, with their versions and
+data. A configuration can instead name a history file and list only the modules it enables now:
+
+```ts
+export default defineConfig({
+  history: "./umbradb.history.json", // relative to this file
+  entries: [coreEntry({ start: 0, config: { network: "preview", node: "wss://…", database } }), …],
+});
+```
+
+- **`umbradb restore`** writes the backup's history there once the restore commits. It refuses
+  (`backup-history-mismatch`) when a file there holds another history, unless given `--overwrite-history`.
+- **`umbradb history export`** writes the database's own history there. Stop the process first, then export and
+  start the new build.
+- **At startup**, every revision up to the file's height comes from the file. Each entry of the configuration then
+  continues the recorded revision when its version and data are the same, and otherwise starts at the height after
+  the file's. Entries starting above it are kept as written.
+
+**A recorded module without an entry in the configuration is skipped.** It stops at the file's height. It is not run or
+checked, so the build need not have it, and its settings and native add-on are not needed. `umbradb restore`,
+`umbradb config check` and each start name the skipped modules in one line. A module the configuration has an entry for
+must be in the build (`this build has no module …`).
+
+- **Its tables** stay in the database as they are, and backups include them. They stop at the file's height.
+- **Its `on-stop-height`** does not run, since no code of it is loaded. No module UmbraDB ships has one.
+- **What it stored about its users** stays too, such as the holdings sessions kept with `persistSessions`. Delete it
+  yourself if it must go.
+- **To enable it again**, stop the process, run `umbradb history export` and add its entry with `start: 0`. It goes on
+  in its own tables from the next height, and the heights it was skipped for are missing from them. A module that cannot
+  start mid-chain is refused.
+- **The file must be this database's.** One that records a skipped module above the database's height, or with another
+  stop than the database does, is refused. Write it again with `umbradb history export`.
 
 ## Measuring a sync: the block trace
 
@@ -1302,6 +1594,7 @@ that height.
 | `knownEmptied` | 1 when the height's settle did not start from what earlier heights learned: its block did not continue the block before (a process's first height, a height made again after a failure, the height after a `COMMIT` whose answer was lost), so the keys found stored were emptied before it, or, while it ran, a key it found stored would have taken them past 500,000, which empties them before the key enters (growing to 500,000 keys empties nothing). The line of a height that commits after failed attempts has it, whatever those attempts did. |
 | `copyHits`, `copyMisses` | At `on-settle`: of the keys the reclamation's `counts` and `references` reads asked, how many the copy of the counts and child lists kept between blocks held, and how many it did not; the database is asked the second (with `reclamationCache.verify`, both). Absent with `reclamationCache.keys` 0. |
 | `copyEmptied` | 1 when the height's settle did not start from what earlier heights left in that copy: its block did not continue the block before, as for `knownEmptied`, or, while it ran, an update of the copy would have taken it past its bound, `reclamationCache.keys`, which empties it before the key or list enters. |
+| `again`, `againMs` | On the first height after a restart, or after the worker thread was replaced: how many blocks the worker applied again to hold the state before it, and the time that took. Absent when the state was loaded by its key alone. |
 | `st` | The reclamation's sizes: new, rewritten and unchanged nodes, count changes, deleted nodes, rounds, keys queued, keys unqueued, and keys whose count stays above 0. |
 | `sh` | The chain of reclamation outputs: 16 hex digits of a SHA-256 over what every height so far gave, one link per run settled (its first and last heights, its net write, the keys evicted, the rounds). Two runs of the same heights whose last `sh` are equal computed the same reclamation at every height. A build that ran a reclamation step per block in `on-compute` chained other links, so its `sh` does not compare with this one's. |
 | `txMs` | The block's transaction, from its `BEGIN` to its `COMMIT` answered. |
@@ -1329,6 +1622,9 @@ Later changes may add keys to a line for the work they measure; the files and th
 | `task.<module>.<task>` | Of `rq.tasks`: the time a module's ledger task ran (for `core-contract-logs`, `task.core-contract-logs.contract-log-sites`, its reading of the transcripts). A task's time counts in the line of the next block applied. |
 | `nodeWaitMs`, `nodeWaits` | The time the thread was blocked while the main thread read stored nodes for it, and how many times. |
 | `nodeGets`, `nodeGot` | The nodes the package asked its store for, and the nodes the main thread's answers carried. |
+| `cacheHits` | Of `nodeGets`, the nodes the worker's node cache answered (`ledgerNodeCacheBytes`). |
+| `cacheNodes`, `cacheMib` | How many nodes that cache held when the block was applied, and their bytes in MiB. |
+| `reset` | On the block after a multiple of 10: the time the worker took to empty the ledger packages. |
 | `node.<phase>`, `node.rq.<type>` | Of `nodeWaitMs`: what fell inside that phase, and inside a request of that type. |
 | `idleMs`, `transitMs` | The time no request ran, and of it the time a request already posted had not reached the thread. |
 | `queuedMs` | What the requests waited between their post and their start, less their transit. It overlaps the requests before them and is not a part of `spanMs`. |

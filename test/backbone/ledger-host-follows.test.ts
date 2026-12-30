@@ -129,11 +129,13 @@ describe.each(PROCESS_BACKENDS)("the ledger worker's host follows the transactio
     const releases = requests.filter((request) => request.type === "release").map((request) => request.upTo);
     expect(releases[0]).toBe(H);
     expect(requests.findIndex((request) => request.type === "release")).toBeLessThan(requests.findIndex((request) => request.type === "apply"));
-    // Each block asks the thread to hold the state before it; the new thread holds none, so the first, the state at the
-    // cursor, is read from the database (the test package's count of states loaded from it), before any apply.
-    expect(requests.filter((request) => request.type === "load").map((request) => request.height)).toEqual(
+    // Each block asks the thread whether it holds the state before it; the new thread holds none, so the first, the
+    // state at the cursor, is read from the database (the test package's count of states loaded from it), before any
+    // apply.
+    expect(requests.filter((request) => request.type === "hold").map((request) => request.height)).toEqual(
       Array.from({ length: LAST - Number(H) }, (_, i) => H + BigInt(i)),
     );
+    expect(requests.filter((request) => request.type === "load").map((request) => request.height)).toEqual([H]);
     expect(requests.findIndex((request) => request.type === "load")).toBeLessThan(requests.findIndex((request) => request.type === "apply"));
     expect(again.counters).toMatchObject({ threads: 1, storeLoads: 1 });
     const tables = new Map([...first.run.tables, ...again.run.tables]);

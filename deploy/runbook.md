@@ -1,10 +1,11 @@
 # umbradb host runbook
 
-The demo at https://midnight-tokens.zkdojo.com: one UmbraDB instance per network (`umbradb@<network>`) and the token
+The demo at https://midnight-tokens.umbradb.com: one UmbraDB instance per network (`umbradb@<network>`) and the token
 explorer (`umbradb-explorer`), behind nginx. `preview.`, `preprod.` and `mainnet.` subdomains open the explorer on that
-network. Each instance's API, without its admin endpoints, is also at https://preview.umbradb.zkdojo.com,
-https://preprod.umbradb.zkdojo.com and https://mainnet.umbradb.zkdojo.com, WebSocket included. Run everything from the
-laptop, in this repository.
+network. Each instance's API, without its admin endpoints, is also at https://preview.umbradb.com,
+https://preprod.umbradb.com and https://mainnet.umbradb.com, WebSocket included. The admin endpoints answer only on the
+host itself, at `127.0.0.1:808N` (preview 1, preprod 2, mainnet 3): nginx answers 404 for `/<network>/admin/`. Run
+everything from the laptop, in this repository.
 
 | Task | Command |
 |---|---|

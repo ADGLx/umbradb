@@ -39,7 +39,6 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import type { BlockWriteHandle, ReadHandle } from "../../db/api.js";
 import { UmbraError } from "../../db/errors.js";
 import { DUST_GENERATION_TREE_DEPTH, type DustFirstCoin, type DustGenerationUpdate, type LedgerName } from "../../ledger/types.js";
@@ -244,7 +243,7 @@ export interface CoreDustGenerationsOptions {
 export function coreDustGenerations(options: CoreDustGenerationsOptions = {}): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: CORE_DUST_GENERATIONS_ID,
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: [LEDGER_EVENTS_ITEM, "ledger-version", "blocks"],
     provides: [
       {

@@ -127,9 +127,11 @@ describe("the ledger worker's stored states", () => {
 
   it("loads the state at h − 1 from the store only when it does not hold it, and keeps a retried block's result", { timeout: LONG }, async () => {
     const { engine, nodes, zero } = await started("v9");
-    // The engine holds the state at 0: nothing is read.
-    const held = await engine.load({ ledger: "v9", ...at(0n), stateKey: zero.stateKey });
-    expect([hex(held.stateRoot), held.loaded]).toEqual([hex(zero.stateRoot), false]);
+    // The engine holds the state at 0, a reset height: loaded again from its key once, then taken as it is.
+    for (const loaded of [true, false]) {
+      const held = await engine.load({ ledger: "v9", ...at(0n), stateKey: zero.stateKey });
+      expect([hex(held.stateRoot), held.loaded]).toEqual([hex(zero.stateRoot), loaded]);
+    }
     // A pending block survives the parent's load (a height processed again after a lost transaction gets the same
     // result back, batch included).
     await engine.parse("v9", at(1n), [zswapOutputTransaction(RAW.v9)]);

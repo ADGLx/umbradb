@@ -1,7 +1,6 @@
 import { z } from "zod";
 
 import type { LedgerParameterReader } from "../../../src/backbone/core-ledger-parameters/core-ledger-parameters.js";
-import { UMBRADB_VERSION } from "../../../src/config/build.js";
 import { modShielded, shieldedRegistryOf } from "../../../src/features/mod-shielded/mod-shielded.js";
 import { startUmbraDB, type UmbraDBHandle } from "../../../src/library/start-umbradb.js";
 import { defineModule, type ModuleDeclaration } from "../../../src/modules/declaration.js";
@@ -106,7 +105,7 @@ export async function startRun(db: ProcessDatabase, options: RunOptions): Promis
     ...modules.map((m) => ({
       id: m.id,
       start,
-      version: m.id === "mod-shielded" ? UMBRADB_VERSION : m.version,
+      version: m.version,
       config: m.id === "mod-shielded" ? { folder: options.folder, ...options.settings } : {},
     })),
   ];

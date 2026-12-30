@@ -1,25 +1,28 @@
 /**
- * Balanced tables, chunks and capacity: how many tables a name has, how much each allocates at a build, and what
- * the next record does to them.
+ * Balanced tables, chunks and capacity: how many tables a name has and how much each allocates, from its records and
+ * one setting, and what the next record does to them.
  *
  * - **Balanced tables.** A name is one table while one shape within `maxCells` (and, for a group table,
- *   `GROUP_TABLE_MAX_BLOCKS` blocks) holds its records. Past that it gains tables: N is the fewest whose shape holds
+ *   `GROUP_TABLE_MAX_BLOCKS` blocks) holds its records. Past that it has more tables: N is the fewest whose shape holds
  *   ⌈records / N⌉, and a record's table is key mod N (`./placement.ts`), so every table holds the same number of
- *   records, to one. A split gives every record its place again at key mod the new N; N never goes down. A group
- *   table, 4 groups a row, gains its second table past 131,072 groups.
- * - **Capacity.** At a build (a start, a rebuild, a split) a name's capacity is its records at that moment plus one
+ *   records, to one. A split gives every record its place again at key mod the new N; N never goes down as records
+ *   come. A group table, 4 groups a row, gains its second table past 131,072 groups.
+ * - **Capacity.** A name's capacity is the next multiple of its chunk above its records, (⌊records / chunk⌋ + 1) ×
  *   chunk, the chunk being an option of its sync module in records (`NAMED_TABLES`: about 6 months of growth). The
- *   server allocates the shape the rule gives for that capacity, rows and columns, and keeps it until the next build.
- *   It serves only the column blocks that hold records, one more when the records reach it: `cols` in the manifest.
- * - **The next record** fits in its block, opens the next block, or finds its table full. A full table is rebuilt
- *   with a new chunk; when no shape for that capacity is allowed (past `maxCells`, or a group table past
- *   `maxRows` rows of 8 blocks), the name gains tables instead (a split).
+ *   server allocates the shape the rule gives for that capacity, rows and columns. Nothing else goes into it: neither
+ *   the records a server started at nor the times it was built. So two servers with the same chunk have the same
+ *   allocation at the same records, and change it at the same record. A server serves only the column blocks that hold
+ *   records, one more when the records reach it: `cols` in the manifest.
+ * - **The next record** fits in its block, opens the next block, or reaches a multiple of the chunk whose capacity has
+ *   another allocation. The name then has that allocation from this record on: as many tables of another shape (a
+ *   rebuild), or, when no shape for that capacity is allowed (past `maxCells`, or a group table past `maxRows` rows of
+ *   8 blocks), more tables (a split). Several multiples in a row can have one allocation: nothing changes at those.
  * - **The nullifier name** is a table of records like any other: its key is the entry's position in the nullifier
  *   file, so its records are appended in chain order and fill one column block before the next.
  */
 
 import { checkCount, checkShape, type Profile, type Shape } from "./profile.js";
-import { capacityOf, colsFor, maxColsFor, recordGeometry, recordsPerBlock, shapeFor } from "./shape.js";
+import { colsFor, maxColsFor, recordGeometry, recordsPerBlock, shapeFor } from "./shape.js";
 import { recordsInTable } from "./placement.js";
 
 /** A name's tables: N, and the shape each table allocates (`cols` is the allocation, not the served columns). */
@@ -27,7 +30,7 @@ export interface Allocation extends Shape {
   readonly tables: number;
 }
 
-/** An allocation made at a build for `capacity` records: the records then plus one chunk. */
+/** The allocation of a name's records with the capacity it is for: the next multiple of the chunk above the records. */
 export interface Build extends Allocation {
   readonly capacity: number;
 }
@@ -38,9 +41,9 @@ export type NextRecord =
   | { readonly kind: "fits"; readonly table: number; readonly unit: number; readonly cols: number }
   /** It is the first record of its block (of its unit of S blocks). */
   | { readonly kind: "opens-block"; readonly table: number; readonly unit: number; readonly cols: number }
-  /** Its table is full: the name is rebuilt with a new chunk at `build`, N unchanged. */
+  /** It reaches a multiple of the chunk with another allocation: the name is built again at `build`, N unchanged. */
   | { readonly kind: "rebuild"; readonly build: Build }
-  /** Its table is full and the new chunk passes `maxCells`: the name gains tables, to `build.tables`. */
+  /** It reaches a multiple of the chunk whose capacity needs more tables: the name gains tables, to `build.tables`. */
   | { readonly kind: "split"; readonly build: Build };
 
 /** The tables of a name, by module and name, with the record size and the default chunk the design gives them. */
@@ -88,32 +91,31 @@ export function mostRecordsPerTable(profile: Profile, recordBytes: number): numb
 }
 
 /**
- * The fewest tables, at least `atLeast`, whose shape holds ⌈records / N⌉ records, and that shape: a name of `records`
- * records with no room to spare.
+ * The fewest tables whose shape holds ⌈records / N⌉ records, and that shape: a name of `records` records with no room
+ * to spare.
  */
-export function tablesFor(profile: Profile, recordBytes: number, records: number, atLeast = 1): Allocation {
+export function tablesFor(profile: Profile, recordBytes: number, records: number): Allocation {
   checkCount(records, "records");
-  checkCount(atLeast, "tables", 1);
-  for (let tables = Math.max(atLeast, Math.ceil(records / mostRecordsPerTable(profile, recordBytes))); ; tables++) {
+  for (let tables = Math.max(1, Math.ceil(records / mostRecordsPerTable(profile, recordBytes))); ; tables++) {
     const shape = shapeFor(profile, recordBytes, Math.ceil(records / tables));
     if (shape !== undefined) return { tables, ...shape };
   }
 }
 
-function checkChunk(chunk: number): void {
-  checkCount(chunk, "a chunk", 1);
-}
-
-/** The allocation at a build: capacity = `entries` + `chunk`, at least the `tables` the name has. */
-export function planBuild(
+/**
+ * The allocation of a name holding `entries` records: the shape rule's for the next multiple of `chunk` above them. A
+ * function of these values alone, so every server with the same chunk has it at the same records.
+ */
+export function allocationFor(
   profile: Profile,
   recordBytes: number,
-  at: { readonly entries: number; readonly chunk: number; readonly tables?: number },
+  at: { readonly entries: number; readonly chunk: number },
 ): Build {
   checkCount(at.entries, "entries");
-  checkChunk(at.chunk);
-  const capacity = at.entries + at.chunk;
-  return { ...tablesFor(profile, recordBytes, capacity, at.tables ?? 1), capacity };
+  checkCount(at.chunk, "a chunk", 1);
+  const capacity = (Math.floor(at.entries / at.chunk) + 1) * at.chunk;
+  checkCount(capacity, "a capacity", 1);
+  return { ...tablesFor(profile, recordBytes, capacity), capacity };
 }
 
 function checkAllocation(profile: Profile, allocation: Allocation): void {
@@ -140,7 +142,8 @@ export function servedCols(profile: Profile, recordBytes: number, allocation: Al
 
 /**
  * What the next record of a name does, its key being `entries` (records are appended by key): it fits, it opens a
- * block, or its table is full and the name is rebuilt with a new `chunk` or split.
+ * block, or the name has another allocation from it on (a rebuild or a split). `allocation` is the one the name has,
+ * {@link allocationFor} its `entries`: any other throws.
  */
 export function nextRecord(
   profile: Profile,
@@ -148,18 +151,24 @@ export function nextRecord(
   at: { readonly entries: number; readonly chunk: number; readonly allocation: Allocation },
 ): NextRecord {
   const { entries, chunk, allocation } = at;
-  checkChunk(chunk);
+  const has = allocationFor(profile, recordBytes, { entries, chunk });
+  if (!sameTables(allocation, has)) {
+    throw new RangeError(
+      `${entries} records with a chunk of ${chunk} have ${has.tables} tables of ${has.rows} × ${has.cols}, not ${allocation.tables} of ${allocation.rows} × ${allocation.cols}`,
+    );
+  }
+  const build = allocationFor(profile, recordBytes, { entries: entries + 1, chunk });
+  if (!sameTables(build, has)) return { kind: build.tables > has.tables ? "split" : "rebuild", build };
   const g = recordGeometry(profile, recordBytes);
-  const perTable = capacityOf(profile, g, allocation);
-  servedCols(profile, recordBytes, allocation, entries);
   const table = entries % allocation.tables;
   const index = Math.floor(entries / allocation.tables);
-  if (index >= perTable) {
-    const build = planBuild(profile, recordBytes, { entries, chunk, tables: allocation.tables });
-    return build.tables > allocation.tables ? { kind: "split", build } : { kind: "rebuild", build };
-  }
   const p = recordsPerBlock(g, allocation.rows);
   const unit = Math.floor(index / p);
   const cols = servedCols(profile, recordBytes, allocation, entries + 1);
   return { kind: index % p === 0 ? "opens-block" : "fits", table, unit, cols };
+}
+
+/** Whether two allocations are the same tables: as many, of the same rows and columns. */
+function sameTables(a: Allocation, b: Allocation): boolean {
+  return a.tables === b.tables && a.rows === b.rows && a.cols === b.cols;
 }

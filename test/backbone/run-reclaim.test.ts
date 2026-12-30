@@ -3,11 +3,12 @@ import { describe, expect, it } from "vitest";
 import { keyBytes, keyText, KnownKeySet, type NetWrite, RunReclaim, type RunTables, sqlRunTables, writeNet } from "../../src/backbone/core-ledger-state/run-reclaim.js";
 import { NODES_TABLE, REF_COUNTS_TABLE, UNREFERENCED_TABLE } from "../../src/backbone/core-ledger-state/sql.js";
 import type { BlockWriteHandle } from "../../src/db/api.js";
+import type { UmbraError } from "../../src/db/errors.js";
 import { statementText } from "../../src/db/repeated-statements.js";
 import { refcountStep } from "./refcount-step.js";
 import type { NodeBatch } from "../../src/ledger/types.js";
 import { type FixtureDag, LAST, stateNodes } from "../ledger/fixtures/sweep-fixture.js";
-import { encodeChildren, hex, nodeKey } from "../ledger/node-format.js";
+import { type Child, encodeChildren, hex, nodeKey } from "../ledger/node-format.js";
 import { type HistoryScript, historyScripts, nodeSet, type RefcountBatch, RefcountModel } from "./refcount-model.js";
 import {
   applied,
@@ -112,7 +113,7 @@ describe("T1: the run computation's tables are the reference model's at every ru
         for (const run of runsOf(blocks, size)) {
           const first = run[0] as (typeof blocks)[number];
           const last = run.at(-1) as (typeof blocks)[number];
-          const reclaim = new RunReclaim({ first: BigInt(first.height), on: true });
+          const reclaim = new RunReclaim({ forms: false, first: BigInt(first.height), on: true });
           for (const block of run) reclaim.collect(BigInt(block.height), flushOf(block.flushed), true);
           const outcome = await reclaim.compute(runTables(mine, last.afterRoots));
           const next = applied(mine, outcome.net);
@@ -148,7 +149,7 @@ describe("T2: a run of one block is the per-block step", () => {
         fc.asyncProperty(historyScripts(options), async (script) => {
           for (const block of modelBlocks(script)) {
             const where = `block ${block.height}`;
-            const reclaim = new RunReclaim({ first: BigInt(block.height), on: block.on });
+            const reclaim = new RunReclaim({ forms: false, first: BigInt(block.height), on: block.on });
             const compute = async () => {
               reclaim.collect(BigInt(block.height), flushOf(block.flushed), block.on);
               return reclaim.compute(runTables(block.before, block.step.after.roots));
@@ -215,7 +216,7 @@ describe("T4: sweep off, and a change of sweep", () => {
     const two = over("state 2", [a]);
     const data = Uint8Array.of(7);
     const reads = noReads();
-    const reclaim = new RunReclaim({ first: 5n, on: false });
+    const reclaim = new RunReclaim({ forms: false, first: 5n, on: false });
     reclaim.collect(5n, { inserts: [a, b, one].map((node) => ({ ...node, data })), rootCounts: [{ key: one.key, delta: 1 }] }, false);
     reclaim.collect(6n, { inserts: [{ ...two, data }], rootCounts: [{ key: two.key, delta: 1 }, { key: one.key, delta: -1 }] }, false);
     const outcome = await reclaim.compute(runTables(NO_TABLES, new Map([[hex(two.key), 1]]), reads));
@@ -225,7 +226,7 @@ describe("T4: sweep off, and a change of sweep", () => {
     expect(new Map(outcome.net.deltas.map(({ key, delta }) => [hex(key), delta]))).toEqual(new Map([[hex(a.key), 2], [hex(b.key), 1]]));
     expect([reads.queue, reads.queued]).toEqual([0, 1]);
     // The same two blocks in a run that sweeps: the first state is still stored (the last block released it), queued.
-    const sweepingRun = new RunReclaim({ first: 5n, on: true });
+    const sweepingRun = new RunReclaim({ forms: false, first: 5n, on: true });
     sweepingRun.collect(5n, { inserts: [a, b, one].map((node) => ({ ...node, data })), rootCounts: [{ key: one.key, delta: 1 }] }, true);
     sweepingRun.collect(6n, { inserts: [{ ...two, data }], rootCounts: [{ key: two.key, delta: 1 }, { key: one.key, delta: -1 }] }, true);
     const swept = await sweepingRun.compute(runTables(NO_TABLES, new Map([[hex(two.key), 1]])));
@@ -233,7 +234,7 @@ describe("T4: sweep off, and a change of sweep", () => {
   });
 
   it("the record takes the heights from its first one at a time, knows its last only as the last handed over, and refuses a block whose sweep is not the run's, a computation of no block, and a second one", async () => {
-    const reclaim = new RunReclaim({ first: 10n, on: true });
+    const reclaim = new RunReclaim({ forms: false, first: 10n, on: true });
     const empty = { inserts: [], rootCounts: [] };
     // Nothing handed over: no heights, and nothing to compute.
     expect([reclaim.first, reclaim.heights, reclaim.blocks, reclaim.next]).toEqual([10n, undefined, 0, 10n]);
@@ -245,7 +246,7 @@ describe("T4: sweep off, and a change of sweep", () => {
     expect(reclaim.heights).toEqual({ first: 10n, last: 10n });
     for (const height of [10n, 12n]) expect(() => reclaim.collect(height, empty, true)).toThrow(RangeError);
     expect(() => reclaim.collect(11n, empty, false)).toThrow(/block 11: the run from block 10 sweeps and the block does not: a run holds one setting of sweep/);
-    expect(() => new RunReclaim({ first: 0n, on: false }).collect(0n, empty, true)).toThrow(/does not sweep and the block does: a run holds one setting of sweep/);
+    expect(() => new RunReclaim({ forms: false, first: 0n, on: false }).collect(0n, empty, true)).toThrow(/does not sweep and the block does: a run holds one setting of sweep/);
     reclaim.collect(11n, empty, true);
     reclaim.collect(12n, empty, true);
     expect([reclaim.heights, reclaim.blocks, reclaim.next]).toEqual([{ first: 10n, last: 12n }, 3, 13n]);
@@ -257,12 +258,12 @@ describe("T4: sweep off, and a change of sweep", () => {
     // A flush that is not one: a key written twice, a root count changed twice, a key that is not 32 bytes.
     const key = new Uint8Array(32).fill(3);
     const node = { key, data: Uint8Array.of(7), children: Uint8Array.of(0) };
-    const refuses = (flushed: Parameters<RunReclaim["collect"]>[1]): (() => void) => () => new RunReclaim({ first: 0n, on: true }).collect(0n, flushed, true);
+    const refuses = (flushed: Parameters<RunReclaim["collect"]>[1]): (() => void) => () => new RunReclaim({ forms: false, first: 0n, on: true }).collect(0n, flushed, true);
     expect(refuses({ inserts: [node, { ...node }], rootCounts: [] })).toThrow(/writes 0x0303\w+ twice/);
     expect(refuses({ inserts: [], rootCounts: [{ key, delta: 1 }, { key: key.slice(), delta: -1 }] })).toThrow(/changes the root count of 0x0303\w+ twice/);
     expect(refuses({ inserts: [{ ...node, key: key.subarray(0, 31) }], rootCounts: [] })).toThrow(/a node key is 32 bytes, not 31/);
     // A root-count change of 0 is none: the key's counts are not read.
-    const still = new RunReclaim({ first: 0n, on: true });
+    const still = new RunReclaim({ forms: false, first: 0n, on: true });
     still.collect(0n, { inserts: [], rootCounts: [{ key, delta: 0 }] }, true);
     const reads = noReads();
     expect((await still.compute(runTables(NO_TABLES, new Map(), reads))).net.queued).toEqual([]);
@@ -289,7 +290,7 @@ describe("the run's record and its reads", () => {
         const last = run.at(-1) as ModelBlock;
         const ask = async (found: NodeTables, roots: ReadonlyMap<string, number>) => {
           const reads = noReads();
-          const reclaim = new RunReclaim({ first: BigInt(first.height), on: true });
+          const reclaim = new RunReclaim({ forms: false, first: BigInt(first.height), on: true });
           for (const block of run) reclaim.collect(BigInt(block.height), flushOf(block.flushed), true);
           const outcome = await reclaim.compute(runTables(found, roots, reads));
           return { reads, outcome };
@@ -320,7 +321,7 @@ describe("the run's record and its reads", () => {
 
   it("gives each key's root-count change summed over the blocks handed over, by the key's text, where the sum is not 0", () => {
     const [a, b, c, d] = ["a", "b", "c", "d"].map((name) => made(name).keyBytes) as [Uint8Array, Uint8Array, Uint8Array, Uint8Array];
-    const run = new RunReclaim({ first: 1n, on: true });
+    const run = new RunReclaim({ forms: false, first: 1n, on: true });
     expect(run.rootChanges.size).toBe(0);
     // a raised at 1 and at 2; b raised at 1 and released at 2, 0 in all; c released at 2; d given a change of 0.
     run.collect(1n, { inserts: [], rootCounts: [{ key: a, delta: 1 }, { key: b, delta: 1 }] }, true);
@@ -363,7 +364,7 @@ describe("the run's record and its reads", () => {
     let deleted = 0;
     for (const run of runsOf(blocks, 3)) {
       const last = run.at(-1) as ModelBlock;
-      const reclaim = new RunReclaim({ first: BigInt((run[0] as ModelBlock).height), on: true });
+      const reclaim = new RunReclaim({ forms: false, first: BigInt((run[0] as ModelBlock).height), on: true });
       for (const block of run) reclaim.collect(BigInt(block.height), flushOf(block.flushed), true);
       const known = new KnownKeySet();
       const outcome = await reclaim.compute(runTables(mine, last.step.after.roots), known);
@@ -394,7 +395,7 @@ describe("the run's record and its reads", () => {
       for (const given of [new KnownKeySet(), new KnownKeySet()]) {
         // The second set holds every row of the tables before the run.
         if (outcomes.length === 1) for (const key of mine.rows.keys()) given.learn(keyText(bytes(key)));
-        const reclaim = new RunReclaim({ first: BigInt((run[0] as ModelBlock).height), on: true });
+        const reclaim = new RunReclaim({ forms: false, first: BigInt((run[0] as ModelBlock).height), on: true });
         for (const block of run) reclaim.collect(BigInt(block.height), flushOf(block.flushed), true);
         const tables = runTables(mine, last.step.after.roots);
         let missing = 0;
@@ -433,7 +434,7 @@ describe("the run's record and its reads", () => {
         height === 0 ? { inserts: [child, referencing], persist: [child, referencing] } : { inserts: [height % 2 === 1 ? embedding : referencing], persist: [referencing] },
       ),
     );
-    const reclaim = new RunReclaim({ first: 0n, on: true });
+    const reclaim = new RunReclaim({ forms: false, first: 0n, on: true });
     for (const block of blocks) reclaim.collect(BigInt(block.height), flushOf(block.flushed), true);
     // One entry per replaced list.
     expect(reclaim.historyWrites).toBe(blockCount - 1);
@@ -455,7 +456,7 @@ describe("the run's record and its reads", () => {
         pool.set(key, at);
         return pool.subarray(at, at + 32);
       };
-      const reclaim = new RunReclaim({ first: 0n, on: true });
+      const reclaim = new RunReclaim({ forms: false, first: 0n, on: true });
       for (const block of blocks) {
         const flush = flushOf(block.flushed);
         reclaim.collect(
@@ -475,7 +476,7 @@ describe("the run's record and its reads", () => {
     const script = fc.sample(historyScripts({ oneForm: true }), { seed: SEED + 1, numRuns: 30 }).find((sample) => sample.blocks.length >= 15) as HistoryScript;
     const blocks = modelBlocks({ ...script, blocks: script.blocks.map((block) => ({ ...block, on: true })) });
     const handed = new Set<Uint8Array>();
-    const reclaim = new RunReclaim({ first: 0n, on: true });
+    const reclaim = new RunReclaim({ forms: false, first: 0n, on: true });
     for (const block of blocks) {
       const flush = flushOf(block.flushed);
       for (const { key } of [...flush.inserts, ...flush.rootCounts]) handed.add(key);
@@ -490,7 +491,7 @@ describe("the run's record and its reads", () => {
     const script = fc.sample(historyScripts({ oneForm: true }), { seed: SEED + 1, numRuns: 30 }).find((sample) => sample.blocks.length >= 15) as HistoryScript;
     const blocks = modelBlocks({ ...script, blocks: script.blocks.map((block) => ({ ...block, on: true })) });
     const last = blocks.at(-1) as ModelBlock;
-    const reclaim = new RunReclaim({ first: 0n, on: true });
+    const reclaim = new RunReclaim({ forms: false, first: 0n, on: true });
     for (const block of blocks) reclaim.collect(BigInt(block.height), flushOf(block.flushed), true);
     const outcome = await reclaim.compute(runTables(NO_TABLES, last.step.after.roots));
     const given = [...outcome.evict, ...outcome.net.deleted, ...outcome.net.queued, ...outcome.net.unqueued, ...outcome.net.deltas.map(({ key }) => key)];
@@ -535,7 +536,7 @@ describe("what each read asks for: the keys its step needs, and no read for no k
    * after the node of `nodes` it is, and its outcome; with `known`, the set of keys known to be rows it is given.
    */
   const readsOf = async (found: NodeTables, roots: ReadonlyMap<string, number>, blocks: readonly NodeBatch[], on: boolean, nodes: readonly MadeNode[], known?: KnownKeySet) => {
-    const reclaim = new RunReclaim({ first: 1n, on });
+    const reclaim = new RunReclaim({ forms: false, first: 1n, on });
     blocks.forEach((block, at) => reclaim.collect(BigInt(at + 1), block, on));
     const { tables, log } = logged(runTables(found, roots), new Map(nodes.map((node) => [node.key, Buffer.from(node.data).toString("utf8")])));
     const outcome = await reclaim.compute(tables, known);
@@ -721,7 +722,7 @@ describe("by hand", () => {
     expect([releasing.step.after.rows.has(s0.key), releasing.step.after.queue.has(s0.key), (blocks[2] as ModelBlock).step.deleted]).toEqual([true, true, [s0.key]]);
     // A run of that one block, given root_counts as that block's own rows left them: s0 has no root count there.
     expect(releasing.step.after.roots.has(s0.key)).toBe(false);
-    const reclaim = new RunReclaim({ first: 1n, on: true });
+    const reclaim = new RunReclaim({ forms: false, first: 1n, on: true });
     reclaim.collect(1n, flushOf(releasing.flushed), true);
     const outcome = await reclaim.compute(runTables(releasing.before, releasing.step.after.roots));
     expect([outcome.evict.map(hex), outcome.net.queued.map(hex)]).toEqual([[], [s0.key]]);
@@ -740,7 +741,7 @@ describe("by hand", () => {
     ]);
     for (const count of [2, 3]) {
       const last = blocks[count - 1] as ModelBlock;
-      const reclaim = new RunReclaim({ first: 0n, on: true });
+      const reclaim = new RunReclaim({ forms: false, first: 0n, on: true });
       for (const block of blocks.slice(0, count)) reclaim.collect(BigInt(block.height), flushOf(block.flushed), true);
       expect(reclaim.heights).toEqual({ first: 0n, last: BigInt(count - 1) });
       const outcome = await reclaim.compute(runTables(NO_TABLES, last.step.after.roots));
@@ -762,7 +763,7 @@ describe("by hand", () => {
       queue: new Set(),
     };
     const flush = { inserts: flushed(wEmbedding, r1, c), rootCounts: raise(r1) };
-    const reclaim = new RunReclaim({ first: 1n, on: true });
+    const reclaim = new RunReclaim({ forms: false, first: 1n, on: true });
     reclaim.collect(1n, flush, true);
     const outcome = await reclaim.compute(runTables(found, new Map([[r0.key, 1], [r1.key, 1]])));
     expect([outcome.newNodes, outcome.rewrittenNodes, outcome.unchangedNodes, outcome.handed]).toEqual([1, 1, 1, 3]);
@@ -775,7 +776,7 @@ describe("by hand", () => {
     expect(outcome.net.queued.map(hex)).toEqual([c.key]);
     // Over two blocks the counts are of the nodes the run holds at its end: r1 is new, w is rewritten once, and c is
     // unchanged though two blocks flush it.
-    const two = new RunReclaim({ first: 1n, on: true });
+    const two = new RunReclaim({ forms: false, first: 1n, on: true });
     two.collect(1n, flush, true);
     two.collect(2n, { inserts: flushed(c), rootCounts: [] }, true);
     const both = await two.compute(runTables(found, new Map([[r0.key, 1], [r1.key, 1]])));
@@ -827,7 +828,7 @@ describe("by hand", () => {
     for (const block of blocks) expect(tableDifferences(at(block.height).tables, block.step.after), `block ${block.height}`).toEqual([]);
     expect([...at(2).tables.rows.keys()]).toEqual([]);
     const runOf = async (first: number, last: number) => {
-      const reclaim = new RunReclaim({ first: BigInt(first), on: true });
+      const reclaim = new RunReclaim({ forms: false, first: BigInt(first), on: true });
       for (const block of blocks.slice(first, last + 1)) reclaim.collect(BigInt(block.height), flushOf(block.flushed), true);
       return reclaim.compute(runTables(at(first - 1).tables, at(last).roots));
     };
@@ -872,7 +873,7 @@ describe("by hand", () => {
     // As one run from 1 to 3, w's form at 3 replaces the row the run found, and c, which only that row's list
     // referenced, is kept and queued.
     const found = (blocks[0] as ModelBlock).step.after;
-    const reclaim = new RunReclaim({ first: 1n, on: true });
+    const reclaim = new RunReclaim({ forms: false, first: 1n, on: true });
     for (const block of blocks.slice(1, 4)) reclaim.collect(BigInt(block.height), flushOf(block.flushed), true);
     const outcome = await reclaim.compute(runTables(found, (blocks[3] as ModelBlock).step.after.roots));
     expect(outcome.keptByReplaced).toBe(1);
@@ -891,7 +892,7 @@ describe("by hand", () => {
   it("the flush rule: a new node nothing reaches halts the run, naming its block; a node written again with its row's list may be anywhere, and be rewritten later under a root", async () => {
     const [a, orphan] = [made("a"), made("orphan")];
     const r1 = over("r1", a);
-    const reclaim = new RunReclaim({ first: 0n, on: true });
+    const reclaim = new RunReclaim({ forms: false, first: 0n, on: true });
     reclaim.collect(0n, { inserts: flushed(a, orphan, r1), rootCounts: raise(r1) }, true);
     reclaim.collect(1n, { inserts: [], rootCounts: [] }, true);
     const halt = await reclaim.compute(runTables(NO_TABLES, new Map([[r1.key, 1]]))).catch((error: unknown) => error);
@@ -902,7 +903,7 @@ describe("by hand", () => {
     // it is a row.
     const rooted = over("rooted", wReferencing);
     const stored: NodeTables = { rows: new Map([[rooted.key, rooted.children], [wReferencing.key, wReferencing.children], [c.key, c.children]]), refs: new Map([[wReferencing.key, 1], [c.key, 1]]), queue: new Set() };
-    const rewritten = new RunReclaim({ first: 4n, on: true });
+    const rewritten = new RunReclaim({ forms: false, first: 4n, on: true });
     rewritten.collect(4n, { inserts: flushed(wEmbedding), rootCounts: [] }, true);
     rewritten.collect(5n, { inserts: [], rootCounts: [] }, true);
     const unreachedRow = await rewritten.compute(runTables(stored, new Map([[rooted.key, 1]]))).catch((error: unknown) => error);
@@ -921,7 +922,7 @@ describe("by hand", () => {
     for (const size of [1, 2, 4]) expect(await inRuns(blocks, { size, feed: "per-block" }), `runs of ${size}`).toEqual([]);
 
     // Another child list for a key the run holds, under nothing: the block that writes it halts at once.
-    const stray = new RunReclaim({ first: 0n, on: true });
+    const stray = new RunReclaim({ forms: false, first: 0n, on: true });
     stray.collect(0n, { inserts: flushed(c, wReferencing, s1), rootCounts: raise(s1) }, true);
     let refused: unknown;
     try {
@@ -933,7 +934,7 @@ describe("by hand", () => {
     expect((refused as { details: { height: bigint; key: string } }).details).toMatchObject({ height: 1n, key: `0x${wEmbedding.key}` });
     expect((refused as Error).message).toMatch(new RegExp(`the block writes 0x${wEmbedding.key} with another child list, and no key it persists reaches the node`));
     // Left out (a negative control's seam), the check lets that block through.
-    const unchecked = new RunReclaim({ first: 0n, on: true, unchecked: "unreached-node" });
+    const unchecked = new RunReclaim({ forms: false, first: 0n, on: true, unchecked: "unreached-node" });
     unchecked.collect(0n, { inserts: flushed(c, wReferencing, s1), rootCounts: raise(s1) }, true);
     expect(() => unchecked.collect(1n, { inserts: flushed(wEmbedding), rootCounts: [] }, true)).not.toThrow();
   });
@@ -941,7 +942,7 @@ describe("by hand", () => {
   it("a reference to a key stored nowhere, and a persisted key stored nowhere, halt with missing-reference", async () => {
     const [x, r] = [made("x"), over("r", made("x"))];
     const nowhere = "which is neither stored when the run began nor flushed by the run";
-    const referencing = new RunReclaim({ first: 0n, on: true });
+    const referencing = new RunReclaim({ forms: false, first: 0n, on: true });
     referencing.collect(0n, { inserts: flushed(r), rootCounts: raise(r) }, true);
     const known = new KnownKeySet();
     const referenced = await haltIn(referencing.compute(runTables(NO_TABLES, new Map([[r.key, 1]])), known));
@@ -949,7 +950,7 @@ describe("by hand", () => {
     expect(referenced.message).toContain(`0x${r.key}, which the block writes, references 0x${x.key}, ${nowhere}`);
     // The set of keys known to be rows learns no key the read finds absent.
     expect([known.has(keyText(x.keyBytes)), known.size]).toEqual([false, 0]);
-    const persisting = new RunReclaim({ first: 0n, on: true });
+    const persisting = new RunReclaim({ forms: false, first: 0n, on: true });
     persisting.collect(0n, { inserts: [], rootCounts: raise(x) }, true);
     const persisted = await haltIn(persisting.compute(runTables(NO_TABLES, new Map([[x.key, 1]]))));
     expect(persisted).toMatchObject({ reason: "missing-reference", height: 0n, key: `0x${x.key}` });
@@ -961,7 +962,7 @@ describe("by hand", () => {
       [made("p", [embedded(x)]), made("p", [ref(x)]), 1n],
     ] as const) {
       const top = over("top", first);
-      const replaced = new RunReclaim({ first: 0n, on: true });
+      const replaced = new RunReclaim({ forms: false, first: 0n, on: true });
       replaced.collect(0n, { inserts: flushed(first, top), rootCounts: raise(top) }, true);
       const again = over("again", second);
       replaced.collect(1n, { inserts: flushed(second, again), rootCounts: raise(again) }, true);
@@ -975,7 +976,7 @@ describe("by hand", () => {
     const found: NodeTables = { rows: new Map([[r0.key, r0.children], [vEmbedding.key, vEmbedding.children]]), refs: new Map([[vEmbedding.key, 1]]), queue: new Set() };
     const flush = { inserts: flushed(vReferencing, r1), rootCounts: raise(r1) };
     expect(await stepOf(found, new Map([[r0.key, 1]]), flush, 1n)).toBe("missing-reference");
-    const rewriting = new RunReclaim({ first: 1n, on: true });
+    const rewriting = new RunReclaim({ forms: false, first: 1n, on: true });
     rewriting.collect(1n, flush, true);
     const rewrote = await haltIn(rewriting.compute(runTables(found, new Map([[r0.key, 1], [r1.key, 1]]))));
     expect(rewrote).toMatchObject({ reason: "missing-reference", height: 1n, key: `0x${x.key}` });
@@ -988,7 +989,7 @@ describe("by hand", () => {
     // Block 1 writes r1 over x and persists it; block 2 flushes x, writes r2 over it, persists r2 and releases r1.
     expect(await stepOf(NO_TABLES, new Map(), { inserts: flushed(r1), rootCounts: raise(r1) }, 1n)).toBe("missing-reference");
     const later = "which is not stored when the run began, and first flushed by block 2";
-    const referencing = new RunReclaim({ first: 1n, on: true });
+    const referencing = new RunReclaim({ forms: false, first: 1n, on: true });
     referencing.collect(1n, { inserts: flushed(r1), rootCounts: raise(r1) }, true);
     referencing.collect(2n, { inserts: flushed(x, r2), rootCounts: [...raise(r2), { key: r1.keyBytes, delta: -1 }] }, true);
     const referenced = await haltIn(referencing.compute(runTables(NO_TABLES, new Map([[r2.key, 1]]))));
@@ -996,14 +997,14 @@ describe("by hand", () => {
     expect(referenced.message).toContain(`0x${r1.key}, which the block writes, references 0x${x.key}, ${later}`);
     // Block 1 persists x, which block 2 first flushes, under r2.
     expect(await stepOf(NO_TABLES, new Map(), { inserts: [], rootCounts: raise(x) }, 1n)).toBe("missing-reference");
-    const persisting = new RunReclaim({ first: 1n, on: true });
+    const persisting = new RunReclaim({ forms: false, first: 1n, on: true });
     persisting.collect(1n, { inserts: [], rootCounts: raise(x) }, true);
     persisting.collect(2n, { inserts: flushed(x, r2), rootCounts: raise(r2) }, true);
     const persisted = await haltIn(persisting.compute(runTables(NO_TABLES, new Map([[x.key, 1], [r2.key, 1]]))));
     expect(persisted).toMatchObject({ reason: "missing-reference", height: 1n, key: `0x${x.key}` });
     expect(persisted.message).toContain(`the block persists 0x${x.key}, ${later}`);
     // Referenced at block 1, then flushed and persisted by block 2: the reference needs it first.
-    const raised = new RunReclaim({ first: 1n, on: true });
+    const raised = new RunReclaim({ forms: false, first: 1n, on: true });
     raised.collect(1n, { inserts: flushed(r1), rootCounts: raise(r1) }, true);
     raised.collect(2n, { inserts: flushed(x), rootCounts: raise(x) }, true);
     expect(await haltOf(raised.compute(runTables(NO_TABLES, new Map([[r1.key, 1], [x.key, 1]]))))).toBe("missing-reference at 1");
@@ -1013,7 +1014,7 @@ describe("by hand", () => {
     const [p1, p2] = [made("p", [ref(x), embedded(z)]), made("p", [ref(x), ref(z)])];
     const [top1, top2] = [over("top1", p1), over("top2", p2)];
     expect(await stepOf(NO_TABLES, new Map(), { inserts: flushed(p1, top1), rootCounts: raise(top1) }, 1n)).toBe("missing-reference");
-    const relisted = new RunReclaim({ first: 1n, on: true });
+    const relisted = new RunReclaim({ forms: false, first: 1n, on: true });
     relisted.collect(1n, { inserts: flushed(p1, top1), rootCounts: raise(top1) }, true);
     relisted.collect(2n, { inserts: flushed(x, z, p2, top2), rootCounts: raise(top2) }, true);
     expect(await haltOf(relisted.compute(runTables(NO_TABLES, new Map([[top1.key, 1], [top2.key, 1]]))))).toBe("missing-reference at 1");
@@ -1024,18 +1025,18 @@ describe("by hand", () => {
       [{ inserts: flushed(x), rootCounts: raise(x) }, { inserts: flushed(r1), rootCounts: raise(r1) }],
     ];
     for (const [first, second] of pairs) {
-      const reclaim = new RunReclaim({ first: 1n, on: true });
+      const reclaim = new RunReclaim({ forms: false, first: 1n, on: true });
       reclaim.collect(1n, first, true);
       reclaim.collect(2n, second, true);
       const roots = withChanges(new Map(), [...first.rootCounts, ...second.rootCounts].map(({ key, delta }) => ({ key: hex(key), delta })));
       expect(await haltOf(reclaim.compute(runTables(NO_TABLES, roots)))).toBe("commits");
     }
     const stored = applied(NO_TABLES, (await (async () => {
-      const reclaim = new RunReclaim({ first: 0n, on: true });
+      const reclaim = new RunReclaim({ forms: false, first: 0n, on: true });
       reclaim.collect(0n, { inserts: flushed(x), rootCounts: raise(x) }, true);
       return reclaim.compute(runTables(NO_TABLES, new Map([[x.key, 1]])));
     })()).net).tables;
-    const again = new RunReclaim({ first: 1n, on: true });
+    const again = new RunReclaim({ forms: false, first: 1n, on: true });
     again.collect(1n, { inserts: flushed(r1), rootCounts: raise(r1) }, true);
     again.collect(2n, { inserts: flushed(x), rootCounts: [] }, true);
     expect(await haltOf(again.compute(runTables(stored, new Map([[x.key, 1], [r1.key, 1]]))))).toBe("commits");
@@ -1049,18 +1050,18 @@ describe("by hand", () => {
     const found: NodeTables = { rows: new Map([[r0.key, r0.children], [wReferencing.key, wReferencing.children], [c.key, c.children]]), refs: new Map([[wReferencing.key, 1]]), queue: new Set([c.key]) };
     const roots = new Map([[r0.key, 1]]);
     expect(await stepOf(found, roots, { inserts: flushed(wEmbedding, r1), rootCounts: raise(r1) }, 1n)).toBe("negative-count");
-    const reclaim = new RunReclaim({ first: 1n, on: true });
+    const reclaim = new RunReclaim({ forms: false, first: 1n, on: true });
     reclaim.collect(1n, { inserts: flushed(wEmbedding, r1), rootCounts: raise(r1) }, true);
     reclaim.collect(2n, { inserts: flushed(p), rootCounts: raise(p) }, true);
     expect(await haltOf(reclaim.compute(runTables(found, new Map([...roots, [r1.key, 1], [p.key, 1]]))))).toBe("negative-count at 1");
     // On sound tables (c counted once) the same blocks commit.
-    const sound = new RunReclaim({ first: 1n, on: true });
+    const sound = new RunReclaim({ forms: false, first: 1n, on: true });
     sound.collect(1n, { inserts: flushed(wEmbedding, r1), rootCounts: raise(r1) }, true);
     sound.collect(2n, { inserts: flushed(p), rootCounts: raise(p) }, true);
     expect(await haltOf(sound.compute(runTables({ ...found, refs: new Map([...found.refs, [c.key, 1]]), queue: new Set() }, new Map([...roots, [r1.key, 1], [p.key, 1]]))))).toBe("commits");
     // With the count check left out (a negative control's seam), the cascade deletes c, queued with a count of 0 after
     // the run, and the run halts at its last block for p's reference to it.
-    const unchecked = new RunReclaim({ first: 1n, on: true, unchecked: "negative-count" });
+    const unchecked = new RunReclaim({ forms: false, first: 1n, on: true, unchecked: "negative-count" });
     unchecked.collect(1n, { inserts: flushed(wEmbedding, r1), rootCounts: raise(r1) }, true);
     unchecked.collect(2n, { inserts: flushed(p), rootCounts: raise(p) }, true);
     expect(await haltOf(unchecked.compute(runTables(found, new Map([...roots, [r1.key, 1], [p.key, 1]]))))).toBe("missing-reference at 2");
@@ -1075,7 +1076,7 @@ describe("by hand", () => {
     const found: NodeTables = { rows: new Map([[r0.key, r0.children], [wReferencing.key, wReferencing.children], [c.key, c.children]]), refs: new Map([[wReferencing.key, 1]]), queue: new Set([c.key]) };
     const roots = new Map([[r0.key, 1], [r1.key, 1], [r2.key, 1], [r3.key, 1]]);
     const compute = (heights: { readonly count: bigint; readonly reference: bigint }) => {
-      const reclaim = new RunReclaim({ first: 1n, on: true });
+      const reclaim = new RunReclaim({ forms: false, first: 1n, on: true });
       for (const height of [1n, 2n, 3n]) {
         const inserts = [...(height === heights.count ? flushed(wEmbedding, r1) : []), ...(height === heights.reference ? flushed(r2) : []), ...(height === 3n ? flushed(x, r3) : [])];
         const rootCounts = [...(height === heights.count ? raise(r1) : []), ...(height === heights.reference ? raise(r2) : []), ...(height === 3n ? raise(r3) : [])];
@@ -1098,7 +1099,7 @@ describe("by hand", () => {
     const flush = { inserts: flushed(p, top), rootCounts: raise(top) };
     const step = await refcountStep(stepTables(NO_TABLES, new Map()), flush, { height: 0n, on: true }).catch((error: unknown) => error);
     expect((step as { details: { reason: string; key: string } }).details).toMatchObject({ reason: "missing-reference", key: `0x${y.key}` });
-    const both = new RunReclaim({ first: 0n, on: true });
+    const both = new RunReclaim({ forms: false, first: 0n, on: true });
     both.collect(0n, flush, true);
     expect(await haltIn(both.compute(runTables(NO_TABLES, new Map([[top.key, 1]]))))).toMatchObject({ reason: "missing-reference", height: 0n, key: `0x${y.key}` });
     // q references x at block 1; at block 2, p2 references y and p3 x. The halt is x's at block 1, through q, the
@@ -1106,7 +1107,7 @@ describe("by hand", () => {
     const [q, p2, p3] = [over("q", x), over("p2", y), over("p3", x)];
     const [top1, top2] = [over("top1", q), over("top2", p2, p3)];
     expect([top1, top2, p2, p3].every((node) => node.key < q.key)).toBe(true);
-    const two = new RunReclaim({ first: 1n, on: true });
+    const two = new RunReclaim({ forms: false, first: 1n, on: true });
     two.collect(1n, { inserts: flushed(q, top1), rootCounts: raise(top1) }, true);
     two.collect(2n, { inserts: flushed(p2, p3, top2), rootCounts: raise(top2) }, true);
     const halt = await haltIn(two.compute(runTables(NO_TABLES, new Map([[top1.key, 1], [top2.key, 1]]))));
@@ -1125,7 +1126,7 @@ describe("by hand", () => {
     const flush = { inserts: flushed(uEmbedding, r1), rootCounts: raise(r1) };
     const step = await refcountStep(stepTables(found, new Map([[r0.key, 1]])), flush, { height: 1n, on: true }).catch((error: unknown) => error);
     expect((step as { details: { reason: string; key: string } }).details).toMatchObject({ reason: "negative-count", key: `0x${y.key}` });
-    const one = new RunReclaim({ first: 1n, on: true });
+    const one = new RunReclaim({ forms: false, first: 1n, on: true });
     one.collect(1n, flush, true);
     const tie = await haltIn(one.compute(runTables(found, new Map([[r0.key, 1], [r1.key, 1]]))));
     expect(tie).toMatchObject({ reason: "negative-count", height: 1n, key: `0x${y.key}` });
@@ -1134,7 +1135,7 @@ describe("by hand", () => {
     const [ux, uxEmbedding, vy, vyEmbedding] = [made("u", [ref(x)]), made("u", [embedded(x)]), made("v", [ref(y)]), made("v", [embedded(y)])];
     const [s0, s1, s2] = [over("s0", ux, vy), over("s1", uxEmbedding), over("s2", vyEmbedding)];
     const tables: NodeTables = { rows: new Map([s0, ux, vy, y, x].map((node) => [node.key, node.children])), refs: new Map([[ux.key, 1], [vy.key, 1]]), queue: new Set([y.key, x.key]) };
-    const two = new RunReclaim({ first: 1n, on: true });
+    const two = new RunReclaim({ forms: false, first: 1n, on: true });
     two.collect(1n, { inserts: flushed(uxEmbedding, s1), rootCounts: raise(s1) }, true);
     two.collect(2n, { inserts: flushed(vyEmbedding, s2), rootCounts: raise(s2) }, true);
     expect(await haltIn(two.compute(runTables(tables, new Map([[s0.key, 1], [s1.key, 1], [s2.key, 1]]))))).toMatchObject({ reason: "negative-count", height: 1n, key: `0x${x.key}` });
@@ -1149,7 +1150,7 @@ describe("by hand", () => {
     const found: NodeTables = { rows: new Map([r0, w1, c, d].map((node) => [node.key, node.children])), refs: new Map([[w1.key, 1], [c.key, 1], [d.key, 1]]), queue: new Set() };
     const released = { inserts: flushed(w2, r1), rootCounts: [...raise(r1), { key: r0.keyBytes, delta: -1 }, { key: d.keyBytes, delta: -1 }] };
     const outcome = async (flush: NodeBatch, roots: ReadonlyMap<string, number>, on: boolean) => {
-      const reclaim = new RunReclaim({ first: 1n, on });
+      const reclaim = new RunReclaim({ forms: false, first: 1n, on });
       reclaim.collect(1n, flush, on);
       return reclaim.compute(runTables(found, roots));
     };
@@ -1171,7 +1172,7 @@ describe("by hand", () => {
     const p = over("p", c);
     const found: NodeTables = { rows: new Map([[p.key, p.children], [c.key, c.children]]), refs: new Map(), queue: new Set([c.key]) };
     const next = made("next");
-    const reclaim = new RunReclaim({ first: 8n, on: true });
+    const reclaim = new RunReclaim({ forms: false, first: 8n, on: true });
     reclaim.collect(8n, { inserts: flushed(next), rootCounts: [...raise(next), { key: p.keyBytes, delta: -1 }] }, true);
     reclaim.collect(9n, { inserts: [], rootCounts: [] }, true);
     const halt = await haltIn(reclaim.compute(runTables(found, new Map([[next.key, 1]]))));
@@ -1188,7 +1189,7 @@ describe("by hand", () => {
     const flush = { inserts: flushed(p), rootCounts: raise(p) };
     expect(await stepOf(found, new Map(), flush, 1n)).toBe("missing-reference");
     const halt = await (async () => {
-      const reclaim = new RunReclaim({ first: 1n, on: true });
+      const reclaim = new RunReclaim({ forms: false, first: 1n, on: true });
       reclaim.collect(1n, flush, true);
       return reclaim.compute(runTables(found, new Map([[p.key, 1]]))).catch((error: unknown) => error);
     })();
@@ -1196,7 +1197,7 @@ describe("by hand", () => {
     expect((halt as { details: { height: bigint; key: string } }).details).toMatchObject({ height: 1n, key: `0x${k.key}` });
     expect((halt as Error).message).toMatch(new RegExp(`0x${p.key}, which the run writes, references 0x${k.key}, which the run deletes`));
     // On sound tables (k counted once, not queued) the block commits and k stays.
-    const sound = new RunReclaim({ first: 1n, on: true });
+    const sound = new RunReclaim({ forms: false, first: 1n, on: true });
     sound.collect(1n, flush, true);
     const outcome = await sound.compute(runTables({ ...found, refs: new Map([[k.key, 1]]), queue: new Set([q.key]) }, new Map([[p.key, 1]])));
     expect(outcome.evict.map(hex)).toEqual([q.key]);
@@ -1210,7 +1211,7 @@ describe("by hand", () => {
     };
     const rewrite = { inserts: flushed(vReferencing, r1), rootCounts: raise(r1) };
     expect(await stepOf(stored, new Map([[r0.key, 1]]), rewrite, 1n)).toBe("missing-reference");
-    const rewriting = new RunReclaim({ first: 1n, on: true });
+    const rewriting = new RunReclaim({ forms: false, first: 1n, on: true });
     rewriting.collect(1n, rewrite, true);
     const rewrote = await haltIn(rewriting.compute(runTables(stored, new Map([[r0.key, 1], [r1.key, 1]]))));
     expect(rewrote).toMatchObject({ reason: "missing-reference", height: 1n, key: `0x${k.key}` });
@@ -1226,17 +1227,17 @@ describe("by hand", () => {
     const found: NodeTables = { rows: new Map([[q.key, q.children], [c.key, c.children]]), refs: new Map(), queue: new Set([q.key]) };
     const flush = { inserts: flushed(r), rootCounts: raise(r) };
     expect(await stepOf(found, new Map(), flush, 1n)).toBe("negative-count");
-    const one = new RunReclaim({ first: 1n, on: true });
+    const one = new RunReclaim({ forms: false, first: 1n, on: true });
     one.collect(1n, flush, true);
     expect(await haltOf(one.compute(runTables(found, new Map([[r.key, 1]]))))).toBe("negative-count at 1");
     // With no count below 0 the same block halts for the reference.
-    const sound = new RunReclaim({ first: 1n, on: true });
+    const sound = new RunReclaim({ forms: false, first: 1n, on: true });
     sound.collect(1n, flush, true);
     expect(await haltOf(sound.compute(runTables({ ...found, refs: new Map([[c.key, 1]]) }, new Map([[r.key, 1]]))))).toBe("missing-reference at 1");
     // When the reference is an earlier block's, the run halts at that block for it, before its cascade: the run's
     // cascade runs once, after its last block, and cannot say at which block a count it takes below 0 fell. The
     // per-block step halts at the same block, for the count.
-    const longer = new RunReclaim({ first: 1n, on: true });
+    const longer = new RunReclaim({ forms: false, first: 1n, on: true });
     longer.collect(1n, flush, true);
     longer.collect(2n, { inserts: [], rootCounts: [] }, true);
     expect(await haltOf(longer.compute(runTables(found, new Map([[r.key, 1]]))))).toBe("missing-reference at 1");
@@ -1247,7 +1248,7 @@ describe("by hand", () => {
     const states = [0, 1, 2, 3].map((n) => over(`state ${n}`, leafNode));
     const blocks = madeBlocks(states.map((state, n) => ({ inserts: n === 0 ? [leafNode, state] : [state], persist: [state], ...(n === 0 ? {} : { release: [states[n - 1] as (typeof states)[number]] }) })));
     expect(await inRuns(blocks, { size: 4, feed: "per-block" })).toEqual([]);
-    const reclaim = new RunReclaim({ first: 0n, on: true });
+    const reclaim = new RunReclaim({ forms: false, first: 0n, on: true });
     for (const block of blocks) reclaim.collect(BigInt(block.height), flushOf(block.flushed), true);
     const reads = noReads();
     const outcome = await reclaim.compute(runTables(NO_TABLES, (blocks[3] as ModelBlock).step.after.roots, reads));
@@ -1267,7 +1268,7 @@ describe("by hand", () => {
     const empty = { inserts: [], rootCounts: [] };
     const step = await refcountStep(stepTables(queued, new Map()), empty, { height: 1n, on: true });
     expect(step.deleted.map(hex)).toEqual([g.key]);
-    const sweeping = new RunReclaim({ first: 1n, on: true });
+    const sweeping = new RunReclaim({ forms: false, first: 1n, on: true });
     sweeping.collect(1n, empty, true);
     const outcome = await sweeping.compute(runTables(queued, new Map()));
     expect([outcome.evict.map(hex), outcome.net.deleted.map(hex), outcome.net.unqueued.map(hex)]).toEqual([[g.key], [g.key], [g.key]]);
@@ -1277,7 +1278,7 @@ describe("by hand", () => {
     const released = { inserts: [], rootCounts: [{ key: g.keyBytes, delta: -1 }] };
     const stepOff = await refcountStep(stepTables(NO_TABLES, new Map([[g.key, 1]])), released, { height: 1n, on: false });
     expect(stepOff.queued).toEqual([]);
-    const off = new RunReclaim({ first: 1n, on: false });
+    const off = new RunReclaim({ forms: false, first: 1n, on: false });
     off.collect(1n, released, false);
     expect((await off.compute(runTables(NO_TABLES, new Map()))).net.queued).toEqual([]);
   });
@@ -1286,7 +1287,7 @@ describe("by hand", () => {
     // w over c persisted at block 0 and released at 1: the cascade deletes w, then c. Cut after its first round, it
     // leaves c with no reference, queued, which no block released and no replaced list referenced.
     const blocks = madeBlocks([{ inserts: [c, wReferencing], persist: [wReferencing] }, { inserts: [], release: [wReferencing] }, { inserts: [] }]);
-    const reclaim = new RunReclaim({ first: 0n, on: true, fault: "first-round-only" });
+    const reclaim = new RunReclaim({ forms: false, first: 0n, on: true, fault: "first-round-only" });
     for (const block of blocks) reclaim.collect(BigInt(block.height), flushOf(block.flushed), true);
     const halt = await haltIn(reclaim.compute(runTables(NO_TABLES, (blocks[2] as ModelBlock).step.after.roots)));
     expect(halt).toMatchObject({ reason: "unexpected-queued", height: 2n, key: `0x${c.key}` });
@@ -1341,6 +1342,131 @@ describe("writeNet's statements", () => {
       });
       expect((halt as Error).message).toMatch(new RegExp(`^the run ending at block 9: ${statement} affected 2497 rows where 2500 were computed`));
       await writeNet(answering([], which, 1), net, { unchecked: "row-count-mismatch" });
+    }
+  });
+});
+
+describe("the form rule: each node is stored in the one form its size gives", () => {
+  // A node's size is 2, its payload and its children (`../../src/ledger/node-refs.ts`); a reference takes 33 bytes.
+  const LIMIT = 1_024;
+  const flushed = (node: MadeNode, size: number): NodeBatch["inserts"][number] => ({
+    key: node.keyBytes,
+    data: new Uint8Array(size - 2 - (node.children.length - 1)).fill(3),
+    children: node.children,
+  });
+  const raise = (...nodes: readonly MadeNode[]) => nodes.map((node) => ({ key: node.keyBytes, delta: 1 }));
+  /** The check a run of `blocks` from block 1 on `rows` halts with, null when it does not. */
+  const haltOfRun = async (blocks: readonly NodeBatch[], options: { readonly rows?: readonly MadeNode[]; readonly small?: readonly MadeNode[]; readonly forms?: boolean } = {}): Promise<string | null> => {
+    const found: NodeTables = { rows: new Map((options.rows ?? []).map((node) => [node.key, node.children])), refs: new Map(), queue: new Set() };
+    const roots = new Map(blocks.flatMap((block) => block.rootCounts).map(({ key }) => [hex(key), 1]));
+    const tables = runTables(found, roots);
+    const small = new Set((options.small ?? []).map((node) => node.key));
+    // The database's `missing` also names a stored row that is small enough to be embedded (`./run-reclaim-tables.test.ts`).
+    const missing: RunTables["missing"] = async (keys) => [
+      ...(await tables.missing(keys)),
+      ...keys.filter((key) => small.has(hex(key))).map((key) => ({ key, small: true })),
+    ];
+    try {
+      const reclaim = new RunReclaim({ first: 1n, on: true, ...(options.forms === undefined ? {} : { forms: options.forms }) });
+      blocks.forEach((block, at) => reclaim.collect(BigInt(at + 1), block, true));
+      await reclaim.compute({ ...tables, missing });
+      return null;
+    } catch (error) {
+      const { reason, height } = (error as UmbraError).details as { readonly reason: string; readonly height: bigint };
+      return `${reason} at ${height}`;
+    }
+  };
+
+  it("a node at the limit may be written only by the block that persists it, and one above it anywhere", async () => {
+    const x = made("x");
+    const top = made("top", [ref(x)]);
+    const block = (size: number, ...persisted: readonly MadeNode[]): NodeBatch => ({ inserts: [flushed(x, size), flushed(top, 2_000)], rootCounts: raise(top, ...persisted) });
+    expect(await haltOfRun([block(LIMIT + 1)])).toBeNull();
+    expect(await haltOfRun([block(LIMIT)])).toBe("node-form at 1");
+    // Persisted, it is a row of its own; the parent that references it is still in the wrong form.
+    expect(await haltOfRun([block(LIMIT, x)])).toBe("node-form at 1");
+    expect(await haltOfRun([{ inserts: [flushed(x, 40)], rootCounts: raise(x) }])).toBeNull();
+    expect(await haltOfRun([block(LIMIT)], { forms: false })).toBeNull();
+  });
+
+  it("a list may embed a node at the limit and none above it, at any depth", async () => {
+    const holding = (size: number, depth: number): NodeBatch => {
+      const data = new Uint8Array(size - 2).fill(1);
+      const inner: Child = { direct: { data, children: [] } };
+      const tree = depth === 0 ? inner : { direct: { data: Uint8Array.of(1), children: [inner] } };
+      const top = made("holder", [tree]);
+      return { inserts: [{ key: top.keyBytes, data: new Uint8Array(1_500), children: top.children }], rootCounts: raise(top) };
+    };
+    expect(await haltOfRun([holding(LIMIT, 0)])).toBeNull();
+    expect(await haltOfRun([holding(LIMIT + 1, 0)])).toBe("node-form at 1");
+    expect(await haltOfRun([holding(LIMIT + 1, 1)])).toBe("node-form at 1");
+  });
+
+  it("a list may reference no stored row that is small enough to be embedded, whichever block of the run wrote it", async () => {
+    const [root, top1, top2] = [made("root"), made("top1", [ref(made("root"))]), made("top2", [ref(made("root"))])];
+    // Stored before the run: a persisted small root, which a later node references.
+    const over: NodeBatch = { inserts: [flushed(top1, 2_000)], rootCounts: raise(top1) };
+    expect(await haltOfRun([over], { rows: [root] })).toBeNull();
+    expect(await haltOfRun([over], { rows: [root], small: [root] })).toBe("node-form at 1");
+    expect(await haltOfRun([{ inserts: [], rootCounts: [] }, over], { rows: [root], small: [root] })).toBe("node-form at 2");
+    // Written and persisted by block 1, referenced by block 2.
+    const first: NodeBatch = { inserts: [flushed(root, 40)], rootCounts: raise(root) };
+    expect(await haltOfRun([first, { inserts: [flushed(top2, 2_000)], rootCounts: raise(top2) }])).toBe("node-form at 2");
+  });
+});
+
+describe("the states kept: those a restart applies blocks on again stay stored whole", () => {
+  const data = Uint8Array.of(7);
+  const flushed = (...nodes: readonly MadeNode[]) => nodes.map((node) => ({ key: node.keyBytes, data, children: node.children }));
+  /** Block h writes the state s(h) over its own leaf l(h) and a leaf all share, and releases s(h − 1). */
+  const shared = made("shared");
+  const leaf = (h: number): MadeNode => made(`l${h}`);
+  const state = (h: number): MadeNode => made(`s${h}`, [ref(shared), ref(leaf(h))]);
+  const batch = (h: number): NodeBatch => ({
+    inserts: flushed(...(h === 0 ? [shared] : []), leaf(h), state(h)),
+    rootCounts: [{ key: state(h).keyBytes, delta: 1 }, ...(h === 0 ? [] : [{ key: state(h - 1).keyBytes, delta: -1 }])],
+  });
+  /** The tables after blocks 0 to `last`, in runs of `size` blocks, the states from `keptFrom` of each run's last block on kept. */
+  async function through(last: number, size: number, keptFrom: (h: number) => number): Promise<NodeTables[]> {
+    let tables: NodeTables = NO_TABLES;
+    const after: NodeTables[] = [];
+    for (let first = 0; first <= last; first += size) {
+      const end = Math.min(last, first + size - 1);
+      const reclaim = new RunReclaim({ forms: false, first: BigInt(first), on: true });
+      for (let h = first; h <= end; h++) reclaim.collect(BigInt(h), batch(h), true);
+      const kept = Array.from({ length: end - keptFrom(end) + 1 }, (_, i) => state(keptFrom(end) + i).keyBytes);
+      const { net } = await reclaim.compute(runTables(tables, new Map([[state(end).key, 1]])), undefined, kept);
+      const written = applied(tables, net);
+      expect(written.problems).toEqual([]);
+      tables = written.tables;
+      expect(inconsistencies(tables, new Map([[state(end).key, 1]]))).toEqual([]);
+      after.push(tables);
+    }
+    return after;
+  }
+  const storedStates = (tables: NodeTables, last: number): number[] =>
+    Array.from({ length: last + 1 }, (_, h) => h).filter((h) => tables.rows.has(state(h).key) && tables.rows.has(leaf(h).key));
+  const since = (h: number): number => h - (h % 10);
+
+  it("after each block, those since the last multiple of 10, besides the state before the block, which is always there", async () => {
+    const after = await through(25, 1, since);
+    for (const [h, tables] of after.entries()) {
+      const from = Math.min(since(h), Math.max(0, h - 1));
+      expect([h, storedStates(tables, 25)]).toEqual([h, Array.from({ length: h - from + 1 }, (_, i) => from + i)]);
+    }
+  });
+
+  it("the tables at a multiple of 10 are those of a run that keeps no more than the last state, in runs of any length", async () => {
+    const alone = await through(30, 1, (h) => h);
+    const kept = await through(30, 1, since);
+    for (const h of [10, 20, 30]) expect(tableDifferences(kept[h] as NodeTables, alone[h] as NodeTables)).toEqual([]);
+    // Between them they are not: the rule does something.
+    expect(tableDifferences(kept[17] as NodeTables, alone[17] as NodeTables)).not.toEqual([]);
+    // Runs of 3 blocks: the states a restart needs are there after each run's last block.
+    const inThrees = await through(29, 3, since);
+    for (const [at, tables] of inThrees.entries()) {
+      const end = at * 3 + 2;
+      for (let h = since(end); h <= end; h++) expect(storedStates(tables, end)).toContain(h);
     }
   });
 });

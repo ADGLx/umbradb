@@ -11,6 +11,7 @@ import { encodeBech32m, encodeUnshieldedAddress } from "../../../src/helpers/bec
 import { pageCursor } from "../../../src/helpers/page-cursor.js";
 import { DEFAULT_RANGE_BOUNDS, RouteError } from "../../../src/modules/route.js";
 import { BACKENDS } from "../../db/backends.js";
+import { outputOf } from "../../modules/route-output.js";
 
 /**
  * `mod-unshielded`'s two routes over `core_unshielded.outputs` as `core-unshielded` writes it, on PostgreSQL and
@@ -116,7 +117,7 @@ describe.each(BACKENDS)("mod-unshielded's routes on $name", (backend) => {
   /** `route`'s answer to `input` read at committed height `at`, as its output schema writes it. */
   const ask = (db: Database, route: Route, input: Record<string, unknown>, at = 120n) =>
     db.read(async (read) => {
-      const answer = await route.handle(route.input.parse(input) as never, { read, height: at, hash: blockHash(at), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => {} });
+      const answer = await outputOf(await route.handle(route.input.parse(input) as never, { read, height: at, hash: blockHash(at), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => {} }));
       return z.encode(route.output, answer) as { height: string; hash: string; outputs: Record<string, unknown>[]; nextCursor: string | null };
     });
   const row = (output: UnshieldedBlockChange, height: bigint, spent: [string, number] | null = null, dust: boolean | null = null) => ({
@@ -335,7 +336,7 @@ describe("mod-unshielded's input schemas", () => {
     expect(getOutputs.input.parse({ address, limit: MAX_LIMIT, cursor: "abc_-09" })).toEqual({ address, limit: 1_000, cursor: "abc_-09" });
     expect(getChanges.input.parse({ address, since: "3672000" })).toEqual({ address, since: 3_672_000n });
     expect(getChanges.input.parse({ address, since: 0 })).toEqual({ address, since: 0n });
-    expect([DEFAULT_LIMIT, MAX_LIMIT]).toEqual([100, 1_000]);
+    expect([DEFAULT_LIMIT, MAX_LIMIT]).toEqual([10, 1_000]);
   });
 
   it("refuse a malformed address, cursor, height or limit, a missing since and a parameter they do not declare", () => {

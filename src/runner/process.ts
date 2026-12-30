@@ -22,9 +22,9 @@
  *    checksum `core-chain`'s first migration was recorded with against the build's (`checkFirstApplied`), before
  *    anything else is read: a database whose tables an earlier build created is refused with
  *    `migration-checksum-changed` before a read names a column it lacks.
- * 5. In one read, read the cursor (the block source's), the configuration history (`readHistory`) and the chain's
- *    identity (`readIdentity`). Check the history against the configuration (`checkHistory`), so that every refusal
- *    comes before any migration.
+ * 5. In one read, read the cursor (the block source's), the configuration history (`readHistoryProvides`) and the
+ *    chain's identity (`readIdentity`). Check the history against the configuration (`checkHistory`), so that every
+ *    refusal comes before any migration.
  * 6. Run `core-chain`'s startup checks against the node, through the block source (`checkChain`), also before any
  *    migration. At every start, the genesis hash is checked against the configured network's (`configuredGenesisOf`
  *    of the `core` revision). On a database with a cursor, the checks also compare the stored genesis hash
@@ -142,7 +142,8 @@
  * **SIGTERM.** {@link terminationSignal} gives a signal that SIGTERM of the `process` it is given aborts. Aborting {@link EngineOptions.signal}, or
  * calling {@link ProcessHandle.stop}, enters `stopping` and aborts the loop's signal. The loop finishes the height in
  * progress (so a block whose transaction is open commits) and starts no other. The process awaits it, then closes the
- * module API (WebSocket clients get 1001, every connection ends), the node client, the database and the block source.
+ * module API (WebSocket clients get 1001, every connection ends), the node client, the ledger worker, the database, the
+ * contract-state readers' threads and the block source.
  *
  * During startup, a stop takes effect before the next step and ends every wait for the chain at once. It closes the
  * node client and the block source first. So each node call that startup awaits ends (an unreachable node's retries
@@ -250,6 +251,7 @@ import { isBlockEventSource } from "../backbone/core-block-fetch/events.js";
 import { bindLedgerParser, CORE_BLOCK_PARSED_ID } from "../backbone/core-block-parsed/core-block-parsed.js";
 import { isBlockLedgerSource } from "../backbone/core-block-fetch/ledger-source.js";
 import { bindCoreChainEvents, CORE_CHAIN_EVENTS_ID } from "../backbone/core-chain-events/core-chain-events.js";
+import { closeContractStateReaders } from "../backbone/core-contract-states/read.js";
 import { bindCoreLedgerState, CORE_LEDGER_STATE_ID } from "../backbone/core-ledger-state/core-ledger-state.js";
 import {
   bindCoreChain,
@@ -261,7 +263,7 @@ import {
   type NodeWait,
   nodeOptionsOf,
   readConfigHash,
-  readHistory,
+  readHistoryProvides,
   readIdentity,
   waitForNode,
 } from "../backbone/core-chain/index.js";
@@ -270,10 +272,10 @@ import { buildCoreVersion, type CoreVersion } from "../config/build.js";
 import { openConfiguredDatabase } from "../config/database.js";
 import { type DatabaseParts, databaseText } from "../config/database-parts.js";
 import { CORE_ENTRY_ID } from "../config/entries.js";
-import { checkHistory, graphInputOf, type HistoryCheck, versionText } from "../config/history.js";
+import { checkHistory, graphInputOf, type HistoryCheck, runEntries, versionText } from "../config/history.js";
 import { configModules, configModuleUrl, configPath, importConfig, loadModuleList } from "../config/load.js";
 import { resolve } from "node:path";
-import type { RecordedHistory } from "../config/recorded-history.js";
+import { type RecordedHistory, skippedText } from "../config/recorded-history.js";
 import type { PlainObject } from "../config/plain-data.js";
 import { configRedactor, type Redactor, redactor } from "../config/redact.js";
 import type { CheckedConfig, CheckedEntry } from "../config/validate.js";
@@ -285,8 +287,9 @@ import { checkLedgerPackages, type VerifyLedgerPackagesOptions } from "../ledger
 import type { LedgerTable } from "../ledger/version-table.js";
 import { bindLedgerTasks, hasLedgerTasks, withLedgerTaskPoints } from "../ledger/tasks.js";
 import { type LedgerHost, startLedgerWorker } from "../ledger/worker/host.js";
+import { NODE_CACHE_BYTES } from "../ledger/worker/node-cache.js";
 import type { WorkerOutput } from "./worker-output.js";
-import { schemaPlan, tableIndexRequests } from "../modules/adapters.js";
+import { schemaPlan, skippedModules, tableIndexRequests } from "../modules/adapters.js";
 import type { ModuleDeclaration, PointName, Revision } from "../modules/declaration.js";
 import { backoffDelay } from "../node/backoff.js";
 import type { NetworkShown } from "../admin/configuration.js";
@@ -306,8 +309,10 @@ import {
   refuseNotServing,
 } from "./api-answers.js";
 import type { ApiDocs } from "./api-docs.js";
+import { blocksAgain } from "./blocks-again.js";
 import type { CorsOrigins } from "./api-cross-origin.js";
 import { type FetchHandler, type MountedApiSeams, type StartedModuleApi, startModuleApi } from "./api-server.js";
+import { runningModules } from "./module-api.js";
 import { TopicBus } from "./topic-bus.js";
 import { followAll } from "./transaction-follower.js";
 import { nodeSourceOf } from "../backbone/core-block-fetch/node-source.js";
@@ -832,8 +837,7 @@ function revisionOf(entry: CheckedEntry, stop: bigint | null, settings: PlainObj
  */
 export function processRevisions(check: HistoryCheck, process: CheckedEntry): (id: string) => readonly Revision[] {
   const byId = new Map<string, Revision[]>();
-  const modules = check.entries.filter((entry) => entry.id !== CORE_ENTRY_ID);
-  modules.forEach((entry, index) => {
+  runEntries(check.entries).forEach((entry, index) => {
     // `graphEntries` keeps the module revisions in the configuration's order.
     const { stop } = check.graphEntries[index] as { readonly stop: bigint | null };
     byId.set(entry.id, [...(byId.get(entry.id) ?? []), revisionOf(entry, stop, entry.settings ?? {})]);
@@ -971,13 +975,15 @@ interface LoadedInput {
 /**
  * The ledger worker the engine starts for `input` (see {@link EngineOptions.ledgerWorker}): the one given, else
  * UmbraDB's entry (at {@link EngineOptions.ledgerWorkerEntry} when given), which for a `{ file }` configuration imports
- * that file in the worker for its `modules` export's ledger tasks. The thread's output goes to `output`.
+ * that file in the worker for its `modules` export's ledger tasks. The thread's output goes to `output`, and its cache
+ * of stored nodes holds `nodeCacheBytes` at most (the core setting `ledgerNodeCacheBytes`).
  */
 export function ledgerWorkerOf(
   input: Pick<EngineOptions, "config" | "cwd" | "ledgerWorker" | "ledgerWorkerEntry"> & {
     readonly userModules?: UserModulesSource | undefined;
   },
   output: WorkerOutput = "inherit",
+  nodeCacheBytes: number = NODE_CACHE_BYTES,
 ): () => LedgerHost {
   if (input.ledgerWorker !== undefined) return input.ledgerWorker;
   const { config, ledgerWorkerEntry: entry, userModules } = input;
@@ -986,7 +992,7 @@ export function ledgerWorkerOf(
     userModules !== undefined && "from" in userModules && userModules.from instanceof URL ? userModules.from : null;
   const modules = from ?? ("file" in config ? configModuleUrl(configPath(config.file, input.cwd)) : null);
   return () =>
-    startLedgerWorker({ output, ...(entry === undefined ? {} : { entry }), ...(modules === null ? {} : { modules }) });
+    startLedgerWorker({ output, nodeCacheBytes, ...(entry === undefined ? {} : { entry }), ...(modules === null ? {} : { modules }) });
 }
 
 /** What startup leaves for the loop. */
@@ -1450,6 +1456,8 @@ class Process implements ProcessHandle {
         // A backup on SIGUSR2 being written ends before the database closes.
         ["backup on signal", () => this.#signalBackup],
         ["database", () => this.#db?.close()],
+        // Once no read of this process can ask for a state.
+        ["contract-state readers", closeContractStateReaders],
         ["block source", () => this.#source?.close?.()],
         ["admin", () => this.#admin.close()],
         ["SIGUSR2 listener", () => this.#unlisten?.()],
@@ -1700,6 +1708,8 @@ class Process implements ProcessHandle {
             "(its latestStarts), so the entries starting with the database start there",
         );
       }
+      const skipping = skippedText(resolved.skipped);
+      if (skipping !== null) this.#log(skipping);
       this.#refuseObjectTasks(resolved);
       // The network plan: a request at odds with the written addresses refuses here, before anything opens.
       const planned = planNetwork(resolved, input.network, input.networkRules);
@@ -1811,7 +1821,7 @@ class Process implements ProcessHandle {
     if (chain !== undefined) await db.read((read) => checkFirstApplied(read, chain));
     const { cursor, history, identity } = await db.read(async (read) => ({
       cursor: await source.cursor(read),
-      history: await readHistory(read),
+      history: await readHistoryProvides(read),
       identity: await readIdentity(read),
     }));
     this.#step();
@@ -1866,13 +1876,17 @@ class Process implements ProcessHandle {
       // released, refuses startup here, before the worker starts and before block S.
       const sources = settings.ledgerSources as VerifyLedgerPackagesOptions["sources"];
       (input.checkLedgerPackages ?? checkLedgerPackages)(sources === undefined ? {} : { sources });
-      this.#ledger ??= ledgerWorkerOf(input, this.#workerOutput())();
+      this.#ledger ??= ledgerWorkerOf(input, this.#workerOutput(), settings.ledgerNodeCacheBytes as number)();
       // A request given no read (a parse) reads stored nodes through the process's database.
       this.#ledger.useDatabase({ read: (body) => db.read(body) });
       if (parses) bindLedgerParser(contexts.of(CORE_BLOCK_PARSED_ID), this.#ledger);
       for (const part of graph.modules) if (hasLedgerTasks(part)) bindLedgerTasks(contexts.of(part.id), this.#ledger);
       if (applies && isBlockLedgerSource(source)) {
-        bindCoreLedgerState(contexts.of(CORE_LEDGER_STATE_ID), { ledger: this.#ledger, source });
+        bindCoreLedgerState(contexts.of(CORE_LEDGER_STATE_ID), {
+          ledger: this.#ledger,
+          source,
+          blockAgain: blocksAgain({ graph, contextOf: (id) => contexts.of(id) }, CORE_LEDGER_STATE_ID),
+        });
       }
     }
     await startDatabase(db, {
@@ -1881,6 +1895,7 @@ class Process implements ProcessHandle {
         namedStartDb({ ...contexts.startDbPart(part), tableIndexes: tableIndexRequests(part, graph.modules) }),
       ),
       committedVersions: check.committedVersions,
+      skipped: skippedModules(check.entries, history),
       handles: { height: this.#cursor },
     });
     this.#step();
@@ -1907,19 +1922,18 @@ class Process implements ProcessHandle {
     this.#step();
     // The module API's listener where the plan puts it; otherwise none, a host mounting its handlers.
     const address = network.api.mode === "listening" ? network.api.address.text : undefined;
-    const running = new Set(graph.ranges.flatMap((range) => range.order.map((part) => part.id)));
-    const topics = new TopicBus(
-      graph.modules.filter((part) => running.has(part.id)),
-      cursor?.height ?? null,
-    );
+    const topics = new TopicBus(runningModules(graph, cursor?.height ?? null), cursor?.height ?? null);
     this.#api = await startModuleApi({
       topics,
       graph,
       contexts,
+      cursor: cursor?.height ?? null,
       db,
       write: requestWriter(db, plan, settings.apiReadTimeoutMs as number),
       ...(address === undefined ? {} : { address }),
       apiReadTimeoutMs: settings.apiReadTimeoutMs as number,
+      apiFinishTimeoutMs: settings.apiFinishTimeoutMs as number,
+      nextHeightWaitMs: settings.apiNextHeightWaitMs as number,
       docs: settings.apiDocs as ApiDocs,
       range: { heights: settings.apiRangeHeights as number, bytes: settings.apiRangeBytes as number },
       ...(settings.apiCorsOrigins === undefined ? {} : { corsOrigins: settings.apiCorsOrigins as CorsOrigins }),

@@ -4,6 +4,7 @@ import { CORE_LEDGER_STATE } from "../../src/backbone/core-ledger-state/core-led
 import { CORE_TX_RESULTS } from "../../src/backbone/core-tx-results/core-tx-results.js";
 import { mnsvSpecVersion } from "../../src/ledger/version-table.js";
 import type { LedgerHost } from "../../src/ledger/worker/host.js";
+import { resetHeightOf } from "../../src/ledger/worker/reset-heights.js";
 import type { ModuleDeclaration } from "../../src/modules/declaration.js";
 import type { TapeRecord } from "../../tools/tape/index.js";
 import type { FoundTape } from "../tape/real/real-tapes.js";
@@ -19,7 +20,9 @@ import type { FoundTape } from "../tape/real/real-tapes.js";
  * - the header of c, for startup's cursor-hash check;
  * - the runtime version and the runtime metadata at c's hash, the parent of the first block it decodes (a new
  *   process's metadata cache confirms its first block's runtime: `src/ledger/metadata.ts`). A recorded tape holds the
- *   version at every block and the metadata once per runtime; a synthetic one holds both once per runtime only.
+ *   version at every block and the metadata once per runtime; a synthetic one holds both once per runtime only. When c
+ *   is no reset height, the first block it decodes is the one after the last reset height before c, whose blocks up to
+ *   c it applies again (`../../src/backbone/core-ledger-state/replay.ts`), so it asks at that height's hash.
  *
  * {@link restartAt} adds them, for the recorded tapes as for the synthetic ones. The metadata record is copied from the
  * one of the runtime that c's state has, since a runtime's metadata is the same bytes at every one of its blocks. That
@@ -121,9 +124,17 @@ function runtimeRecordAt(records: readonly TapeRecord[], hash: string): TapeReco
   return { method: "state_getRuntimeVersion", params: [hash], result: record.result as never };
 }
 
-/** `records` for a process restarted at cursor `cursor` (see the module comment): its header and metadata added. */
+/**
+ * `records` for a process restarted at cursor `cursor` (see the module comment): the header, the runtime version and the
+ * metadata of `cursor` and of the last reset height before it added.
+ */
 export function restartAt(records: readonly TapeRecord[], cursor: bigint): TapeRecord[] {
-  const hash = hashAt(records, cursor);
+  return [...new Set([resetHeightOf(cursor), cursor])].reduce<TapeRecord[]>(parentAt, [...records]);
+}
+
+/** `records` with what a new process asks at the parent `height` of the first block it decodes. */
+function parentAt(records: readonly TapeRecord[], height: bigint): TapeRecord[] {
+  const hash = hashAt(records, height);
   const has = (method: string): boolean => records.some((r) => isCall(r) && r.method === method && firstParam(r) === hash);
   return [
     ...records,
@@ -141,8 +152,11 @@ export interface SeenLoad {
   readonly loaded: boolean;
 }
 
-/** `host`, its every `load` recorded in `seen` (the other calls passed through as they are). */
-export function recordingLoads(host: LedgerHost, seen: SeenLoad[]): LedgerHost {
+/**
+ * `host`, its every `load` recorded in `seen` (the other calls passed through as they are); with `held`, also each `hold`
+ * of a state the worker held, so that `seen` has every state an `on-compute` had the worker hold.
+ */
+export function recordingLoads(host: LedgerHost, seen: SeenLoad[], held = false): LedgerHost {
   return {
     useDatabase: (database) => host.useDatabase(database),
     lend: (read) => host.lend(read),
@@ -155,6 +169,11 @@ export function recordingLoads(host: LedgerHost, seen: SeenLoad[]): LedgerHost {
     written: (block) => host.written(block),
     committed: (block) => host.committed(block),
     rolledBack: (block) => host.rolledBack(block),
+    async hold(input, read) {
+      const result = await host.hold(input, read);
+      if (held && result !== null) seen.push({ height: input.height, stateKey: input.stateKey, stateRoot: result.stateRoot, loaded: result.loaded });
+      return result;
+    },
     async load(input, read) {
       const result = await host.load(input, read);
       seen.push({ height: input.height, stateKey: input.stateKey, stateRoot: result.stateRoot, loaded: result.loaded });

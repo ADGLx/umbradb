@@ -3,7 +3,7 @@
 //! A device that compiles gives back the block's two public masks and its compiled matrix, read to the host, and the
 //! block's cells and matrix left on the device ([`Built`]). The shared layer makes the block's compiled state on the
 //! host from those parts (vendored patch 0007, `NativePreprocessed::from_two_mask_parts`), so the block is a
-//! [`ServedBlock`] like any other: the CPU's fallback, answers at earlier heights, stored states and the masks file
+//! [`ServedBlock`] like any other: the CPU's fallback, answers at earlier heights and the masks file
 //! read it as they read a block compiled on the CPU, and its bytes are the CPU's. The copy left on the device is kept
 //! with the table ([`Residents`]) until the step that serves the block puts it in place on the device
 //! ([`super::Device::install`]), with no copy from the host; it is freed then, or once its block is gone or replaced.

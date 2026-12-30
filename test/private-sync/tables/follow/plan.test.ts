@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type BlockPlan, type NameState, planBlock, roomLeft, servedAfter } from "../../../../src/private-sync/tables/follow/index.js";
+import { type BlockPlan, type NameState, planBlock, recordsPerTable, servedAfter } from "../../../../src/private-sync/tables/follow/index.js";
 import {
   blocksOfLeaves,
   IPIR_SP_1,
@@ -125,7 +125,7 @@ describe("a chain block of a records name", () => {
 
   it("says when the allocation does not hold the block's records", () => {
     const full = commitments(4 * 83_968 - 1);
-    expect(roomLeft(p, full)).toBe(1);
+    expect(recordsPerTable(p, full) - full.count).toBe(1);
     expect(fits(planBlock(p, full, { appended: records(1) })).served).toBe(4);
     expect(planBlock(p, full, { appended: records(2) })).toEqual({ kind: "full", count: 4 * 83_968 + 1 });
   });
@@ -222,16 +222,16 @@ describe("a chain block of the nullifier name, a records table", () => {
 
   it("says when the allocation does not hold the block's nullifiers", () => {
     const full = nullifiers(3 * perBlock - 1);
-    expect(roomLeft(p, full)).toBe(1);
+    expect(recordsPerTable(p, full) - full.count).toBe(1);
     expect(planBlock(p, full, { appended: spent(2) })).toEqual({ kind: "full", count: 3 * perBlock + 1 });
   });
 });
 
-describe("the room left", () => {
+describe("the records of one table at its allocation", () => {
   it("counts records and groups", () => {
     const g = recordGeometry(p, 98);
-    expect(roomLeft(p, { layout: "records", recordBytes: 98, tables: 2, rows: 2048, capacity: 2, count: 100, served: 1 })).toBe(2 * 2 * recordsPerBlock(g, 2048) - 100);
-    expect(roomLeft(p, { layout: "groups", recordBytes: 8192, tables: 1, rows: 2048, capacity: 4, count: 257, served: 2 })).toBe(2 * 2048 - 2);
-    expect(roomLeft(p, { layout: "records", recordBytes: 33, tables: 1, rows: 2048, capacity: 2, count: 9, served: 1 })).toBe(2 * 2048 * 120 - 9);
+    expect(recordsPerTable(p, { recordBytes: 98, rows: 2048, capacity: 2 })).toBe(2 * recordsPerBlock(g, 2048));
+    expect(recordsPerTable(p, { recordBytes: 8192, rows: 2048, capacity: 4 })).toBe(2 * 2048);
+    expect(recordsPerTable(p, { recordBytes: 33, rows: 2048, capacity: 2 })).toBe(2 * 2048 * 120);
   });
 });

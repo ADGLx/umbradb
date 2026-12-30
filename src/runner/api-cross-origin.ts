@@ -39,8 +39,9 @@ export type CorsOrigins = "*" | readonly string[];
 
 /**
  * The request headers a page may send (`Access-Control-Allow-Headers`): `Range`, `If-Match`, `If-None-Match` and
- * `If-Range`, the only ones the module API reads and passes to a handler, and `Content-Type`, which no route reads but a
- * page sends with a body it labels (JSON, or a binary query route's bytes as `application/octet-stream`).
+ * `If-Range`, which the module API passes to a handler, and `Content-Type`, which no route reads but a page sends with a
+ * body it labels (JSON, or a binary query route's bytes as `application/octet-stream`). `Accept-Encoding`, which a
+ * handler gets too, is the browser's own to write.
  */
 export const ALLOWED_REQUEST_HEADERS: readonly string[] = Object.freeze(["Content-Type", "If-Match", "If-None-Match", "If-Range", "Range"]);
 
@@ -49,7 +50,8 @@ export const ALLOWED_REQUEST_HEADERS: readonly string[] = Object.freeze(["Conten
  * (`Content-Type`, `Content-Length`, `Cache-Control`, …): a binary route's `Accept-Ranges`, `Content-Range` and `ETag`
  * (a binary query route's answer has its `ETag` too); the module API's `Allow` on a 405; `Retry-After`, which a route's
  * refusal sends through its HTTP hint; the core's `X-Umbra-Version` and `X-Umbra-Config-Hash`, and the envelope's
- * `X-Umbra-View`, `X-Umbra-Height` and `X-Umbra-Hash`.
+ * `X-Umbra-View`, `X-Umbra-Height` and `X-Umbra-Hash`; and the `X-Umbra-Block-…` and `X-Umbra-State-…` of
+ * `contracts.getState`'s bytes.
  */
 export const EXPOSED_HEADERS: readonly string[] = Object.freeze([
   "Accept-Ranges",
@@ -57,9 +59,15 @@ export const EXPOSED_HEADERS: readonly string[] = Object.freeze([
   "Content-Range",
   "ETag",
   "Retry-After",
+  "X-Umbra-Block-Hash",
+  "X-Umbra-Block-Height",
+  "X-Umbra-Block-Version",
   "X-Umbra-Config-Hash",
   "X-Umbra-Hash",
   "X-Umbra-Height",
+  "X-Umbra-State-Hash",
+  "X-Umbra-State-Height",
+  "X-Umbra-State-Version",
   "X-Umbra-Version",
   "X-Umbra-View",
 ]);

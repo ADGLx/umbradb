@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { childRefKeys, childRefOffsets } from "../../src/ledger/node-refs.js";
+import { childListForm, childRefKeys, childRefOffsets, EMBEDDED_NODE_BYTES, nodeSizeOf } from "../../src/ledger/node-refs.js";
 import { RAW } from "./adapter-fixtures.js";
 import { type Child, decodeChildren, encodeChildren, free, hex, LENGTH_BOUNDARIES, refsOf, scaleIn, spellingsOf } from "./node-format.js";
 
@@ -61,6 +61,50 @@ describe("childRefKeys: a stored node's referenced keys, read on the main thread
         // Where the keys are, read in place (a package flushes a state's nodes once, so they are compared here).
         expect(keysAt(node.children, childRefOffsets(node.children))).toEqual(childRefKeys(node.children).map(hex));
       }
+      raw.releaseKey(raw.stateKey(state));
+      raw.flushNodes();
+      free(state);
+    }
+  });
+
+  // The size the ledger decides a node's form by (`storage-core/src/storable.rs` `child_from`), from the source: 2, the
+  // payload, and each child as it is serialized: 33 bytes for a reference, 1 and the node itself for an embedded one,
+  // whose payload's and children's numbers come first.
+  const sizeOf = (data: Uint8Array, children: readonly Child[]): number =>
+    2 + data.length + children.reduce((sum, of) => sum + encodeChildren([of]).length - 1, 0);
+  const largestIn = (children: readonly Child[]): number =>
+    Math.max(0, ...children.map((of) => ("ref" in of ? 0 : Math.max(sizeOf(of.direct.data, of.direct.children), largestIn(of.direct.children)))));
+
+  it(`gives the size of a node and of the largest one it embeds, at any depth (seed ${SEED})`, () => {
+    fc.assert(
+      fc.property(fc.uint8Array({ maxLength: 40 }), fc.array(child, { maxLength: 6 }), (data, children) => {
+        const form = childListForm(encodeChildren(children));
+        expect(nodeSizeOf(data.length, form.childBytes)).toBe(sizeOf(data, children));
+        expect(form.largestEmbedded).toBe(largestIn(children));
+      }),
+      { seed: SEED, numRuns: 300 },
+    );
+  });
+
+  it("every node a real genesis state flushes is in the one form its size gives, but the state's own root", () => {
+    for (const [ledger, file] of [
+      ["v8", "genesis_state_preview.mn"],
+      ["v9", "genesis_state_undeployed.mn"],
+    ] as const) {
+      const raw = RAW[ledger];
+      const state = raw.LedgerState.deserialize(readFileSync(new URL(`./fixtures/genesis/${file}`, import.meta.url)));
+      raw.persistKey(raw.stateKey(state));
+      const root = hex(raw.stateKey(state));
+      let embeds = 0;
+      const { inserts } = raw.flushNodes();
+      for (const node of inserts) {
+        const { childBytes, largestEmbedded } = childListForm(node.children);
+        expect(largestEmbedded).toBeLessThanOrEqual(EMBEDDED_NODE_BYTES);
+        embeds = Math.max(embeds, largestEmbedded);
+        if (hex(node.key) !== root) expect(nodeSizeOf(node.data.length, childBytes)).toBeGreaterThan(EMBEDDED_NODE_BYTES);
+      }
+      // The limit is met from below too: a large node is embedded.
+      if (inserts.length > 20) expect(embeds).toBeGreaterThan(512);
       raw.releaseKey(raw.stateKey(state));
       raw.flushNodes();
       free(state);

@@ -6,7 +6,7 @@ import { parametersTapeTest } from "./ledger-parameters-tapes.js";
 /**
  * What an earlier build stored and answered on this tape (`./parameters-preprod-0-10000.json`, naming the tape and the
  * build): the heights whose fee prices differ from the height before's (and 0), and the SHA-256 of the route's body at
- * 0 and every 100th height.
+ * 0 and every 100th height (at 0 of the build that took block 0's parameters from the genesis state).
  */
 const EARLIER = JSON.parse(readFileSync(new URL("./parameters-preprod-0-10000.json", import.meta.url), "utf8")) as {
   readonly feePriceChanges: readonly number[];
@@ -17,7 +17,7 @@ const EARLIER = JSON.parse(readFileSync(new URL("./parameters-preprod-0-10000.js
 // Block 0's two `param-change` events set `global_ttl` to 1,209,600 s, which the parameters hold from then on and
 // `globalTtl` answers; `shieldedRootTtl` answers 3,600 at every height, ledger 8's zswap root window. The fee prices
 // table holds a row where the fee prices change only, the heights the earlier build's rows change at; the route's body
-// at 0 and every 100th height is that build's, byte for byte; a height above the last is `height-ahead`.
+// at every 100th height is that build's, byte for byte, and at 0 the node's; a height above the last is `height-ahead`.
 describe("core-ledger-parameters on preprod-0-10000 (UMBRADB_TAPES)", () => {
   parametersTapeTest("preprod-0-10000", (replay, changes) => {
     expect(changes).toEqual([0n]);

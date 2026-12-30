@@ -1,11 +1,8 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { SHIELDED_AREA } from "../../src/modules/areas.js";
 import type { ReadHandle } from "../../src/db/api.js";
-import { RouteError } from "../../src/modules/route.js";
+import { afterRead, RouteError } from "../../src/modules/route.js";
 import { listenModuleApi, type ModuleApiServer } from "../../src/runner/api-socket.js";
 import { ApiRoutes, ModuleApi } from "../../src/runner/module-api.js";
 import type { ModuleFollower } from "../../src/private-sync/tables/follow/index.js";
@@ -24,7 +21,6 @@ import {
   servedState,
   tablesOf,
 } from "../../src/private-sync/tables/index.js";
-import { windowFolder } from "../../src/private-sync/tables/window-folder.js";
 import { labelEtagOf } from "./file-etag.js";
 import { type NameSpec, SMALL, TestChain } from "./tables/follow/chain.js";
 import { follow, manifestOf, SHIELDED_NAMES, startFollower } from "./tables/follow/harness.js";
@@ -44,11 +40,6 @@ import { standInScheme } from "./tables/stand-in.js";
 const SPLIT: Profile = Object.freeze({ ...SMALL, name: "small-split", maxCells: 2 ** 18 });
 
 const toError = (r: RouteRefusal): RouteError => new RouteError(r.kind, r.code, r.message, { http: { status: r.status, headers: r.headers, body: r.body } });
-
-const folders: string[] = [];
-afterAll(() => {
-  for (const f of folders) rmSync(f, { recursive: true, force: true });
-});
 
 /** A sync module as the routes see it: the manifests of the window, one a height, dropped as their height leaves. */
 class Module implements Served {
@@ -73,17 +64,17 @@ class Module implements Served {
   }
 }
 
-/** A listener of the two routes of `module`. */
-async function listen(module: Module): Promise<{ server: ModuleApiServer; base: string }> {
+/** A listener of the two routes of `module`; `readEnded` runs as each request's read ends, before its answer is made. */
+async function listen(module: Module, readEnded: () => Promise<void> = async () => {}): Promise<{ server: ModuleApiServer; base: string }> {
   const routes = new ApiRoutes();
   const registration = routes.open("mod-shielded");
   const area = SHIELDED_AREA;
-  registration.registry.binaryQueryRoute({ ...queryRoute(module, module.follower, toError, { profile: module.profile }), area });
+  registration.registry.binaryQueryRoute({ ...queryRoute(module, module.follower, toError, afterRead, { profile: module.profile }), area });
   registration.registry.binaryRoute({ ...masksRoute(module, module.follower, toError, { profile: module.profile }), area });
   registration.close();
   routes.check();
   const read: ReadHandle = Object.freeze({ height: 7n, query: async () => [{ hash: new Uint8Array(32).fill(0xab) }] });
-  const api = new ModuleApi(routes, { db: { read: (body) => body(read) }, timeoutMs: 30_000, onError: () => undefined });
+  const api = new ModuleApi(routes, { db: { read: (body) => body(read).finally(readEnded) }, timeoutMs: 30_000, onError: () => undefined });
   const server = await listenModuleApi(api, "127.0.0.1:0");
   return { server, base: `http://127.0.0.1:${server.port}` };
 }
@@ -121,9 +112,7 @@ describe("the window of 20 heights through the routes", () => {
   const manifests = new Map<number, Manifest>();
 
   beforeAll(async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "window-routes-"));
-    folders.push(dir);
-    follower = await startFollower(chain, new StandInEngine({ profile: SMALL }), SMALL, { window: { folder: windowFolder(dir) } });
+    follower = await startFollower(chain, new StandInEngine({ profile: SMALL }), SMALL, { window: {} });
     module = new Module(SMALL, follower);
     manifests.set(START, module.state.manifest(START)!);
     const listening = await listen(module);
@@ -186,16 +175,45 @@ describe("the window of 20 heights through the routes", () => {
   });
 });
 
+describe("a height published between a call's read and its answer", () => {
+  it("answers the latest height read as an earlier one, with the same bytes, and the height that leaves 410", async () => {
+    const chain = new TestChain("window between", SHIELDED_NAMES, 300).grow(4);
+    const follower = await startFollower(chain, new StandInEngine({ profile: SMALL }), SMALL, { window: { heights: 2 } });
+    const module = new Module(SMALL, follower);
+    const next = async (): Promise<void> => {
+      await follow(follower, chain, follower.height + 1);
+      module.published();
+    };
+    let publishes = false;
+    const { server, base } = await listen(module, async () => {
+      if (publishes) await next();
+      publishes = false;
+    });
+    await next();
+    const latest = module.state.manifest(301)!;
+    const wallet = client(base, latest.genesis);
+    const body = await wallet.call(latest, "commitments");
+    const expected = Buffer.from(await follower.answer({ name: "commitments", table: 0, height: 301 }, body));
+    publishes = true;
+    const answered = await wallet.query(301, "commitments", body);
+    expect([follower.height, answered.status, Buffer.from(answered.bytes).equals(expected)]).toEqual([302, 200, true]);
+    // The window is 301 and 302: 301 is read, and leaves as 303 is published.
+    publishes = true;
+    const gone = await wallet.query(301, "commitments", body);
+    expect([gone.status, gone.json()]).toEqual([410, expect.objectContaining({ code: "height-gone", latest: 303, manifest: "/shielded/303/manifest" })]);
+    await server.close();
+    follower.close();
+  });
+});
+
 describe("a name that stops following inside the window through the routes", () => {
   it("answers its query and masks 404, as for an absent name, at the heights before its stop that list its table", async () => {
-    // 39,000 records of 98 bytes in 8 tables of 5,120; at 41,000 they no longer fit 8 tables: it stops at height 4.
+    // 39,000 records of 98 bytes in 8 tables of 5,120; the step from 40,500 needs a ninth: it stops at height 4, at 40,600.
     const names: readonly NameSpec[] = [{ name: "commitments", layout: "records", recordBytes: 98, initial: 39_000, appended: [0, 0] }];
     const chain = new TestChain("stopped", names, 1);
-    const dir = mkdtempSync(path.join(tmpdir(), "window-routes-stopped-"));
-    folders.push(dir);
     const follower = await startFollower(chain, new StandInEngine({ profile: SPLIT }), SPLIT, {
       sizing: { commitments: { chunk: 1500, margin: 700 } },
-      window: { folder: windowFolder(dir) },
+      window: {},
       onBuildError: () => {},
     });
     const hex = (byte: string): string => byte.repeat(32);
@@ -219,7 +237,7 @@ describe("a name that stops following inside the window through the routes", () 
     const { server, base } = await listen(module);
     const wallet = client(base, module.state.manifest(1)!.genesis);
     const manifests = new Map<number, Manifest>([[1, module.state.manifest(1)!]]);
-    for (const [h, n] of [[2, 1000], [3, 500], [4, 500], [5, 10]] as const) {
+    for (const [h, n] of [[2, 600], [3, 500], [4, 500], [5, 10]] as const) {
       chain.push({ commitments: { appended: Array.from({ length: n }, (_, i) => new Uint8Array(98).fill((h * 7 + i) & 0xff)) } });
       await follow(follower, chain, h);
       module.published();
@@ -249,10 +267,8 @@ describe("a split inside the window through the routes", () => {
     // `commitments` alone (a group record does not fit a table of 2^18 cells): a manifest of the one name.
     const names: readonly NameSpec[] = [{ name: "commitments", layout: "records", recordBytes: 98, initial: 3000, appended: [90, 110] }];
     const chain = new TestChain("split", names, 1).grow(30);
-    const dir = mkdtempSync(path.join(tmpdir(), "window-routes-split-"));
-    folders.push(dir);
     const engine = new StandInEngine({ profile: SPLIT });
-    const follower = await startFollower(chain, engine, SPLIT, { sizing: { commitments: { chunk: 1500, margin: 700 } }, window: { folder: windowFolder(dir) } });
+    const follower = await startFollower(chain, engine, SPLIT, { sizing: { commitments: { chunk: 1500, margin: 700 } }, window: {} });
     const hex = (byte: string): string => byte.repeat(32);
     const manifestNow = (): Manifest => {
       const v = follower.view("commitments");

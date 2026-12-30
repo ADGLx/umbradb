@@ -33,7 +33,6 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import type { BlockWriteHandle } from "../../db/api.js";
 import type { TransactionResult } from "../../ledger/types.js";
 import { type BlockContext, type DefinedModule, defineModule, type ModuleDeclaration } from "../../modules/declaration.js";
@@ -201,7 +200,7 @@ export interface CoreUnshieldedOptions {
 export function coreUnshielded(options: CoreUnshieldedOptions = {}): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: CORE_UNSHIELDED_ID,
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: [BLOCK_PARSED_ITEM, TX_RESULTS_ITEM, SEGMENT_RESULTS_ITEM],
     provides: [
       {

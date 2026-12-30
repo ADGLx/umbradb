@@ -11,7 +11,7 @@
  * writes them otherwise writes another format.
  *
  * The folder is the module's own, but a module removes only what it owns in it ({@link ownedEntries}): its record, the
- * window's folder, the folders of the names it writes itself and each registered submodule's folder. At a start at
+ * folders of the names it writes itself and each registered submodule's folder. At a start at
  * height c whose files begin at block f ({@link checkFolder}):
  *
  * - what it owns is emptied when its record is of another format (files a build of another format wrote, written
@@ -33,18 +33,15 @@ import type { SyncModule } from "../manifest.js";
 /** The record's file name in the module's folder. */
 export const MODULE_RECORD = "module.json";
 
-/** The folder of the follower's window (its past blocks' files) in the module's folder. */
-export const WINDOW_FOLDER = "window";
-
 /** The temporary file the record is written to, then renamed over it. */
 const RECORD_TEMPORARY = `${MODULE_RECORD}.tmp`;
 
 /**
- * What a sync module owns in its folder: its record and the record's temporary file, the window's folder, the folders
- * of the names it writes itself (`own`, the date map's), and each registered submodule's folder, named by its id.
+ * What a sync module owns in its folder: its record and the record's temporary file, the folders of the names it
+ * writes itself (`own`, the date map's), and each registered submodule's folder, named by its id.
  */
 export function ownedEntries(own: Iterable<string>, submodules: Iterable<string>): ReadonlySet<string> {
-  return new Set([MODULE_RECORD, RECORD_TEMPORARY, WINDOW_FOLDER, ...own, ...submodules]);
+  return new Set([MODULE_RECORD, RECORD_TEMPORARY, ...own, ...submodules]);
 }
 
 /** The record's format, written in it: 2 since the public files' records name their content hash (`contentHash`). */

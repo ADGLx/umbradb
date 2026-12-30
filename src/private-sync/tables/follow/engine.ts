@@ -11,10 +11,10 @@
  * For the window of past heights it relies on these too: a preparation gives the cells each run replaced, as the
  * block was served; a serve hands back the blocks it replaced (`previous`), kept until released; `answerPast` answers
  * as the table was at an earlier height from the cells written since (each once, with its value then) and, for each
- * block that changed since, the replaced block valid then; a replaced block's compiled state is stored to a file and
- * read back under a label, and an answer that took a state or opened its file finishes whatever is released or removed
- * after; an answer that read an unloaded state from its file keeps the state read loaded (`info().loaded`), until it is
- * unloaded again.
+ * block that changed since, the replaced block valid then; an answer that took a state finishes whatever is let go or
+ * released after; an answer that needs a state let go has it made again from those cells, once for the answers that need
+ * it meanwhile, and the state stays in memory after (`info().loaded`) until it is let go again. The engine makes few
+ * states at a time: an answer that must start one past that is refused (kind `past-busy`), nothing answered.
  */
 
 /** The pools a full build runs on: `main`, where answers and a block's compile run, or `build`, at a lower priority. */
@@ -72,17 +72,16 @@ export interface EngineServed {
   readonly previous: readonly EnginePastBlock[];
 }
 
-/** A block a serve replaced: its masks, and its cells and compiled state as they were served. */
+/** A block a serve replaced: its masks, and its compiled state as it was served. */
 export interface EnginePastBlock {
   /** The block's index in its table. */
   readonly block: number;
   readonly masks: Uint8Array;
-  /** Writes its compiled state to `path` under `label`, off the JavaScript thread, and keeps only that state in memory. */
-  store(path: string, label: string): Promise<unknown>;
-  /** Lets its state go from memory (it was stored); the next answer reads its file and keeps the state read loaded. */
-  unload(): boolean;
-  info(): { readonly loaded: boolean; readonly stored: boolean; readonly bytes: number };
-  /** Frees it; an answer that took its state keeps it until it ends. Its file is the caller's. */
+  /** Lets its state go from memory; the next answer that needs it makes it again. Whether it was there. */
+  letGo(): boolean;
+  /** Whether its state is in memory and its bytes, times it was made again and how long that took, and times that failed. */
+  info(): { readonly loaded: boolean; readonly bytes: number; readonly made: number; readonly madeMs: number; readonly failed: number };
+  /** Frees it; an answer that took its state, or waits for it, is finished with it. */
   release(): void;
 }
 
@@ -141,7 +140,8 @@ export interface EngineTable {
   answer(call: Uint8Array): Promise<EngineAnswers>;
   /**
    * Answers a call as the table was at an earlier height ({@link EnginePastCall}), with the blocks served when it is
-   * called; the generation is the table's then. Refused as `answer` refuses a call.
+   * called; the generation is the table's then. Refused as `answer` refuses a call, then with an error whose `kind` is
+   * `past-busy` when it must start making a state again and the engine makes as many as it does at a time.
    */
   answerPast(call: Uint8Array, past: EnginePastCall): Promise<EngineAnswers>;
   /** A served block's masks. */
@@ -164,6 +164,11 @@ export function isRefused(error: unknown): boolean {
 /** Whether an engine's error is its bound of answers in flight: nothing was answered, and the call may be made again. */
 export function isBusy(error: unknown): boolean {
   return kindOf(error) === "busy";
+}
+
+/** Whether an engine's error is its bound of states made again at a time: nothing was answered, and the call may be made again. */
+export function isPastBusy(error: unknown): boolean {
+  return kindOf(error) === "past-busy";
 }
 
 function kindOf(error: unknown): unknown {

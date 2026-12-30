@@ -12,7 +12,6 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { defineModule } from "../../modules/declaration.js";
 import type { BlockParsed } from "../core-block-parsed/core-block-parsed.js";
 import { BLOCK_PARSED_ITEM, blockParsedItemOf } from "../core-block-parsed/core-block-parsed.js";
@@ -44,7 +43,7 @@ export function identifierRowsOf(height: bigint, parsed: Pick<BlockParsed, "tran
 /** `core-tx-identifiers` (see the module comment): requires `block-parsed`, provides `tx-identifiers`, starts mid-chain. */
 export const CORE_TX_IDENTIFIERS = defineModule({
   id: CORE_TX_IDENTIFIERS_ID,
-  version: UMBRADB_VERSION,
+  version: "0.10.0",
   requires: [BLOCK_PARSED_ITEM],
   provides: [
     {

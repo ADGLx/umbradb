@@ -25,7 +25,6 @@
 import { z } from "zod";
 
 import { LEDGER_EVENTS_ITEM, LEDGER_STATE_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { loadLedgerTreeHash } from "../../ledger/tree-hash.js";
 import { type DefinedModule, defineModule, type ModuleDeclaration } from "../../modules/declaration.js";
 import type { TreeHash } from "../../private-sync/merkle/index.js";
@@ -52,7 +51,7 @@ export function modShieldedPaths(options: ModShieldedPathsOptions = {}): Defined
   const hash = options.hash ?? loadLedgerTreeHash;
   return defineModule({
     id: MOD_SHIELDED_PATHS_ID,
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: [MOD_SHIELDED_REGISTRY_ITEM, LEDGER_STATE_ITEM, LEDGER_EVENTS_ITEM],
     provides: [],
     startsMidChain: true,

@@ -1,7 +1,8 @@
 //! The CPU's answer to a call in one pass over the table (`src/cpu.rs`) gives the words of upstream's answer, one
 //! request after another (`CpuBackend::answer_each`), and the bytes of upstream's server.
 //!
-//! `one_pass_time` measures the two on this machine. Ignored by default: it wants an idle machine.
+//! `one_pass_time` measures the two on this machine, the 10M table only with `UMBRADB_IPIR_SP_LARGE=1`. Ignored by
+//! default: it wants an idle machine.
 //!
 //!   cargo test --release -p ipir-sp-core --test cpu_one_pass -- --ignored --nocapture
 
@@ -16,8 +17,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-/// Answers a call both ways, and in one pass with the two packings of a host that bit-packs the compiled matrices: a
-/// tile unpacked at a time, and upstream's. Holds that all give the same words, and counts the requests compared.
+/// Answers a call both ways, and in one pass with the two packings kept for the checks: a tile of the compiled matrix
+/// unpacked at a time, and upstream's. The host's own way reads the matrix where it is, as 32-bit words or, on a host
+/// that bit-packs it, as the packed entries. Holds that all give the same words, and counts the requests compared.
 #[derive(Default)]
 struct BothWays {
     compared: AtomicUsize,
@@ -66,7 +68,8 @@ fn one_pass_gives_the_words_of_one_request_after_another() {
         let (table, _) = Table::build(rows, served, blocks(rows, &cells), both.clone()).unwrap();
         let server = upstream(rows, &cells);
         let mut asked = 0;
-        for count in [1, 5, 32] {
+        // The packed entries are multiplied by four requests at a time, then two, then one.
+        for count in [1, 2, 5, 7, 32] {
             let call = call_of(rows, count, 100 * count as u64);
             let answers = table.respond(&call).unwrap();
             assert_eq!(answers.count, count);
@@ -151,7 +154,14 @@ fn median(mut xs: Vec<f64>) -> f64 {
 #[ignore = "a measurement: minutes, on an idle machine"]
 fn one_pass_time() {
     println!("rayon threads {}", rayon::current_num_threads());
-    for (name, rows, served) in [("1M", 4096, 6), ("10M", 14336, 17)] {
+    let large = std::env::var_os("UMBRADB_IPIR_SP_LARGE").is_some();
+    let shapes = [
+        ("small", 2048, 2),
+        ("wide", 10240, 2),
+        ("1M", 4096, 6),
+        ("10M", 14336, 17),
+    ];
+    for (name, rows, served) in shapes.into_iter().filter(|s| large || s.0 != "10M") {
         let cells = cells(rows, served * RING, 73);
         let timed = Arc::new(Timed::default());
         let (table, _) = Table::build(rows, served, blocks(rows, &cells), timed.clone()).unwrap();

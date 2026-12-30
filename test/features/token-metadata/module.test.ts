@@ -3,7 +3,7 @@ import { tokenColor } from "../../../src/features/token-metadata/color.js";
 import { earlierNamedLogs, STATEMENTS } from "../../../src/features/token-metadata/sql.js";
 import { firstUncovered, TOKEN_METADATA } from "../../../src/features/token-metadata/token-metadata.js";
 import type { ModuleDeclaration } from "../../../src/modules/declaration.js";
-import { commonRecords, EVENT_NAME } from "../../../src/features/token-metadata/codec/index.js";
+import { commonRecords, EVENT_NAME, metadataRecord } from "../../../src/features/token-metadata/codec/index.js";
 import { PROCESS_BACKENDS, type ProcessBackend } from "../../runner/process-backends.js";
 import type { ContractLog } from "../../../src/backbone/contract-logs/contract-logs.js";
 import { cursorReaches } from "../../library/library-fixtures.js";
@@ -39,6 +39,34 @@ describe.each(PROCESS_BACKENDS)("token-metadata's start on $name", (backend: Pro
       { key: "name", val_type: 1, value: hex(new TextEncoder().encode("Acme Gold")), uint: null, usable: true, at: "1000002" },
       { key: "symbol", val_type: 1, value: hex(new TextEncoder().encode("AG")), uint: null, usable: true, at: "1000002" },
     ]);
+  }, 240_000);
+
+  it("a token is last updated where its newest current field was set, and a database upgraded to migration 002 holds what a new one does", async () => {
+    const at = (d: number, records: Parameters<typeof eventData>[2]) => [0, contract(1), eventData(domain(d), 1, records)] as const;
+    const logs = new Map([
+      [2n, blockLogs(at(1, commonRecords({ name: "One", symbol: "ONE", decimals: 6 })), at(2, commonRecords({ name: "Two" })), at(3, commonRecords({ name: "Three" })))],
+      [3n, blockLogs(at(1, [metadataRecord.utf8("name", "One again")]), at(2, [metadataRecord.utf8("symbol", "TWO")]))],
+      // Token 2's newest field goes, so its name's position is its newest again; token 3 goes and is described again.
+      [4n, blockLogs(at(2, [metadataRecord.tombstone("symbol")]), at(3, [metadataRecord.tombstone("name"), metadataRecord.uint("decimals", 2)]))],
+      [7n, blockLogs(at(2, [metadataRecord.utf8("name", "Two again")]))],
+    ]);
+    const updated = (db: ProcessDatabase) =>
+      db.query("SELECT get_byte(domain_sep, 0) AS d, updated_height::int AS h, updated_tx AS tx, updated_event AS event FROM token_metadata.tokens ORDER BY updated_height DESC, updated_tx DESC, updated_event DESC");
+    const upgraded = await backend.database();
+    await runTo(upgraded, { start: 0, head: 5, logs });
+    const before = [{ d: 3, h: 4, tx: 0, event: 1 }, { d: 1, h: 3, tx: 0, event: 0 }, { d: 2, h: 2, tx: 0, event: 1 }];
+    expect(await updated(upgraded)).toEqual(before);
+    // The same database as the build before migration 002 left it.
+    await upgraded.query("ALTER TABLE token_metadata.tokens DROP COLUMN updated_height, DROP COLUMN updated_tx, DROP COLUMN updated_event");
+    await upgraded.query("DELETE FROM core_chain.migrations WHERE module = 'token-metadata' AND migration_id = '002'");
+    await runTo(upgraded, { start: 0, head: 5, logs });
+    expect(await updated(upgraded)).toEqual(before);
+    await runTo(upgraded, { start: 0, head: 8, logs });
+    const fresh = await backend.database();
+    await runTo(fresh, { start: 0, head: 8, logs });
+    expect(await updated(upgraded)).toEqual([{ d: 2, h: 7, tx: 0, event: 0 }, { d: 3, h: 4, tx: 0, event: 1 }, { d: 1, h: 3, tx: 0, event: 0 }]);
+    const rows = "SELECT * FROM token_metadata.tokens ORDER BY id, kind";
+    expect(await upgraded.query(rows)).toEqual(await fresh.query(rows));
   }, 240_000);
 
   it("a new database at S = 1,000,000 with core-contract-logs and the module from S starts (a new database at the tip)", async () => {

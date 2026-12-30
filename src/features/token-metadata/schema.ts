@@ -8,7 +8,9 @@
  * - `tokens`, mutable: one row per described token, keyed by `(id, kind)`, where `id` is the token's hash
  *   `sha256(pad(32, "midnight:derive_token") ‖ domain_sep ‖ contract_address)` (`./color.ts`): its color for kinds 1
  *   and 2, the same hash for kind 3. `symbol` is the token's current usable `symbol`, whole, or null: what symbol
- *   groups read. A row exists exactly while the token has a field; its last field's deletion deletes it (a withdrawal).
+ *   groups read. `updated_height`, `updated_tx` and `updated_event` say where the token was last updated: the position
+ *   of its newest current field, unique to it (an event describes one token), which `tokens_updated_idx` lists tokens by.
+ *   A row exists exactly while the token has a field; its last field's deletion deletes it (a withdrawal).
  * - `fields`, mutable: one row per defined field of a token (MIP "Keys": keys MIP-0018 does not define are not
  *   stored), holding only its current value, whole (names and symbols are cut when served, never when stored), and
  *   where it was set. `uint_value` is a `UInt` value as a number; `usable` is the common-field rule's answer for a

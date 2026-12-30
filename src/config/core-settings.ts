@@ -20,7 +20,9 @@
  * - `listen.admin` defaults to `0.0.0.0:8081`, also when `listen` is given without it;
  * - addresses are `host:port`: a host name, an IPv4 address or a bracketed IPv6 address, and a port from 0 to 65535;
  * - the integers are the plain data's (0 to 2^53 − 1), and `apiReadTimeoutMs` is from 1 to
- *   {@link MAX_READ_TIMEOUT_MS}, the read option's bounds;
+ *   {@link MAX_READ_TIMEOUT_MS}, the read option's bounds; so is `apiFinishTimeoutMs`, a timer's in Node.js;
+ * - `apiNextHeightWaitMs` is at most {@link MAX_NEXT_HEIGHT_WAIT_MS}, so that an answer that follows a wait still comes
+ *   within the shortest timeout of the clients of private sync (30 s);
  * - `apiRangeHeights` is at least 1 and `apiRangeBytes` at least 65,536, so a range's answer is never cut to nothing;
  * - every nested object is strict: a field it does not have is rejected, not dropped;
  * - `apiCorsOrigins` is `"*"` or a non-empty list of origins as a browser sends them in `Origin` ({@link isOrigin}),
@@ -53,6 +55,7 @@ import {
 } from "./database-parts.js";
 import { ledgerTableIssuesOf, ledgerTableOf } from "../ledger/networks.js";
 import type { ConfiguredLedgerTable } from "../ledger/version-table.js";
+import { NODE_CACHE_BYTES } from "../ledger/worker/node-cache.js";
 import { DEFAULT_RANGE_BYTES, DEFAULT_RANGE_HEIGHTS, MIN_RANGE_BYTES } from "../modules/route.js";
 import { SEMVER } from "../modules/validation.js";
 
@@ -64,6 +67,9 @@ export const HASH_HEX = /^0x[0-9a-f]{64}$/;
 
 /** The admin listener's default address. */
 export const DEFAULT_ADMIN_ADDRESS = "0.0.0.0:8081";
+
+/** The longest a request for the next height may be held (`apiNextHeightWaitMs`): 20 s. */
+export const MAX_NEXT_HEIGHT_WAIT_MS = 20_000;
 
 /** A byte value, for the `core` entry and for any module that takes bytes. */
 export const hexBytes = () =>
@@ -265,6 +271,11 @@ export const CORE_SCHEMA = z
     backupOnSignal: text().optional().meta(OPERATIONAL),
     livenessTimeoutMs: count().default(30_000).meta(OPERATIONAL),
     apiReadTimeoutMs: z.number().int().min(1).max(MAX_READ_TIMEOUT_MS).default(30_000).meta(OPERATIONAL),
+    // How long a route may take to finish its answer once its read ended (`afterRead`, `../modules/route.ts`).
+    apiFinishTimeoutMs: z.number().int().min(1).max(MAX_READ_TIMEOUT_MS).default(20_000).meta(OPERATIONAL),
+    // How long a request for exactly the next height is held until that height is served, on a route that waits for it
+    // (`../modules/middleware.ts`); 0 holds none. The time it is held is not the read's (`apiReadTimeoutMs`).
+    apiNextHeightWaitMs: z.number().int().min(0).max(MAX_NEXT_HEIGHT_WAIT_MS).default(10_000).meta(OPERATIONAL),
     // The bounds of one answer of a route that serves a range of heights: the most heights it covers, and the size in
     // bytes after which it stops (`../modules/route.ts`, `RangeBounds`). Every route handler gets both in its context.
     apiRangeHeights: z.number().int().min(1).default(DEFAULT_RANGE_HEIGHTS).meta(OPERATIONAL),
@@ -285,6 +296,9 @@ export const CORE_SCHEMA = z
       .strictObject({ keys: count().default(100_000), verify: z.boolean().default(false) })
       .prefault({})
       .meta(OPERATIONAL),
+    // The ledger worker's cache of stored nodes, at most this many bytes (0: no cache). Operational: what is stored
+    // does not depend on it.
+    ledgerNodeCacheBytes: count().default(NODE_CACHE_BYTES).meta(OPERATIONAL),
     node: z.string().regex(NODE, { error: "expected the node's WebSocket URL, ws or wss://" }).meta(SECRET),
   })
   .superRefine(genesisHashRule)
@@ -295,7 +309,7 @@ export const CORE_SCHEMA = z
 const SEMVER_TEXT = z.string().regex(SEMVER, { error: 'expected a semver version such as "1.0.0"' });
 
 /**
- * The core version (`./build.ts`'s `CoreVersion`): the UmbraDB version and, per ledger version, its release name and
+ * The core version (`./build.ts`'s `CoreVersion`): the core's own version and, per ledger version, its release name and
  * packages, each package's `sha256` a 32-byte hash as a byte value. A `core` entry's `version` must have this shape.
  */
 export const CORE_VERSION_SCHEMA = z.strictObject({

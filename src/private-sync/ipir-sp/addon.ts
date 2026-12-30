@@ -35,7 +35,7 @@ export const ADDON_PATH = fileURLToPath(new URL("../../../native/ipir-sp/node/ip
 export const BUILD_COMMAND = "npm run build:native";
 
 /** The add-on's interface version this layer speaks. */
-export const ADDON_ABI = 8;
+export const ADDON_ABI = 10;
 
 /** The most answers in flight in the process when {@link LoadOptions.maxAnswersInFlight} sets none. */
 export const DEFAULT_ANSWERS_IN_FLIGHT = 64;
@@ -215,10 +215,15 @@ export interface IpirSpPool {
   readonly waiting: number;
 }
 
-/** The add-on's two pools ({@link IpirSpPoolName}). */
+/** The add-on's two pools ({@link IpirSpPoolName}), and the calls that make the states of earlier heights again. */
 export interface IpirSpPools {
   readonly main: IpirSpPool;
   readonly build: IpirSpPool;
+  /**
+   * The most calls that make such states at a time in the process, one for each processor it is given and never more than
+   * 4, and those that do now. Each makes them on one thread of its own, at the build pool's priority.
+   */
+  readonly past: { readonly most: number; readonly taken: number };
 }
 
 /**
@@ -470,9 +475,7 @@ const EXPORTS: readonly (keyof AddonModule)[] = [
   "injectFault",
   "testUploads",
   "respondPast",
-  "storePast",
-  "loadPast",
-  "unloadPast",
+  "letGoPast",
   "releasePast",
   "pastInfo",
   "pastCount",

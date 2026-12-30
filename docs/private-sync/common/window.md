@@ -12,13 +12,16 @@ vectors are `test/private-sync/vectors/window/timeline.json`.
 - **The window grows from one height after a start.** A server that has just started holds the height it started at;
   after each height it publishes it holds one more, up to 20; then the oldest leaves at each publication. The window is
   never computed backwards: a height before the start is not served, whatever the window's length.
+- **The height after the latest is waited for.** A request for it is answered once the server serves it, or with
+  `409 height-ahead` after the server's limit, 10 seconds by default: it may take that long to answer
+  ([refusals.md](refusals.md#the-next-height)). A height further ahead is refused without a wait.
 - **A restart empties it.** After a restart the server holds one height again, the one it started at; a height of the
   window before the restart is `410 height-gone` (and before the first height is published, every request is `503
   not-ready`, refusals.md).
 
 For example, a server started at height 1,000 holds 1,000 alone; at 1,019 it holds 1,000 to 1,019; at 1,020 it holds
 1,001 to 1,020, and 1,000 is gone. At 1,045 a call at 1,026 is answered, one at 1,025 is `410 height-gone`, one at 1,046
-is `409 height-ahead`.
+is answered once 1,046 is served, and one at 1,047 is `409 height-ahead`.
 
 ## What an answer at a height of the window is
 
@@ -32,8 +35,13 @@ wallet may assume of it, is in `../ipir-sp/answer-at-a-height.md`.
 - **Answers and masks of one height go together.** A decoded answer is not authenticated: an answer decoded with the
   masks of another height gives other cells, with nothing to show it. A wallet labels its masks with the height they
   were read at and decodes an answer of a height with that height's masks only.
-- **A call that is processed while its height is in the window is answered**, even if the height leaves while the
-  answer is made: the server finishes it.
+- **An answer that started is finished**, even if the call's height leaves the window meanwhile. A call whose height
+  leaves before its answer starts is answered `410 height-gone`; so may be a call to a name of several tables, whose
+  answers may not all start at once.
+- **The server may have no room**: `503 server-busy`, at any height ([refusals.md](refusals.md)), or `503 height-busy`,
+  below.
+- **The latest height is the quickest.** A server keeps the tables of a few heights ready, the latest among them. A call
+  at another height of the window may take longer: the server may have to prepare that height's tables again.
 
 ## Files at an earlier height
 
@@ -46,7 +54,9 @@ reads, which the tables answer as they were then, and on `410 file-changed` read
 
 ## When a rebuild or a split falls inside the window
 
-A table rebuilt with room for more records, or a name split into more tables, changes the call between two heights:
+A table rebuilt with room for more records, or a name split into more tables, changes the call between two heights. The
+height it happens at follows from the records and the server's `chunks` setting alone
+([table-layout.md](table-layout.md)): two servers with the same setting change at the same one.
 
 - **Each height's call is that height's.** Before the switch a name may be one table of 32 requests, after it two of
   16 each, or a table of other rows. The heights before the switch keep their layout for as long as they are in the
@@ -58,7 +68,7 @@ A table rebuilt with room for more records, or a name split into more tables, ch
 
 ## When a name stops being served inside the window
 
-A name whose table the server stops serving (its records no longer fit the tables a call can reach) is left out of
+A name whose table the server stops serving (its records need more tables than a call can reach) is left out of
 the manifests from that height on. Its query and masks routes answer `404 not-found` at every height from then, the
 heights of the window before it included, whose manifests still list its table: a wallet treats the name as absent
 and reads the latest manifest.
@@ -75,6 +85,14 @@ the latest height, or a few heights back, and rarely meets it.
   `latest`, so its calls at `latest` read them, each record as it is at `latest`.
 - **Its position is what it scanned, not `latest`.** The entries added after those it scanned are not scanned yet:
   they wait for its next sync, which starts from them.
+
+## What a wallet does on `height-busy`
+
+`503 height-busy`, with the latest height and its manifest's route in the body ([refusals.md](refusals.md)): the server
+prepares as many older heights again as it does at a time, and the call needs another. Nothing was answered. The wallet
+does as when its height has left: it reads the manifest at `manifest` and sends its call at `latest`, which needs no
+such preparation. A wallet that must read at that height sends the same call again after the `Retry-After` of the `503`.
+The masks route never answers it.
 
 ## Test vectors
 

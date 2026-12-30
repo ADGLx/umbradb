@@ -1,28 +1,35 @@
 //! Answers at earlier heights: a table followed through several heights (records appended inside a block, across a
 //! block's edge, into a new block, cells changed in place, then changed again) answers every earlier height with the
 //! bytes a table built whole at that height gives, and with the bytes patch 0005's `respond_earlier` gives on
-//! upstream's server over the current cells with the same changes and states; the replaced blocks' states are used
-//! whole, stored and kept, and read from their files; a state read from its file stays loaded for the next answers;
-//! and a table on each answer backend, the GPU's among them, answers its earlier heights on the CPU, as a whole build.
+//! upstream's server over the current cells with the same changes and states; a replaced block's state let go is made
+//! again, byte for byte, by the first answer that needs it, stays for the next ones, and is never used when its masks are
+//! not those the block was served with; and a table on each answer backend, the GPU's among them, answers its earlier
+//! heights on the CPU, as a whole build. How many calls make states at a time is tested in `past_places.rs`.
+//!
+//! `past_time` measures a call at an earlier height beside the same call at the latest one, the 10M table only with
+//! `UMBRADB_IPIR_SP_LARGE=1`. Ignored by default: it wants an idle machine.
+//!
+//!   cargo test --release -p ipir-sp-core --test past -- --ignored --nocapture
 
 mod common;
 
 use common::*;
-use ipir_sp::native::NativeCellChange;
-use ipir_sp_client::profile::RING;
-use ipir_sp_core::{CellBefore, ErrorKind, PastBlock, PastCall, Run, Table, CPU};
+use ipir_sp::native::{packing_state_to_bytes, NativeCellChange};
+use ipir_sp_client::{profile::RING, TableSetup};
+use ipir_sp_core::{
+    set_past_places, CellBefore, ErrorKind, PastBlock, PastCall, Run, Snapshot, Table, CPU,
+};
+use reinspiring::native::NativePreprocessed;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::sync::Arc;
 
 const ROWS: usize = 2048;
 const CAPACITY: usize = 3;
 
-/// A folder of this test process's own, emptied first.
-fn folder(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("ipir-sp-core-past-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+/// A block's state written as patch 0005 stores it, to compare two of them.
+fn stored(pre: &NativePreprocessed) -> Vec<u8> {
+    let setup = TableSetup::new(ROWS, RING).unwrap().into_native();
+    packing_state_to_bytes(&setup, pre, b"test/stored").unwrap()
 }
 
 /// A run's cells, from `salt`.
@@ -36,7 +43,7 @@ struct Height {
     cells: Vec<u16>,
     served: usize,
     written: Vec<CellBefore>,
-    replaced: Vec<(usize, PastBlock)>,
+    replaced: Vec<(usize, Arc<PastBlock>)>,
 }
 
 /// The table, followed one height at a time from writes given as (row, table column, cells).
@@ -52,6 +59,8 @@ impl Followed {
 
     /// As [`Followed::start`], the table placed on the backend named (which must take it), or built on the CPU.
     fn start_on(backend: Option<&str>) -> Self {
+        // The tests of this process run side by side: none is refused for the states another makes.
+        set_past_places(usize::MAX);
         // Block 0 holds cells in its first 1,000 columns; the rest of the table is zeros.
         let mut cells = vec![0u16; ROWS * CAPACITY * RING];
         for col in 0..1000 {
@@ -127,7 +136,10 @@ impl Followed {
         let replaced = served
             .previous
             .into_iter()
-            .map(|block| (block.index(), self.table.keep_past(block).unwrap()))
+            .map(|block| {
+                let past = self.table.keep_past(block).unwrap();
+                (past.index(), Arc::new(past))
+            })
             .collect();
         self.heights.push(Height {
             cells,
@@ -137,32 +149,39 @@ impl Followed {
         });
     }
 
-    /// The call answering height `g` now: the blocks served then, the replaced block valid then for each block that
-    /// changed since, and every cell written since, once, with its value then (the earliest kept after `g`).
-    fn past_call(&self, g: usize) -> PastCall {
+    /// What answers height `g` now: the blocks served then, the replaced block valid then for each block that changed
+    /// since, and every cell written since, once, with its value then (the earliest kept after `g`).
+    fn past_parts(&self, g: usize) -> (usize, Vec<Arc<PastBlock>>, Vec<CellBefore>) {
         let blocks = self.heights[g].served;
-        let mut states = Vec::new();
-        let mut taken = Vec::new();
+        let mut states: BTreeMap<usize, Arc<PastBlock>> = BTreeMap::new();
         let mut changes: BTreeMap<(u32, u32), u16> = BTreeMap::new();
-        for h in g + 1..self.heights.len() {
-            for (index, past) in &self.heights[h].replaced {
-                if *index < blocks && !taken.contains(index) {
-                    taken.push(*index);
-                    states.push(past.take().unwrap());
-                }
+        for height in &self.heights[g + 1..] {
+            for (index, past) in height.replaced.iter().filter(|(index, _)| *index < blocks) {
+                states.entry(*index).or_insert_with(|| past.clone());
             }
-            for c in &self.heights[h].written {
+            for c in &height.written {
                 changes.entry((c.row, c.col)).or_insert(c.before);
             }
         }
-        PastCall {
-            blocks,
-            states,
-            changes: changes
-                .into_iter()
-                .map(|((row, col), before)| CellBefore { row, col, before })
-                .collect(),
-        }
+        let changes = changes
+            .into_iter()
+            .map(|((row, col), before)| CellBefore { row, col, before })
+            .collect();
+        (blocks, states.into_values().collect(), changes)
+    }
+
+    /// [`Followed::past_parts`], taken by the table.
+    fn past_call(&self, snapshot: &Snapshot, g: usize) -> PastCall {
+        let (blocks, states, changes) = self.past_parts(g);
+        self.table
+            .take_past(snapshot.clone(), blocks, &states, changes)
+    }
+
+    /// The answers a table built whole at height `g` gives `call`, and its blocks' masks.
+    fn whole(&self, g: usize, call: &[u8]) -> (Vec<u8>, Vec<Vec<u8>>) {
+        let cells = blocks(ROWS, self.served_cells(g));
+        let (table, masks) = Table::build(ROWS, self.heights[g].served, cells, cpu()).unwrap();
+        (table.respond(call).unwrap().bytes, masks)
     }
 
     /// The cells of height `g`'s served blocks.
@@ -196,19 +215,13 @@ fn every_earlier_height_is_answered_as_a_whole_build_and_as_upstream() {
         (100, 52, run_cells(2, 9)),
     ]);
 
-    let dir = folder("answers");
-    // Some replaced blocks stored and kept, some stored and unloaded (read from their files), the rest whole.
+    // Two of three replaced blocks let go: the first answer that needs one makes it again.
+    let mut let_go = Vec::new();
     for (h, height) in t.heights.iter().enumerate() {
         for (i, (index, past)) in height.replaced.iter().enumerate() {
-            if (h + i) % 3 == 0 {
-                continue;
-            }
-            let path = dir.join(format!("{h}-{index}.past"));
-            past.store(&path, format!("test/{h}/{index}").as_bytes())
-                .unwrap();
-            assert!(past.info().loaded && past.info().stored && !past.info().whole);
-            if (h + i) % 3 == 2 {
-                assert!(past.unload().unwrap());
+            if (h + i) % 3 != 0 {
+                let_go.push((past.clone(), stored(&past.state().unwrap())));
+                assert!(past.let_go(), "height {h}, block {index}");
                 assert!(!past.info().loaded && past.info().bytes == 0);
             }
         }
@@ -219,17 +232,10 @@ fn every_earlier_height_is_answered_as_a_whole_build_and_as_upstream() {
     let snapshot = t.table.snapshot();
     for g in 0..latest {
         let call = two_requests(g as u64);
-        let (whole, masks) = Table::build(
-            ROWS,
-            t.heights[g].served,
-            blocks(ROWS, t.served_cells(g)),
-            cpu(),
-        )
-        .unwrap();
-        let expected = whole.respond(&call).unwrap().bytes;
-        let past = t.past_call(g);
-        let changes: Vec<NativeCellChange> = past
-            .changes
+        let (expected, masks) = t.whole(g, &call);
+        let changes: Vec<NativeCellChange> = t
+            .past_parts(g)
+            .2
             .iter()
             .map(|c| NativeCellChange {
                 row: c.row,
@@ -237,7 +243,8 @@ fn every_earlier_height_is_answered_as_a_whole_build_and_as_upstream() {
                 before: c.before,
             })
             .collect();
-        let answered = t.table.respond_past(&snapshot, &call, past).unwrap();
+        let past = t.past_call(&snapshot, g);
+        let answered = t.table.respond_past(&call, past).unwrap();
         assert_eq!(
             answered.bytes, expected,
             "height {g}: the answers of a whole build"
@@ -267,7 +274,70 @@ fn every_earlier_height_is_answered_as_a_whole_build_and_as_upstream() {
         };
         decode_two(t.served_cells(g), &published, &answered.bytes, g as u64);
     }
-    std::fs::remove_dir_all(dir).unwrap();
+    // Each state made again is the one its block was served with, made once however many heights it answers.
+    assert!(let_go.len() > 3);
+    for (past, before) in let_go {
+        let info = past.info();
+        assert!(info.made == 1 && info.loaded && info.bytes > 0, "{info:?}");
+        assert!(
+            stored(&past.state().unwrap()) == before,
+            "the state made again"
+        );
+    }
+}
+
+/// Every request of a call goes through one pass over the table: calls of every grouping of the packed kernel (four
+/// requests at a time, then two, then one) and the longest call give, at each earlier height, the bytes patch 0005's
+/// `respond_earlier` gives one request after another, whether the replaced blocks' states are in memory or made again.
+#[test]
+fn a_call_of_any_size_at_an_earlier_height_is_answered_as_its_requests_one_after_another() {
+    let mut t = Followed::start();
+    t.height(&[(3, 1000, run_cells(49, 1))]);
+    // Block 1 is added, and block 0 changes in place in a row one of the requests asks for.
+    t.height(&[(7, RING, run_cells(49, 2)), (980, 50, run_cells(4, 3))]);
+    t.height(&[(980, 52, run_cells(4, 4)), (9, RING + 49, run_cells(49, 5))]);
+    let latest = t.heights.len() - 1;
+    let now = upstream(ROWS, t.served_cells(latest));
+    let snapshot = t.table.snapshot();
+    for g in 0..latest {
+        let then = upstream(ROWS, t.served_cells(g));
+        let served = t.heights[g].served;
+        let states: Vec<_> = (0..served)
+            .map(|block| Some(then.packing_state(block).unwrap()))
+            .collect();
+        for (count, let_go) in [1usize, 2, 5, 7, 32]
+            .into_iter()
+            .flat_map(|count| [(count, false), (count, true)])
+        {
+            let replaced = (t.heights.iter()).flat_map(|height| &height.replaced);
+            if let_go {
+                for (_, past) in replaced {
+                    past.let_go();
+                }
+            }
+            let call: Vec<u8> = (0..count)
+                .flat_map(|i| request(ROWS, (i * 977 + 3) % ROWS, (100 * count + i) as u64))
+                .collect();
+            let past = t.past_call(&snapshot, g);
+            let changes: Vec<NativeCellChange> = (t.past_parts(g).2.iter())
+                .map(|c| NativeCellChange {
+                    row: c.row,
+                    col: c.col,
+                    before: c.before,
+                })
+                .collect();
+            let answered = t.table.respond_past(&call, past).unwrap();
+            let theirs: Vec<u8> = call
+                .chunks_exact(call.len() / count)
+                .flat_map(|r| now.respond_earlier(r, &changes, &states).unwrap().0)
+                .collect();
+            assert_eq!(answered.count, count);
+            assert!(
+                answered.bytes == theirs,
+                "height {g}, a call of {count}, let go {let_go}: patch 0005's answers"
+            );
+        }
+    }
 }
 
 /// Checks the answers to `two_requests(n)` decode to rows 3 and 7 of `cells`.
@@ -295,229 +365,173 @@ fn a_changed_block_without_its_state_is_refused_and_a_cell_left_out_differs() {
     t.height(&[(3, 1010, run_cells(4, 2))]);
     let snapshot = t.table.snapshot();
     let call = two_requests(9);
-    let (whole, _) = Table::build(ROWS, 1, blocks(ROWS, t.served_cells(0)), cpu()).unwrap();
-    let expected = whole.respond(&call).unwrap().bytes;
+    let (expected, _) = t.whole(0, &call);
+    let (blocks, states, changes) = t.past_parts(0);
+    let take = |blocks: usize, states: &[Arc<PastBlock>], changes: &[CellBefore]| {
+        t.table
+            .take_past(snapshot.clone(), blocks, states, changes.to_vec())
+    };
+    let refused = |taken: PastCall, with: &str| {
+        let error = t.table.start_past(&call, taken).err().unwrap();
+        assert_eq!(error.kind(), ErrorKind::Invalid);
+        assert!(error.message().contains(with), "{error}");
+    };
 
     // Block 0 changed since height 0: its state now is refused for it.
-    let mut past = t.past_call(0);
-    past.states.clear();
-    let error = t.table.respond_past(&snapshot, &call, past).err().unwrap();
-    assert_eq!(error.kind(), ErrorKind::Invalid);
-    assert!(
-        error.message().contains("column block 0 changed since"),
-        "{error}"
-    );
+    refused(take(blocks, &[], &changes), "column block 0 changed since");
+    // A cell named twice, a block given twice, a block count out of range: refused.
+    let twice = [&changes[..], &changes[..1]].concat();
+    refused(take(blocks, &states, &twice), "named twice");
+    let both = [states[0].clone(), states[0].clone()];
+    refused(take(blocks, &both, &changes), "two states");
+    refused(take(2, &states, &changes), "answers 1 to 1 column blocks");
+    refused(take(0, &states, &changes), "answers 1 to 1 column blocks");
+    // Another table's block, or its served blocks: refused.
+    let mut other = Followed::start();
+    other.height(&[(3, 1000, run_cells(49, 1))]);
+    let theirs = [other.heights[1].replaced[0].1.clone()];
+    refused(take(blocks, &theirs, &changes), "another table's");
+    let snapshot_of_other = other.table.snapshot();
+    let taken = t
+        .table
+        .take_past(snapshot_of_other, blocks, &states, changes.clone());
+    refused(taken, "another table's");
 
     // One cell left out of the take-back gives other bytes.
-    let mut past = t.past_call(0);
-    past.changes.remove(7);
-    assert_ne!(
-        t.table.respond_past(&snapshot, &call, past).unwrap().bytes,
-        expected
-    );
+    let mut short = changes.clone();
+    short.remove(7);
+    let past = take(blocks, &states, &short);
+    assert_ne!(t.table.respond_past(&call, past).unwrap().bytes, expected);
 
-    // A cell named twice, a state for a block not answered, a block count out of range: refused.
-    let mut past = t.past_call(0);
-    let again = past.changes[0];
-    past.changes.push(again);
-    let error = t.table.respond_past(&snapshot, &call, past).err().unwrap();
-    assert!(error.message().contains("named twice"), "{error}");
-    let mut past = t.past_call(0);
-    past.blocks = 2;
-    assert_eq!(
-        t.table
-            .respond_past(&snapshot, &call, past)
-            .err()
-            .unwrap()
-            .kind(),
-        ErrorKind::Invalid
-    );
-    // A call the scheme refuses is refused as the current answer refuses it.
+    // A call the scheme refuses is refused as the current answer refuses it, and starts nothing.
     let mut bad = call.clone();
     bad[5] ^= 1;
-    assert_eq!(
-        t.table
-            .respond_past(&snapshot, &bad, t.past_call(0))
-            .err()
-            .unwrap()
-            .kind(),
-        ErrorKind::Refused
-    );
-    assert_eq!(
-        t.table
-            .respond_past(&snapshot, &call, t.past_call(0))
-            .unwrap()
-            .bytes,
-        expected
-    );
-}
-
-#[test]
-fn a_stored_state_is_refused_for_another_block_and_a_removed_file_fails_the_answer() {
-    let mut t = Followed::start();
-    t.height(&[(3, 1000, run_cells(49, 1))]);
-    let dir = folder("files");
-    let (_, past) = &t.heights[1].replaced[0];
-    assert!(past.info().whole);
-    let path = dir.join("block.past");
-    let written = past.store(&path, b"commitments/0/0/0-0").unwrap();
-    assert_eq!(written, std::fs::metadata(&path).unwrap().len() as usize);
-    assert!(past.info().bytes > 0 && !past.info().whole);
-
-    // Another label, another row count, a file cut short: refused.
-    let wrong_label = past.load(&path, b"commitments/0/0/1-1").err().unwrap();
-    assert_eq!(wrong_label.kind(), ErrorKind::Invalid);
-    assert!(
-        wrong_label.message().contains("another label"),
-        "{wrong_label}"
-    );
-    let (other, _) = Table::build(4096, 1, vec![cells(4096, RING, 3)], cpu()).unwrap();
-    let prepared = other
-        .prepare_block(
-            0,
-            None,
-            &[Run {
-                row: 0,
-                col: 0,
-                cells: &[1],
-            }],
-        )
+    states[0].let_go();
+    let error = t
+        .table
+        .respond_past(&bad, take(blocks, &states, &changes))
+        .err()
         .unwrap();
-    let replaced = other.serve(&[prepared.id]).unwrap().previous.remove(0);
-    let foreign = other.keep_past(replaced).unwrap();
-    let wrong_rows = foreign.load(&path, b"commitments/0/0/0-0").err().unwrap();
-    assert_eq!(wrong_rows.kind(), ErrorKind::Invalid, "{wrong_rows}");
-    let short = dir.join("short.past");
-    let bytes = std::fs::read(&path).unwrap();
-    std::fs::write(&short, &bytes[..bytes.len() - 1]).unwrap();
-    assert_eq!(
-        past.load(&short, b"commitments/0/0/0-0")
-            .err()
-            .unwrap()
-            .kind(),
-        ErrorKind::Invalid
-    );
-    assert!(past.load(&path, b"commitments/0/0/0-0").is_ok());
-
-    // A block never stored cannot be unloaded; a stored one unloads and answers from its file.
-    assert_eq!(foreign.unload().err().unwrap().kind(), ErrorKind::Invalid);
-    assert!(past.unload().unwrap());
-    let snapshot = t.table.snapshot();
-    let call = two_requests(4);
-    let (whole, _) = Table::build(ROWS, 1, blocks(ROWS, t.served_cells(0)), cpu()).unwrap();
-    let expected = whole.respond(&call).unwrap().bytes;
-    // Taken (the file opened), then removed: the answer still reads it, and keeps the state it read.
-    let taken = t.past_call(0);
-    std::fs::remove_file(&path).unwrap();
-    assert_eq!(
-        t.table.respond_past(&snapshot, &call, taken).unwrap().bytes,
-        expected
-    );
-    assert!(past.info().loaded);
-    // Unloaded, and removed before it is taken: the call fails as the server's failure.
-    assert!(past.unload().unwrap());
-    let error = past.take().err().unwrap();
-    assert_eq!(error.kind(), ErrorKind::Failed);
-    // A file cut short after it was opened fails the answer, never other bytes.
-    past.load(&short, b"x").err().unwrap();
-    std::fs::write(&path, &bytes).unwrap();
-    past.load(&path, b"commitments/0/0/0-0").unwrap();
-    assert!(past.unload().unwrap());
-    let taken = t.past_call(0);
-    std::fs::write(&path, &bytes[..1000]).unwrap();
-    let error = t.table.respond_past(&snapshot, &call, taken).err().unwrap();
-    assert_eq!(error.kind(), ErrorKind::Failed, "{error}");
-    // A state not read keeps nothing in memory.
-    assert!(!past.info().loaded && past.info().bytes == 0);
-    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(error.kind(), ErrorKind::Refused);
+    let info = states[0].info();
+    assert!(!info.loaded && !info.making && info.made == 0, "{info:?}");
+    let past = take(blocks, &states, &changes);
+    assert_eq!(t.table.respond_past(&call, past).unwrap().bytes, expected);
 }
 
 #[test]
-fn a_state_read_from_its_file_stays_loaded_and_the_next_answers_read_no_file() {
+fn a_state_made_again_stays_for_the_next_answers_until_it_is_let_go() {
     let mut t = Followed::start();
     t.height(&[(3, 1000, run_cells(49, 1))]);
     t.height(&[(3, 1010, run_cells(4, 2))]);
-    let dir = folder("reads");
-    let label = b"commitments/0/0/0-0";
-    for (h, path) in [(1, dir.join("1.past")), (2, dir.join("2.past"))] {
-        let (_, past) = &t.heights[h].replaced[0];
-        past.store(&path, label).unwrap();
-        assert!(past.unload().unwrap());
-        let info = past.info();
-        assert!(
-            !info.loaded && info.bytes == 0 && info.reads == 0,
-            "{info:?}"
-        );
-    }
     let snapshot = t.table.snapshot();
     let call = two_requests(6);
-    let (whole, _) = Table::build(ROWS, 1, blocks(ROWS, t.served_cells(0)), cpu()).unwrap();
-    let expected = whole.respond(&call).unwrap().bytes;
+    let (expected, _) = t.whole(0, &call);
     let answer = |t: &Followed| {
-        t.table
-            .respond_past(&snapshot, &call, t.past_call(0))
-            .unwrap()
-            .bytes
+        let past = t.past_call(&snapshot, 0);
+        t.table.respond_past(&call, past).unwrap().bytes
     };
-    let past = &t.heights[1].replaced[0].1;
+    let past = t.heights[1].replaced[0].1.clone();
+    let later = t.heights[2].replaced[0].1.clone();
+    assert!(past.let_go() && later.let_go());
+    assert!(!past.let_go(), "nothing left to let go");
 
-    // The first answer reads the file once and keeps the state it read; the next ones read no file.
-    assert_eq!(answer(&t), expected);
-    let info = past.info();
-    assert!(
-        info.loaded && info.stored && !info.whole && info.bytes > 0,
-        "{info:?}"
-    );
-    assert_eq!(info.reads, 1);
     for _ in 0..3 {
         assert_eq!(answer(&t), expected);
     }
-    assert_eq!(
-        past.info().reads,
-        1,
-        "the answers after the first read no file"
+    let info = past.info();
+    assert!(
+        info.loaded && !info.making && info.bytes > 0 && info.made == 1 && !info.made_in.is_zero(),
+        "{info:?}"
     );
-    // The state of another block is not taken: the block of height 2 was never answered.
-    assert_eq!(t.heights[2].replaced[0].1.info().reads, 0);
+    // The state of another height is not made.
+    assert_eq!(later.info().made, 0);
 
-    // Unloaded again: the next answer reads the file again, once.
-    assert!(past.unload().unwrap());
+    // Let go again: made again, once.
+    assert!(past.let_go());
     assert_eq!(answer(&t), expected);
     assert_eq!(answer(&t), expected);
-    assert_eq!(past.info().reads, 2);
+    assert_eq!(past.info().made, 2);
 
-    // Two answers that opened the file before either read it: both read it, and one state stays.
-    assert!(past.unload().unwrap());
-    let (first, second) = (t.past_call(0), t.past_call(0));
-    assert_eq!(
-        t.table.respond_past(&snapshot, &call, first).unwrap().bytes,
-        expected
-    );
-    assert_eq!(
-        t.table
-            .respond_past(&snapshot, &call, second)
-            .unwrap()
-            .bytes,
-        expected
-    );
-    assert_eq!(past.info().reads, 4);
-    assert!(past.info().loaded);
+    // Taken while in memory, then let go: the answer uses it, and makes nothing.
+    let taken = t.past_call(&snapshot, 0);
+    assert!(past.let_go());
+    assert_eq!(t.table.respond_past(&call, taken).unwrap().bytes, expected);
+    assert!(past.info().made == 2 && !past.info().loaded);
 
-    // A block let go after an answer opened its file: the answer reads it and keeps nothing.
-    assert!(past.unload().unwrap());
-    let taken = t.past_call(0);
-    let (_, let_go) = t.heights[1].replaced.remove(0);
-    drop(let_go);
-    assert_eq!(
-        t.table.respond_past(&snapshot, &call, taken).unwrap().bytes,
-        expected
-    );
-    std::fs::remove_dir_all(dir).unwrap();
+    // The block released after the call was taken: the answer is made.
+    let taken = t.past_call(&snapshot, 0);
+    t.heights[1].replaced.clear();
+    drop(past);
+    assert_eq!(t.table.respond_past(&call, taken).unwrap().bytes, expected);
+}
+
+#[test]
+fn a_state_made_with_other_masks_fails_the_answer_and_is_not_kept() {
+    let mut t = Followed::start();
+    t.height(&[(3, 1000, run_cells(49, 1))]);
+    let snapshot = t.table.snapshot();
+    let call = two_requests(5);
+    let past = t.heights[1].replaced[0].1.clone();
+    assert!(past.let_go());
+    // The cells of the height are not those the block was served with: one is left out of the take-back.
+    let (blocks, states, changes) = t.past_parts(0);
+    let taken = t
+        .table
+        .take_past(snapshot.clone(), blocks, &states, changes[1..].to_vec());
+    let error = t.table.respond_past(&call, taken).err().unwrap();
+    assert_eq!(error.kind(), ErrorKind::Failed);
+    assert!(error.message().contains("other masks"), "{error}");
+    let info = past.info();
+    assert!(!info.loaded && !info.making && info.made == 0, "{info:?}");
+    // The next answer starts again.
+    let taken = t.past_call(&snapshot, 0);
+    let (expected, _) = t.whole(0, &call);
+    assert_eq!(t.table.respond_past(&call, taken).unwrap().bytes, expected);
+}
+
+/// A replaced block holds no cells, and the state made again changes nothing the table follows the chain with: its kept
+/// hints, their counts and its prepared blocks.
+#[test]
+fn making_a_state_leaves_the_hints_and_the_prepared_blocks_as_they_were() {
+    let mut t = Followed::start();
+    t.height(&[(3, 1000, run_cells(49, 1))]);
+    t.height(&[(3, 1010, run_cells(4, 2))]);
+    let cells = t.table.snapshot().blocks()[0].clone();
+    let runs = [Run {
+        row: 9,
+        col: 5,
+        cells: &[1, 2],
+    }];
+    let prepared = t.table.prepare_block(0, None, &runs).unwrap();
+    let hints = || {
+        let info = t.table.hints_info();
+        format!("{info:?} {}", sha256_words(&t.table.kept_hints(0).unwrap()))
+    };
+    let before = hints();
+    let snapshot = t.table.snapshot();
+    let call = two_requests(3);
+    for g in [0, 1] {
+        t.heights[g + 1].replaced[0].1.let_go();
+        let past = t.past_call(&snapshot, g);
+        let (expected, _) = t.whole(g, &call);
+        assert_eq!(t.table.respond_past(&call, past).unwrap().bytes, expected);
+    }
+    assert_eq!(hints(), before);
+    // The prepared block is still there, and is the one a table that made no state would serve.
+    assert!(Arc::ptr_eq(&t.table.snapshot().blocks()[0], &cells));
+    assert_eq!(t.table.serve(&[prepared.id]).unwrap().served, 1);
+}
+
+fn sha256_words(columns: &[Vec<u64>]) -> String {
+    let words = columns.iter().flatten();
+    let bytes: Vec<u8> = words.flat_map(|word| word.to_le_bytes()).collect();
+    sha256_hex(&bytes)
 }
 
 /// On each answer backend that passed the probe of the tests' process (the GPU among them where it did, required with
 /// `UMBRADB_IPIR_SP_GPU_REQUIRED=1`), a table followed through the heights answers every earlier height on the CPU with
-/// the bytes of a table built whole at that height, some states read from their files, with no device time and no
+/// the bytes of a table built whole at that height, some states made again, with no device time and no
 /// change of placement; the table stays on its backend, which answers the latest height with the CPU's bytes.
 #[test]
 fn a_table_on_each_backend_answers_every_earlier_height_on_the_cpu() {
@@ -530,15 +544,11 @@ fn a_table_on_each_backend_answers_every_earlier_height_on_the_cpu() {
             (9, 2 * RING + 10, run_cells(49, 8)),
             (100, 52, run_cells(2, 9)),
         ]);
-        let dir = folder(&format!("backend-{name}"));
-        // Every other replaced block stored and unloaded: its state is read from its file.
+        // Every other replaced block's state let go: the answers make it again.
         for (h, height) in t.heights.iter().enumerate() {
-            for (i, (index, past)) in height.replaced.iter().enumerate() {
+            for (i, (_, past)) in height.replaced.iter().enumerate() {
                 if (h + i) % 2 == 0 {
-                    let path = dir.join(format!("{h}-{index}.past"));
-                    past.store(&path, format!("test/{h}/{index}").as_bytes())
-                        .unwrap();
-                    assert!(past.unload().unwrap());
+                    assert!(past.let_go());
                 }
             }
         }
@@ -546,20 +556,11 @@ fn a_table_on_each_backend_answers_every_earlier_height_on_the_cpu() {
         let snapshot = t.table.snapshot();
         for g in 0..latest {
             let call = two_requests(g as u64);
-            let (whole, _) = Table::build(
-                ROWS,
-                t.heights[g].served,
-                blocks(ROWS, t.served_cells(g)),
-                cpu(),
-            )
-            .unwrap();
-            let answered = t
-                .table
-                .respond_past(&snapshot, &call, t.past_call(g))
-                .unwrap();
+            let past = t.past_call(&snapshot, g);
+            let answered = t.table.respond_past(&call, past).unwrap();
             assert_eq!(
                 answered.bytes,
-                whole.respond(&call).unwrap().bytes,
+                t.whole(g, &call).0,
                 "{name}, height {g}: the answers of a whole build"
             );
             assert_eq!(
@@ -584,15 +585,7 @@ fn a_table_on_each_backend_answers_every_earlier_height_on_the_cpu() {
         );
         assert!(now.warnings.is_empty(), "{:?}", now.warnings);
         assert_eq!(now.bytes, cpu_answers(&t.table, &call));
-        let (whole, _) = Table::build(
-            ROWS,
-            t.heights[latest].served,
-            blocks(ROWS, t.served_cells(latest)),
-            cpu(),
-        )
-        .unwrap();
-        assert_eq!(now.bytes, whole.respond(&call).unwrap().bytes);
-        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(now.bytes, t.whole(latest, &call).0);
     }
 }
 
@@ -628,4 +621,79 @@ fn overlapping_runs_both_give_the_cells_as_served() {
             vec![at(102), at(103)]
         ]
     );
+}
+
+/// Times calls at an earlier height, one block of the table changed since (a 49-cell record appended), beside the same
+/// calls at the latest height, in turns.
+#[test]
+#[ignore = "a measurement: about a minute, on an idle machine"]
+fn past_time() {
+    println!("rayon threads {}", rayon::current_num_threads());
+    let large = std::env::var_os("UMBRADB_IPIR_SP_LARGE").is_some();
+    let shapes = [
+        ("small", 2048, 2),
+        ("wide", 10240, 2),
+        ("1M", 4096, 6),
+        ("10M", 14336, 17),
+    ];
+    for (name, rows, served) in shapes.into_iter().filter(|s| large || s.0 != "10M") {
+        let (table, _) = Table::build(
+            rows,
+            served,
+            blocks(rows, &cells(rows, served * RING, 73)),
+            cpu(),
+        )
+        .unwrap();
+        let block = served - 1;
+        let run = run_cells(49, 1);
+        let col = block * RING + 100;
+        let prepared = table
+            .prepare_block(
+                block,
+                None,
+                &[Run {
+                    row: 3,
+                    col,
+                    cells: &run,
+                }],
+            )
+            .unwrap();
+        let changes: Vec<CellBefore> = (prepared.replaced[0].iter().enumerate())
+            .map(|(i, &before)| CellBefore {
+                row: 3,
+                col: (col + i) as u32,
+                before,
+            })
+            .collect();
+        let replaced = table.serve(&[prepared.id]).unwrap().previous.remove(0);
+        let past = [Arc::new(table.keep_past(replaced).unwrap())];
+        let snapshot = table.snapshot();
+        for count in [1, 2, 4, 8, 32] {
+            let call: Vec<u8> = (0..count)
+                .flat_map(|i| request(rows, (i * 977 + 3) % rows, 9 + i as u64))
+                .collect();
+            let (mut earlier, mut latest) = (Vec::new(), Vec::new());
+            for round in 0..8 {
+                let given = table.take_past(snapshot.clone(), served, &past, changes.clone());
+                let t = std::time::Instant::now();
+                table.respond_past(&call, given).unwrap();
+                let a = t.elapsed().as_secs_f64() * 1e3;
+                let t = std::time::Instant::now();
+                table.respond_at(&snapshot, &call).unwrap();
+                let b = t.elapsed().as_secs_f64() * 1e3;
+                if round > 0 {
+                    earlier.push(a);
+                    latest.push(b);
+                }
+            }
+            earlier.sort_by(f64::total_cmp);
+            latest.sort_by(f64::total_cmp);
+            println!(
+                "{name} ({rows} × {}), call of {count}: earlier height {:.2} ms, latest {:.2} ms",
+                served * RING,
+                earlier[earlier.len() / 2],
+                latest[latest.len() / 2]
+            );
+        }
+    }
 }

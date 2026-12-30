@@ -93,6 +93,11 @@ export interface FixtureData extends RefusalData {
    * nodes, so that no node it flushes hangs below the one left out.
    */
   readonly withhold?: { readonly at: string; readonly key: string; readonly reached?: boolean };
+  /**
+   * The extended DAG only: the package keeps every node through the engine's reset (an `evict` with no live state), as
+   * a package does for a node a live object still holds.
+   */
+  readonly keepsThroughReset?: boolean;
   /** The extended DAG only: the flush after this height (decimal text) also persists {@link UNKNOWN_KEY}. */
   readonly persistUnknown?: string;
   /**
@@ -132,7 +137,7 @@ const evicted: string[] = [];
 /** The ledger worker's loader: the fake adapter (see the module comment). */
 export async function loadLedger(ledger: LedgerName, _options: LedgerPackageOptions, data?: FixtureData | null): Promise<LedgerPackage> {
   if (data?.dag === "extended" || data?.dag === "one-form") return extendedPackage(ledger, data);
-  for (const field of ["keeping", "withhold", "persistUnknown", "persist"] as const) {
+  for (const field of ["keeping", "keepsThroughReset", "withhold", "persistUnknown", "persist"] as const) {
     if (data?.[field] !== undefined) throw new Error(`the sweep test package's ${field} applies to the extended DAG only (dag: "extended")`);
   }
   const counters = data?.counters === undefined ? new Int32Array(Object.keys(COUNTERS).length) : new Int32Array(data.counters);
@@ -196,6 +201,7 @@ export async function loadLedger(ledger: LedgerName, _options: LedgerPackageOpti
     },
     stateRoot: (handle) => rootOf(heightOf(handle)),
     // The six state tree values, none null: this package's states hold no trees, so empty ones' values.
+    stateParameters: () => ({ parameters: new Uint8Array(), parameterValues: { unread: "a test state has none" } }),
     stateSummary: () => ({
       zswapFirstFree: 0n,
       zswapRoot: Uint8Array.of(0),
@@ -388,6 +394,7 @@ function extendedPackage(ledger: LedgerName, data: FixtureData): LedgerPackage {
     },
     stateRoot: (handle) => rootOf(heightOf(handle), dag),
     // The six state tree values, none null: this package's states hold no trees, so empty ones' values.
+    stateParameters: () => ({ parameters: new Uint8Array(), parameterValues: { unread: "a test state has none" } }),
     stateSummary: () => ({
       zswapFirstFree: 0n,
       zswapRoot: Uint8Array.of(0),
@@ -438,6 +445,7 @@ function extendedPackage(ledger: LedgerName, data: FixtureData): LedgerPackage {
         Atomics.add(counters, COUNTERS.refusals, 1);
         throw new Error(`the sweep test package refuses to forget ${keys.length} node(s) after ${applied}: still held by a live object (A160)`);
       }
+      if (data.keepsThroughReset === true && states.size === 0) return;
       if (keeping === "holds-by-reference") {
         // A live state holding one by reference: refused, as the v9 package refuses.
         const holding = keys.map(hex).filter((key) => [...states].some((state) => state.holds.has(key)));

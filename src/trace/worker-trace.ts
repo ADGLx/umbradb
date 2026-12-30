@@ -24,9 +24,13 @@
  *   `contracts`, `release`, `flush`. A phase's time includes its node waits.
  * - `nodeWaitMs`: the time the thread was blocked while the main thread read stored nodes for it
  *   (`src/ledger/worker/node-bridge.ts`), from asking to being woken; `nodeWaits`: how many times; `nodeGets`: how
- *   many nodes the package asked the store for, those served without a wait included; `nodeGot`: how many nodes the
- *   answers carried. `node.<phase>`: of `nodeWaitMs`, what fell inside that phase (every phase open then, so
+ *   many nodes the package asked the store for, those served without a wait included; `cacheHits`: of them, how many
+ *   the worker's node cache answered (`src/ledger/worker/node-cache.ts`); `nodeGot`: how many nodes the answers
+ *   carried. `node.<phase>`: of `nodeWaitMs`, what fell inside that phase (every phase open then, so
  *   `node.adapterApply` holds `node.stateApply`); `node.rq.<type>`: what fell inside a request of that type.
+ * - `cacheNodes`, `cacheMib`: how many nodes the node cache held when the block was applied, and their bytes in MiB.
+ *   `reset`: the time a reset took to empty the packages (`src/ledger/worker/engine.ts`), in the entry of the block
+ *   after the reset height.
  * - `idleMs`: the time no request ran: the thread had nothing to do. `transitMs`: of it, the time a request the main
  *   thread had already posted had not reached this thread.
  * - `queuedMs`: what the requests started waited between their post by the main thread and their start, less their
@@ -167,6 +171,17 @@ export function timed<T>(key: string, work: () => T): T {
   }
 }
 
+/** {@link timed} for a `work` that awaits, which runs no phase of its own: its whole time is added to `key`. */
+export async function timedAsync<T>(key: string, work: () => Promise<T>): Promise<T> {
+  if (post === null) return work();
+  const from = performance.now();
+  try {
+    return await work();
+  } finally {
+    add(key, performance.now() - from);
+  }
+}
+
 /**
  * A request's message reached the thread; `sentAt` is the main thread's {@link traceClock} when it posted it, if the
  * message says. The time the thread was free until now is idle time. Null while not tracing.
@@ -222,6 +237,12 @@ export function nodeAsked(): void {
   add("nodeGets", 1);
 }
 
+/** The node cache answered a node the package asked for. */
+export function nodeCached(): void {
+  if (post === null) return;
+  add("cacheHits", 1);
+}
+
 /** The time a node wait starts at; 0 while not tracing. */
 export function nodeWaitFrom(): number {
   return post === null ? 0 : performance.now();
@@ -243,8 +264,11 @@ export function nodeGot(nodes: number): void {
   add("nodeGot", nodes);
 }
 
-/** Posts the entry of the block applied at `height` with `transactions` transactions, and starts the next one. */
-export function endApply(height: bigint, transactions: number): void {
+/**
+ * Posts the entry of the block applied at `height` with `transactions` transactions, and starts the next one. `gauges`
+ * are what the engine holds now, by name.
+ */
+export function endApply(height: bigint, transactions: number, gauges: Readonly<Record<string, number>> = {}): void {
   if (post === null) return;
   const now = performance.now();
   // The request applying the block still runs: what it ran up to here is this entry's, the rest the next one's.
@@ -254,6 +278,7 @@ export function endApply(height: bigint, transactions: number): void {
   }
   const entry: Record<string, number> = { h: Number(height), tx: transactions, spanMs: +(now - spanFrom).toFixed(3) };
   for (const [key, value] of Object.entries(sums)) entry[key] = +value.toFixed(3);
+  for (const [key, value] of Object.entries(gauges)) entry[key] = +value.toFixed(3);
   const memory = threadMemory();
   if (memory !== null) {
     entry.ext = memory.external;

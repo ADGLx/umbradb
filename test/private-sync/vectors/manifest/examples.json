@@ -1,5 +1,5 @@
 {
-  "description": "The worked examples of the derivation rules, as recorded by the design's derivation script. Each names a manifest of this folder, the key or position a wallet holds, and what it derives. Ranges are [first, end): the end is not in them; `columns` and `blocks` are inclusive, as in the table-layout vectors. Example 3 is the specification's, the nullifier table read by the entry's position (33-byte records), where the script recorded an earlier layout of that table. A group table is at most 8 column blocks wide: example 2's paths are two tables of 24,576 × 16,384 and example 4's Dust paths 12,288 rows, where the script recorded one table of 16,384 × 49,152 and 6,144 rows.",
+  "description": "The worked examples of the derivation rules, as recorded by the design's derivation script. Each names a manifest of this folder, the key or position a wallet holds, and what it derives. Ranges are [first, end): the end is not in them; `columns` and `blocks` are inclusive, as in the table-layout vectors. Example 3 is the specification's, the nullifier table read by the entry's position (33-byte records), where the script recorded an earlier layout of that table. A group table is at most 8 column blocks wide: example 2's paths are two tables of 24,576 × 16,384 and example 4's Dust paths 10,240 rows, where the script recorded one table of 16,384 × 49,152 and 6,144 rows.",
   "examples": [
     {
       "name": "Mainnet, one table: a shielded output at position 30,000",
@@ -136,7 +136,7 @@
           "offset": 219,
           "leafBytes": [7008, 7040],
           "tables": 1,
-          "rows": 12288,
+          "rows": 10240,
           "table": 0,
           "index": 2734,
           "unit": 0,
@@ -168,7 +168,7 @@
     }
   ],
   "mainnetShapes": {
-    "description": "The fewest tables of the shape rule for the records each Mainnet manifest gives, with no chunk: what the derivation script recorded. A server publishes its allocation's rows (the Dust paths: 12,288) and the served columns.",
+    "description": "The fewest tables of the shape rule for the records each Mainnet manifest gives, with no chunk: what the derivation script recorded. A server publishes its allocation's rows (the Dust paths: 10,240) and the served columns.",
     "shapes": [
       {
         "module": "mod-shielded",

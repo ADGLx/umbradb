@@ -1,16 +1,14 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { IpirSpError, type IpirSpPastBlock, type IpirSpTable } from "../../../src/private-sync/ipir-sp/index.js";
-import { addonOrSkip, backendsOf, rowOf, tableCells, wallet } from "./helpers.js";
+import { addonOrSkip, backendsOf, LEAST_COPY_BYTES, MOST_COPY_BYTES, rowOf, tableCells, wallet } from "./helpers.js";
 
 /**
  * The add-on's answers at earlier heights, through its TypeScript layer: a preparation gives the cells its runs
  * replaced, a serve hands back the blocks it replaced, and a call answered with them and the cells written since is
- * byte-equal to a table built whole as it was, and decodes to its rows; a replaced block stored to a file, unloaded and
- * read back answers the same, and the state an answer read stays loaded; what does not belong is refused. A table on
+ * byte-equal to a table built whole as it was, and decodes to its rows; a replaced block's state let go
+ * is made again by the next answer, once for the answers that need it at once, answers the same and stays in memory; what
+ * does not belong is refused. A table on
  * each answer backend that passed the probe of the tests' process (`./helpers.ts`'s `backendsOf`: the GPU among them
  * where it did, required with `UMBRADB_IPIR_SP_GPU_REQUIRED=1`) answers its earlier heights on the CPU and stays on its
  * backend. Skipped without the add-on unless `UMBRADB_IPIR_SP_REQUIRED=1`.
@@ -21,9 +19,6 @@ const backends = await backendsOf(addon);
 const picked = addon === undefined ? null : (await addon.backends()).picked;
 const ROWS = 2048;
 const RING = 2048;
-const dir = mkdtempSync(path.join(tmpdir(), "ipir-sp-past-"));
-
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 /** The cells of block 0 with columns from 1,000 on zero: room for records. */
 function startCells(): Uint16Array {
@@ -61,7 +56,10 @@ describe.skipIf(addon === undefined)(`the add-on's answers at earlier heights${s
     expect(served.previous.map((p) => p.block)).toEqual([0]);
     const old = served.previous[0]!;
     expect(Buffer.from(old.masks).equals(Buffer.from(before))).toBe(true);
-    expect(old.info()).toMatchObject({ block: 0, rows: ROWS, whole: true, loaded: true, stored: false });
+    const { bytes } = old.info();
+    expect(bytes).toBeGreaterThanOrEqual(LEAST_COPY_BYTES);
+    expect(bytes).toBeLessThanOrEqual(MOST_COPY_BYTES);
+    expect(old.info()).toEqual({ block: 0, rows: ROWS, loaded: true, making: false, bytes, made: 0, madeMs: 0, failed: 0 });
     expect(addon!.pastCount()).toBe(past + 1);
 
     // The cells written, each once, with their values before (the overlapping run names cells of the second).
@@ -90,48 +88,43 @@ describe.skipIf(addon === undefined)(`the add-on's answers at earlier heights${s
     expect(answered.backend).toBe("cpu");
     expect(call.decode(answered.answers).map((r) => [...r])).toEqual([3, 9, 2047].map((row) => [...rowOf(start, ROWS, row)]));
 
-    // Stored, unloaded, then read from its file: the same bytes.
-    const file = path.join(dir, "block-0.past");
-    const stored = await old.store(file, "commitments/0/0/1000-1000");
-    expect(stored.bytes).toBe(statSync(file).size);
-    expect(stored.bytes).toBe(33_587_488);
-    expect(old.info()).toMatchObject({ whole: false, loaded: true, stored: true });
-    const kept = old.info().bytes;
-    expect(old.unload()).toBe(true);
-    expect(old.info()).toMatchObject({ loaded: false, bytes: 0 });
-    const fromFile = await table.answerPast(call.bytes, { blocks: 1, states: [old], ...changes });
-    expect(Buffer.from(fromFile.answers).equals(Buffer.from(expected))).toBe(true);
-    // The state the answer read stays loaded: the next calls read no file.
-    expect(old.info()).toMatchObject({ whole: false, loaded: true, stored: true, bytes: kept });
-    // Unloaded again, a call made, then its file removed while it runs: answered.
-    expect(old.unload()).toBe(true);
+    // Let go, then made again by the next answer: the same bytes, and the state stays.
+    expect(old.letGo()).toBe(true);
+    expect(old.letGo()).toBe(false);
+    expect(old.info()).toMatchObject({ loaded: false, bytes: 0, made: 0 });
+    const again = await table.answerPast(call.bytes, { blocks: 1, states: [old], ...changes });
+    expect(Buffer.from(again.answers).equals(Buffer.from(expected))).toBe(true);
+    const first = old.info();
+    // As large as the first: the same cells give the same words, kept alike on one processor.
+    expect(first).toMatchObject({ loaded: true, making: false, bytes, made: 1, failed: 0 });
+    expect(first.madeMs).toBeGreaterThan(0);
+    // Let go, then many calls at once: made once for all of them.
+    expect(old.letGo()).toBe(true);
+    const together = await Promise.all(Array.from({ length: 48 }, () => table.answerPast(call.bytes, { blocks: 1, states: [old], ...changes })));
+    for (const one of together) expect(Buffer.from(one.answers).equals(Buffer.from(expected))).toBe(true);
+    expect(old.info()).toMatchObject({ loaded: true, made: 2, failed: 0 });
+    // Let go while an answer uses it: answered.
     const running = table.answerPast(call.bytes, { blocks: 1, states: [old], ...changes });
-    const bytes = readFileSync(file);
-    rmSync(file);
+    expect(old.letGo()).toBe(true);
     expect(Buffer.from((await running).answers).equals(Buffer.from(expected))).toBe(true);
-    // Unloaded, its file removed before the call: the server's failure.
-    expect(old.unload()).toBe(true);
-    await expect(table.answerPast(call.bytes, { blocks: 1, states: [old], ...changes })).rejects.toMatchObject({ kind: "failed" });
-    // Read back under its label; under another, or cut short, refused.
-    writeFileSync(file, bytes);
-    await expect(old.load(file, "commitments/0/0/999-999")).rejects.toMatchObject({ kind: "invalid" });
-    writeFileSync(path.join(dir, "short.past"), bytes.subarray(0, bytes.length - 8));
-    await expect(old.load(path.join(dir, "short.past"), "commitments/0/0/1000-1000")).rejects.toMatchObject({ kind: "invalid" });
-    expect((await old.load(file, "commitments/0/0/1000-1000")).bytes).toBe(bytes.length);
-    expect(old.info()).toMatchObject({ loaded: true, stored: true });
-    const loaded = await table.answerPast(call.bytes, { blocks: 1, states: [old], ...changes });
-    expect(Buffer.from(loaded.answers).equals(Buffer.from(expected))).toBe(true);
+    expect(old.info()).toMatchObject({ loaded: false, made: 2 });
 
     // Negative controls: the changed block without its state is refused; a cell left out gives other bytes.
     await expect(table.answerPast(call.bytes, { blocks: 1, states: [], ...changes })).rejects.toMatchObject({ kind: "invalid" });
     const short = { rows: changes.rows.subarray(1), cols: changes.cols.subarray(1), before: changes.before.subarray(1) };
+    // Making the state again from such cells gives other masks: every call that waits for it fails, and nothing stays.
+    const wrong = await Promise.allSettled(Array.from({ length: 3 }, () => table.answerPast(call.bytes, { blocks: 1, states: [old], ...short })));
+    for (const one of wrong) expect(one).toMatchObject({ status: "rejected", reason: { kind: "failed", message: expect.stringContaining("masks") } });
+    expect(old.info()).toMatchObject({ loaded: false, bytes: 0, made: 2, failed: 1 });
+    await table.answerPast(call.bytes, { blocks: 1, states: [old], ...changes });
+    expect(old.info()).toMatchObject({ loaded: true, made: 3 });
     const missing = await table.answerPast(call.bytes, { blocks: 1, states: [old], ...short });
     expect(Buffer.from(missing.answers).equals(Buffer.from(expected))).toBe(false);
 
     old.release();
     expect(old.released).toBe(true);
     expect(addon!.pastCount()).toBe(past);
-    expect(() => old.unload()).toThrow(IpirSpError);
+    expect(() => old.letGo()).toThrow(IpirSpError);
     user.free();
     whole.table.release();
     table.release();
@@ -187,10 +180,8 @@ describe.skipIf(addon === undefined)(`the add-on's answers at earlier heights on
         cells.push(next);
         replaced.push(table.serve([await table.prepareBlock(0, { runs })]).previous[0]!);
       }
-      // The block as served at height 0 is read from its file.
-      const file = path.join(dir, `${backend}-0.past`);
-      await replaced[0]!.store(file, `${backend}/0`);
-      expect(replaced[0]!.unload()).toBe(true);
+      // The block as served at height 0 is made again.
+      expect(replaced[0]!.letGo()).toBe(true);
 
       const rowsAsked = [3, 5, 9, 2047];
       for (const g of [0, 1]) {

@@ -13,7 +13,7 @@ const from = Number(process.env.FROM ?? 0), to = Number(process.env.TO ?? Infini
 const keys = ["parse", "adapterApply", "deserialize", "segments", "wellFormed", "cost", "stateApply", "applySystem", "events", "postBlockUpdate", "settle", "stateKey", "stateRoot", "summary", "persist", "contracts", "release", "flush"];
 // The keys of a worker line that are not phases: its height and transactions, its span, the time outside requests, the
 // node waits' totals, the collections, the memory; and every key with a dot (requests, node waits by phase).
-const NOT_PHASES = new Set(["h", "tx", "spanMs", "idleMs", "transitMs", "queuedMs", "nodeWaitMs", "nodeWaits", "nodeGets", "nodeGot", "gcMs", "gcN", "gcMajorMs", "ext", "heap", "rss"]);
+const NOT_PHASES = new Set(["h", "tx", "spanMs", "idleMs", "transitMs", "queuedMs", "nodeWaitMs", "nodeWaits", "nodeGets", "nodeGot", "cacheHits", "cacheNodes", "cacheMib", "gcMs", "gcN", "gcMajorMs", "ext", "heap", "rss"]);
 // The mean and the median over rows of a key, or of a function of the row.
 const value = (k) => (typeof k === "function" ? k : (r) => r[k] ?? 0);
 const mean = (rows, k) => (rows.length ? rows.reduce((a, r) => a + value(k)(r), 0) / rows.length : NaN);

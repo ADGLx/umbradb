@@ -402,8 +402,9 @@ export class IpirSpTable {
    * backend answers the table's calls (their `deviceMs` and `placement` are null), with the blocks this table serves
    * when this is called; their generation is this table's then. Refused (kind `invalid`) for
    * a past block of another table or released, a state for a block not answered, a cell named twice or outside the
-   * table, and an answered block that changed since but is given no state. A state's file that cannot be read fails
-   * the call (kind `failed`); a file removed after the call is still read.
+   * table, and an answered block that changed since but is given no state. A state let go is made again first, and stays
+   * in memory; the call is refused (kind `past-busy`), nothing answered, when it must start one and as many calls make
+   * states as the process takes (`IpirSpAddon.pools().past`), and fails (kind `failed`) when it cannot be made.
    */
   async answerPast(call: Uint8Array, past: IpirSpPastCall): Promise<IpirSpAnswers> {
     if (!(call instanceof Uint8Array)) throw new IpirSpError("invalid", "a call is a Uint8Array");

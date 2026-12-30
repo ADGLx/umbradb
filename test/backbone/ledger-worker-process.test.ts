@@ -41,6 +41,7 @@ function counted() {
       written: (...args) => host.written(...args),
       committed: (...args) => host.committed(...args),
       rolledBack: (...args) => host.rolledBack(...args),
+      hold: (...args) => host.hold(...args),
       load: (...args) => host.load(...args),
       retained: (...args) => host.retained(...args),
       evict: (...args) => host.evict(...args),

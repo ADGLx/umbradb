@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ChargedState, ContractState, StateMap, StateValue } from "../../vendor/ledger/v9/pkg/midnight_ledger_wasm_v9_fs.js";
-import { worldRoute } from "./mod-dominion.ts";
+import { MOD_DOMINION, worldRoute } from "./mod-dominion.ts";
 import { mapKey } from "./key.ts";
-import { joinConstruction } from "../chain-client/construction.mjs";
+import { constructionReader, joinConstruction } from "../chain-client/construction.mjs";
 import { report, stats } from "./report.mjs";
 
 const id = "0x01" + "00".repeat(31);
-function world(n) {
+function world(n, battles = false) {
   const state = new ContractState();
   const empty = StateValue.newMap(new StateMap());
   const cell = StateValue.newCell(mapKey(false, id));
@@ -16,7 +16,11 @@ function world(n) {
   });
   const receipts = StateValue.newMap(new StateMap().insert(mapKey(false,id), cell));
   const slots = [cell,empty,receipts,empty,empty,cell,cell,balances,balances,balances,empty,empty,empty];
-  state.data = new ChargedState(slots.reduce((s,v)=>s.arrayPush(v), StateValue.newArray()));
+  const array = values => values.reduce((s,v)=>s.arrayPush(v), StateValue.newArray());
+  const root = battles
+    ? array([array(slots.slice(0,3)), array([...slots.slice(3), ...Array(5).fill(empty)])])
+    : array(slots);
+  state.data = new ChargedState(root);
   return state.serialize();
 }
 
@@ -115,4 +119,46 @@ test("the contract reader keeps its pending reply alive but releases its idle th
   `;
   const result = execFileSync(process.execPath,["-e",code],{encoding:"utf8",timeout:10000});
   assert.equal(result.trim(),"reply received");
+});
+
+test("battles exposes shared records without interpreting commitments as troop balances", async () => {
+  const route = worldRoute(id, {
+    locate: async () => ({ledger:"v9",height:7n,key:Buffer.alloc(32)}),
+    load: async () => world(42, true),
+  });
+  const read = async input => (await route.handle(input, {height:8n,read:{}})).record;
+  assert.equal((await read({kind:"economy"})).goldIssued, "42");
+  assert.deepEqual(await read({kind:"receipt",id}), {binding:id});
+  assert.equal(await read({kind:"troop",id}), null);
+});
+
+test("committed world events only invalidate the configured address", async () => {
+  const address = Buffer.from(id.slice(2), "hex");
+  const rows = [{address:Buffer.alloc(32),stateKey:address}, {address,stateKey:address}];
+  const block = {settings:{bases:id}, items:new Map([["contract-states", rows]])};
+  const events = [];
+  await MOD_DOMINION.points["on-db-write"]({}, block, {}, {
+    emit: (topic, value) => events.push([topic, value]),
+  });
+  assert.deepEqual(events, [[MOD_DOMINION.topics[0], {address:id,stateKey:id}]]);
+});
+
+test("construction explicitly requests the JSON envelope and reuses pinned Zswap", async t => {
+  const block = {hash:id,height:"9",protocolVersion:1};
+  let remote = 0;
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url === "graphql") {
+      remote++;
+      const action = {transaction:{block:{hash:id.slice(2),height:9}},zswapState:"03"};
+      return Response.json({data:{contractAction:action}});
+    }
+    const {pathname,searchParams} = new URL(url);
+    assert.equal(pathname, "/contracts/state");
+    assert.deepEqual(Object.fromEntries(searchParams), {address:id,height:"9",format:"json"});
+    return Response.json({block,state:{...block,bytes:"0x01"},parameters:"0x02"});
+  });
+  const read = constructionReader("http://localhost", "graphql");
+  assert.equal((await read(id,9)).zswap, "0x03");
+  assert.equal((await read(id,9)).parameters, "0x02");
+  assert.equal(remote, 1);
 });

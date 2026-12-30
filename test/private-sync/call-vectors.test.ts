@@ -3,7 +3,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ReadHandle } from "../../src/db/api.js";
-import { RouteError } from "../../src/modules/route.js";
+import { waitForHeight } from "../../src/modules/middleware.js";
+import { afterRead, RouteError } from "../../src/modules/route.js";
 import { listenModuleApi, type ModuleApiServer } from "../../src/runner/api-socket.js";
 import { ApiRoutes, ModuleApi } from "../../src/runner/module-api.js";
 import {
@@ -15,6 +16,7 @@ import {
   type CallLayout,
   callLayout,
   countsParameter,
+  HeightBusy,
   type Manifest,
   masksRoute,
   masksToDownload,
@@ -28,7 +30,9 @@ import {
   type RowRead,
   type Served,
   type ServedState,
+  ServerBusy,
   type SyncModule,
+  type TableAnswerer,
 } from "../../src/private-sync/tables/index.js";
 import { readVector, type Side, send, writeVector } from "./http-vectors.js";
 import { dustMainnet, shielded50Million, shieldedMainnet, vectorManifest } from "./tables/manifests.js";
@@ -301,30 +305,45 @@ class Module implements Served {
 
 const toError = (r: RouteRefusal): RouteError => new RouteError(r.kind, r.code, r.message, { http: { status: r.status, headers: r.headers, body: r.body } });
 
-/** A module API serving `mod-shielded` and `mod-dust` at committed height `height`, their seams the stand-in. */
-function serving(height: bigint, profile = shieldedMainnet().profile) {
+/**
+ * A module API serving `mod-shielded` and `mod-dust` at committed height `height`, their seams the stand-in. With
+ * `waitMs`, its routes hold a request for the next height for that long, as the modules' own do.
+ */
+function serving(height: bigint, profile = shieldedMainnet().profile, waitMs?: number) {
   const modules = { "mod-shielded": new Module(stateOf("mod-shielded", "0".repeat(64), [])), "mod-dust": new Module(stateOf("mod-dust", "0".repeat(64), [])) };
+  const busy: { now: "server-busy" | "height-busy" | undefined } = { now: undefined };
   const routes = new ApiRoutes();
   for (const id of ["mod-shielded", "mod-dust"] as const) {
     const registration = routes.open(id);
-    const answerer = standInAnswerer(modules[id], () => new BadRequest("a request of another setup"));
+    const standIn = standInAnswerer(modules[id], () => new BadRequest("a request of another setup"));
+    // A seam as busy as a case says: as many answers are being made as the server takes at a time; or every table asked
+    // needs a copy, and as many copies are being made as are at a time.
+    const answerer: TableAnswerer = {
+      answer: (at, requests) => {
+        if (busy.now === "server-busy") return Promise.reject(new ServerBusy("as many answers as are made at a time"));
+        if (busy.now === "height-busy") return Promise.reject(new HeightBusy("as many copies as are made at a time"));
+        return standIn.answer(at, requests);
+      },
+    };
     const area = areaOf(id);
-    registration.registry.binaryQueryRoute({ ...queryRoute(modules[id], answerer, toError, { profile }), area });
-    registration.registry.binaryRoute({ ...masksRoute(modules[id], standInMasksSource(profile), toError, { profile }), area });
+    const wait = waitMs === undefined ? {} : { middleware: [waitForHeight<{ height: number }>(({ input }) => input.height)] };
+    if (waitMs !== undefined) registration.registry.servedHeight(() => modules[id].state.latest);
+    registration.registry.binaryQueryRoute({ ...queryRoute(modules[id], answerer, toError, afterRead, { profile }), area, ...wait });
+    registration.registry.binaryRoute({ ...masksRoute(modules[id], standInMasksSource(profile), toError, { profile }), area, ...wait });
     registration.close();
   }
   routes.check();
   const read: ReadHandle = Object.freeze({ height, query: async () => [{ hash: new Uint8Array(32).fill(0xab) }] });
-  return { api: new ModuleApi(routes, { db: { read: (body) => body(read) }, timeoutMs: 30_000 }), modules };
+  return { api: new ModuleApi(routes, { db: { read: (body) => body(read) }, timeoutMs: 30_000, ...(waitMs === undefined ? {} : { nextHeightWaitMs: waitMs }) }), modules, busy };
 }
 
 describe("refusals.json", () => {
   it("each case's state and request give the status, the headers and the exact body", async () => {
-    const { api, modules } = serving(7n);
+    const { api, modules, busy } = serving(7n);
     const genesis = shieldedMainnet().genesis;
     const window = (module: SyncModule, era?: number) =>
       stateOf(module, genesis, windowOf(module === "mod-shielded" ? shieldedMainnet() : dustMainnet(), 3_604_981, 3_605_000), era);
-    type Case = { why: string; module: SyncModule; window: { oldest: number; latest: number } | null; eraFirstHeight?: number; request: { method: "GET" | "POST"; path: string; bodyBytes: number } };
+    type Case = { why: string; module: SyncModule; window: { oldest: number; latest: number } | null; eraFirstHeight?: number; busy?: "server-busy" | "height-busy"; request: { method: "GET" | "POST"; path: string; bodyBytes: number } };
     const own = `?genesis=${genesis}`;
     const q = (height: number, name: string, bodyBytes: number, search = own): Case["request"] => ({ method: "POST", path: `/shielded/${height}/query/${name}${search}`, bodyBytes });
     const k = (module: SyncModule, height: number, name: string, table: number, block: number, search = own): Case["request"] => ({
@@ -348,6 +367,8 @@ describe("refusals.json", () => {
       { why: "A short call whose counts name 2 tables of a name of 1", module: "mod-shielded", window: open, request: q(3_605_000, "commitments", 40_228, `${own}&counts=1,0`) },
       { why: "A short call one request longer than its counts", module: "mod-shielded", window: open, request: q(3_605_000, "commitments", 80_456, `${own}&counts=1`) },
       { why: "A body of the call's length whose requests the scheme refuses (all zeros)", module: "mod-shielded", window: open, request: q(3_605_000, "commitments", 1_287_296) },
+      { why: "A call while the server makes as many answers as it takes at a time", module: "mod-shielded", window: open, busy: "server-busy", request: q(3_605_000, "commitments", 1_287_296) },
+      { why: "An older height of the window whose tables must be prepared again, while the server prepares as many as it does at a time", module: "mod-shielded", window: open, busy: "height-busy", request: q(3_604_990, "commitments", 1_287_296) },
       { why: "A name with no table", module: "mod-shielded", window: open, request: q(3_605_000, "date-map", 0) },
       { why: "A table past the name's tables", module: "mod-shielded", window: open, request: k("mod-shielded", 3_605_000, "commitments", 1, 0) },
       { why: "A column block past the served ones", module: "mod-shielded", window: open, request: k("mod-shielded", 3_605_000, "paths", 0, 2) },
@@ -355,6 +376,7 @@ describe("refusals.json", () => {
     const answered = [];
     for (const c of cases) {
       modules[c.module].state = c.window === null ? stateOf(c.module, genesis, []) : window(c.module, c.eraFirstHeight);
+      busy.now = c.busy;
       const [pathname, search] = c.request.path.split("?");
       const answer = await api.answer({
         method: c.request.method,
@@ -368,7 +390,7 @@ describe("refusals.json", () => {
     }
     const computed = {
       description:
-        "Each refusal of the query and masks routes, served from the vector manifests: the module's state (its window of heights, null before the first height is published; for Dust the era's first height when not the manifest's), the request (its method, its path after the host, and its body's length, all zero bytes), and the answer's status, two of its headers (`Content-Type`, and `Retry-After` when it has one) and its exact JSON body. A body is the refusals' { code, message, latest, manifest }, or for 404 and 400 invalid-request the core's envelope. Recorded from the server's answers; the test checks each status and code against the refusals' table, and each latest, manifest and Retry-After against the case's window, written in the test; the messages are recorded as sent.",
+        "Each refusal of the query and masks routes, served from the vector manifests: the module's state (its window of heights, null before the first height is published; for Dust the era's first height when not the manifest's; `busy`, the refusal for which it has no room), the request (its method, its path after the host, and its body's length, all zero bytes), and the answer's status, two of its headers (`Content-Type`, and `Retry-After` when it has one) and its exact JSON body. A body is the refusals' { code, message, latest, manifest }, or for 404 and 400 invalid-request the core's envelope. Recorded from the server's answers; the test checks each status and code against the refusals' table, and each latest, manifest and Retry-After against the case's window, written in the test; the messages are recorded as sent.",
       cases: answered,
     };
     const committed = vector("refusals.json", computed) as typeof computed;
@@ -388,12 +410,14 @@ describe("refusals.json", () => {
       [400, "bad-call"],
       [400, "bad-call"],
       [400, "bad-call"],
+      [503, "server-busy"],
+      [503, "height-busy"],
       [404, "not-found"],
       [404, "not-found"],
       [404, "not-found"],
     ]);
     // Each refusal's body and header from the case's window, written here: latest the window's newest (null before the
-    // first), manifest that height's route (the latest-manifest route before it), Retry-After 5 and 2 by default.
+    // first), manifest that height's route (the latest-manifest route before it), Retry-After 5 for not-ready and 2 for the others by default.
     for (const c of committed.cases) {
       const body = c.body as { code?: string; latest?: number | null; manifest?: string; error?: unknown };
       if (body.code === undefined) {
@@ -403,7 +427,7 @@ describe("refusals.json", () => {
       const latest = c.window === null ? null : c.window.latest;
       expect(Object.keys(body)).toEqual(["code", "message", "latest", "manifest"]);
       expect([body.latest, body.manifest]).toEqual([latest, latest === null ? `/${areaOf(c.module).name}/manifest` : `/${areaOf(c.module).name}/${latest}/manifest`]);
-      const retry = { "not-ready": "5", "height-ahead": "2" }[body.code as string];
+      const retry = { "not-ready": "5", "height-ahead": "2", "server-busy": "2", "height-busy": "2" }[body.code as string];
       expect(c.headers).toEqual({ "content-type": "application/json; charset=utf-8", ...(retry === undefined ? {} : { "retry-after": retry }) });
     }
   });
@@ -411,7 +435,7 @@ describe("refusals.json", () => {
 
 describe("the HTTP exchanges of the calls and refusals", () => {
   const HEIGHT = 101n;
-  const { api, modules } = serving(HEIGHT, TINY);
+  const { api, modules, busy } = serving(HEIGHT, TINY);
   const shieldedWindow = (): ServedState => stateOf("mod-shielded", tinyShielded().genesis, Array.from({ length: 20 }, (_, i) => tinyShielded(81 + i, 81)));
   const dustWindow = (): ServedState => stateOf("mod-dust", tinyDust().genesis, Array.from({ length: 20 }, (_, i) => tinyDust(81 + i, 81)), 95);
   let server: ModuleApiServer;
@@ -509,6 +533,23 @@ describe("the HTTP exchanges of the calls and refusals", () => {
       request: async () => post(`/shielded/100/query/commitments${own}`, (await fullCall()).subarray(1)),
       state: () => void (modules["mod-shielded"].state = shieldedWindow()),
     },
+    "server-busy.txt": {
+      about: "TEST PROFILE tiny: a full call at height 100, the latest, while the server makes as many answers as it takes at a time (503, Retry-After).",
+      request: async () => post(`/shielded/100/query/commitments${own}`, await fullCall()),
+      state: () => {
+        modules["mod-shielded"].state = shieldedWindow();
+        busy.now = "server-busy";
+      },
+    },
+    "height-busy.txt": {
+      about:
+        "TEST PROFILE tiny: a full call at height 90 of the window (81 to 100), whose tables the server must prepare again while it prepares as many heights as it does at a time (503, Retry-After).",
+      request: async () => post(`/shielded/90/query/commitments${own}`, await fullCall()),
+      state: () => {
+        modules["mod-shielded"].state = shieldedWindow();
+        busy.now = "height-busy";
+      },
+    },
     "not-found.txt": {
       about: "TEST PROFILE tiny: a call to nullifiers, a name the manifest of height 100 does not have (404, the core's envelope).",
       request: async () => post(`/shielded/100/query/nullifiers${own}`, new Uint8Array(0)),
@@ -524,6 +565,7 @@ describe("the HTTP exchanges of the calls and refusals", () => {
 
   it.each(Object.keys(EXCHANGES))("%s: the listener answers the vector's request with the vector's answer", async (name) => {
     const { about, request, state } = EXCHANGES[name]!;
+    busy.now = undefined;
     state();
     const sent = await request();
     if (WRITE) writeFileSync(path.join(VECTORS, name), writeVector({ about, request: sent, response: await send(server.port, sent) }));
@@ -532,6 +574,35 @@ describe("the HTTP exchanges of the calls and refusals", () => {
     const answer = await send(server.port, vector.request);
     expect(answer.head).toEqual(vector.response.head);
     expect(Buffer.from(answer.body).toString("hex")).toBe(Buffer.from(vector.response.body).toString("hex"));
+  });
+
+  it("a server that waits for the next height answers each vector the same: height-ahead.txt once its limit passed, every other at once", async () => {
+    const waiting = serving(HEIGHT, TINY, 300);
+    const slow = await listenModuleApi(waiting.api, "127.0.0.1:0");
+    try {
+      const held: string[] = [];
+      for (const [name, { state }] of Object.entries(EXCHANGES)) {
+        busy.now = undefined;
+        state();
+        waiting.busy.now = busy.now;
+        for (const id of ["mod-shielded", "mod-dust"] as const) waiting.modules[id].state = modules[id].state;
+        const vector = readVector(readFileSync(path.join(VECTORS, name), "utf8"));
+        const began = performance.now();
+        const answered = send(slow.port, vector.request);
+        // Looked at for 100 ms: a request held is held from its arrival to the limit.
+        for (let waited = 0; waited < 100 && !held.includes(name); waited += 10) {
+          if (waiting.api.held > 0) held.push(name);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        const answer = await answered;
+        expect(answer.head, name).toEqual(vector.response.head);
+        expect(Buffer.from(answer.body).toString("hex"), name).toBe(Buffer.from(vector.response.body).toString("hex"));
+        if (held.includes(name)) expect(performance.now() - began, name).toBeGreaterThanOrEqual(299);
+      }
+      expect(held).toEqual(["height-ahead.txt"]);
+    } finally {
+      await slow.close();
+    }
   });
 
   it("states what the call's exchange shows: 8 requests of 86 bytes, 8 answers of 48, answer i to request i", async () => {

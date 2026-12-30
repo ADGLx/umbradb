@@ -16,7 +16,7 @@ import type { Database, ReadHandle } from "../../../src/db/api.js";
 import { type MigrationPart, startDatabase } from "../../../src/db/migrate.js";
 import { planSchemas, type SchemaModule } from "../../../src/db/roles.js";
 import { TABLE_INDEX_PREFIX, tableIndexName } from "../../../src/db/table-indexes.js";
-import { contractsOf, partsOf } from "../../../src/features/mod-chain/blocks.js";
+import { contractsOf, partsOf, writtenLength } from "../../../src/features/mod-chain/blocks.js";
 import type { ChainRouteOptions } from "../../../src/features/mod-chain/handlers.js";
 import { MOD_CHAIN } from "../../../src/features/mod-chain/mod-chain.js";
 import { activeHeights, coveredEnd, type PartNeed } from "../../../src/features/mod-chain/parts.js";
@@ -34,15 +34,19 @@ import {
 import { encodeUnshieldedAddress } from "../../../src/helpers/bech32m.js";
 import { tableIndexRequests } from "../../../src/modules/adapters.js";
 import type { ModuleDeclaration } from "../../../src/modules/declaration.js";
-import { DEFAULT_RANGE_BOUNDS, type RangeBounds, RouteError } from "../../../src/modules/route.js";
+import { AfterRead, DEFAULT_RANGE_BOUNDS, type RangeBounds, RouteError } from "../../../src/modules/route.js";
 import { BACKENDS } from "../../db/backends.js";
+import { outputOf } from "../../modules/route-output.js";
+import { ApiRoutes, ModuleApi } from "../../../src/runner/module-api.js";
+import { holdsEverySession } from "../../db/read-sessions.js";
 
 /**
  * `mod-chain`'s `getBlocks` over the core tables as their own migrations create them, on PostgreSQL and PGlite, with
  * the module's indexes built from its declaration: a chain S = 100 to 105 written with the core's own statements, read
  * through the route's handler with its input schema and a context whose range bounds each test sets.
  * - the span: `from` to the smallest of `to`, the committed height and `apiRangeHeights`; `to` and `next`;
- * - the byte bound: the answer stops after the block that reaches it, and holds at least one;
+ * - the byte bound: the answer stops after the block that reaches it, and holds at least one; every answer is as long
+ *   as `writtenLength` counts it, and its bytes at each bound are those worked out from the unbounded answer's text;
  * - each block is `getBlock`'s; `skip=empty` leaves out empty blocks but the answer's last;
  * - the refusals, and the parts' coverage by the configuration history (`coveredEnd`);
  * - the indexes the module declares on `core_unshielded.outputs`, `core_contract_states.states` and
@@ -111,12 +115,18 @@ const OUTPUTS = [
   [101n, 0, 2, 1, 1, bytes(0x82), 61_235n, CONTRACT],
   [105n, 0, 0, 0, 0, bytes(0x83), 61_236n, null],
 ] as const;
-/** The zswap tree where it changed: height, first free index, root. Block 104 changes it with no transaction. */
+/** A stored root whose last byte is not zero, in the ledger's form: the length byte 0x73, then the 32 bytes. */
+const storedRoot = (root: Uint8Array): Uint8Array => Uint8Array.of(0x73, ...root);
+/**
+ * The zswap tree where it changed: height, first free index, the root as `core-ledger-state` stores it, the root as the
+ * route gives it. Block 104 changes it with no transaction. The stored form cuts a root's last zero bytes: block 104 has
+ * Preprod's root at 2,449,470, stored in 32 bytes, and block 105 the zero root, stored in one.
+ */
 const TREE = [
-  [100n, 61_234n, bytes(0x60)],
-  [101n, 61_236n, bytes(0x61)],
-  [104n, 61_236n, bytes(0x64)],
-  [105n, 61_237n, bytes(0x65)],
+  [100n, 61_234n, storedRoot(bytes(0x60)), hex(bytes(0x60))],
+  [101n, 61_236n, storedRoot(bytes(0x61)), hex(bytes(0x61))],
+  [104n, 61_236n, Buffer.from("6f7190d05dc31bb1f3e63262ed19b0f0116c1ab214a4a335d91d4caf57c1b560", "hex"), "0x7190d05dc31bb1f3e63262ed19b0f0116c1ab214a4a335d91d4caf57c1b56000"],
+  [105n, 61_237n, Uint8Array.of(0), hex(bytes(0))],
 ] as const;
 /**
  * Unshielded outputs: intent hash, output number, owner, value, created at (height, transaction, seq), spent at
@@ -154,8 +164,10 @@ function planNodes(row: Record<string, unknown> | undefined): PlanNode[] {
 const seqScans = (nodes: readonly PlanNode[], relation: string): PlanNode[] => nodes.filter((node) => node.type === "Seq Scan" && node.relation === relation);
 /** The indexes the plan reads. */
 const indexesOf = (nodes: readonly PlanNode[]): string[] => nodes.flatMap((node) => (node.index === undefined ? [] : [node.index]));
-/** A state loader that reads nothing: one byte for every state. */
-const NO_LOAD = { load: async () => Uint8Array.of(0xab) };
+/** The UTF-8 length of `value` in JSON. */
+const written = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), "utf8");
+/** Contract states without a reader: one byte for every state. */
+const rebuildState = async (): Promise<Uint8Array> => Uint8Array.of(0xab);
 
 describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
   beforeAll(() => backend.start(), 180_000);
@@ -163,7 +175,7 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
 
   /** A database with the core tables, the module's indexes, the history of `history` and the chain. */
   async function withChain<T>(body: (db: Database) => Promise<T>, history: History = BASE_HISTORY): Promise<T> {
-    const db = (await backend.database("SELECT 1")).db;
+    const db = (await backend.database("SELECT 1", async (read) => ((await read.query("SELECT to_regclass('core_block_commit.blocks') IS NOT NULL AS present"))[0]?.present === true ? 105n : null))).db;
     try {
       const parts = [...CORE.map((module) => partOf(module)), partOf(MOD_CHAIN as ModuleDeclaration, tableIndexRequests(MOD_CHAIN as ModuleDeclaration, CORE))];
       await startDatabase(db, { plan: planSchemas(parts), parts, committedVersions: new Map(), handles: { height: null } });
@@ -220,15 +232,19 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
     }
   }
 
-  const OPTIONS: ChainRouteOptions = { segments: true, firstHeight: S, provided: () => true, addressPrefix: "mn_addr_preprod" };
+  const OPTIONS: ChainRouteOptions = { segments: true, firstHeight: S, provided: () => true, addressPrefix: "mn_addr_preprod", rebuildState };
   const { getBlocks, getBlock } = routesOf(OPTIONS);
   /** `getBlocks`' answer to `input` read at committed height `at` with bounds `range`, as its output schema writes it. */
   const ask = (db: Database, input: Record<string, unknown>, at = 105n, range: RangeBounds = DEFAULT_RANGE_BOUNDS, options = OPTIONS): Promise<any> =>
-    db.read(async (read) => {
-      const route = options === OPTIONS ? getBlocks : routesOf(options).getBlocks;
-      const answer = await route.handle(route.input.parse(input), { read, height: at, hash: hex(blockHash(at)), range, queueWrite: () => { throw new Error("the route wrote"); } });
-      return z.encode(route.output, answer);
-    });
+    db
+      .read((read) => (options === OPTIONS ? getBlocks : routesOf(options).getBlocks).handle(getBlocks.input.parse(input), { read, height: at, hash: hex(blockHash(at)), range, queueWrite: () => { throw new Error("the route wrote"); } }))
+      .then((returned) => outputOf(returned))
+      .then((answer) => {
+        const encoded = z.encode(getBlocks.output, answer);
+        // The length the byte bound counts is the written one, for every answer of these tests.
+        expect(writtenLength(answer)).toBe(written(encoded));
+        return encoded;
+      });
   const refusal = async (db: Database, input: Record<string, unknown>, at = 105n, options = OPTIONS): Promise<RouteError> => {
     const error = await ask(db, input, at, DEFAULT_RANGE_BOUNDS, options).then(
       () => undefined,
@@ -238,7 +254,6 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
     return error as RouteError;
   };
   const heightsOf = (answer: { blocks: { height: string }[] }) => answer.blocks.map((block) => block.height);
-  const written = (block: unknown): number => Buffer.byteLength(JSON.stringify(block), "utf8");
   /** The nodes of `sql`'s plan with `params`. */
   const planOf = async (db: Database, sql: string, params: unknown[]): Promise<PlanNode[]> =>
     planNodes((await db.read((read) => read.query(`EXPLAIN (FORMAT JSON) ${sql}`, params)))[0]);
@@ -284,6 +299,25 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
     });
   });
 
+  it("covers 10 heights at most without to, whose next leads to the rest, and up to range.heights with it", async () => {
+    await withChain(async (db) => {
+      await db.transaction(async (tx) => {
+        for (let height = 106n; height <= 125n; height++) await insertBlockRow(tx, { height, hash: blockHash(height), timestampMs: timeMs(height) });
+      });
+      const spans: [string, string, string | null, number][] = [];
+      let from: string | null = "100";
+      while (from !== null) {
+        const answer = await ask(db, { from }, 125n);
+        spans.push([answer.from, answer.to, answer.next, answer.blocks.length]);
+        from = answer.next;
+      }
+      expect(spans).toEqual([["100", "109", "110", 10], ["110", "119", "120", 10], ["120", "125", null, 6]]);
+      // With to, above the committed height too, the operator's bound alone holds; a bound below 10 holds without to.
+      expect(await ask(db, { from: "100", to: "1099" }, 125n)).toMatchObject({ to: "125", next: "126" });
+      expect(await ask(db, { from: "100" }, 125n, { heights: 2, bytes: DEFAULT_RANGE_BOUNDS.bytes })).toMatchObject({ to: "101", next: "102" });
+    });
+  });
+
   it("FR-021, SC-003: stops after the block with which the whole answer's written bytes reach range.bytes, and holds at least one block", async () => {
     await withChain(async (db) => {
       const bounded = (limit: number) => ask(db, { from: "100", to: "105" }, 105n, { heights: 1_000, bytes: limit });
@@ -315,12 +349,100 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
     });
   });
 
+  /**
+   * The answer the bound `limit` leaves of `whole`, the answer without one, worked out from the text of each answer on
+   * the way: it ends with the block it reaches `limit` at, and at a state it has reached it before, the first block is
+   * given with the state refused and a later block is not given.
+   */
+  const boundedBy = (whole: any, limit: number): any => {
+    const ending = (blocks: any[]) => {
+      const to = blocks.at(-1).height;
+      return { from: whole.from, to, next: to === whole.to ? whole.next : String(BigInt(to) + 1n), blocks };
+    };
+    const given: any[] = [];
+    for (const block of whole.blocks) {
+      const states: any[] = [];
+      const withStates = () => (block.contracts === undefined ? block : { ...block, contracts: { ...block.contracts, states: [...states] } });
+      for (const state of block.contracts?.states ?? []) {
+        const full = written(ending([...given, withStates()])) >= limit;
+        if (full && given.length > 0) return ending(given);
+        states.push(full ? { ...state, state: null, refused: "answer-full" } : state);
+      }
+      given.push(withStates());
+      if (written(ending(given)) >= limit) break;
+    }
+    return ending(given);
+  };
+
+  /** Every length at which the bound changes the answer `whole`: up to each block, and up to each state of a block. */
+  const lengthsOf = (whole: any): number[] => {
+    const out = new Set<number>();
+    for (const [i, block] of whole.blocks.entries()) {
+      const before = whole.blocks.slice(0, i);
+      const next = block.height === whole.to ? whole.next : String(BigInt(block.height) + 1n);
+      for (let states = 0; states <= (block.contracts?.states.length ?? 0); states++) {
+        const cut = block.contracts === undefined ? block : { ...block, contracts: { ...block.contracts, states: block.contracts.states.slice(0, states) } };
+        out.add(written({ from: whole.from, to: block.height, next, blocks: [...before, cut] }));
+      }
+    }
+    return [...out];
+  };
+
+  it("FR-021, FR-032, SC-003: with every part, skip=empty and a contract filter, an answer has the same bytes as the one worked out from the text, at the bounds around each block and each state", async () => {
+    await withChain(
+      async (db) => {
+        // Two contracts: each block from 100 to 105 but 102 has a state of CONTRACT, 101 and 103 one of `other` too.
+        const other = bytes(0x4e);
+        await db.transaction(async (tx) => {
+          for (const [height, contract] of [[100n, CONTRACT], [101n, CONTRACT], [101n, other], [103n, CONTRACT], [103n, other], [104n, CONTRACT], [105n, CONTRACT]] as const) {
+            await tx.execute("INSERT INTO core_contract_states.states (contract_address, height, state_key, zswap_state_key) VALUES ($1, $2, $3, $3)", [contract, height, bytes(Number(height))]);
+          }
+          // From 103 the states after each transaction are recorded: two of CONTRACT there.
+          for (const [contract, txIndex] of [[CONTRACT, 0], [CONTRACT, 1], [other, 0]] as const) {
+            await tx.execute("INSERT INTO core_contract_tx_states.states (contract_address, height, tx_index, state_key) VALUES ($1, 103, $2, $3)", [contract, txIndex, bytes(txIndex)]);
+          }
+          const action = "INSERT INTO core_chain_events.contract_actions (height, event_index, phase_index, tx_hash, kind, contract_address) VALUES ($1, $2, $3, $4, $5, $6)";
+          await tx.execute(action, [101n, 2, 1, bytes(0xd2), "maintain", CONTRACT]);
+          await tx.execute(action, [101n, 5, 0, bytes(0xa1), "call", other]);
+        });
+        const options: ChainRouteOptions = { ...OPTIONS, rebuildState: async (ref) => new Uint8Array(Number(ref.height)).fill(0xab) };
+        const all = "contracts,zswap,unshielded,zswap-root";
+        const inputs: Record<string, string>[] = [
+          {},
+          { skip: "empty" },
+          { include: "zswap" },
+          { include: "unshielded" },
+          { include: "zswap-root" },
+          { include: "contracts" },
+          { include: "contracts", contract: hex(CONTRACT) },
+          { include: "contracts", contract: hex(other), skip: "empty" },
+          { include: all },
+          { include: all, contract: `${hex(other)},${hex(CONTRACT)}`, skip: "empty" },
+        ];
+        for (const input of inputs) {
+          const asked = { from: "100", to: "105", ...input };
+          const bounded = (limit: number) => ask(db, asked, 105n, { heights: 1_000, bytes: limit }, options);
+          const whole = await bounded(DEFAULT_RANGE_BOUNDS.bytes);
+          const seen = new Set<string>();
+          for (const limit of [1, ...lengthsOf(whole).flatMap((length) => [length - 1, length, length + 1])]) {
+            const answer = await bounded(limit);
+            expect(JSON.stringify(answer), `${JSON.stringify(input)} at ${limit}`).toBe(JSON.stringify(boundedBy(whole, limit)));
+            seen.add(heightsOf(answer).join());
+          }
+          // The bounds cut the answer after each of its blocks, from the first alone to all of them.
+          expect(seen.size, JSON.stringify(input)).toBe(whole.blocks.length);
+        }
+      },
+      [...BASE_HISTORY, ["core-contract-tx-states", 103n, null, ["contract-tx-states"]]],
+    );
+  }, 60_000);
+
   it("FR-023: gives each block in getBlock's shape, and no field for a part not requested", async () => {
     await withChain(async (db) => {
       const answer = await ask(db, { from: "100", to: "105" });
       for (const block of answer.blocks) {
         const single = await db.read(async (read) =>
-          z.encode(getBlock.output, await getBlock.handle(getBlock.input.parse({ height: block.height }), { read, height: 105n, hash: hex(blockHash(105n)), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => { throw new Error("the route wrote"); } })),
+          z.encode(getBlock.output, await outputOf(await getBlock.handle(getBlock.input.parse({ height: block.height }), { read, height: 105n, hash: hex(blockHash(105n)), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => { throw new Error("the route wrote"); } }))),
         );
         expect(block).toEqual(single.block);
       }
@@ -419,13 +541,13 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
     });
   });
 
-  it("FR-036: zswapRoot is the root and first free index of the tree's last row at or below each block", async () => {
+  it("FR-036: zswapRoot is the root, as 32 bytes, and first free index of the tree's last row at or below each block", async () => {
     await withChain(async (db) => {
       const roots = (await ask(db, { from: "100", to: "105", include: "zswap-root" })).blocks.map((block: any) => block.zswapRoot);
-      const tree = (root: number, firstFree: string) => ({ root: hex(bytes(root)), firstFree });
-      expect(roots).toEqual([tree(0x60, "61234"), tree(0x61, "61236"), tree(0x61, "61236"), tree(0x61, "61236"), tree(0x64, "61236"), tree(0x65, "61237")]);
+      const [at100, at101, at104, at105] = TREE.map(([, firstFree, , root]) => ({ root, firstFree: String(firstFree) }));
+      expect(roots).toEqual([at100, at101, at101, at101, at104, at105]);
       // A span that starts between two rows reads the row below it.
-      expect((await ask(db, { from: "103", to: "103", include: "zswap-root" })).blocks[0].zswapRoot).toEqual(tree(0x61, "61236"));
+      expect((await ask(db, { from: "103", to: "103", include: "zswap-root" })).blocks[0].zswapRoot).toEqual(at101);
     });
   });
 
@@ -685,7 +807,7 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
         }
       });
     const given = async (db: Database) =>
-      (await ask(db, { from: "100", to: "105", include: "contracts" }, 105n, DEFAULT_RANGE_BOUNDS, { ...OPTIONS, states: NO_LOAD })).blocks.map((block: any) => [
+      (await ask(db, { from: "100", to: "105", include: "contracts" })).blocks.map((block: any) => [
         block.contracts.perTransaction,
         block.contracts.states.map((state: any) => state.txIndex),
       ]);
@@ -696,7 +818,7 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
         await rows(db);
         expect(await given(db)).toEqual([[false, [null]], [true, [0]], [true, [0]], [true, [0]], [true, [0]], [false, [null]]]);
         // Not cut where the module was not active: the whole span.
-        expect(await ask(db, { from: "100", to: "105", include: "contracts" }, 105n, DEFAULT_RANGE_BOUNDS, { ...OPTIONS, states: NO_LOAD })).toMatchObject({ to: "105", next: null });
+        expect(await ask(db, { from: "100", to: "105", include: "contracts" })).toMatchObject({ to: "105", next: null });
       },
       [
         ...BASE_HISTORY,
@@ -779,8 +901,7 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
         return db.read(async (read) => {
           let sent = 0;
           const counting = { height: read.height, query: (sql: never, params?: unknown[]) => (sent++, read.query(sql, params)) } as ReadHandle;
-          const route = routesOf({ ...OPTIONS, states: NO_LOAD }).getBlocks;
-          const answer = await route.handle(route.input.parse({ from: "100", to: "105", include: "contracts" }), { read: counting, height: 105n, hash: hex(blockHash(105n)), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => { throw new Error("the route wrote"); } });
+          const answer = await outputOf(await getBlocks.handle(getBlocks.input.parse({ from: "100", to: "105", include: "contracts" }), { read: counting, height: 105n, hash: hex(blockHash(105n)), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => { throw new Error("the route wrote"); } }));
           return { sent, given: answer.blocks.map((block) => [block.contracts?.perTransaction, block.contracts?.states.length]) };
         });
       }, TX_HISTORY);
@@ -789,6 +910,50 @@ describe.each(BACKENDS)("mod-chain's getBlocks on $name", (backend) => {
     expect(one.given).toEqual([[true, 0], [true, 2], [true, 0], [true, 2], [true, 0], [true, 0]]);
     expect(forty.given).toEqual([[true, 0], [true, 80], [true, 0], [true, 80], [true, 0], [true, 0]]);
     expect(forty.sent).toBe(one.sent);
+  });
+
+  it("00143 SC-001, FR-015: twenty requests for contracts that wait for their states hold no session, and another route answers; without contracts the answer is made in the read", async () => {
+    await withChain(async (db) => {
+      await db.transaction((tx) => tx.execute("INSERT INTO core_contract_states.states (contract_address, height, state_key, zswap_state_key) VALUES ($1, $2, $3, $3)", [bytes(0x80), 101n, bytes(1)]));
+      let letGo!: () => void;
+      const held = new Promise<void>((resolve) => {
+        letGo = resolve;
+      });
+      let every!: () => void;
+      const all = new Promise<void>((resolve) => {
+        every = resolve;
+      });
+      let asked = 0;
+      const chain = routesOf({
+        ...OPTIONS,
+        rebuildState: async () => {
+          if (++asked === 20) every();
+          await held;
+          return Uint8Array.of(0xab);
+        },
+      });
+      const routes = new ApiRoutes();
+      const { registry } = routes.open("mod-chain");
+      registry.route(chain.getBlocks);
+      registry.route(chain.getHead);
+      const api = new ModuleApi(routes, { db, timeoutMs: 30_000 });
+      const blocks = (query: Record<string, string>) => api.answer({ method: "GET", path: "/chain/blocks", query: Object.entries({ from: "100", to: "105", ...query }) });
+      const requests = Array.from({ length: 20 }, () => blocks({ include: "contracts" }));
+      const late = new Promise<null>((resolve) => setTimeout(() => resolve(null), 5_000));
+      // On main ten of them hold every session, and neither the others nor the head are answered.
+      expect(await Promise.race([all.then(() => "all asked"), late])).toBe("all asked");
+      expect((await Promise.race([api.answer({ method: "GET", path: "/chain/head" }), late]))?.status).toBe(200);
+      expect((await Promise.race([blocks({ include: "zswap" }), late]))?.status).toBe(200);
+      expect(await holdsEverySession(db, backend.singleQueue)).toBe(true);
+      letGo();
+      for (const { status, body } of await Promise.all(requests)) {
+        expect(status).toBe(200);
+        expect(JSON.parse(body as string).blocks[1].contracts.states).toEqual([{ address: hex(bytes(0x80)), txIndex: null, ledger: "9.0.0", state: "0xab" }]);
+      }
+      const context = (read: ReadHandle) => ({ read, height: 105n, hash: hex(blockHash(105n)), range: DEFAULT_RANGE_BOUNDS, queueWrite: () => undefined });
+      const made = await db.read((read) => getBlocks.handle(getBlocks.input.parse({ from: "100" }), context(read)));
+      expect(made).not.toBeInstanceOf(AfterRead);
+    });
   });
 
   it("FR-010: builds the module's indexes on core_unshielded.outputs, core_contract_states.states and core_contract_tx_states.states where their modules run", async () => {
@@ -829,6 +994,19 @@ describe("getBlocks' lists", () => {
     expect(contractsOf(Array.from({ length: 100 }, (_, i) => address(i)).join(","))).toHaveLength(100);
     for (const contract of ["", `${address(1)},`, address(1).toUpperCase(), address(1).slice(2), Array.from({ length: 101 }, (_, i) => address(i)).join(",")]) {
       expect(() => contractsOf(contract), contract.slice(0, 20)).toThrow(RouteError);
+    }
+  });
+});
+
+describe("writtenLength", () => {
+  it("counts every kind of value an answer holds as JSON writes it, each number and bigint at the powers of ten", () => {
+    const text = (value: unknown): number => written(JSON.parse(JSON.stringify(value, (_key, entry) => (typeof entry === "bigint" ? entry.toString() : entry))));
+    const numbers = [0, 1, ...Array.from({ length: 15 }, (_, i) => 10 ** (i + 1)).flatMap((power) => [power - 1, power, power + 1]), Number.MAX_SAFE_INTEGER];
+    for (const number of numbers) expect(writtenLength(number), String(number)).toBe(text(number));
+    const bigints = [0n, 1n, ...Array.from({ length: 38 }, (_, i) => 10n ** BigInt(i + 1)).flatMap((power) => [power - 1n, power, power + 1n]), 2n ** 53n - 1n, 2n ** 53n, 2n ** 64n - 1n, 2n ** 128n - 1n];
+    for (const bigint of bigints) expect(writtenLength(bigint), String(bigint)).toBe(text(bigint));
+    for (const value of ["", "0xab", true, false, null, [], {}, [1], [[], {}], { a: undefined }, { a: undefined, b: null, c: [true, "x"], dd: { e: 5n } }]) {
+      expect(writtenLength(value), JSON.stringify(Object.keys(value ?? {}))).toBe(text(value));
     }
   });
 });

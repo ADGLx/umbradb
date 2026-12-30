@@ -8,8 +8,8 @@ import { StandInEngine, type StandInTable } from "./stand-in-engine.js";
 /**
  * A height is prepared, then published or discarded, one at a time: a second preparation waits for neither, and a
  * preparation is served only on the state it was planned on. A preparation that fails is told once every name's
- * placement has ended, and leaves every name as it was: a layout built for its block is released, one built in the
- * background is kept. Closing releases what a preparation holds. Every table is compared with one built from the
+ * placement has ended, and serves nothing of it: a layout built for its block is released, one built in the background
+ * is kept when it is the one the block needs, or when the block needs none. Closing releases what a preparation holds. Every table is compared with one built from the
  * layout rules alone.
  */
 
@@ -97,7 +97,8 @@ describe("one prepared height at a time", () => {
 
   it("plans a switch only once the height before it is published, so the switch keeps that height's records", async () => {
     const chain = new TestChain("switch-after", [commitments(3000)], 1);
-    chain.push({ commitments: { appended: records(1700, 1) } });
+    // The step ends at 4,000 records, reached at 4.
+    chain.push({ commitments: { appended: records(990, 1) } });
     chain.push({ commitments: { appended: records(5, 2) } });
     chain.push({ commitments: { appended: records(5, 3) } });
     const held = heldBuilds("build");
@@ -189,6 +190,20 @@ describe("one prepared height at a time", () => {
     expect(name.view()).toMatchObject({ height: 3, count: chain.count("commitments", 3) });
     follower.close();
   });
+
+  it("a name prepares only a height after the one it serves, and prepares and serves none once closed", async () => {
+    const chain = new TestChain("name-closed", [{ ...commitments(100), appended: [3, 3] }], 1).grow(2);
+    const engine = new StandInEngine({ profile: p });
+    const follower = await startFollower(chain, engine, p);
+    const name = follower.name("commitments");
+    await expect(name.prepare(1, {})).rejects.toThrow("commitments: height 1 is not after 1");
+    const two = await name.prepare(2, chain.changesAt(2).commitments!);
+    follower.close();
+    expect(() => name.serve(two)).toThrow(expect.objectContaining({ kind: "closed" }));
+    await expect(name.prepare(2, chain.changesAt(2).commitments!)).rejects.toMatchObject({ kind: "closed" });
+    name.discard(two);
+    expect(engine.tableCount()).toBe(0);
+  });
 });
 
 describe("a preparation that fails", () => {
@@ -231,7 +246,8 @@ describe("a preparation that fails", () => {
 
   it("keeps a layout being built in the background, and switches to it after", async () => {
     const chain = new TestChain("fails-beside-build", [commitments(3000), firstCoins(10)], 1);
-    chain.push({ commitments: { appended: records(1200, 1) } });
+    // The step ends at 4,000 records, reached at 4.
+    chain.push({ commitments: { appended: records(990, 1) } });
     chain.push({ commitments: { appended: records(5, 2) } });
     chain.push({ commitments: { appended: records(5, 3) } });
     const held = heldBuilds("build");
@@ -252,9 +268,36 @@ describe("a preparation that fails", () => {
     expect(held.engine.tableCount()).toBe(0);
   });
 
-  it("keeps a layout built in the background when the block needed a larger one, and releases that one", async () => {
+  for (const how of ["fails", "is discarded"] as const) {
+    it(`keeps the layout built in the background that the block switches to when the preparation ${how}, and switches to it after`, async () => {
+      const chain = new TestChain(`needed/${how}`, [commitments(3000), firstCoins(10)], 1);
+      // The step ends at 4,000 records, reached at 3.
+      chain.push({ commitments: { appended: records(900, 1) } });
+      chain.push({ commitments: { appended: records(150, 2) } });
+      const engine = new StandInEngine({ profile: p });
+      const follower = await startFollower(chain, engine, p, { sizing: { commitments: { chunk: 2000, margin: 1000 } } });
+      await follow(follower, chain, 2);
+      await follower.settled();
+      const [builds, tables] = [engine.builds.length, engine.tableCount()];
+      expect([builds, tables]).toEqual([3, 3]);
+      for (let tries = 0; tries < 2; tries++) {
+        if (how === "fails") await expect(follower.prepare(3, { ...chain.changesAt(3), "first-coins": { appended: [new Uint8Array(63)] } })).rejects.toThrow(/64 bytes/);
+        else follower.discard(await follower.prepare(3, chain.changesAt(3)));
+        expect(follower.name("commitments").building).toBe("ready");
+        expect(engine.tableCount()).toBe(tables);
+      }
+      expect((await follow(follower, chain, 3)).names[0]).toMatchObject({ switched: true });
+      expect(engine.builds.length).toBe(builds);
+      await expectFollowedEqualsWhole(follower, chain, p);
+      follower.close();
+      expect(engine.tableCount()).toBe(0);
+    });
+  }
+
+  it("releases a layout built in the background when the block goes past its step and needs another, and that one too", async () => {
     const chain = new TestChain("fails-ready", [commitments(3000), firstCoins(10)], 1);
-    chain.push({ commitments: { appended: records(1200, 1) } });
+    // 3,900 records: the layout of the step from 4,000 is ready; 3 reaches 6,900, in the step after that one.
+    chain.push({ commitments: { appended: records(900, 1) } });
     chain.push({ commitments: { appended: records(3000, 2) } });
     chain.push({ commitments: { appended: records(4, 3) } });
     const held = heldBuilds("main");
@@ -262,15 +305,20 @@ describe("a preparation that fails", () => {
     await follow(follower, chain, 2);
     await follower.settled();
     expect(follower.name("commitments").building).toBe("ready");
-    const tables = held.engine.tableCount();
+    expect(held.engine.tableCount()).toBe(3);
     held.hold(true);
     const failing = follower.prepare(3, { ...chain.changesAt(3), "first-coins": { appended: [new Uint8Array(63)] } });
     await held.reached;
+    // The one ready is released before the block's own is built.
+    expect(follower.name("commitments").building).toBe("no");
+    expect(held.engine.tableCount()).toBe(2);
     held.release();
     await expect(failing).rejects.toThrow(/64 bytes/);
     held.hold(false);
-    expect(follower.name("commitments").building).toBe("ready");
-    expect(held.engine.tableCount()).toBe(tables);
+    expect(follower.name("commitments").building).toBe("no");
+    expect(held.engine.tableCount()).toBe(2);
+    expect(follower.view("commitments")).toMatchObject({ height: 2, count: 3900 });
+    await expectFollowedEqualsWhole(follower, chain, p);
     expect((await follow(follower, chain, 3)).names[0]).toMatchObject({ switched: true, build: { pool: "main" } });
     expect(held.engine.tableCount()).toBe(2);
     await expectFollowedEqualsWhole(follower, chain, p);
@@ -294,6 +342,28 @@ describe("closing while a height is prepared", () => {
     expect(held.engine.tableCount()).toBe(0);
     held.release();
     await expect(preparing).rejects.toMatchObject({ kind: "closed" });
+    expect(held.engine.tableCount()).toBe(0);
+  });
+
+  it("refuses a height that waits for the layout built in the background, and releases that one when its build ends", async () => {
+    const chain = new TestChain("close-during-wait", [commitments(3000)], 1);
+    chain.push({ commitments: { appended: records(990, 1) } });
+    chain.push({ commitments: { appended: records(20, 2) } });
+    const held = heldBuilds("build");
+    const follower = await startFollower(chain, held.engine, p, { sizing: { commitments: { chunk: 2000, margin: 1000 } } });
+    held.hold(true);
+    await follow(follower, chain, 2);
+    const preparing = follower.prepare(3, chain.changesAt(3));
+    const waiting = watch(preparing);
+    await held.reached;
+    await tick();
+    expect(waiting.settled()).toBe(false);
+    follower.close();
+    expect(held.engine.tableCount()).toBe(0);
+    held.release();
+    await expect(preparing).rejects.toMatchObject({ kind: "closed" });
+    // The start's build and the one waited for: none was made for the height.
+    expect(held.engine.builds.map((b) => b.pool)).toEqual(["main", "build"]);
     expect(held.engine.tableCount()).toBe(0);
   });
 

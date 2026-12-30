@@ -10,8 +10,9 @@
  * them, and gives the net write ({@link NetWrite}, {@link writeNet}) and every key the run deletes.
  *
  * **The rule it computes.** After a block that sweeps, the stored nodes are what these keys reach through the stored
- * child lists: the keys with a root count after the block before, the keys with a root count after the block, and
- * the keys that a child list replaced by the block referenced. A count is the number of references among the stored
+ * child lists: the keys with a root count after the block before, the keys with a root count after the block, the keys
+ * of the states a restart applies blocks on again (**The states kept**, below), and the keys that a child list
+ * replaced by the block referenced. A count is the number of references among the stored
  * lists, and the queue is the stored nodes with no reference and no root count. The per-block step keeps this at
  * every block (`test/backbone/refcount-step.ts`, kept as the tests' reference); the run computation computes it for
  * the run's last block only.
@@ -26,7 +27,11 @@
  *   the blocks handed over when it is computed, the last of them its last block;
  * - the flush rule: a node that is new, or that replaces a child list, must be reached from a key whose root count
  *   the block raises, through the block's own nodes, as the ledger package walks when it flushes
- *   (`unreached-node`). A node written again with the list already held may be anywhere.
+ *   (`unreached-node`). A node written again with the list already held may be anywhere;
+ * - the form rule (`node-form`): each node is stored in the one form its size gives (`../../ledger/node-refs.ts`, **A
+ *   node's stored form**), so that the stored rows depend on the chain and the configuration alone. Of the nodes the
+ *   block writes, none embeds a node above the ledger's limit, and none at or below it is written but one whose root
+ *   count the block raises: the package persists a small node as a row. That no list references a small row is step 3's.
  *
  * **The computation** (`compute`), over the node tables as the block before the run left them (`nodes`,
  * `ref_counts`, `unreferenced`) and `root_counts` as the run's last block left it. So a root count read is the one
@@ -37,12 +42,13 @@
  *    reference in the stored lists they replace.
  * 3. Block by block, as the per-block step checks each block: every reference of a list block h flushed (but a key's
  *    first list in the run when it is the row's own, which the step writes again unchanged), and every key h raised,
- *    is a row when the run began or a node that h or a block before it flushed (`missing-reference`);
+ *    is a row when the run began or a node that h or a block before it flushed (`missing-reference`), and no list the
+ *    run flushed references a node small enough to be embedded (`node-form`);
  *    and each key's count, from the lists the blocks up to h flushed and replaced, is not below 0
  *    (`negative-count`). The first block that fails halts the run, named; a missing reference of the last block halts
  *    it only after step 7's count check, which the per-block step makes first.
- * 4. Protected: the keys with a root count after the block before the last or after the last, and the keys that a
- *    list replaced by the last block referenced.
+ * 4. Protected: the keys with a root count after the block before the last or after the last, the keys of the states
+ *    kept, and the keys that a list replaced by the last block referenced.
  * 5. Candidates: the queue as the run found it, the keys whose root count the run changed, the new nodes, and the
  *    keys whose count change is below 0.
  * 6. The cascade, in rounds: every candidate not protected whose count is 0 is deleted; each reference of its list
@@ -52,16 +58,23 @@
  * 7. No count is below 0 after the run, its deletions included (`negative-count`); no list the run writes
  *    references a key the cascade deleted (`missing-reference`, as the per-block step requires every reference of a
  *    list the block writes to be a row after it); and every key queued after the run is one the last block released
- *    or dropped from a replaced list (`unexpected-queued`): anything else would be a node kept that the rule deletes.
+ *    or dropped from a replaced list, or a state kept (`unexpected-queued`): anything else would be a node kept that
+ *    the rule deletes.
  * 8. The queue after: the nodes left with no reference and no root count.
  * 9. The net write, and 10. every deleted key, a row or a node the run never writes.
+ *
+ * **The states kept.** A process that starts at the cursor c loads the state after the last reset height at or below c
+ * and applies the blocks after it again (`./replay.ts`), so after a block b the states of that height to b must be
+ * stored whole. The caller gives `compute` their keys. A kept state without a root count stays queued; the cascade of
+ * the next reset height's run, which keeps its own state only, deletes it. So after a reset height the tables are what
+ * the root counts alone give.
  *
  * With `sweep` off (one setting for a whole run) nothing is deleted, steps 5 and 6 are skipped, and the queue is not
  * read whole: the membership of the keys step 8 evaluates is read by key.
  *
  * **The keys known to be rows** ({@link KnownKeys}): step 3 asks the database only about the keys the caller's set
- * does not hold, and teaches it those the `missing` read finds stored; step 10 takes every key the run deletes out of
- * it. `core-ledger-state` keeps one set for each process context from one run to the next, bounded
+ * does not hold, and teaches it those the `missing` read finds stored and large enough to be referenced; step 10 takes
+ * every key the run deletes out of it. `core-ledger-state` keeps one set for each process context from one run to the next, bounded
  * (`./stored-keys.ts`); a caller that gives none gets a set made for the run.
  *
  * **The counts and child lists kept between runs** are not the computation's: `core-ledger-state` gives it tables
@@ -89,7 +102,7 @@
 
 import type { BlockWriteHandle, ReadHandle } from "../../db/api.js";
 import { UmbraError } from "../../db/errors.js";
-import { childRefOffsets } from "../../ledger/node-refs.js";
+import { childListForm, childRefOffsets, EMBEDDED_NODE_BYTES, nodeSizeOf } from "../../ledger/node-refs.js";
 import type { NodeBatch, StoredNode } from "../../ledger/types.js";
 import {
   addRefCounts,
@@ -99,6 +112,7 @@ import {
   insertNodes,
   insertUnreferenced,
   keyCounts,
+  type MissingKey,
   missingKeys,
   nodeChildren,
   queuedKeys,
@@ -236,7 +250,7 @@ export type RunFault =
  * The checks of the run computation, by the reason they halt with. A negative control leaves one out to show what it
  * catches; a build runs every one. ({@link writeNet}'s is the step's `row-count-mismatch`.)
  */
-export type RunCheck = "unreached-node" | "missing-reference" | "negative-count" | "unexpected-queued";
+export type RunCheck = "unreached-node" | "node-form" | "missing-reference" | "negative-count" | "unexpected-queued";
 
 /**
  * What the computation reads: the node tables as the block before the run left them, and `root_counts` as the run's
@@ -250,8 +264,8 @@ export interface RunTables {
   changed(
     nodes: readonly Pick<StoredNode, "key" | "children">[],
   ): Promise<readonly { readonly key: Uint8Array; readonly children: Uint8Array }[]>;
-  /** Those of `keys` that `nodes` does not hold. */
-  missing(keys: readonly Uint8Array[]): Promise<readonly Uint8Array[]>;
+  /** Those of `keys` that `nodes` does not hold, and those whose row is small enough to be embedded. */
+  missing(keys: readonly Uint8Array[]): Promise<readonly MissingKey[]>;
   /** Every key of `unreferenced`. */
   queue(): Promise<readonly Uint8Array[]>;
   /** Those of `keys` that `unreferenced` holds: the read of a run that does not sweep. */
@@ -269,9 +283,10 @@ export interface RunTables {
 
 /**
  * The {@link RunTables} of a read inside the run's transaction. Each read runs in statements of
- * {@link KEYS_PER_STATEMENT} keys, none for no key.
+ * {@link KEYS_PER_STATEMENT} keys, none for no key. With `forms` false, `missing` answers no stored key: the forms are
+ * not checked ({@link RunOptions.forms}).
  */
-export function sqlRunTables(read: Pick<ReadHandle, "query">): RunTables {
+export function sqlRunTables(read: Pick<ReadHandle, "query">, forms = true): RunTables {
   const inStatements = async <T, R>(items: readonly T[], statement: (part: T[]) => Promise<R[]>): Promise<R[]> => {
     const found: R[] = [];
     for (let at = 0; at < items.length; at += KEYS_PER_STATEMENT) found.push(...(await statement(items.slice(at, at + KEYS_PER_STATEMENT))));
@@ -280,7 +295,7 @@ export function sqlRunTables(read: Pick<ReadHandle, "query">): RunTables {
   return {
     rows: (keys) => inStatements(keys, (part) => storedKeys(read, part)),
     changed: (nodes) => inStatements(nodes, (part) => changedNodes(read, part)),
-    missing: (keys) => inStatements(keys, (part) => missingKeys(read, part)),
+    missing: (keys) => inStatements(keys, (part) => missingKeys(read, part, forms)),
     queue: () => unreferencedKeys(read),
     queued: (keys) => inStatements(keys, (part) => queuedKeys(read, part)),
     counts: (keys) => inStatements(keys, (part) => keyCounts(read, part)),
@@ -429,6 +444,8 @@ interface KeyRecord {
   bytes: Uint8Array | null;
   /** Its node in the run. */
   node: RunNode | null;
+  /** Whether it is a node of the run, or a row a read found, small enough to be embedded (see the form rule). */
+  small: boolean;
   /** Against the database: a node that is no row, one whose list replaces the row's, or one the row already holds. */
   kind: "new" | "replaces" | "same" | null;
   /** Whether `nodes` held it when the run began; undefined until a read says. */
@@ -485,6 +502,8 @@ export interface RunReclaimOptions {
   readonly fault?: RunFault;
   /** A check a negative control leaves out; every check runs in a build. */
   readonly unchecked?: RunCheck;
+  /** Whether the form rule is checked: true in a build; false for a test whose nodes are of no ledger's sizes. */
+  readonly forms?: boolean;
 }
 
 /**
@@ -497,6 +516,7 @@ export class RunReclaim {
   readonly on: boolean;
   readonly #fault: RunFault | undefined;
   readonly #unchecked: RunCheck | undefined;
+  readonly #forms: boolean;
   readonly #records = new Map<string, KeyRecord>();
   /** The records with a node, in the order their keys were first flushed. */
   readonly #nodes: KeyRecord[] = [];
@@ -509,6 +529,7 @@ export class RunReclaim {
     this.on = options.on;
     this.#fault = options.fault;
     this.#unchecked = options.unchecked;
+    this.#forms = options.forms !== false && options.unchecked !== "node-form";
     this.#next = options.first;
   }
 
@@ -566,6 +587,7 @@ export class RunReclaim {
         text,
         bytes: null,
         node: null,
+        small: false,
         kind: null,
         row: undefined,
         stored: null,
@@ -607,11 +629,30 @@ export class RunReclaim {
   }
 
   /** The references of a serialized child list, as records: each key's text is made from its bytes in place. */
-  #references(children: Uint8Array): KeyRecord[] {
+  #references(children: Uint8Array, offsets: readonly number[] = childRefOffsets(children)): KeyRecord[] {
     const view = viewOf(children);
-    const refs: KeyRecord[] = [];
-    for (const at of childRefOffsets(children)) refs.push(this.#record(view.toString("latin1", at, at + KEY_LENGTH)));
-    return refs;
+    return offsets.map((at) => this.#record(view.toString("latin1", at, at + KEY_LENGTH)));
+  }
+
+  /**
+   * The references of `node`, which block `height` writes, its own form checked (the form rule, see the module
+   * comment): `rising` says whether the block raises its root count.
+   */
+  #flushedReferences(height: bigint, record: KeyRecord, node: StoredNode, rising: boolean): KeyRecord[] {
+    const form = childListForm(node.children);
+    record.small = nodeSizeOf(node.data.length, form.childBytes) <= EMBEDDED_NODE_BYTES;
+    if (this.#forms) {
+      const wrong =
+        form.largestEmbedded > EMBEDDED_NODE_BYTES
+          ? `embeds a node of ${form.largestEmbedded} bytes, above the ${EMBEDDED_NODE_BYTES} the ledger embeds`
+          : record.small && !rising
+            ? `is small enough to be embedded in its parent, and the block does not persist it by itself`
+            : null;
+      if (wrong !== null) {
+        throw this.#invalid("node-form", height, height, `${shown(record.text)}, which the block writes, ${wrong}`, { key: shown(record.text) });
+      }
+    }
+    return this.#references(node.children, form.offsets);
   }
 
   /**
@@ -631,6 +672,8 @@ export class RunReclaim {
       );
     }
 
+    // By text: a root count's key buffer may be the published state key's, so no record of a node keeps it first.
+    const raised = new Set(flushed.rootCounts.filter(({ delta }) => delta > 0).map(({ key }) => keyText(key)));
     // The block's nodes, each with its references. A list the run holds already is not read again.
     const own = new Map<KeyRecord, { readonly node: StoredNode; readonly refs: readonly KeyRecord[]; readonly same: boolean }>();
     for (const node of flushed.inserts) {
@@ -638,7 +681,7 @@ export class RunReclaim {
       if (own.has(record)) throw new Error(`block ${height}: the block writes ${shown(record.text)} twice`);
       const held = record.node;
       const same = held !== null && Buffer.compare(held.children, node.children) === 0;
-      own.set(record, { node, refs: same ? held.refs : this.#references(node.children), same });
+      own.set(record, { node, refs: same ? held.refs : this.#flushedReferences(height, record, node, raised.has(record.text)), same });
     }
 
     // The root-count changes, and the keys the block raises.
@@ -732,11 +775,12 @@ export class RunReclaim {
    * The node tables after the run's last block (see the module comment): `tables` are the node tables as the block
    * before the run left them and `root_counts` as the last block left it, read inside the run's transaction after the
    * last block's own rows; `known` the keys known to be rows: the set its caller keeps from one run to the next, or
-   * one made for this run when none is given. The run is the blocks handed over, at least one; the last of them is its
+   * one made for this run when none is given; `kept` the keys of the states kept (see the module comment), the state
+   * after the run's last block among them or not. The run is the blocks handed over, at least one; the last of them is its
    * last block. Throws `ledger-refcount-invalid` when a check fails, before anything is written; the keys step 3
    * learned before the check stay in `known`, each found stored.
    */
-  async compute(tables: RunTables, known: KnownKeys = new KnownKeySet()): Promise<RunOutcome> {
+  async compute(tables: RunTables, known: KnownKeys = new KnownKeySet(), kept: readonly Uint8Array[] = []): Promise<RunOutcome> {
     if (this.#computed) throw new Error(`the run from block ${this.first} is computed already`);
     if (this.#next === this.first) throw new Error(`the run from block ${this.first} has no block handed over`);
     this.#computed = true;
@@ -750,6 +794,7 @@ export class RunReclaim {
       record.droppedLast = record.droppedAt === last;
     }
     const nodeOf = (record: KeyRecord): RunNode => record.node as RunNode;
+    const states = new Set(kept.map(keyText));
 
     // (1) The run's nodes against the database.
     const rows = new Set(
@@ -837,10 +882,21 @@ export class RunReclaim {
       return false;
     });
     if (unknown.length > 0) {
-      const absent = new Set((await tables.missing(unknown.map((record) => this.#bytes(record)))).map((key) => this.#recordOf(key)));
+      const found = new Map((await tables.missing(unknown.map((record) => this.#bytes(record)))).map(({ key, small }) => [this.#recordOf(key), small] as const));
       for (const record of unknown) {
-        record.row = !absent.has(record);
-        if (record.row) known.learn(record.text);
+        const small = found.get(record);
+        record.row = small !== false;
+        record.small = small === true;
+        // A small row is not learned, so that a list that references it later is found out.
+        if (small === undefined) known.learn(record.text);
+      }
+    }
+    if (this.#forms) {
+      const small = inOrder(needed.filter((record) => record.small && record.referencedAt !== null))[0];
+      if (small !== undefined) {
+        const at = small.referencedAt as bigint;
+        const message = `a child list the block writes references ${shown(small.text)}, which is small enough to be embedded`;
+        throw this.#invalid("node-form", at, last, message, { key: shown(small.text) });
       }
     }
     let missing: { readonly at: bigint; readonly error: UmbraError } | null = null;
@@ -939,7 +995,7 @@ export class RunReclaim {
       }
       if (fault !== "dropped-unprotected" && record.droppedLast) return true;
       if (fault !== "released-in-block" && rootsBefore(record) > 0) return true;
-      return rootsAfter(record) > 0;
+      return rootsAfter(record) > 0 || states.has(record.text);
     };
     const count = (record: KeyRecord): number => (record.counts?.refs ?? 0) + record.delta;
 
@@ -1046,10 +1102,11 @@ export class RunReclaim {
       const after = queuedAfter(record);
       if (record.queued === true && !after) unqueued.push(record);
       if (record.queued !== true && after) queued.push(record);
-      if (after && this.on && record.droppedLast && rootsBefore(record) === 0) keptByReplaced += 1;
+      const state = states.has(record.text);
+      if (after && this.on && record.droppedLast && rootsBefore(record) === 0 && !state) keptByReplaced += 1;
       if (after && this.on && unchecked !== "unexpected-queued") {
         const released = rootsBefore(record) > 0 && rootsAfter(record) === 0;
-        if (!released && !record.droppedLast) {
+        if (!released && !record.droppedLast && !state) {
           throw this.#invalid(
             "unexpected-queued",
             last,

@@ -20,7 +20,7 @@ export function constructionReader(api, graphql) {
   let recent;
   return async (address, height, signal = AbortSignal.timeout(10000)) => {
     if (!/^0x[0-9a-f]{64}$/.test(address) || !/^\d+$/.test(String(height))) throw Error("Expected address and finalized height");
-    const response = await fetch(api + "/contracts/state?" + new URLSearchParams({ address, height }), { signal });
+    const response = await fetch(api + "/contracts/state?" + new URLSearchParams({ address, height, format: "json" }), { signal });
     if (!response.ok) throw Error("Contract state unavailable");
     const local = await response.json();
     if (local.block.height !== String(height)) throw Error("Unexpected construction height");

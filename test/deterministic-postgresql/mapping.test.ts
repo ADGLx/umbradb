@@ -270,7 +270,7 @@ describe("the result mapping by type (the column-type table)", () => {
     expect(() => mapValue(oid("boolean"), "true")).toThrow(/boolean/);
     expect(() => mapValue(oid("bytea"), "\\001")).toThrow(/bytea/); // the escape output format
     expect(() => mapValue(oid("bytea"), "\\x0")).toThrow(/bytea/);
-    expect(() => mapValue(oid("bytea"), "\\xzz")).toThrow(/bytea/);
+    for (const text of ["\\xzz", "\\x00zz11", "\\x00f", "\\x00\n", "\\x0é", "x00", "0x00", ""]) expect(() => mapValue(oid("bytea"), text), text).toThrow(/bytea/);
     expect(() => mapValue(oid("integer"), "1.5")).toThrow(/integer/);
     expect(() => mapValue(oid("bigint"), "x")).toThrow(/bigint/);
   });

@@ -250,8 +250,12 @@ export interface ItemSink {
   put(item: string, value: unknown): void;
 }
 
-/** The request headers the module API passes to a handler: `Range`, `If-Match`, `If-None-Match` and `If-Range` only. */
+/**
+ * The request headers the module API passes to a handler: `Accept-Encoding`, `Range`, `If-Match`, `If-None-Match` and
+ * `If-Range` only.
+ */
 export interface RequestHeaders {
+  readonly acceptEncoding?: string;
   readonly range?: string;
   readonly ifMatch?: string;
   readonly ifNoneMatch?: string;
@@ -266,12 +270,18 @@ export interface ApiRegistry {
    */
   route<I extends z.ZodType, O extends z.ZodType>(route: Route<I, O>): void;
   /** Registers a binary route (`./route.ts`): a route that answers a file's bytes, whole or a byte range. */
-  binaryRoute<I extends z.ZodType>(route: BinaryRoute<I>): void;
+  binaryRoute<I extends z.ZodType, J extends z.ZodType>(route: BinaryRoute<I, J>): void;
   /**
    * Registers a binary query route (`./route.ts`): a `POST` whose body is bytes, up to the route's own limit, answered
    * with bytes.
    */
   binaryQueryRoute<I extends z.ZodType>(route: BinaryQueryRoute<I>): void;
+  /**
+   * Says once, for all the module's routes, which height they serve: `read` gives the newest one now, from memory, or
+   * nothing while they serve none. For a module that serves a height some time after its commit; without it, the height
+   * served is the last committed one. What a middleware waits for (`waitForHeight`, `./middleware.ts`).
+   */
+  servedHeight(read: () => number | bigint | null | undefined): void;
   /**
    * Registers a raw HTTP handler at `path` as given: for what is HTTP by nature (a GraphQL endpoint, a file). The
    * module owns its path, status and headers, and no other transport serves it.

@@ -1,5 +1,5 @@
 {
-  "description": "Each refusal of the query and masks routes, served from the vector manifests: the module's state (its window of heights, null before the first height is published; for Dust the era's first height when not the manifest's), the request (its method, its path after the host, and its body's length, all zero bytes), and the answer's status, two of its headers (`Content-Type`, and `Retry-After` when it has one) and its exact JSON body. A body is the refusals' { code, message, latest, manifest }, or for 404 and 400 invalid-request the core's envelope. Recorded from the server's answers; the test checks each status and code against the refusals' table, and each latest, manifest and Retry-After against the case's window, written in the test; the messages are recorded as sent.",
+  "description": "Each refusal of the query and masks routes, served from the vector manifests: the module's state (its window of heights, null before the first height is published; for Dust the era's first height when not the manifest's; `busy`, the refusal for which it has no room), the request (its method, its path after the host, and its body's length, all zero bytes), and the answer's status, two of its headers (`Content-Type`, and `Retry-After` when it has one) and its exact JSON body. A body is the refusals' { code, message, latest, manifest }, or for 404 and 400 invalid-request the core's envelope. Recorded from the server's answers; the test checks each status and code against the refusals' table, and each latest, manifest and Retry-After against the case's window, written in the test; the messages are recorded as sent.",
   "cases": [
     {
       "why": "No height published since the server started: a call",
@@ -317,6 +317,56 @@
       "body": {
         "code": "bad-call",
         "message": "a request of the call is not one the scheme answers at this height; the latest height is 3605000",
+        "latest": 3605000,
+        "manifest": "/shielded/3605000/manifest"
+      }
+    },
+    {
+      "why": "A call while the server makes as many answers as it takes at a time",
+      "module": "mod-shielded",
+      "window": {
+        "oldest": 3604981,
+        "latest": 3605000
+      },
+      "busy": "server-busy",
+      "request": {
+        "method": "POST",
+        "path": "/shielded/3605000/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "bodyBytes": 1287296
+      },
+      "status": 503,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "retry-after": "2"
+      },
+      "body": {
+        "code": "server-busy",
+        "message": "this server is answering as many calls as it takes at a time: send the same call again later",
+        "latest": 3605000,
+        "manifest": "/shielded/3605000/manifest"
+      }
+    },
+    {
+      "why": "An older height of the window whose tables must be prepared again, while the server prepares as many as it does at a time",
+      "module": "mod-shielded",
+      "window": {
+        "oldest": 3604981,
+        "latest": 3605000
+      },
+      "busy": "height-busy",
+      "request": {
+        "method": "POST",
+        "path": "/shielded/3604990/query/commitments?genesis=99c8bab4cc7c1bff817350d6a9adf7215ccd1ab026f9f24493c8d412c7db416d",
+        "bodyBytes": 1287296
+      },
+      "status": 503,
+      "headers": {
+        "content-type": "application/json; charset=utf-8",
+        "retry-after": "2"
+      },
+      "body": {
+        "code": "height-busy",
+        "message": "this server is preparing as many older heights as it can: ask at the latest height, 3605000, or ask again later",
         "latest": 3605000,
         "manifest": "/shielded/3605000/manifest"
       }

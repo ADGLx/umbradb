@@ -29,7 +29,7 @@ initial value, owner, nonce and creation time). The wallet computes it from its 
 file or table of single commitments.
 
 ```jsonc
-"paths": { "fileBytes": 32, "tableBytes": 8192, "leaves": 933567, "tables": 1, "rows": 12288, "cols": 4096,
+"paths": { "fileBytes": 32, "tableBytes": 8192, "leaves": 933567, "tables": 1, "rows": 10240, "cols": 4096,
            "root": "…", "openRoot": "…", "etag": "…" }
 ```
 
@@ -43,7 +43,7 @@ file or table of single commitments.
 - `tables`, `rows`, `cols`: the group table's shape at the height ([../common/table-layout.md](../common/table-layout.md)).
   A group record is 8,192 bytes, 4,096 cells: two column blocks of `ipir-sp-1`, stored side by side in one row, slots 0
   to 127 in the record's first block and 128 to 255 in its second. A group table is at most 8 column blocks wide. On
-  Mainnet today it is 12,288 × 16,384 and serves 4,096 columns.
+  Mainnet today it is 10,240 × 16,384 and serves 4,096 columns.
 - `etag`: the `etag` of `file/paths` at the height ([../common/public-files.md](../common/public-files.md#the-etag)).
 
 ## `file/paths`: the closed roots

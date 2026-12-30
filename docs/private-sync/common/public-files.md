@@ -72,7 +72,8 @@ The height is refused as the height manifest's route refuses it, the first that 
   those files again.
 - **`410 height-gone`**: T has left the window: take the body's `latest` as T and read every file as of it.
 - **`409 height-ahead`** (with `Retry-After`): T is not published yet, an `X-Umbra-Height` above the module's height:
-  ask again after that many seconds.
+  ask again after that many seconds. The height after the latest is waited for first: such a request may take up to the
+  server's limit, 10 seconds by default, to answer ([refusals.md](refusals.md#the-next-height)).
 
 Then `404` for a name T's manifest does not hold, and **`410 file-changed`**: `spends` or `generation-paths` was
 rewritten since T and its bytes of T are not kept. The body is the refusals' (`{ "code", "message", "latest",

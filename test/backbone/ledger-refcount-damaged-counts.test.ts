@@ -62,6 +62,7 @@ function keepingFlushes(flushes: Map<bigint, NodeBatch>): (host: LedgerHost) => 
     written: (block) => host.written(block),
     committed: (block) => host.committed(block),
     rolledBack: (block) => host.rolledBack(block),
+    hold: (input, read) => host.hold(input, read),
     load: (input, read) => host.load(input, read),
     retained: (input, read) => host.retained(input, read),
     evict: (keys) => host.evict(keys),

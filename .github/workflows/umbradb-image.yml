@@ -1,0 +1,323 @@
+name: UmbraDB images
+
+# On each GitHub release, publishes from deploy/docker/Dockerfile, for linux/amd64 and linux/arm64:
+# - ghcr.io/<owner>/umbradb (target umbradb), built once, pushed as sha-<commit>, checked on a runner of each platform;
+# - ghcr.io/<owner>/umbradb-pir (target umbradb-pir), built and checked on a runner of each platform, as its IPIR+SP
+#   add-on is native;
+# and the Veritee image (umbradb-veritee.yml), tagged sha-<commit> and <version>.
+# Each of umbradb and umbradb-pir is given its release tags once it passed its checks, whatever the other did:
+# <version> always; <major>.<minor> for a release that is not a pre-release; latest for the repository's latest release.
+# Run by hand from the Actions tab for the selected ref, with optional extra tags for umbradb and umbradb-pir.
+
+permissions:
+  contents: read
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tags:
+        description: "Extra tags, space-separated (it is always tagged sha-<commit>)"
+        required: false
+        type: string
+
+concurrency:
+  group: umbradb-image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tags:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.name.outputs.version }}
+      sha_tag: ${{ steps.name.outputs.sha_tag }}
+      tags: ${{ steps.name.outputs.tags }}
+    steps:
+      - name: Name the tags
+        id: name
+        env:
+          EVENT: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+          EXTRA_TAGS: ${{ inputs.tags }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tags=()
+          version=
+          if [ "$EVENT" = release ]; then
+            version=${RELEASE_TAG#v}
+            [[ $version =~ ^([0-9]+)\.([0-9]+)\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
+              || { echo "::error::release tag $RELEASE_TAG is not v<semver>"; exit 1; }
+            tags+=("$version")
+            if [ "$PRERELEASE" != true ] && [ -z "${BASH_REMATCH[3]}" ]; then
+              tags+=("${BASH_REMATCH[1]}.${BASH_REMATCH[2]}")
+              # Only the repository's latest release moves `latest`, not a patch to an older line.
+              latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2> /dev/null || true)
+              if [ "$latest" = "$RELEASE_TAG" ]; then tags+=(latest); fi
+            fi
+          fi
+          for tag in $EXTRA_TAGS; do
+            [[ $tag =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] || { echo "::error::invalid tag: $tag"; exit 1; }
+            tags+=("$tag")
+          done
+          {
+            echo "version=$version"
+            echo "sha_tag=sha-${GITHUB_SHA::12}"
+            echo "tags=${tags[*]}"
+          } >> "$GITHUB_OUTPUT"
+
+  umbradb:
+    needs: tags
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Name the image
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/umbradb" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push sha-<commit>
+        id: push
+        env:
+          IMAGE: ${{ steps.name.outputs.image }}
+          SHA_TAG: ${{ needs.tags.outputs.sha_tag }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          # The default builder cannot push a multi-platform image.
+          docker buildx create --name umbradb --driver docker-container --use
+          docker buildx build \
+            --file deploy/docker/Dockerfile \
+            --target umbradb \
+            --platform linux/amd64,linux/arm64 \
+            --provenance=false --sbom=false \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$IMAGE:$SHA_TAG" \
+            --push \
+            .
+          digest=$(docker buildx imagetools inspect "$IMAGE:$SHA_TAG" --format '{{json .Manifest}}' | jq -r .digest)
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for $IMAGE:$SHA_TAG"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  umbradb-verify:
+    needs: umbradb
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    name: umbradb verify (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      packages: read
+    steps:
+      - name: Pull the pushed image and run its checks
+        env:
+          REF: ${{ needs.umbradb.outputs.image }}@${{ needs.umbradb.outputs.digest }}
+          ARCH: ${{ matrix.arch }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker pull "$REF"
+          actual=$(docker run --rm --entrypoint uname "$REF" -m)
+          [ "$actual" = "$ARCH" ] || { echo "::error::the image runs as $actual, not $ARCH"; exit 1; }
+          # Type-checks and validates the baked configuration; nothing is contacted.
+          docker run --rm -e UMBRADB_NETWORK=preprod -e UMBRADB_NODE_URL=wss://node.invalid -e UMBRADB_DB_HOST=postgres \
+            "$REF" config check /app/umbradb.config.ts
+          # The restore script loads (its imports resolve) and refuses at once without its settings.
+          { docker run --rm --entrypoint node "$REF" /app/restore-snapshot.mjs || true; } | tee "$RUNNER_TEMP/restore.log"
+          grep -q "UMBRADB_NETWORK is not set" "$RUNNER_TEMP/restore.log"
+
+  umbradb-tag:
+    needs: [tags, umbradb, umbradb-verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Tag the verified image
+        env:
+          IMAGE: ${{ needs.umbradb.outputs.image }}
+          DIGEST: ${{ needs.umbradb.outputs.digest }}
+          TAGS: ${{ needs.tags.outputs.tags }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          tag_args=()
+          for tag in $TAGS; do tag_args+=(--tag "$IMAGE:$tag"); done
+          if [ "${#tag_args[@]}" -gt 0 ]; then
+            docker buildx imagetools create "${tag_args[@]}" "$IMAGE@$DIGEST"
+          fi
+          # GHCR refuses an anonymous token for a package that is not public.
+          repository=${IMAGE#ghcr.io/}
+          public=no
+          curl -fsS "https://ghcr.io/token?scope=repository:$repository:pull" > /dev/null 2>&1 && public=yes
+          {
+            echo "## UmbraDB image"
+            echo
+            echo '```'
+            echo "$IMAGE@$DIGEST"
+            echo '```'
+            echo
+            echo "linux/amd64 and linux/arm64, built from \`$GITHUB_SHA\`."
+            echo
+            echo "Tags: sha-${GITHUB_SHA::12} $TAGS"
+            echo
+            if [ "$public" = yes ]; then
+              echo "**Public:** anyone can pull it."
+            else
+              echo "**Not public:** an admin of the package can change that in its settings on GitHub."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  umbradb-pir:
+    needs: tags
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            platform: linux/amd64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            platform: linux/arm64
+    name: umbradb-pir (${{ matrix.arch }})
+    # The add-on is native: each platform is built on a runner of its own.
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build, check, then push by digest
+        env:
+          ADDON_CHECK: |
+            const { load } = await import("/app/dist/private-sync/ipir-sp/addon.js");
+            const backends = await load({ backends: ["cpu"] }).backends();
+            console.log(backends.log.join("\n"));
+            if (backends.picked !== "cpu") throw new Error(`picked ${backends.picked}, not cpu`);
+          ARCH: ${{ matrix.arch }}
+          PLATFORM: ${{ matrix.platform }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/umbradb-pir"
+          docker buildx create --name umbradb --driver docker-container --use
+          build=(docker buildx build --file deploy/docker/Dockerfile --target umbradb-pir --platform "$PLATFORM"
+            --provenance=false --sbom=false --label "org.opencontainers.image.revision=$GITHUB_SHA")
+          "${build[@]}" --tag umbradb-pir:check --load .
+
+          actual=$(docker run --rm --entrypoint uname umbradb-pir:check -m)
+          [ "$actual" = "$ARCH" ] || { echo "::error::the image runs as $actual, not $ARCH"; exit 1; }
+          docker run --rm -e UMBRADB_NETWORK=preprod -e UMBRADB_NODE_URL=wss://node.invalid -e UMBRADB_DB_HOST=postgres \
+            umbradb-pir:check config check /app/umbradb.config.ts
+          # The package loads the add-on (its ABI checked) and the CPU passes the probe.
+          docker run --rm --entrypoint node umbradb-pir:check --input-type=module -e "$ADDON_CHECK"
+          { docker run --rm --entrypoint node umbradb-pir:check /app/restore-snapshot.mjs || true; } \
+            | tee "$RUNNER_TEMP/restore.log"
+          grep -q "UMBRADB_NETWORK is not set" "$RUNNER_TEMP/restore.log"
+
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          # The same build from the builder's cache, pushed untagged; umbradb-pir-tag joins the platforms.
+          "${build[@]}" --output "type=image,name=$image,push-by-digest=true,name-canonical=true,push=true" \
+            --metadata-file "$RUNNER_TEMP/metadata.json" .
+          digest=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/metadata.json")
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no digest for $image"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/digests"
+          echo "$digest" > "$RUNNER_TEMP/digests/$ARCH"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: umbradb-pir-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/
+          if-no-files-found: error
+          retention-days: 1
+
+  umbradb-pir-tag:
+    needs: [tags, umbradb-pir]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: umbradb-pir-digest-*
+          path: ${{ runner.temp }}/digests/
+          merge-multiple: true
+
+      - name: Join the platforms and tag them
+        env:
+          SHA_TAG: ${{ needs.tags.outputs.sha_tag }}
+          TAGS: ${{ needs.tags.outputs.tags }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/umbradb-pir"
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          sources=()
+          for file in "$RUNNER_TEMP"/digests/*; do sources+=("$image@$(cat "$file")"); done
+          [ "${#sources[@]}" -eq 2 ] || { echo "::error::expected 2 platforms, found ${#sources[@]}"; exit 1; }
+          tag_args=(--tag "$image:$SHA_TAG")
+          for tag in $TAGS; do tag_args+=(--tag "$image:$tag"); done
+          docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
+          digest=$(docker buildx imagetools inspect "$image:$SHA_TAG" --format '{{json .Manifest}}' | jq -r .digest)
+          public=no
+          curl -fsS "https://ghcr.io/token?scope=repository:${image#ghcr.io/}:pull" > /dev/null 2>&1 && public=yes
+          {
+            echo "## UmbraDB IPIR+SP image"
+            echo
+            echo '```'
+            echo "$image@$digest"
+            echo '```'
+            echo
+            echo "linux/amd64 and linux/arm64, built from \`$GITHUB_SHA\`."
+            echo
+            echo "Tags: $SHA_TAG $TAGS"
+            echo
+            if [ "$public" = yes ]; then
+              echo "**Public:** anyone can pull it."
+            else
+              echo "**Not public:** an admin of the package can change that in its settings on GitHub."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  veritee:
+    needs: tags
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/umbradb-veritee.yml
+    with:
+      tag: ${{ needs.tags.outputs.version }}

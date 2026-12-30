@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { SHIELDED_AREA } from "../../../../src/modules/areas.js";
 import type { ReadHandle } from "../../../../src/db/api.js";
-import { RouteError } from "../../../../src/modules/route.js";
+import { afterRead, RouteError } from "../../../../src/modules/route.js";
 import type { AnyBinaryRoute, BinaryRoute } from "../../../../src/modules/route.js";
 import { listenModuleApi, type ModuleApiServer } from "../../../../src/runner/api-socket.js";
 import { ApiRoutes, ModuleApi } from "../../../../src/runner/module-api.js";
@@ -50,7 +50,7 @@ async function serve(core: SyncModuleCore): Promise<{ server: ModuleApiServer; b
   const binary: readonly AnyBinaryRoute[] = routesFit(core);
   for (const route of binary) registration.registry.binaryRoute(route);
   registration.registry.binaryRoute({ ...masksRoute(core.served, core.masks, toError, { profile: TEST_PROFILE }), area: AREA });
-  registration.registry.binaryQueryRoute({ ...queryRoute(core.served, core.answerer, toError, { profile: TEST_PROFILE }), area: AREA });
+  registration.registry.binaryQueryRoute({ ...queryRoute(core.served, core.answerer, toError, afterRead, { profile: TEST_PROFILE }), area: AREA });
   registration.close();
   routes.check();
   const read: ReadHandle = Object.freeze({ height: 7n, query: async () => [{ hash: new Uint8Array(32).fill(0xab) }] });

@@ -20,7 +20,6 @@ import {
   waitForNode,
   type NodeWait,
 } from "../../src/backbone/core-chain/index.js";
-import { UMBRADB_VERSION } from "../../src/config/build.js";
 import networksFile from "../../src/ledger/networks.json" with { type: "json" };
 import { builtInNetwork, isLocalNetwork, KNOWN_NETWORKS, LOCAL_NETWORKS, ledgerTableOf, parseNetworksFile } from "../../src/ledger/networks.js";
 import type { LedgerTable } from "../../src/ledger/version-table.js";
@@ -92,7 +91,7 @@ describe("core-chain's declaration", () => {
     expect(CORE_CHAIN.id).toBe(CORE_CHAIN_ID);
     expect(CORE_CHAIN_ID).toBe("core-chain");
     expect(BACKBONE_ORDER[0]).toBe(CORE_CHAIN_ID);
-    expect(CORE_CHAIN.version).toBe(UMBRADB_VERSION);
+    expect(CORE_CHAIN.version).toBe("0.10.0");
     expect(CORE_CHAIN.requires).toEqual([]);
     expect(CORE_CHAIN.startsMidChain).toBe(true);
     expect(typeof (CORE_CHAIN as { entry?: unknown }).entry).toBe("function");

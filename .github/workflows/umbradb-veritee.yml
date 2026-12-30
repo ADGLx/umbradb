@@ -10,12 +10,19 @@ name: UmbraDB Veritee image
 #
 # Run it from the Actions tab or `gh workflow run umbradb-veritee.yml [-f tag=<tag>]` once this file is on main; before
 # that, push a tag named umbradb-veritee/<anything> to run it on the tagged commit. Docker's CLI on the runner does the
-# work, with no third-party action, as in supply-chain.yml.
+# work, with no third-party action, as in supply-chain.yml. umbradb-image.yml also calls it on each release, with the
+# release's version as the extra tag.
 
 permissions:
   contents: read
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Extra tag for the image (it is always tagged sha-<commit>)"
+        required: false
+        type: string
   workflow_dispatch:
     inputs:
       tag:

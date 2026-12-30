@@ -9,20 +9,22 @@
  * - **the cells each height wrote**, each with its value before (the add-on gives them when a block is prepared): a
  *   cell of a record appended replaced a zero, one rewritten in place its earlier value. For a height g, the cells
  *   written after g are merged, each once with its value after g's publication, the earliest kept;
- * - **the blocks each height replaced** (a serve hands them back): the replaced block's masks and its compiled state,
- *   valid from the height it was compiled at to the height before its replacement. The state is written to a file of
- *   the window's folder after the publication and stays loaded within a byte budget, the least recently used (stored
- *   or answered with) unloaded first; an answer that needs an unloaded one reads its file, and the engine keeps the
- *   state read, counted in the budget again, so the next answers at that height read no file;
+ * - **the blocks each height replaced** (a serve hands them back): the replaced block's masks, valid from the height it
+ *   was compiled at to the height before its replacement, and its compiled state (a "copy", at most 34 MB) while it is
+ *   one of those that stay in memory ({@link Copies}): those the latest `loadedHeights` heights need (3 by default), and
+ *   for each block of each table the `recentCopies` most recently used of the others (3 by default). A copy dropped is
+ *   made again by the engine when an answer needs it, from the current cells and the cells written since. Nothing is
+ *   written to disk;
  * - **the blocks served and the records held before each height**, so the shape at g is known.
  *
- * An answer at g < latest: the first pass over the current cells of the blocks served at g, the cells written since
- * taken back, each block that changed since packed with its state of g, the others with the current one: the answer a
- * table built whole at g gives. After a rebuild or a split, the old layout is kept whole, frozen at its last height,
- * until that height leaves the window.
+ * An answer at g < latest of a table that did not change since is the latest height's ({@link asThen}), and a device
+ * that answers the table makes it. Otherwise: the first pass over the current cells of the blocks served at g, the
+ * cells written since taken back, each block that changed since packed with its state of g, the others with the
+ * current one: the answer a table built whole at g gives. After a rebuild or a split, the old layout is kept whole,
+ * frozen at its last height, until that height leaves the window.
  *
  * At a publication with the window full the oldest height leaves: its cells, the replaced blocks no longer valid at
- * any height of the window (released, their files removed) and an old layout whose last height left (released).
+ * any height of the window (released) and an old layout whose last height left (released).
  */
 
 import type { EnginePastBlock } from "./engine.js";
@@ -30,42 +32,26 @@ import type { EnginePastBlock } from "./engine.js";
 /** The heights a window holds unless told otherwise: the latest and the 19 before it. */
 export const DEFAULT_WINDOW_HEIGHTS = 20;
 
-/**
- * The bytes of replaced blocks' compiled states kept loaded, per follower, unless told otherwise: 512 MiB, about 15
- * blocks of 33.6 MB, the least recently used unloaded first. A first value, to be set again from measurements.
- */
-export const DEFAULT_LOADED_BYTES = 512 * 2 ** 20;
+/** The latest heights whose copies are always in memory unless told otherwise: the latest, which needs none, and the 2 before it. */
+export const DEFAULT_LOADED_HEIGHTS = 3;
 
-/** The extension of a replaced block's file. Only files of it are removed from the window's folder. */
-export const PAST_FILE_EXTENSION = ".past";
+/** The most recently used copies of older heights kept in memory, for each block of each table, unless told otherwise. */
+export const DEFAULT_RECENT_COPIES = 3;
 
-/**
- * The folder of the replaced blocks' files, as the follower uses it. A seam, so that the follower reaches no Node
- * built-in: `windowFolder(path)` (`src/private-sync/tables/window-folder.ts`) is the one over Node's file system.
- */
-export interface WindowFolder {
-  /** The path of the file `name` of the folder, which the engine writes and reads. */
-  path(name: string): string;
-  /** Makes the folder if absent, and removes every file of {@link PAST_FILE_EXTENSION} in it; nothing else. */
-  clear(): Promise<void>;
-  /** As `clear`, now: at the follower's close. */
-  clearNow(): void;
-  /** Removes the file `name`; an absent file is no failure. */
-  remove(name: string): Promise<void>;
-}
-
-/** A follower's window. */
+/** A follower's window. No answer depends on `loadedHeights` or `recentCopies`: they trade memory for work. */
 export interface WindowOptions {
-  /**
-   * The folder of the replaced blocks' files, the follower's own: one folder a follower. Its `*.past` files are
-   * removed when the follower starts and when it closes, so nothing of an earlier process is read; nothing else in it
-   * is touched.
-   */
-  readonly folder: WindowFolder;
   /** The heights answered: the latest and the ones before it. {@link DEFAULT_WINDOW_HEIGHTS} by default. */
   readonly heights?: number;
-  /** The bytes of replaced blocks' states kept loaded. {@link DEFAULT_LOADED_BYTES} by default. */
-  readonly loadedBytes?: number;
+  /**
+   * The latest heights whose copies are always in memory, the latest one counted: 1 keeps none, and the window's length or
+   * more keeps every height's. {@link DEFAULT_LOADED_HEIGHTS} by default.
+   */
+  readonly loadedHeights?: number;
+  /**
+   * The copies of older heights kept in memory for each block of each table, the most recently used: 0 keeps none.
+   * {@link DEFAULT_RECENT_COPIES} by default.
+   */
+  readonly recentCopies?: number;
 }
 
 /** The window of a follower that started at `first`, at `latest`: its oldest height, and its latest. */
@@ -85,15 +71,7 @@ export interface ReplacedBlock {
   readonly to: number;
   readonly masks: Uint8Array;
   readonly state: EnginePastBlock;
-  /** Its file's name in the window's folder, once its store started. */
-  file?: string;
-  /** Bytes of its file, once written. */
-  fileBytes: number;
-  /** Whether its state is counted among the loaded ones. */
-  counted: boolean;
-  /** Whether its store is running. */
-  storing: boolean;
-  /** Set when it left the window: released, its file removed (or removed when its store ends). */
+  /** Set when it left the window: released, with the last answer that uses it. */
   left: boolean;
 }
 
@@ -126,6 +104,11 @@ export interface PastPlan {
   readonly rows: Uint32Array;
   readonly cols: Uint32Array;
   readonly before: Uint16Array;
+}
+
+/** Whether a table that serves `served` blocks now is as it was at the plan's height: none added, replaced or written. */
+export function asThen(plan: PastPlan, served: number): boolean {
+  return plan.blocks === served && plan.states.size === 0 && plan.cols.length === 0;
 }
 
 /** The heights of one layout of a name and what each changed, from its first height to the latest or its last. */
@@ -248,189 +231,158 @@ export class LayoutHistory {
   }
 }
 
-/**
- * The replaced blocks' files and the loaded budget of one follower: a replaced block's state is written to the
- * folder after its publication and kept loaded, the least recently used states (stored or answered with) unloaded past
- * the budget; a state an answer read from its file, which the engine keeps loaded, is counted again; a block that left
- * is released and its file removed (once its store has ended, if it was running).
- */
-export class PastFiles {
-  readonly folder: WindowFolder;
-  readonly budget: number;
-  readonly #tell: (error: unknown) => void;
-  /** Blocks whose state is loaded and counted, the least recently stored or answered with first. */
-  readonly #loaded: ReplacedBlock[] = [];
-  #loadedBytes = 0;
-  /** Blocks with a file, by its name. */
-  readonly #files = new Map<string, ReplacedBlock>();
-  #closed = false;
+/** What {@link Copies} hold now, and what they cost since the follower started. */
+export interface CopiesReport {
+  /** Copies in memory, and their bytes. */
+  readonly copies: number;
+  readonly copyBytes: number;
+  /** Copies made again, and the time that took, all of them together. */
+  readonly copiesMade: number;
+  readonly copiesMadeMs: number;
+  /**
+   * Times the engine refused one table's part of a call since as many copies were being made as it makes at a time: a
+   * call that asks several tables may count several times, and be answered in the end.
+   */
+  readonly copiesRefused: number;
+}
 
-  constructor(folder: WindowFolder, budget: number, tell: (error: unknown) => void) {
-    this.folder = folder;
-    this.budget = budget;
+/** What {@link Copies} know of a replaced block in the window, or of one that left it while answers use it. */
+interface Copy {
+  /** The answers that use it now: it is released once it left the window and none does. */
+  answers: number;
+  /** No height of the latest `loadedHeights` needs it: it is in memory only among the most recently used. */
+  aged: boolean;
+  /** What `info()` said when it was last looked at. */
+  made: number;
+  madeMs: number;
+  failed: number;
+}
+
+/**
+ * Which replaced blocks' compiled states ("copies") of one follower are in memory. A copy stays while one of the latest
+ * `loadedHeights` needs it. Then it is one of the others of its block, of which the `recentCopies` most recently used
+ * stay: a copy is used when it leaves the latest heights, and when an answer that needed it ends, whether it was in memory
+ * or was made again for it. The one dropped gives its memory back at once, or when the last answer that uses it ends.
+ */
+export class Copies {
+  readonly loadedHeights: number;
+  readonly recentCopies: number;
+  readonly #tell: (error: unknown) => void;
+  readonly #kept = new Map<ReplacedBlock, Copy>();
+  /** By block of a table of a layout: the copies in memory that no latest height needs, the least recently used first. */
+  readonly #recent = new Map<string, ReplacedBlock[]>();
+  #made = 0;
+  #madeMs = 0;
+  #refused = 0;
+
+  constructor(loadedHeights: number, recentCopies: number, tell: (error: unknown) => void) {
+    this.loadedHeights = loadedHeights;
+    this.recentCopies = recentCopies;
     this.#tell = tell;
   }
 
-  /** Makes the folder, and removes the files an earlier process left in it. */
-  async open(): Promise<void> {
-    await this.folder.clear();
-  }
-
-  /** Stores and removals running. */
-  readonly #running = new Set<Promise<unknown>>();
-
-  /** Waits for the stores and the removals of files running to end. */
-  async settled(): Promise<void> {
-    while (this.#running.size > 0) await Promise.allSettled([...this.#running]);
-  }
-
-  #track(work: Promise<unknown>): void {
-    this.#running.add(work);
-    void work.finally(() => this.#running.delete(work));
-  }
-
-  /** Writes a replaced block's state to its file, off the JavaScript thread; it stays loaded within the budget. */
+  /** Takes a block a publication replaced, its copy in memory. */
   keep(block: ReplacedBlock): void {
-    if (this.#closed || block.left || block.file !== undefined) return;
-    const file = `${block.name}.${block.layout}.${block.table}.${block.block}.${block.from}-${block.to}${PAST_FILE_EXTENSION}`;
-    block.file = file;
-    block.storing = true;
-    this.#files.set(file, block);
-    const storing = block.state.store(this.folder.path(file), labelOf(block)).then(
-      (written) => {
-        block.storing = false;
-        if (block.left || this.#closed) {
-          // Ended after the close too: the file it wrote is removed, which the close's clearing could not see.
-          this.#remove(block, true);
-          return;
-        }
-        try {
-          block.fileBytes = Number((written as { bytes?: unknown } | null)?.bytes ?? 0);
-          const bytes = block.state.info().bytes;
-          block.counted = true;
-          this.#loaded.push(block);
-          this.#loadedBytes += bytes;
-          this.#fit();
-        } catch (error) {
-          this.#tell(error);
-        }
-      },
-      (error: unknown) => {
-        // Not stored: the block stays whole in memory and answers from there; a file begun is removed.
-        block.storing = false;
-        this.#remove(block, true);
-        if (!block.left && !this.#closed) this.#tell(error);
-      },
-    );
-    this.#track(storing);
+    if (!block.left) this.#kept.set(block, { answers: 0, aged: false, made: 0, madeMs: 0, failed: 0 });
+  }
+
+  /** After `height` is published: the copies none of the latest `loadedHeights` needs join the others. Never throws. */
+  published(height: number): void {
+    const from = height - this.loadedHeights + 1;
+    for (const [block, copy] of this.#kept) {
+      if (copy.aged || block.to >= from) continue;
+      copy.aged = true;
+      this.#use(block);
+    }
+  }
+
+  /** Before an answer with `blocks`' copies: {@link used} is called once it ends. */
+  using(blocks: Iterable<ReplacedBlock>): void {
+    for (const block of blocks) {
+      const copy = this.#kept.get(block);
+      if (copy !== undefined) copy.answers++;
+    }
   }
 
   /**
-   * After an answer with `blocks`' states, ended or failed: each stored one becomes the most recently used, and one
-   * the answer read from its file, which the engine keeps loaded, is counted again; then the loaded ones are fitted to
-   * the budget. Never throws.
+   * After an answer with `blocks`' copies ended, or failed with `error`: counts those made again for it, tells of one that
+   * could not be made (once, however many answers waited for it), and makes each the most recently used; for an answer
+   * that failed, only one that was made for it. A block that left meanwhile is released with its last answer. Never throws.
    */
-  used(blocks: Iterable<ReplacedBlock>): void {
-    if (this.#closed) return;
+  used(blocks: Iterable<ReplacedBlock>, error?: unknown): void {
     for (const block of blocks) {
-      if (block.left || block.storing || block.file === undefined) continue;
+      const copy = this.#kept.get(block);
+      if (copy === undefined) continue;
+      copy.answers--;
       try {
-        if (block.counted) {
-          const at = this.#loaded.indexOf(block);
-          if (at >= 0) this.#loaded.splice(at, 1);
-          this.#loaded.push(block);
-          continue;
-        }
         const info = block.state.info();
-        if (!info.loaded) continue;
-        block.counted = true;
-        this.#loaded.push(block);
-        this.#loadedBytes += info.bytes;
-      } catch (error) {
-        this.#tell(error);
+        this.#made += info.made - copy.made;
+        this.#madeMs += info.madeMs - copy.madeMs;
+        if (info.failed > copy.failed) this.#tell(error ?? new Error(`the copy of ${pieceOf(block)} at height ${block.to} could not be made again`));
+        copy.made = info.made;
+        copy.madeMs = info.madeMs;
+        copy.failed = info.failed;
+        const known = this.#recent.get(pieceOf(block))?.includes(block) === true;
+        if (copy.aged && info.loaded && !block.left && (error === undefined || !known)) this.#use(block);
+        if (block.left && copy.answers === 0) this.#release(block);
+      } catch (failure) {
+        this.#tell(failure);
       }
     }
-    this.#fit();
   }
 
-  /** Unloads the least recently used states until the loaded ones fit the budget. */
-  #fit(): void {
-    while (this.#loadedBytes > this.budget && this.#loaded.length > 0) {
-      const oldest = this.#loaded.shift()!;
-      oldest.counted = false;
+  /** Counts a table's part of a call refused since as many copies were being made as the engine makes at a time. */
+  refused(): void {
+    this.#refused++;
+  }
+
+  /** Makes a block's copy the most recently used of its block's others, and drops those past `recentCopies`. */
+  #use(block: ReplacedBlock): void {
+    const piece = pieceOf(block);
+    const recent = this.#recent.get(piece)?.filter((other) => other !== block) ?? [];
+    recent.push(block);
+    while (recent.length > this.recentCopies) {
+      const dropped = recent.shift()!;
       try {
-        const bytes = oldest.state.info().bytes;
-        oldest.state.unload();
-        this.#loadedBytes -= bytes;
+        dropped.state.letGo();
       } catch (error) {
         this.#tell(error);
       }
     }
+    if (recent.length === 0) this.#recent.delete(piece);
+    else this.#recent.set(piece, recent);
   }
 
-  /** A replaced block that left the window: released, and its file removed. */
+  #release(block: ReplacedBlock): void {
+    this.#kept.delete(block);
+    block.state.release();
+  }
+
+  /** A replaced block that left the window: released, at once or with the last answer that uses it. */
   leave(block: ReplacedBlock): void {
     if (block.left) return;
     block.left = true;
-    if (block.counted) {
-      block.counted = false;
-      const at = this.#loaded.indexOf(block);
-      if (at >= 0) this.#loaded.splice(at, 1);
-      try {
-        this.#loadedBytes = Math.max(0, this.#loadedBytes - block.state.info().bytes);
-      } catch {
-        // Released already.
-      }
+    const piece = pieceOf(block);
+    const recent = this.#recent.get(piece)?.filter((other) => other !== block);
+    if (recent === undefined || recent.length === 0) this.#recent.delete(piece);
+    else this.#recent.set(piece, recent);
+    if ((this.#kept.get(block)?.answers ?? 0) === 0) this.#release(block);
+  }
+
+  report(): CopiesReport {
+    let copies = 0;
+    let copyBytes = 0;
+    for (const block of this.#kept.keys()) {
+      const info = block.state.info();
+      if (!info.loaded) continue;
+      copies++;
+      copyBytes += info.bytes;
     }
-    block.state.release();
-    // A store still running removes its file when it ends.
-    if (!block.storing) this.#remove(block);
-  }
-
-  /**
-   * Removes a block's file, if it has one. After the close, which removed the files written by then, only a file a
-   * store wrote after it (`late`) is removed; a failure to remove it is not told.
-   */
-  #remove(block: ReplacedBlock, late = false): void {
-    const file = block.file;
-    if (file === undefined) return;
-    this.#files.delete(file);
-    block.file = undefined;
-    block.fileBytes = 0;
-    if (this.#closed && !late) return;
-    this.#track(
-      this.folder.remove(file).catch((error: unknown) => {
-        if (!this.#closed) this.#tell(error);
-      }),
-    );
-  }
-
-  /** The loaded states' bytes, and the files' count and bytes. */
-  report(): { readonly loadedBytes: number; readonly files: number; readonly fileBytes: number } {
-    let fileBytes = 0;
-    for (const b of this.#files.values()) fileBytes += b.fileBytes;
-    return { loadedBytes: this.#loadedBytes, files: this.#files.size, fileBytes };
-  }
-
-  /**
-   * Removes every file of the folder, now; a store still running removes its file when it ends (`settled()` waits for
-   * that), so no file of this follower outlives it, even when a follower started in the same folder meanwhile.
-   */
-  close(): void {
-    if (this.#closed) return;
-    this.#closed = true;
-    try {
-      this.folder.clearNow();
-    } catch (error) {
-      this.#tell(error);
-    }
-    this.#files.clear();
-    this.#loaded.length = 0;
-    this.#loadedBytes = 0;
+    return { copies, copyBytes, copiesMade: this.#made, copiesMadeMs: this.#madeMs, copiesRefused: this.#refused };
   }
 }
 
-/** The label a replaced block's state is stored under: its name, layout, table, block and heights. */
-export function labelOf(block: Pick<ReplacedBlock, "name" | "layout" | "table" | "block" | "from" | "to">): string {
-  return `${block.name}/${block.layout}/${block.table}/${block.block}/${block.from}-${block.to}`;
+/** The block of a table of a layout a replaced block was. */
+function pieceOf(block: Pick<ReplacedBlock, "name" | "layout" | "table" | "block">): string {
+  return `${block.name}/${block.layout}/${block.table}/${block.block}`;
 }

@@ -95,6 +95,7 @@ for (const dir of process.argv.slice(2)) {
     ...types.sort().map((t) => [`  ${t} requests`, (r) => v(r, `rqN.${t}`)]),
     ["  node waits", (r) => v(r, "nodeWaits")],
     ["  nodes asked of the store", (r) => v(r, "nodeGets")],
+    ["  of them from the node cache", (r) => v(r, "cacheHits")],
     ["  nodes the answers carried", (r) => v(r, "nodeGot")],
     ["  garbage collections", (r) => r.gcCount],
   ]);

@@ -19,8 +19,9 @@ docker build -f deploy/veritee/Dockerfile -t umbradb-veritee .
 
 The workflow `.github/workflows/umbradb-veritee.yml` publishes it for `linux/amd64` to
 `ghcr.io/midnightntwrk/umbradb-veritee`. The name marks it as the Veritee build: PostgreSQL bundled, modules fixed.
-The package is public. Run the workflow from the Actions tab, or push a tag named `umbradb-veritee/<anything>`. Its
-summary gives the digest and whether the image can be pulled anonymously.
+The package is public. Each GitHub release publishes it too (`umbradb-image.yml` calls the workflow), tagged
+`sha-<commit>` and `<version>`. For a build in between, run the workflow from the Actions tab, or push a tag named
+`umbradb-veritee/<anything>`. Its summary gives the digest and whether the image can be pulled anonymously.
 
 Hand over the **digest**, not a tag, from an image that is public. The Warden pulls the image by digest to reproduce
 the application disk.
@@ -28,11 +29,10 @@ the application disk.
 ## The contract
 
 - **Configuration.** The modules are fixed in `umbradb.config.ts`, so what is stored is fixed by the image digest. It
-  runs the umbradb host's core modules (`deploy/umbradb.config.ts`) and loads every module the host's snapshots name
-  (see below). Everything about where it runs comes
-  from `UMBRADB_*` variables, listed at the top of that file. `UMBRADB_NETWORK` and `UMBRADB_NODE_URL` are required.
-  In a TEE they must be set where they are measured (for Veritee, the Compose file), not read from the persistent
-  disk. A missing or invalid variable fails `umbradb run` with a message naming it.
+  runs the umbradb host's modules (`deploy/umbradb.config.ts`). Everything about where it runs comes from `UMBRADB_*`
+  variables, listed at the top of the file. `UMBRADB_NETWORK` and `UMBRADB_NODE_URL` are required. In a TEE they must be
+  set where they are measured (for Veritee, the Compose file), not read from the persistent disk. A missing or invalid
+  variable fails `umbradb run` with a message naming it.
 - **One image, two roles.** A Veritee application disk embeds a single application image, so the image also contains
   PostgreSQL 18. Its base image is the repository's one PostgreSQL pin, `postgres:18-alpine` in
   `test/postgres-image.ts`. The deployment runs it once as the database, with its own command, and once as UmbraDB
@@ -69,7 +69,7 @@ inside the image. The build runs it with sample settings.
 ## Starting from a snapshot
 
 `node /app/restore-snapshot.mjs`, run once per boot before `umbradb run`, gives a new database the newest snapshot of
-its network from the index at `https://snapshots.umbradb.zkdojo.com/snapshots.json`. It needs the settings of
+its network from the index at `https://snapshots.umbradb.com/snapshots.json`. It needs the settings of
 `umbradb run` (the same `UMBRADB_*` variables), a directory on the database's disk (`UMBRADB_SNAPSHOT_DIR`), and for the
 download an HTTP CONNECT proxy in `HTTPS_PROXY` when there is one. The header of the script lists its settings.
 
@@ -86,11 +86,10 @@ download an HTTP CONNECT proxy in `HTTPS_PROXY` when there is one. The header of
   2.6 GB decompressed (360 MB compressed) on 2026-12-11; Preprod's is 4.6 GB compressed, so about 33 GB decompressed at
   the same ratio.
 - **Compatibility.** The configuration's history comes from the snapshot up to its height, and from
-  `umbradb.config.ts` after it: a recorded module it does not run stops there, and a setting it changes takes effect
-  from the next height. The build must load every module the snapshot's history names, so `umbradb.config.ts` loads
-  the host's modules, with stand-ins for Preprod's private-sync modules, as `deploy/umbradb.config.ts` does. It runs
-  the holdings modules from 0 (the history file's rule makes that the height after the snapshot's), so they continue
-  the snapshot's revisions. Keep the two files in step when the host's modules change.
+  `umbradb.config.ts` after it: a recorded module it does not enable is skipped (Preprod's private-sync modules), and a
+  setting it changes takes effect from the next height. It runs the holdings modules from 0 (the history file's rule
+  makes that the height after the snapshot's), so they continue the snapshot's revisions. Keep the two files in step
+  when the host's modules change.
 - **Trust.** The index and the file come from the umbradb host, which is not attested. The node checks cover the
   chain and the ledger state; the other tables are the host's, and the restore runs the file's SQL with the database
   login's rights (`docs/operator-guide.md`, "Restoring a backup").

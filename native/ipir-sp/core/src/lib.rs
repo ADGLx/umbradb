@@ -21,11 +21,11 @@
 //! the generation they were read at, so a caller pairs an answer with the masks that decode it.
 //!
 //! A table answers at earlier heights too ([`past`]): a serve hands back the compiled blocks it replaced, which a
-//! [`PastBlock`] keeps (in memory, or written to a file in patch 0005's stored form and read back), a preparation
-//! gives the cells its runs replaced ([`PreparedBlock::replaced`]), and [`Table::respond_past`] answers a call as the
-//! table was before the cells written since, from the current cells, those cells taken back and each changed block
-//! packed with its state of then, on the CPU whatever backend answers the table's calls. The caller keeps the heights;
-//! the crate knows none.
+//! [`PastBlock`] keeps (their compiled state in memory until it is let go, and made again when an answer needs it), a
+//! preparation gives the cells its runs replaced ([`PreparedBlock::replaced`]), and [`Table::take_past`] with
+//! [`Table::respond_past`] answers a call as the table was before the cells written since, from the current cells, those
+//! cells taken back and each changed block packed with its state of then, on the CPU whatever backend answers the
+//! table's calls. The caller keeps the heights; the crate knows none.
 //!
 //! Every table's setup is the one without the column count, with 32 zero bytes as seed and snapshot (the wallet's
 //! crate, `ipir-sp-client`): it depends on the rows alone, so a block's compiled state and masks are the same whatever
@@ -91,7 +91,11 @@ pub use backend::{
 pub use cpu::Packing as CpuPacking;
 pub use error::{Error, ErrorKind};
 pub use hints::{HintsInfo, CANDIDATES as HINT_CANDIDATES, CROSSOVER as HINT_CROSSOVER, HINTS_ENV};
-pub use past::{CellBefore, PastBlock, PastCall, PastInfo, PastState};
+pub use past::{
+    before_making as before_making_past, places as past_places, places_for as past_places_for,
+    places_taken as past_places_taken, set_places as set_past_places, CellBefore, PastBlock,
+    PastCall, PastInfo, PastStarted, MOST_PLACES, PAST_THREAD,
+};
 pub use pools::{Pool, PoolStatus};
 pub use priority::Priority;
 pub use probe::{Backends, ProbeReport, Settings};

@@ -25,15 +25,33 @@ function decode(cell: AlignedValue, fields: Record<string, number>) {
 }
 
 
+// Compact splits the 18-field battles ledger into two arrays of 3 and 15.
+// Only the first ten fields have the same meaning across both deployments.
+export function worldSlots(bytes: Uint8Array) {
+  const root = ContractState.deserialize(bytes).data.state.asArray();
+  const direct = "cell,map,map,map,map,cell,cell,cell,cell,cell,map,map,map";
+  const shape = root?.map(v => v.type()).join();
+  if (root && shape === direct) return root;
+  if (root && shape === "array,array") {
+    const first = root[0]!.asArray();
+    const rest = root[1]!.asArray();
+    if (first?.length === 3 && rest?.length === 15) {
+      const slots = first.concat(rest);
+      if (slots.map(v => v.type()).join() === direct + ",map,map,map,map,map") return slots;
+    }
+  }
+  throw Error("Unsupported Base Command layout");
+}
+
 export function baseV10(bytes: Uint8Array) {
-  const slots = ContractState.deserialize(bytes).data.state.asArray();
-  if (slots?.map(v => v.type()).join() !== "cell,map,map,map,map,cell,cell,cell,cell,cell,map,map,map")
-    throw Error("Unsupported Base Command layout");
+  const slots = worldSlots(bytes);
   return (kind: Kind, id = ""): Record<string, string> | null => {
     if (kind === "economy") {
       return Object.assign({}, ...["goldColor", "workerColor", "goldIssued", "goldReserve", "workerReserve"]
         .map((name, i) => decode(slots[i + 5]!.asCell(), { [name]: i < 2 ? 32 : 8 })));
     }
+    // Battles stores a Set<Field> of lot commitments, never public troop amounts.
+    if (kind === "troop" && slots.length !== 13) return null;
     const [slot, fields] = maps[kind];
     const row = slots[slot]!.asMap()!.get(mapKey(kind === "site", id));
     return row ? decode(row.asCell(), fields) : null;

@@ -9,7 +9,7 @@
  *   every table serves the new blocks, compiled with their runs or as zeros, so a call's answers stay one length.
  * - A block changed is a block with runs or a block newly served. A table that received nothing has no work.
  * - When the allocation does not hold the block's records (a table's records past its capacity), the plan says so
- *   (`full`): the name needs a new layout before that height.
+ *   (`full`): the block belongs on another layout.
  */
 
 import { type CellRun, joinedRuns, leafRuns, recordRuns, rewriteRuns } from "../cells.js";
@@ -72,15 +72,6 @@ export const groupsOfLeaves = (leaves: number): number => Math.ceil(leaves / GRO
 export function recordsPerTable(profile: Profile, state: Pick<NameState, "recordBytes" | "rows" | "capacity">): number {
   const g = recordGeometry(profile, state.recordBytes);
   return capacityOf(profile, g, { rows: state.rows, cols: state.capacity * profile.ring });
-}
-
-/**
- * Room left in a name before its allocation is full: records (`records`) or groups (`groups`). Keys are given in
- * order, so table 0 fills first.
- */
-export function roomLeft(profile: Profile, state: NameState): number {
-  const records = state.layout === "groups" ? groupsOfLeaves(state.count) : state.count;
-  return recordsPerTable(profile, state) * state.tables - records;
 }
 
 const allocationOf = (profile: Profile, state: NameState) => ({ tables: state.tables, rows: state.rows, cols: state.capacity * profile.ring });

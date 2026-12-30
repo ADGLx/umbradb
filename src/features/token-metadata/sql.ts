@@ -35,9 +35,28 @@ CREATE TABLE ${TOKEN_METADATA_SCHEMA}.fields (
   FOREIGN KEY (token_id, kind) REFERENCES ${TOKEN_METADATA_SCHEMA}.tokens (id, kind) ON DELETE CASCADE
 );`;
 
+/**
+ * Migration `002`: where each token was last updated (`./schema.ts`), filled for the tokens already stored from their
+ * fields, so an upgraded database holds what a new one does; and the index that lists tokens by it. An event describes
+ * one token, so no two tokens share a position.
+ */
+export const MIGRATION_002 = `ALTER TABLE ${TOKEN_METADATA_SCHEMA}.tokens
+  ADD COLUMN updated_height bigint CHECK (updated_height >= 0),
+  ADD COLUMN updated_tx integer CHECK (updated_tx >= 0),
+  ADD COLUMN updated_event integer CHECK (updated_event >= 0);
+UPDATE ${TOKEN_METADATA_SCHEMA}.tokens t SET (updated_height, updated_tx, updated_event) =
+  (SELECT f.set_height, f.set_tx, f.set_event FROM ${TOKEN_METADATA_SCHEMA}.fields f WHERE f.token_id = t.id AND f.kind = t.kind
+   ORDER BY f.set_height DESC, f.set_tx DESC, f.set_event DESC LIMIT 1);
+ALTER TABLE ${TOKEN_METADATA_SCHEMA}.tokens
+  ALTER COLUMN updated_height SET NOT NULL,
+  ALTER COLUMN updated_tx SET NOT NULL,
+  ALTER COLUMN updated_event SET NOT NULL;
+CREATE UNIQUE INDEX tokens_updated_idx ON ${TOKEN_METADATA_SCHEMA}.tokens (updated_height, updated_tx, updated_event);`;
+
 /** The module's migrations, in order. */
 export const MIGRATIONS: readonly { readonly id: string; readonly sql: string }[] = Object.freeze([
   Object.freeze({ id: "001", sql: MIGRATION_001 }),
+  Object.freeze({ id: "002", sql: MIGRATION_002 }),
 ]);
 
 /** A token: its id (the hash of domain separator and contract), kind, contract and domain separator. */
@@ -72,9 +91,15 @@ type Write = Pick<BlockWriteHandle, "execute" | "query">;
  * both backends (no scan of a `token_metadata` table, every index used). The functions below only bind and map.
  */
 export const STATEMENTS = Object.freeze({
-  /** A token's row, if it has none. */
-  insertToken: `INSERT INTO ${TOKEN_METADATA_SCHEMA}.tokens (id, kind, contract_address, domain_sep) VALUES ($1, $2, $3, $4)
-     ON CONFLICT (id, kind) DO NOTHING`,
+  /** A token's row, if it has none: last updated where its first field is set. */
+  insertToken: `INSERT INTO ${TOKEN_METADATA_SCHEMA}.tokens (id, kind, contract_address, domain_sep, updated_height, updated_tx, updated_event)
+     VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (id, kind) DO NOTHING`,
+  /** Where a token was last updated, from its fields; nothing is written when that is what its row holds. */
+  setTokenUpdated: `UPDATE ${TOKEN_METADATA_SCHEMA}.tokens t SET updated_height = f.set_height, updated_tx = f.set_tx, updated_event = f.set_event
+     FROM (SELECT set_height, set_tx, set_event FROM ${TOKEN_METADATA_SCHEMA}.fields WHERE token_id = $1 AND kind = $2
+       ORDER BY set_height DESC, set_tx DESC, set_event DESC LIMIT 1) f
+     WHERE t.id = $1 AND t.kind = $2
+       AND (t.updated_height, t.updated_tx, t.updated_event) IS DISTINCT FROM (f.set_height, f.set_tx, f.set_event)`,
   /** A token's current usable symbol, or null. */
   setTokenSymbol: `UPDATE ${TOKEN_METADATA_SCHEMA}.tokens SET symbol = $3 WHERE id = $1 AND kind = $2`,
   /** Deletes a token (its fields are gone already). */
@@ -107,9 +132,14 @@ export const STATEMENTS = Object.freeze({
 
 const tokenParams = (t: TokenRef): unknown[] => [t.id, t.kind];
 
-/** Creates the token's row unless it has one. */
-export async function insertToken(w: Write, t: TokenRef): Promise<void> {
-  await w.execute(STATEMENTS.insertToken, [t.id, t.kind, t.contract, t.domainSep]);
+/** Creates the token's row, last updated `at`, unless it has one. */
+export async function insertToken(w: Write, t: TokenRef, at: Position): Promise<void> {
+  await w.execute(STATEMENTS.insertToken, [t.id, t.kind, t.contract, t.domainSep, at.height, at.tx, at.event]);
+}
+
+/** Sets where the token was last updated: its newest field's position. Nothing for a token without a field. */
+export async function setTokenUpdated(w: Write, t: TokenRef): Promise<void> {
+  await w.execute(STATEMENTS.setTokenUpdated, tokenParams(t));
 }
 
 /** Sets the token's current usable symbol (whole), or null. */

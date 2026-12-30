@@ -166,17 +166,18 @@ describe("the module API's session logic", () => {
     expect((await answerRequest(api(), "GET", undefined, "")).status).toBe(400);
   });
 
-  it("a handler gets the request's Range, If-Match, If-None-Match and If-Range, from a fetch Request and over the listener, and no other header", async () => {
-    const sent = { Range: "bytes=0-9", "If-Match": '"a"', "If-None-Match": 'W/"b", "c"', "If-Range": '"d"', "If-Modified-Since": "Wed, 21 Oct 2015 07:28:00 GMT", Accept: "*/*" };
-    const passed = { range: "bytes=0-9", ifMatch: '"a"', ifNoneMatch: 'W/"b", "c"', ifRange: '"d"' };
+  it("a handler gets the request's Accept-Encoding, Range, If-Match, If-None-Match and If-Range, from a fetch Request and over the listener, and no other header", async () => {
+    const sent = { "Accept-Encoding": "gzip;q=0.5", Range: "bytes=0-9", "If-Match": '"a"', "If-None-Match": 'W/"b", "c"', "If-Range": '"d"', "If-Modified-Since": "Wed, 21 Oct 2015 07:28:00 GMT", Accept: "*/*" };
+    const passed = { acceptEncoding: "gzip;q=0.5", range: "bytes=0-9", ifMatch: '"a"', ifNoneMatch: 'W/"b", "c"', ifRange: '"d"' };
     const fetched = await moduleApiFetch(api(), { core: null })(new Request("http://module-api/headers", { headers: sent }));
     expect(await fetched.json()).toEqual(passed);
     const server = await listenModuleApi(api(), "127.0.0.1:0");
     try {
       const listened = await fetch(`http://127.0.0.1:${server.port}/headers`, { headers: sent });
-      expect(await listened.json()).toEqual(passed);
-      // None sent: none passed.
-      expect(await (await fetch(`http://127.0.0.1:${server.port}/headers`)).json()).toEqual({});
+      // fetch adds identity to the Accept-Encoding of a request with a Range.
+      expect(await listened.json()).toEqual({ ...passed, acceptEncoding: "gzip;q=0.5, identity" });
+      // None sent: none passed, but the Accept-Encoding fetch writes itself.
+      expect(await (await fetch(`http://127.0.0.1:${server.port}/headers`)).json()).toEqual({ acceptEncoding: "gzip, deflate" });
     } finally {
       await server.close();
     }

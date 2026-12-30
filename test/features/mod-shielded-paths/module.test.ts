@@ -118,8 +118,8 @@ describe("mod-shielded-paths under mod-shielded's core, on the stand-in engine",
 
   it("passes a split of its group table beside the chain on the test profile, each group then at group mod N", async () => {
     const rows = new StandInRows(fakeHash(), 12);
-    // 240 groups at the start, then blocks of 250 to 350 outputs: the room left under the margin, the next layout is
-    // built in the background, and no single table of the test profile holds 256 groups and the chunk: a split.
+    // 240 groups at the start, then blocks of 250 to 350 outputs: near the end of the step of 10 groups the next layout
+    // is built in the background, and no single table of the test profile holds the 260 groups of that step: a split.
     rows.add(0);
     const start = rows.growTo(240 * GROUP_SIZE, 20_000);
     for (let i = 0; i < 12; i++) rows.add(250 + ((i * 37) % 100));

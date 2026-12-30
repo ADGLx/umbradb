@@ -44,7 +44,6 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import type { BlockWriteHandle } from "../../db/api.js";
 import { UmbraError } from "../../db/errors.js";
 import { type BlockContext, defineModule, type ProcessContext } from "../../modules/declaration.js";
@@ -336,7 +335,7 @@ export interface CoreBlockCommitOptions {
 export function coreBlockCommit(options: CoreBlockCommitOptions = {}) {
   return defineModule({
     id: "core-block-commit",
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: ["block-header", "ledger-version"],
     provides: [
       {

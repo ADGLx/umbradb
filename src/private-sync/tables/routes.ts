@@ -1,19 +1,20 @@
 /**
  * A sync module's query and masks routes, declared once for both sync modules. The table layer imports nothing of
  * UmbraDB's core, so it returns route objects that fit the core's types structurally (`BinaryQueryRoute`,
- * `BinaryRoute`), and takes from the caller the one function that turns a {@link RouteRefusal} into the error the core
- * answers with. In a sync module, which adds its area:
+ * `BinaryRoute`), and takes from the caller the core's two functions it needs: the one that turns a {@link RouteRefusal}
+ * into the error the core answers with, and, for the query route, `afterRead`. In a sync module, which adds its area:
  *
  *     const toError = (r: RouteRefusal) => new RouteError(r.kind, r.code, r.message, { http: { status: r.status, headers: r.headers, body: r.body } });
- *     api.binaryQueryRoute({ ...queryRoute(served, answerer, toError), area: SHIELDED_AREA });
+ *     api.binaryQueryRoute({ ...queryRoute(served, answerer, toError, afterRead), area: SHIELDED_AREA });
  *     api.binaryRoute({ ...masksRoute(served, masks, toError), area: SHIELDED_AREA });
  *
  * - `POST /<area>/<height>/query/<name>`: the body is one call (`./call.ts`), the full call, or a short call whose
  *   `counts` parameter names its requests to each table (`2,0,1`); the answer is the call's answers,
  *   `application/octet-stream`, with no `ETag`. The handler takes the module's state once, resolves the height
  *   (`resolveHeight`), answers 404 for a name with no table in that height's manifest, checks the counts and the body's
- *   length against that height's layout (`bad-call` otherwise), gives each table its requests, asks only the tables the
- *   call names, and joins the answers in table order.
+ *   length against that height's layout (`bad-call` otherwise) and gives each table its requests. Only then, once the
+ *   request's read ended and gave its database session back, it asks the tables the call names, and joins the answers in
+ *   table order.
  * - `GET /<area>/<height>/masks/<name>/<table>/<block>`: one column block's masks at that height, 14,848 bytes under
  *   `ipir-sp-1`, served whole or by `Range` as any file of the core; 404 for a name with no table, a table at or
  *   above `tables`, or a block at or above `cols` / `ring`. The masks of `nullifiers` are served as any other name's:
@@ -34,7 +35,7 @@ import { CallCountsError, CallLengthError, callLayout, callLimits, joinAnswers, 
 import { queryNames, tablesOf } from "./derive.js";
 import { type Manifest } from "./manifest.js";
 import { blockMasksBytes, IPIR_SP_1, type Profile } from "./profile.js";
-import { badCall, heightGone, notFound, notReady, type RouteRefusal, RouteRefused, resolveHeight, type RetryAfter, type ServedState } from "./refusals.js";
+import { badCall, heightBusy, heightGone, notFound, notReady, type RouteRefusal, RouteRefused, resolveHeight, type RetryAfter, serverBusy, type ServedState } from "./refusals.js";
 
 /** What a sync module serves: its state at the moment asked, frozen, so a handler works on one publication. */
 export interface Served {
@@ -57,8 +58,10 @@ export interface BlockAt extends TableAt {
  * The server's seam to the IPIR+SP scheme: `requests` is R requests to table `at.table` of `at.name`, laid end to
  * end, to be answered as that table was at `at.height`; it resolves to their R answers laid end to end, in the same
  * order. It may reject with {@link BadRequest} (the scheme refuses a request: `400 bad-call`), {@link HeightLeft}
- * (the height left the window while the answer ran: `410 height-gone`) or {@link NoTable} (the name has no table at
- * that height any more: `404 not-found`). Any other rejection is a failure of the server.
+ * (the height left the window before the answer was made: `410 height-gone`), {@link NoTable} (the name has no table at
+ * that height any more: `404 not-found`), {@link ServerBusy} (the server makes as many answers as it takes at a time:
+ * `503 server-busy`) or {@link HeightBusy} (the height's table must be prepared again, and the server prepares as many as
+ * it does at a time: `503 height-busy`). Any other rejection is a failure of the server.
  */
 export interface TableAnswerer {
   answer(at: TableAt, requests: Uint8Array): Promise<Uint8Array>;
@@ -77,9 +80,25 @@ export class BadRequest extends Error {
   override readonly name = "BadRequest";
 }
 
-/** The height asked left the window while an answer or a read ran. */
+/** The height asked left the window before an answer or a read was made. */
 export class HeightLeft extends Error {
   override readonly name = "HeightLeft";
+}
+
+/**
+ * The server makes as many answers as it takes at a time, at any height. Nothing was answered: the same call may be made
+ * again later.
+ */
+export class ServerBusy extends Error {
+  override readonly name = "ServerBusy";
+}
+
+/**
+ * An answer at an older height needs its table prepared again, and the server prepares as many as it does at a time.
+ * Nothing was answered: the same call may be made again later, or at the latest height, which needs none.
+ */
+export class HeightBusy extends Error {
+  override readonly name = "HeightBusy";
 }
 
 /**
@@ -92,6 +111,12 @@ export class NoTable extends Error {
 
 /** Turns a refusal into the error the core answers with (a `RouteError` in a sync module). */
 export type ToError = (refusal: RouteRefusal) => Error;
+
+/**
+ * What a handler returns to have the core finish its answer with `finish` once the request's read ended: the core's
+ * `afterRead`. `signal` is aborted once the core no longer waits for it.
+ */
+export type AfterRead<A> = (finish: (signal: AbortSignal) => Promise<ServedBytes>) => A;
 
 /** A route's answer, as the core's `BinaryFile`: bytes held in memory, with no `ETag`. */
 export interface ServedBytes {
@@ -113,7 +138,7 @@ const servedBytes = (bytes: Uint8Array): ServedBytes => ({
 export interface RouteOptions {
   /** The profile every manifest served is of; `ipir-sp-1` by default. The query route's limits follow from it. */
   readonly profile?: Profile;
-  /** The `Retry-After` of `height-ahead` and `not-ready`. */
+  /** The `Retry-After` of `height-ahead`, `not-ready`, `server-busy` and `height-busy`. */
   readonly retryAfter?: RetryAfter;
   /**
    * The most tables a name is split into, `MAX_CALL_TABLES` by default: the query route's limits are declared for it,
@@ -152,15 +177,15 @@ export const MASKS_INPUT = z.object({
 export type QueryInput = z.output<typeof QUERY_INPUT>;
 export type MasksInput = z.output<typeof MASKS_INPUT>;
 
-/** The query route, fitting the core's `BinaryQueryRoute<typeof QUERY_INPUT>`. */
-export interface QueryRoute {
+/** The query route, fitting the core's `BinaryQueryRoute<typeof QUERY_INPUT>`; `A` is what its {@link AfterRead} gives. */
+export interface QueryRoute<A> {
   readonly name: "query";
   readonly description: string;
   readonly input: typeof QUERY_INPUT;
   readonly http: { readonly method: "POST"; readonly path: "/:height/query/:name" };
   readonly maxRequestBytes: number;
   readonly maxAnswerBytes: number;
-  readonly handle: (input: QueryInput, body: Uint8Array) => Promise<ServedBytes>;
+  readonly handle: (input: QueryInput, body: Uint8Array) => Promise<A>;
 }
 
 /** The masks route, fitting the core's `BinaryRoute<typeof MASKS_INPUT>`. */
@@ -190,16 +215,18 @@ function checkProfile(manifest: Manifest, profile: Profile): void {
 }
 
 /**
- * The error for a seam's rejection: `height-gone` with the state read again for `HeightLeft`, `not-found` for the name
- * at the request's `state` for `NoTable`, `onBadRequest`'s refusal for `BadRequest` when given, the rejection itself
- * (a failure of the server) otherwise.
+ * The error for a seam's rejection: `height-gone`, `server-busy` or `height-busy` with the state read again for
+ * `HeightLeft`, `ServerBusy` or `HeightBusy`, `not-found` for the name at the request's `state` for `NoTable`,
+ * `onBadRequest`'s refusal for `BadRequest` when given, the rejection itself (a failure of the server) otherwise.
  */
 function seamError(reason: unknown, state: ServedState, served: Served, toError: ToError, options: RouteOptions, onBadRequest?: () => RouteRefusal): unknown {
   if (reason instanceof BadRequest && onBadRequest !== undefined) return toError(onBadRequest());
   if (reason instanceof NoTable) return toError(notFound(state, "name"));
-  if (reason instanceof HeightLeft) {
+  if (reason instanceof HeightLeft || reason instanceof ServerBusy || reason instanceof HeightBusy) {
     const now = served.current();
-    return toError(now.latest === undefined ? notReady(now, options.retryAfter) : heightGone(now));
+    if (now.latest === undefined) return toError(notReady(now, options.retryAfter));
+    if (reason instanceof ServerBusy) return toError(serverBusy(now, options.retryAfter));
+    return toError(reason instanceof HeightBusy ? heightBusy(now, options.retryAfter) : heightGone(now));
   }
   return reason;
 }
@@ -207,8 +234,11 @@ function seamError(reason: unknown, state: ServedState, served: Served, toError:
 /**
  * `POST /:height/query/:name` (see the module comment). Its body limit and answer limit are `callLimits(profile)`:
  * the longest call of up to `maxTables` tables the profile admits; the handler checks the exact length at the height.
+ *
+ * What needs no table is refused inside the request's read; the tables are asked in what `afterRead` finishes, so a call
+ * holds no database session while its answers are made or it waits for them.
  */
-export function queryRoute(served: Served, answerer: TableAnswerer, toError: ToError, options: RouteOptions = {}): QueryRoute {
+export function queryRoute<A>(served: Served, answerer: TableAnswerer, toError: ToError, afterRead: AfterRead<A>, options: RouteOptions = {}): QueryRoute<A> {
   const profile = options.profile ?? IPIR_SP_1;
   const maxTables = options.maxTables ?? MAX_CALL_TABLES;
   const limits = callLimits(profile, maxTables);
@@ -219,7 +249,7 @@ export function queryRoute(served: Served, answerer: TableAnswerer, toError: ToE
     http: Object.freeze({ method: "POST", path: "/:height/query/:name" }),
     maxRequestBytes: limits.maxRequestBytes,
     maxAnswerBytes: limits.maxAnswerBytes,
-    handle: async (input: QueryInput, body: Uint8Array): Promise<ServedBytes> => {
+    handle: async (input: QueryInput, body: Uint8Array): Promise<A> => {
       const state = served.current();
       const manifest = resolveOrRefuse(state, input, toError, options);
       checkProfile(manifest, profile);
@@ -236,16 +266,29 @@ export function queryRoute(served: Served, answerer: TableAnswerer, toError: ToE
         if (error instanceof CallLengthError || error instanceof CallCountsError) throw toError(badCall(state, callLayout(manifest, input.name)));
         throw error;
       }
-      // Each asked table's answer, a throw of the seam as a rejection; the first rejection in table order decides. A
-      // table a short call does not ask is not called.
-      const settled = await Promise.allSettled(
-        split.tables.map(async (requests, table) =>
-          split.layout.counts[table] === 0 ? new Uint8Array(0) : answerer.answer({ name: input.name, table, height: manifest.height }, requests),
-        ),
-      );
-      const failed = settled.find((outcome) => outcome.status === "rejected");
-      if (failed !== undefined) throw seamError(failed.reason, state, served, toError, options, () => badCall(state));
-      return servedBytes(joinAnswers(split.layout, settled.map((outcome) => (outcome as PromiseFulfilledResult<Uint8Array>).value)));
+      return afterRead(async (signal) => {
+        // Each asked table's answer, a throw of the seam as a rejection; the first rejection in table order decides, a
+        // refusal as busy after any other. A table a short call does not ask is not called.
+        const ask = async (table: number): Promise<Uint8Array> =>
+          answerer.answer({ name: input.name, table, height: manifest.height }, split.tables[table]!);
+        const settled = await Promise.allSettled(
+          split.layout.counts.map(async (count, table) => (count === 0 ? new Uint8Array(0) : ask(table))),
+        );
+        // A table refused as busy may have found the last place taken by another table of this call: once those are
+        // answered it is asked again, so that a call alone is answered however many tables it asks.
+        const answers = split.layout.counts.map((count, table) => count > 0 && settled[table]!.status === "fulfilled");
+        for (let answered = answers.includes(true); answered && !signal.aborted; ) {
+          const refused = settled.flatMap((outcome, table) => (outcome.status === "rejected" ? [{ table, reason: outcome.reason as unknown }] : []));
+          if (refused.length === 0 || refused.some(({ reason }) => !(reason instanceof HeightBusy))) break;
+          const again = await Promise.allSettled(refused.map(({ table }) => ask(table)));
+          again.forEach((outcome, i) => (settled[refused[i]!.table] = outcome));
+          answered = again.some((outcome) => outcome.status === "fulfilled");
+        }
+        const rejected = settled.filter((outcome) => outcome.status === "rejected");
+        const failed = rejected.find(({ reason }) => !(reason instanceof HeightBusy)) ?? rejected[0];
+        if (failed !== undefined) throw seamError(failed.reason, state, served, toError, options, () => badCall(state));
+        return servedBytes(joinAnswers(split.layout, settled.map((outcome) => (outcome as PromiseFulfilledResult<Uint8Array>).value)));
+      });
     },
   });
 }

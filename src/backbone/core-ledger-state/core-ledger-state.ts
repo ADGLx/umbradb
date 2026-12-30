@@ -64,16 +64,20 @@
  *
  * **The stored state.** Before each apply after block 0 it takes the state at h − 1 (its key and root, in `states`),
  * with the block's ledger there (`core_block_commit.blocks`), read from the database or taken from memory (below), and
- * asks the worker to hold that state (`LedgerHost.load`). A state the worker already holds is kept. Otherwise (a
- * restarted process, a fresh worker) it is read from its key through the node-store bridge, and the package checks each
- * node against its key. A node that does not match aborts the load: the worker fails and processing halts with
- * `callback-error`. The root the worker returns must be the stored one, which is the node's at h − 1.
+ * asks the worker whether it holds that state (`LedgerHost.hold`). At a reset height, a multiple of 10, the worker then
+ * starts again from the state's key, holding nothing else (`../../ledger/worker/reset-heights.ts`). A worker that holds
+ * another state or none (a restarted process, a new thread) loads the state after the last reset height at or below
+ * h − 1 and applies the blocks after it again (`./replay.ts`), or loads the state at h − 1 when those states are not
+ * stored. A state is read from its key through the node-store bridge, and the package checks each node against its key.
+ * A node that does not match aborts the load: the worker fails and processing halts with `callback-error`. The root the
+ * worker returns must be the stored one, which is the node's at h − 1.
  *
  * **The block before, from memory.** Once `on-db-write` has written a block's rows, it keeps in memory, per process
  * context, what the next block takes of them ({@link KeptBlock}): the block's height, hash, ledger and time (its
  * `core_block_commit.blocks` row), its state's key and root (its `states` row), its three trees (each tree table's last
- * row at or below h), and the key of each state of the retention window after the block, L(h) to h. It keeps copies of those bytes, taken before the block's first write,
- * from which its state row is written: the published items and the block context hold the original buffers, which
+ * row at or below h), and the key of each state stored whole after the block: those of the retention window, L(h) to h,
+ * and those since the last reset height, whichever starts first. It keeps copies of those bytes, taken before the
+ * block's first write, from which its state row is written: the published items and the block context hold the original buffers, which
  * another module may change, also while the writes go on. At the next block's `on-compute` it takes the state at h − 1,
  * the parent time and the keys the block releases from there, and sends none of those reads (up to three: a block that
  * releases nothing, as while a retention window fills, sent no key read anyway), when two things hold: the block
@@ -82,16 +86,16 @@
  * changed a row since), and the block kept is the one at h − 1. Otherwise it reads them, as at a run's first height (a
  * start, any retry, a replaced writer's session), for a height made again (the block kept is that height's own), and
  * for a block that does not continue the one before, and keeps again from that block. At such a first height it reads
- * in the same statement the keys of the states from the first one it releases, L(h − 1), to h − 1, so the blocks that
- * continue it find every key they release in memory: the retention window after the block before, up to its
- * `retainStates` + 1 rows (after a lowered `retainStates` the earlier, larger window: 7 rows where 6 was lowered to 1);
+ * in the same statement the keys of the states stored whole after the block before, up to h − 1, so the blocks that
+ * continue it find every key they release in memory: up to `retainStates` + 1 rows (after a lowered `retainStates` the
+ * earlier, larger window: 7 rows where 6 was lowered to 1), or the up to 10 since the last reset height;
  * that statement is sent also where the block releases nothing (as while a window fills), which reading the block
  * before at every block never sent. They are kept by height: a row missing there stays missing, only a key the block
  * releases must be stored, and a later block that releases a missing one reads the keys it releases, so a damaged
  * `states` table fails at the block it failed at before. What is kept is what the block's rows hold in its transaction,
  * and a transaction that did not commit makes the next block's `refetch` true, so nothing kept is taken from a block
  * that was rolled back. With the option `checkKept` (the tests and the replays of recorded chains) each value taken
- * from memory is also read and compared, and at every block every key kept of the window after the block before,
+ * from memory is also read and compared, and at every block every key kept of the states after the block before,
  * missing and extra heights included; a difference fails `on-compute`, naming the height, the field and both values.
  *
  * **The ledger conversion.** The first ledger v9 block on a v8 state is the conversion block F: the worker converts
@@ -129,6 +133,7 @@
  * `unreferenced` as the transaction holds them (as the block before the run left them) and `root_counts` (as the run's
  * last block left them). It has the worker evict the nodes the computation deletes (`LedgerHost.evict`), awaited, then
  * writes the net change: the nodes, the count changes, the queue's changes, then the deleted rows ({@link settleRun}).
+ * The computation is given the keys of the states since the last reset height, which it keeps stored whole for a restart.
  * A failed check halts with `ledger-refcount-invalid` before anything is sent to the worker, and the block's
  * transaction rolls back, so nothing of it is stored. With the `core` entry's `sweep` off nothing is deleted or
  * evicted, and the counts and the queue still change; no reset is written when it turns off or on.
@@ -144,8 +149,8 @@
  *
  * If the package still refuses the eviction after the worker freed what it can, the worker thread is ended and a new
  * one started, and the net write and the `COMMIT` go on: the eviction is sent once per attempt of the height, and the
- * refusal itself has no height made again. The new thread holds no state, so the next block loads the state after the
- * run from the database. A later failure of the same attempt that the engine retries makes the height again: the new
+ * refusal itself has no height made again. The new thread holds no state, so the next block has it made again from the
+ * last reset height's, as after a restart. A later failure of the same attempt that the engine retries makes the height again: the new
  * thread loads the state before it and applies it again, and its settle sends the eviction again, which a package that
  * refuses in every thread refuses again, one restart per attempt, the attempts bounded by the process's retries. With `restartOnRefusedEviction: false`
  * the refusal fails the block. A failure after the eviction and before the `COMMIT` (a write, a lost connection) rolls
@@ -176,7 +181,6 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { latestBuildCoreEntry } from "../../config/process.js";
 import type { CheckedConfig } from "../../config/validate.js";
 import type { BlockWriteHandle, ReadHandle } from "../../db/api.js";
@@ -194,8 +198,10 @@ import type {
   UnreadParameterValues,
   VmLog,
 } from "../../ledger/types.js";
-import { type AppliedState, type ContractKeys, convertsFromV8, isEvictionRefused } from "../../ledger/worker/engine.js";
+import { type AppliedState, type ApplyBlock, type ContractKeys, convertsFromV8, isEvictionRefused, type LoadedState } from "../../ledger/worker/engine.js";
 import type { LedgerHost } from "../../ledger/worker/host.js";
+import { resetHeightOf } from "../../ledger/worker/reset-heights.js";
+import type { BlockRef } from "../../runner/block-source.js";
 import { traceAdd, traceChain, tracedRead, traceMark, traceSteps, tracing } from "../../trace/trace.js";
 import {
   type BlockContext,
@@ -211,7 +217,8 @@ import { blockParsedItemOf } from "../core-block-parsed/core-block-parsed.js";
 import { chainEventsItemOf } from "../core-chain-events/core-chain-events.js";
 import { contractActionFieldsOf, shapeRefusal } from "../core-chain-events/shapes.js";
 import { txResultsItemOf } from "../core-tx-results/core-tx-results.js";
-import { LEDGER_NODE_TABLES } from "./node-set.js";
+import { LEDGER_NODE_TABLES, nodeTablesContent } from "./node-set.js";
+import { applyAgain } from "./replay.js";
 import { ledgerRootIntervalOf, RootChecks, rootChecked, rootCheckedByHeight } from "./root-checks.js";
 import { type CoreRevision, coreRevisionsOf, releasedBy, retainedFrom, retentionWindow, revisionAt } from "./retention.js";
 import {
@@ -313,6 +320,8 @@ export interface RetainedStates {
 export interface LedgerBinding {
   readonly ledger: LedgerHost;
   readonly source: BlockLedgerSource;
+  /** A committed block's context again, with its `on-fetch` and `on-parse` items (`../../runner/blocks-again.ts`). */
+  readonly blockAgain: (block: BlockRef) => Promise<BlockContext>;
 }
 
 const BOUND = new WeakMap<ProcessContext, LedgerBinding>();
@@ -391,6 +400,14 @@ export interface CoreLedgerStateOptions {
   readonly keep?: (kept: KeptBlock) => KeptBlock;
   /** A fault put into the use of the copy of the counts and child lists (`./counts-copy.ts`); none in a build. */
   readonly copyFault?: CopyFault;
+  /**
+   * The height a restart at cursor `height` applies blocks from, whose state and those after it stay stored: the last
+   * reset height (`resetHeightOf`). `height` itself keeps none and applies none, as the per-block step the tests
+   * compare with.
+   */
+  readonly resumeFrom?: (height: bigint) => bigint;
+  /** Whether the nodes' stored forms are checked (`./run-reclaim.ts`, `./node-set.ts`): true; false for a test package's. */
+  readonly nodeForms?: boolean;
 }
 
 const hex = (bytes: Uint8Array): string => `0x${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
@@ -508,8 +525,8 @@ export interface KeptBlock {
   /** The three trees after the block: what each tree table's last row at or below `height` holds. */
   readonly trees: TreeValues;
   /**
-   * The key of the state after each block of the retention window after `height`, L(h) to h, by height in height
-   * order: read once at a run's first height, then added to and dropped from as each block is kept.
+   * The key of each state stored whole after `height` ({@link keptFrom} to `height`), by height in height order: read
+   * once at a run's first height, then added to and dropped from as each block is kept.
    */
   readonly stateKeys: Map<bigint, Uint8Array>;
 }
@@ -517,11 +534,24 @@ export interface KeptBlock {
 /** What each process context keeps of the block before (see the module comment). */
 const KEPT = new WeakMap<ProcessContext, KeptBlock>();
 
+/** The block whose rows `on-db-write` wrote last and the keys of the states stored whole after it, for its `on-settle`. */
+const WRITTEN = new WeakMap<ProcessContext, Pick<KeptBlock, "height" | "stateKeys">>();
+
 /**
  * The keys a run's first height read of the states the next blocks release (see the module comment), by process
  * context, for that height's `on-db-write` to keep.
  */
 const WINDOW = new WeakMap<ProcessContext, { readonly height: bigint; readonly keys: Map<bigint, Uint8Array> }>();
+
+/**
+ * The first height whose state is stored whole after block `height`: L(height), the retention window's first, or the
+ * height a restart applies blocks from when that is lower.
+ */
+function keptFrom(p: ProcessContext, height: bigint, options: CoreLedgerStateOptions): bigint {
+  const low = (options.retainedFrom ?? retainedFrom)(revisionsOf(p), height);
+  const resume = (options.resumeFrom ?? resetHeightOf)(height);
+  return resume < low ? resume : low;
+}
 
 /**
  * What `p` kept of the block before `b`: when `b` continues it (`b.refetch` false) and it is the block at h − 1; null
@@ -562,15 +592,15 @@ function ownedBytes(b: BlockContext, applied: AppliedState): OwnedBytes {
 
 /**
  * Keeps block `b`, whose rows `on-db-write` has just written from `owned`, for the next block (see the module comment):
- * the keys kept before it stay when `b` continues the block kept, less those below the retention window after `b`;
- * otherwise they are dropped.
+ * the keys kept before it stay when `b` continues the block kept, less those of states not kept after `b`; otherwise
+ * they are dropped.
  */
 function keepBlock(p: ProcessContext, b: BlockContext, owned: OwnedBytes, options: CoreLedgerStateOptions): void {
   const window = WINDOW.get(p);
   WINDOW.delete(p);
   const read = window?.height === b.height ? window.keys : undefined;
   const stateKeys = keptBefore(p, b)?.stateKeys ?? read ?? new Map<bigint, Uint8Array>();
-  const low = (options.retainedFrom ?? retainedFrom)(revisionsOf(p), b.height);
+  const low = keptFrom(p, b.height, options);
   // The heights were added in order, so the lowest come first.
   for (const height of stateKeys.keys()) {
     if (height >= low) break;
@@ -588,6 +618,7 @@ function keepBlock(p: ProcessContext, b: BlockContext, owned: OwnedBytes, option
     trees: owned.trees,
     stateKeys,
   });
+  WRITTEN.set(p, kept);
   KEPT.set(p, options.keep?.(kept) ?? kept);
 }
 
@@ -669,19 +700,20 @@ async function releasesOf(
   const low = options.retainedFrom ?? retainedFrom;
   const { from, to } = releasedBy(revisionsOf(p), b.height, low);
   if (kept === null && b.height > 0n) {
-    // A run's first height: one read of the keys of the states from the one it releases first to h − 1, by height, so
-    // that the blocks continuing it find in memory every key they release (see the module comment). A height whose row
-    // is missing stays missing: only the keys this block releases must all be there, as when it read those alone, and
-    // a later block that releases a missing one reads it (below), as it would have.
-    const keys = await stateKeysByHeight(read, from, b.height);
+    // A run's first height: one read of the keys of the states stored whole after the block before, by height, so that
+    // the blocks continuing it find in memory every key they release or keep (see the module comment). A height whose
+    // row is missing stays missing: only the keys this block releases must all be there, as when it read those alone,
+    // and a later block that releases a missing one reads it (below), as it would have.
+    const keys = await stateKeysByHeight(read, keptFrom(p, b.height - 1n, options), b.height);
     WINDOW.set(p, { height: b.height, keys });
     return releasedIn(b, keys, from, to);
   }
   if (kept !== null && options.checkKept === true) {
-    // The checking option: every key kept of the window after the block before against what `states` holds, at every
+    // The checking option: every key kept of the states after the block before against what `states` holds, at every
     // block, also where it releases none; then the released ones as stored.
-    const stored = await stateKeysByHeight(read, from, b.height);
-    checkKeptKeys(b, kept, stored, from, to);
+    const first = keptFrom(p, b.height - 1n, options);
+    const stored = await stateKeysByHeight(read, first, b.height);
+    checkKeptKeys(b, kept, stored, first, { from, to });
     return releasedIn(b, stored, from, to);
   }
   if (from >= to) return [];
@@ -691,17 +723,17 @@ async function releasesOf(
 }
 
 /**
- * With the checking option: the keys `kept` holds, which are those of the window after the block before, `from`
- * (L(h − 1)) to h − 1, against `stored`, what `states` holds for those heights. A height kept and not stored, stored
- * and not kept, kept with another key, or kept outside the window fails block `b`, naming the key and both values
- * (`none` for a missing one).
+ * With the checking option: the keys `kept` holds, which are those of the states stored whole after the block before,
+ * `from` to h − 1, against `stored`, what `states` holds for those heights. A height kept and not stored, stored and
+ * not kept, kept with another key, or kept outside those heights fails block `b`, naming the key and both values
+ * (`none` for a missing one), and whether `b` releases it (the heights `released`).
  */
 function checkKeptKeys(
   b: BlockContext,
   kept: KeptBlock,
   stored: ReadonlyMap<bigint, Uint8Array>,
   from: bigint,
-  to: bigint,
+  released: { readonly from: bigint; readonly to: bigint },
 ): void {
   const heights = [...new Set([...kept.stateKeys.keys(), ...stored.keys()])].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
   for (const height of heights) {
@@ -709,7 +741,7 @@ function checkKeptKeys(
     const memory = kept.stateKeys.get(height);
     const database = inWindow ? stored.get(height) : undefined;
     if (memory === undefined ? database === undefined : database !== undefined && sameBytes(memory, database)) continue;
-    const what = inWindow && height < to ? "released key" : "kept key";
+    const what = inWindow && height >= released.from && height < released.to ? "released key" : "kept key";
     const outside = inWindow ? "" : `, outside the window ${from} to ${b.height - 1n}`;
     const field = `the ${what} of the state after block ${height}${outside}`;
     throw keptDiffers(b, field, memory === undefined ? "none" : hex(memory), database === undefined ? "none" : hex(database));
@@ -773,6 +805,90 @@ function maintainedOf(b: BlockContext): Uint8Array[] {
     });
 }
 
+/**
+ * What block `b` is applied with on the state after its parent, whose ledger is `parentLedger` and time, by the replay
+ * rules, `parentMs`; `release` the keys of the states it releases. The same when the block is applied again after a
+ * restart, but for the releases (`./replay.ts`).
+ */
+async function applyInputOf(
+  b: BlockContext,
+  read: Pick<ReadHandle, "query">,
+  options: CoreLedgerStateOptions,
+  parentLedger: LedgerName,
+  parentMs: bigint,
+  release: () => Promise<readonly Uint8Array[]>,
+): Promise<ApplyBlock> {
+  const header = blockHeaderOf(b);
+  const { transactions } = blockParsedItemOf(b, CORE_LEDGER_STATE_ID);
+  const outcomes = checkedOutcomesOf(b, options, transactions.length);
+  const persists = (options.persistsContracts ?? ((c: BlockContext) => c.active(CORE_CONTRACT_STATES_ID)))(b);
+  const perTransaction = (options.persistsTransactionContracts ?? ((c: BlockContext) => c.active(CORE_CONTRACT_TX_STATES_ID)))(b);
+  const applyWith = (options.ledgerOf ?? (() => ledgerVersionOf(b) as LedgerName))(b, parentLedger);
+  // At the conversion block F the worker converts the v8 state first, so every contract it holds gets new keys.
+  const others = persists ? [maintainedOf(b), convertsFromV8(parentLedger, applyWith) ? await deployedBelow(read, b.height) : []] : [];
+  return {
+    ledger: applyWith,
+    height: b.height,
+    hash: b.hash,
+    parentHash: b.parentHash,
+    timestampMs: header.timestampMs,
+    parentTimestampMs: parentMs,
+    firstRegularAtParentTime: firstRegularAtParentTime(b.height, header.specVersion),
+    transactions: transactions.length,
+    ...(outcomes === undefined ? {} : { outcomes }),
+    release: await release(),
+    contracts: persists ? contractsOf(transactions, ...others) : [],
+    ...(perTransaction ? { transactionContracts: transactionContractsOf(transactions) } : {}),
+  };
+}
+
+/** The chain outcomes block `b`'s `transactions` transactions are applied with, one for each. */
+function checkedOutcomesOf(b: BlockContext, options: CoreLedgerStateOptions, transactions: number): readonly ChainOutcome[] | undefined {
+  const outcomes = (options.outcomes ?? chainOutcomesOf)(b);
+  if (outcomes !== undefined && outcomes.length !== transactions) {
+    throw new Error(`block ${b.height}: ${outcomes.length} chain outcomes for ${transactions} transactions`);
+  }
+  return outcomes;
+}
+
+/**
+ * Has the worker hold the state after the block before `b`, `parent`, and gives it (see the module comment, **The stored
+ * state**): the one it holds, else one made again from the last reset height's, else one loaded by its key.
+ */
+async function holdParent(
+  p: ProcessContext,
+  b: BlockContext,
+  read: Pick<ReadHandle, "query">,
+  options: CoreLedgerStateOptions,
+  parent: Pick<StoredState, "ledger" | "stateKey">,
+): Promise<LoadedState> {
+  const { ledger: host, blockAgain } = boundLedger(p);
+  const state = { ledger: parent.ledger, height: b.height - 1n, hash: b.parentHash, stateKey: parent.stateKey };
+  const held = await host.hold(state, read);
+  if (held !== null) return held;
+  const from = (options.resumeFrom ?? resetHeightOf)(state.height);
+  if (from < state.height) {
+    const againFrom = performance.now();
+    const applied = await applyAgain({
+      host,
+      read,
+      from,
+      to: state.height,
+      blockAgain,
+      inputOf: (again, before) =>
+        applyInputOf(again, read, options, before.ledger, parentTimestampMs(before.timestampMs, blockHeaderOf(again).timestampMs), async () => []),
+    });
+    if (applied !== null) {
+      traceMark("again", applied);
+      traceAdd("againMs", performance.now() - againFrom);
+      const made = await host.hold(state, read);
+      if (made === null) throw new Error(`block ${b.height}: the ledger worker does not hold the state it made again for block ${state.height}`);
+      return made;
+    }
+  }
+  return host.load(state, read);
+}
+
 /** `core-ledger-state`'s `on-compute` (see the module comment): returns what the block's `on-db-write` writes. */
 export async function applyBlock(
   p: ProcessContext,
@@ -784,11 +900,7 @@ export async function applyBlock(
   const header = blockHeaderOf(b);
   const ledger = ledgerVersionOf(b) as LedgerName;
   const { transactions } = blockParsedItemOf(b, CORE_LEDGER_STATE_ID);
-  const outcomes = (options.outcomes ?? chainOutcomesOf)(b);
-  if (outcomes !== undefined && outcomes.length !== transactions.length) {
-    throw new Error(`block ${b.height}: ${outcomes.length} chain outcomes for ${transactions.length} transactions`);
-  }
-  const block = { height: b.height, hash: b.hash };
+  const outcomes = checkedOutcomesOf(b, options, transactions.length);
   // The root check's heights (`./root-checks.ts`): asked of the node only where the block is checked.
   const checks = rootChecksOf(p);
   const interval = ledgerRootIntervalOf(latestBuildCoreEntry(configOf(p))?.settings as Readonly<Record<string, unknown>> | undefined);
@@ -807,7 +919,8 @@ export async function applyBlock(
     applied = await host.genesis(
       {
         ledger,
-        ...block,
+        height: b.height,
+        hash: b.hash,
         parentHash: b.parentHash,
         timestampMs: header.timestampMs,
         transactions: transactions.length,
@@ -820,11 +933,11 @@ export async function applyBlock(
   } else {
     // The block before: what on-db-write kept of it when b continues it, else its rows at h − 1.
     const kept = keptBefore(p, b);
-    // The worker holds the stored state at h − 1, read from the database after a restart, with its root.
+    // The worker holds the stored state at h − 1, with its root.
     const parent: StoredState = kept ?? (await stateAt(read, b.height - 1n));
     if (kept !== null && options.checkKept === true) checkKeptState(b, kept, await stateAt(read, b.height - 1n));
     if (options.loadParent !== false) {
-      const held = await host.load({ ledger: parent.ledger, height: b.height - 1n, hash: b.parentHash, stateKey: parent.stateKey }, read);
+      const held = await holdParent(p, b, read, options, parent);
       if (!sameBytes(held.stateRoot, parent.stateRoot)) {
         throw new Error(
           `the ledger state loaded for block ${b.height - 1n} has the root ${hex(held.stateRoot)}, and ${STATES_TABLE} ` +
@@ -832,30 +945,9 @@ export async function applyBlock(
         );
       }
     }
-    const persists = (options.persistsContracts ?? ((c: BlockContext) => c.active(CORE_CONTRACT_STATES_ID)))(b);
-    const perTransaction = (options.persistsTransactionContracts ?? ((c: BlockContext) => c.active(CORE_CONTRACT_TX_STATES_ID)))(b);
-    const applyWith = (options.ledgerOf ?? (() => ledger))(b, parent.ledger);
-    // At the conversion block F the worker converts the v8 state first, so every contract it holds gets new keys.
-    const others = persists ? [maintainedOf(b), convertsFromV8(parent.ledger, applyWith) ? await deployedBelow(read, b.height) : []] : [];
-    applied = await host.apply(
-      {
-        ledger: applyWith,
-        ...block,
-        parentHash: b.parentHash,
-        timestampMs: header.timestampMs,
-        parentTimestampMs:
-          kept === null
-            ? await parentTimeOf(read, b, header.timestampMs)
-            : await keptParentTime(read, b, header.timestampMs, kept, options),
-        firstRegularAtParentTime: firstRegularAtParentTime(b.height, header.specVersion),
-        transactions: transactions.length,
-        ...(outcomes === undefined ? {} : { outcomes }),
-        release: await releasesOf(p, b, read, options, kept),
-        contracts: persists ? contractsOf(transactions, ...others) : [],
-        ...(perTransaction ? { transactionContracts: transactionContractsOf(transactions) } : {}),
-      },
-      read,
-    );
+    const parentMs =
+      kept === null ? await parentTimeOf(read, b, header.timestampMs) : await keptParentTime(read, b, header.timestampMs, kept, options);
+    applied = await host.apply(await applyInputOf(b, read, options, parent.ledger, parentMs, () => releasesOf(p, b, read, options, kept)), read);
   }
   if (nodeRoot !== null) {
     // Traced apart: the wait for the node's root once the worker has answered is the node's time, not the apply's.
@@ -989,6 +1081,7 @@ function handOver(p: ProcessContext, height: bigint, flushed: NodeBatch, options
       on,
       ...(options.refcountFault === undefined ? {} : { fault: options.refcountFault }),
       ...(unchecked === undefined ? {} : { unchecked }),
+      ...(options.nodeForms === undefined ? {} : { forms: options.nodeForms }),
     });
     RUNS.set(p, record);
   }
@@ -1024,6 +1117,17 @@ export async function computeBlock(
 }
 
 /**
+ * The keys of the states that stay stored whole after block `last`, whose rows were just written, for a restart to apply
+ * blocks from: those since the last reset height, `last`'s own included.
+ */
+function statesKeptAt(p: ProcessContext, last: bigint, options: CoreLedgerStateOptions): Uint8Array[] {
+  const written = WRITTEN.get(p);
+  if (written?.height !== last) throw new Error(`block ${last}: core-ledger-state's on-db-write kept no state keys for its on-settle`);
+  const from = (options.resumeFrom ?? resetHeightOf)(last);
+  return [...written.stateKeys].filter(([height]) => height >= from).map(([, key]) => key);
+}
+
+/**
  * `core-ledger-state`'s `on-settle` for the heights `run` (see the module comment), `w` the block write handle of the
  * transaction that holds the run's last block: the run record's computation over the node tables as `w` holds them,
  * with the keys found stored that `p` keeps ({@link knownKeysOf}) and its `counts` and `children` reads answered from
@@ -1054,7 +1158,7 @@ export async function settleRun(
       );
     }
     const stepFrom = performance.now();
-    const sql = sqlRunTables(w);
+    const sql = sqlRunTables(w, options.nodeForms);
     // The copy over the traced tables, so that the trace's reads are the database's.
     const read = tracing() ? tracedRunTables(sql) : sql;
     const rootChanges = copy === null ? new Map<string, number>() : record.rootChanges;
@@ -1066,7 +1170,7 @@ export async function settleRun(
     const hits = { count: 0 };
     const emptiedBefore = keys.known.emptied;
     const copyEmptiedBefore = copy?.emptied ?? 0;
-    const outcome = await record.compute(tables, tracing() ? countingHits(keys.known, hits) : keys.known);
+    const outcome = await record.compute(tables, tracing() ? countingHits(keys.known, hits) : keys.known, statesKeptAt(p, run.last, options));
     const evictFrom = performance.now();
     let refused = false;
     if (outcome.evict.length > 0) {
@@ -1237,7 +1341,7 @@ export function retainedStatesOf(p: ProcessContext): RetainedStates {
 export function coreLedgerState(options: CoreLedgerStateOptions = {}): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: CORE_LEDGER_STATE_ID,
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: ["block-header", "ledger-version", "chain-events", "block-parsed", "tx-results", "config"],
     provides: [
       {
@@ -1249,7 +1353,7 @@ export function coreLedgerState(options: CoreLedgerStateOptions = {}): DefinedMo
           kind: "mutable",
           // The node tables take part in the contents hash by the nodes they hold, and no block captures them; the
           // counts and the queue are checked against the rows.
-          contentDefined: LEDGER_NODE_TABLES,
+          contentDefined: options.nodeForms === false ? { ...LEDGER_NODE_TABLES, content: nodeTablesContent({ forms: false }) } : LEDGER_NODE_TABLES,
         },
       },
       {

@@ -154,7 +154,7 @@ range at a time and continues from `next`.
 | Parameter | Meaning |
 |---|---|
 | `from` | the first height; at or above `mod-chain`'s own first height, at or below the committed height |
-| `to` | the last height; the committed height without it |
+| `to` | the last height; without it, an answer covers 10 heights at most |
 | `include` | the parts, comma-separated, each once: `contracts`, `zswap`, `unshielded`, `zswap-root`, `mints` |
 | `contract` | only with `include=contracts`: 1 to 100 contract addresses, comma-separated |
 | `skip` | `empty`: leave out each block with no transaction and nothing in the requested parts, except the answer's last block |
@@ -166,6 +166,8 @@ range at a time and continues from `next`.
   do not all fit is left for the next answer; only an answer's first block can hold states without their bytes
   (`refused` `answer-full`). Both are settings of the `core` entry (1,000 heights and 16 MiB by default); the module
   holds no limit of its own.
+- **Give `to` to read a long range.** Without it an answer covers 10 heights at most; with it, up to
+  `apiRangeHeights`. `to` may be above the committed height, so `to = from + 999` reads as much as there is.
 - **`to` and `next`.** `to` is the last height given, and `next` the height after it, or `null` when `to` is the
   request's `to` (the committed height when the request gives none). A client asks again from `next`; a `next` above
   the committed height is answered once `getHead` passes it.
@@ -181,7 +183,7 @@ range at a time and continues from `next`.
 |---|---|---|
 | `contracts` | `contracts`: `perTransaction`, `actions` (each chain event naming a transaction that called, maintained or deployed a contract: `txIndex`, `eventIndex`, `kind`, `address`, by transaction then event) and `states` (by contract address: the state after the block, or, where `core-contract-tx-states` was active at the block, after each transaction that touched the contract, in transaction order) | `core-contract-states` (`core-contract-tx-states` for the states after each transaction) |
 | `zswap` | `zswap`: `inputs` (nullifiers) and `outputs` (commitments with their tree index), each with `txIndex`, `eventIndex`, `logicalSegment`, `physicalSegment` and `contract` (the owning contract, or `null` for a user's coin), by transaction then event | `core-ledger-state` |
-| `zswap-root` | `zswapRoot`: `root` and `firstFree` (the tree's size) of the zswap commitment tree after the block | `core-ledger-state` |
+| `zswap-root` | `zswapRoot`: `root` (its 32 little-endian bytes, as in `/shielded/manifest`) and `firstFree` (the tree's size) of the zswap commitment tree after the block | `core-ledger-state` |
 | `unshielded` | `unshielded`: `created` (by transaction and position) and `spent` (by spending transaction, intent hash and output number, with `createdHeight` and `createdTxIndex`), each with `txIndex`, `intentHash`, `outputNo`, `owner`, `tokenType` and `value`, every address | `core-unshielded` |
 
 ```jsonc
@@ -235,6 +237,10 @@ range at a time and continues from `next`.
   `apiRangeBytes` before it, in the answer's first block only). `mod-contracts`' `getState` serves the state after a block only: a refused entry's
   state after the block (`txIndex` null, or the block's last transaction for the contract) is read through `getState`
   at the block's height.
+- **The time states take.** A state asked for the first time is rebuilt from its stored nodes, one after the other for
+  every request of the process; the last ones used are kept in memory (64 MiB). An answer whose states are not ready
+  within the core's `apiFinishTimeoutMs` (20 s by default) is 504 `query-timeout`: ask for fewer heights. Other
+  routes are not held up meanwhile.
 - **`contract`** keeps only the actions and states of the contracts it names.
 - **Values:** an unshielded owner is its Bech32m address of the instance's network (`networkId` on a `custom`
   network); contract addresses, nullifiers, commitments, roots, intent hashes and token types are `0x` and lowercase

@@ -9,6 +9,9 @@
  * never makes them), the fetch-style handler and the channel subscriptions the browser demo uses. The negative
  * controls' changes of the mounted handlers ({@link MountedApiSeams}) apply to all three mounted ways, never to the
  * listener.
+ *
+ * Its close first ends the requests held for the next height and gives them a moment to be answered
+ * (`ModuleApi.close`), then closes the listener, so a stop with requests held takes no longer than that moment more.
  */
 
 import type { ApiChannel } from "../library/channels.js";
@@ -62,6 +65,10 @@ export interface ModuleApiStart extends ApiStartup {
   readonly address?: string;
   /** `apiReadTimeoutMs`. */
   readonly apiReadTimeoutMs: number;
+  /** `apiFinishTimeoutMs`; the default unless given. */
+  readonly apiFinishTimeoutMs?: number;
+  /** `apiNextHeightWaitMs`: how long a request for the next height is held at most; none is held unless given. */
+  readonly nextHeightWaitMs?: number;
   readonly onError?: ModuleApiOptions["onError"];
   /** The routes to register into (a negative control's); new ones by default. */
   readonly routes?: ApiRoutes;
@@ -94,7 +101,7 @@ export interface StartedModuleApi {
   readonly fetch: FetchHandler;
   /** Serves the subscription protocol on a host's channel (the browser demo's `api.connect`); throws nothing. */
   connect(channel: ApiChannel): void;
-  /** Closes the listener, the Node.js handlers' WebSocket connections and the channels it serves. */
+  /** Ends the held requests, then closes the listener, the Node.js handlers' WebSocket connections and the channels it serves. */
   close(): Promise<void>;
 }
 
@@ -112,6 +119,8 @@ export async function startModuleApi(input: ModuleApiStart): Promise<StartedModu
   const options: ModuleApiOptions = {
     db: input.db,
     timeoutMs: input.apiReadTimeoutMs,
+    ...(input.apiFinishTimeoutMs === undefined ? {} : { finishTimeoutMs: input.apiFinishTimeoutMs }),
+    ...(input.nextHeightWaitMs === undefined ? {} : { nextHeightWaitMs: input.nextHeightWaitMs }),
     ...(input.write === undefined ? {} : { write: input.write }),
     ...(input.onError === undefined ? {} : { onError: input.onError }),
     ...(input.topics === undefined ? {} : { topics: input.topics }),
@@ -150,6 +159,8 @@ export async function startModuleApi(input: ModuleApiStart): Promise<StartedModu
       if (!ended) channels.add(served);
     },
     close: async () => {
+      // Before the listener: once its connections close, Node.js tells of them too late to end a hold.
+      await Promise.all([...new Set([api, mounted])].map((one) => one.close()));
       await server?.close();
       await node?.close();
       await Promise.all([...channels].map((served) => served.close()));

@@ -17,16 +17,21 @@ pub enum ErrorKind {
     /// No answer backend of the setting can serve: none passed its probe, or none listed takes a table (the CPU not
     /// being listed). The probe's report says why.
     Unavailable,
+    /// The answer needs the state of an earlier height that is not in memory, and as many calls make such states again as
+    /// the process takes ([`crate::past_places`]). Nothing was answered: the same call may be made again later, or at the
+    /// latest height, which needs none.
+    PastBusy,
 }
 
 impl ErrorKind {
-    /// The kind's name, as the add-on reports it: `refused`, `invalid`, `failed` or `unavailable`.
+    /// The kind's name, as the add-on reports it: `refused`, `invalid`, `failed`, `unavailable` or `past-busy`.
     pub fn name(self) -> &'static str {
         match self {
             Self::Refused => "refused",
             Self::Invalid => "invalid",
             Self::Failed => "failed",
             Self::Unavailable => "unavailable",
+            Self::PastBusy => "past-busy",
         }
     }
 }
@@ -60,6 +65,10 @@ impl Error {
 
     pub(crate) fn unavailable(message: impl fmt::Display) -> Self {
         Self::new(ErrorKind::Unavailable, message.to_string())
+    }
+
+    pub(crate) fn past_busy(message: impl fmt::Display) -> Self {
+        Self::new(ErrorKind::PastBusy, message.to_string())
     }
 
     pub fn kind(&self) -> ErrorKind {

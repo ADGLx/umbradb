@@ -101,9 +101,10 @@ describe("the first-coins submodule in mod-dust's core", () => {
   it("moves `changed` for the block a Night's record lies in, and for the open block at an append; a block with neither does no work", async () => {
     const folder = tempFolder();
     const chain = new FirstCoinChain("first coins changed", 1);
-    // Two column blocks of records: 2,048 a block at 256 rows.
+    // Two column blocks of records: 2,048 a block at 256 rows, further from the step's end (6,000) than the margin, so no
+    // next layout is built beside the blocks and every compile counted is a chain block's own.
     chain.add({ coins: 2100 }, { coins: 0 }, { coins: 0, spends: [7] }, { coins: 1 }, { coins: 0 });
-    const { core, engine } = firstCoinsCore({ chain, folder: folder.path, chunk: 3000 });
+    const { core, engine } = firstCoinsCore({ chain, folder: folder.path, chunk: 6000 });
     try {
       core.head(chain.head);
       const at: Record<number, Manifest> = {};

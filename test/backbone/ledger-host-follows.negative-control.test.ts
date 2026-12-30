@@ -41,6 +41,8 @@ describe.each(PROCESS_BACKENDS)("the negative control of the host's commit, on $
       lose: { at: H, how: "lost" },
       follower: early,
       halts: true,
+      // A package that forgets its nodes when the thread loads the state before h writes h's again: no halt.
+      data: { keepsThroughReset: true },
     });
     expect(follow.run.status).toMatchObject({
       state: "halted",

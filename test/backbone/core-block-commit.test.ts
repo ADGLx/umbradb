@@ -18,7 +18,6 @@ import {
   readCursor,
   RUNTIMES_TABLE,
 } from "../../src/backbone/core-block-commit/sql.js";
-import { UMBRADB_VERSION } from "../../src/config/build.js";
 import type { BlockWriteHandle, Database } from "../../src/db/api.js";
 import { UmbraError } from "../../src/db/errors.js";
 import { startDatabase } from "../../src/db/migrate.js";
@@ -58,7 +57,7 @@ import { CORE_CHAIN_STAND_IN } from "./core-chain-stand-in.js";
  * S there.
  */
 function contextAt(start: bigint): ProcessContext {
-  const core = Object.freeze({ start, stop: null, version: UMBRADB_VERSION, settings: Object.freeze({}) });
+  const core = Object.freeze({ start, stop: null, version: "0.10.0", settings: Object.freeze({}) });
   return Object.freeze({ items: new Map(), revisions: Object.freeze([core]), publish: () => undefined, provided: () => false });
 }
 
@@ -164,7 +163,7 @@ describe("core-block-commit's declaration", () => {
     const set = validateDeclarations({ backbone: [CORE_BLOCK_COMMIT], core: [], user: [] });
     expect(set.backbone).toEqual([CORE_BLOCK_COMMIT]);
     expect(CORE_BLOCK_COMMIT.id).toBe("core-block-commit");
-    expect(CORE_BLOCK_COMMIT.version).toBe(UMBRADB_VERSION);
+    expect(CORE_BLOCK_COMMIT.version).toBe("0.10.0");
     // Every backbone part starts at S, a mid-chain start when S is above 0.
     expect(CORE_BLOCK_COMMIT.startsMidChain).toBe(true);
     expect(typeof (CORE_BLOCK_COMMIT as { entry?: unknown }).entry).toBe("function");

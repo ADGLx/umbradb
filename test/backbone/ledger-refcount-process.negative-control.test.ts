@@ -3,6 +3,7 @@ import type { RefcountFault, RunCheck } from "../../src/backbone/core-ledger-sta
 import type { BlockWriteHandle } from "../../src/db/api.js";
 import { UmbraError } from "../../src/db/errors.js";
 import { AGAIN, extendedCases, type FixtureNode, REQUEUE, stateNodes } from "../ledger/fixtures/sweep-fixture.js";
+import type { FixtureData } from "../ledger/fixtures/sweep-test-loader.js";
 import { PROCESS_BACKENDS, type ProcessBackend } from "../runner/process-backends.js";
 import { PATIENCE_MS } from "./ingest-harness.js";
 import { type DagRun, runDag, runProblems } from "./refcount-process.js";
@@ -31,10 +32,10 @@ import { type DagRun, runDag, runProblems } from "./refcount-process.js";
 const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex");
 
 /** Runs the extended DAG to `last` with `fault`, and `unchecked` left out when given. */
-const faulty = (backend: ProcessBackend, fault: RefcountFault, last: number, halts = false, unchecked?: RunCheck): Promise<DagRun> =>
+const faulty = (backend: ProcessBackend, fault: RefcountFault, last: number, halts = false, unchecked?: RunCheck, data: FixtureData = {}): Promise<DagRun> =>
   backend
     .database()
-    .then((db) => runDag(db, { dag: "extended", core: { refcountFault: fault, ...(unchecked === undefined ? {} : { refcountUnchecked: unchecked }) }, last, halts }));
+    .then((db) => runDag(db, { dag: "extended", data, core: { refcountFault: fault, ...(unchecked === undefined ? {} : { refcountUnchecked: unchecked }) }, last, halts }));
 
 /** The problems of `run` at `height` alone, by clause: `"(a)"`, `"(b)"`, `"(c)"`, `"(d)"`. */
 function clausesAt(run: DagRun, height: number): Map<string, string[]> {
@@ -68,7 +69,8 @@ describe.each(PROCESS_BACKENDS)("negative controls on $name", (backend: ProcessB
   }, PATIENCE_MS * 2);
 
   it("counting the references of a node written again unchanged fails R3 (a) at that block", async () => {
-    const run = await faulty(backend, "unchanged-counted", AGAIN);
+    // The package keeps its nodes through the resets: one that forgets them writes them again unchanged at 1 too.
+    const run = await faulty(backend, "unchanged-counted", AGAIN, false, undefined, { keepsThroughReset: true });
     expect(run.status).toMatchObject({ cursor: BigInt(AGAIN), reason: null });
     expect(firstProblem(run)).toBe(AGAIN);
     const leaves = extendedCases(AGAIN).again.leaves.map((leaf: FixtureNode) => hex(leaf.key));

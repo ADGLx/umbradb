@@ -20,6 +20,9 @@ export interface TokenKey {
   readonly domainSep: string;
 }
 
+/** Where a token was last updated: the height, transaction and event of its newest field. */
+export type UpdatedAt = readonly [height: bigint, tx: number, event: number];
+
 /** What names a token's row: its id and kind. */
 type TokenId = Pick<TokenKey, "id" | "kind">;
 
@@ -49,12 +52,13 @@ export const STATEMENTS = Object.freeze({
   tokensOfColors: `SELECT ${TOKEN_COLUMNS} FROM ${TOKEN_METADATA_SCHEMA}.tokens t WHERE t.id = ANY($1::bytea[]) AND t.kind IN (1, 2)
      ORDER BY t.contract_address, t.domain_sep, t.kind`,
   /**
-   * The first `$1` tokens after (contract `$2`, domainSep `$3`, kind `$4`), by (contract, domainSep, kind)
-   * (`tokens_contract_idx`). A first page starts after the empty contract, which is before every address.
+   * The `$1` tokens last updated before (height `$2`, transaction `$3`, event `$4`), the newest first
+   * (`tokens_updated_idx`, read backwards). A first page starts before {@link NEWEST}.
    */
-  tokensAfter: `SELECT ${TOKEN_COLUMNS} FROM ${TOKEN_METADATA_SCHEMA}.tokens t
-     WHERE (t.contract_address, t.domain_sep, t.kind) > ($2::bytea, $3::bytea, $4::smallint)
-     ORDER BY t.contract_address, t.domain_sep, t.kind LIMIT $1`,
+  tokensUpdatedBefore: `SELECT ${TOKEN_COLUMNS}, t.updated_height, t.updated_tx::int AS updated_tx, t.updated_event::int AS updated_event
+     FROM ${TOKEN_METADATA_SCHEMA}.tokens t
+     WHERE (t.updated_height, t.updated_tx, t.updated_event) < ($2::bigint, $3::int, $4::int)
+     ORDER BY t.updated_height DESC, t.updated_tx DESC, t.updated_event DESC LIMIT $1`,
   /** The first `$1` tokens of contract `$2`, by (domainSep, kind) (`tokens_contract_idx`). */
   tokensOfContract: `SELECT ${TOKEN_COLUMNS} FROM ${TOKEN_METADATA_SCHEMA}.tokens t WHERE t.contract_address = $2
      ORDER BY t.domain_sep, t.kind LIMIT $1`,
@@ -106,10 +110,15 @@ export async function tokensOfColors(read: ReadHandle, colors: readonly string[]
   return (await read.query(STATEMENTS.tokensOfColors, [[...new Set(colors)].map(bytes)])).map(tokenKeyOf);
 }
 
-/** Up to `limit` tokens of every contract after `after` (contract, domainSep, kind); from the first without it. */
-export async function tokensAfter(read: ReadHandle, limit: number, after?: readonly [string, string, number]): Promise<TokenKey[]> {
-  const from = after === undefined ? [new Uint8Array(), new Uint8Array(), 0] : [bytes(after[0]), bytes(after[1]), after[2]];
-  return (await read.query(STATEMENTS.tokensAfter, [limit, ...from])).map(tokenKeyOf);
+/** The largest `bigint` and `integer`s: no token is updated at or after this position. */
+const NEWEST: UpdatedAt = [2n ** 63n - 1n, 2 ** 31 - 1, 2 ** 31 - 1];
+
+/** Up to `limit` tokens of every contract, the last updated first: those updated before `before`, or the newest without it. */
+export async function tokensUpdatedBefore(read: ReadHandle, limit: number, before: UpdatedAt = NEWEST): Promise<(TokenKey & { readonly updatedAt: UpdatedAt })[]> {
+  return (await read.query(STATEMENTS.tokensUpdatedBefore, [limit, ...before])).map((r) => ({
+    ...tokenKeyOf(r),
+    updatedAt: [BigInt(r.updated_height as bigint), num(r.updated_tx), num(r.updated_event)],
+  }));
 }
 
 /** Up to `limit` tokens of `contract` after `after` (domainSep, kind). */

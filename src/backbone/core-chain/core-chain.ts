@@ -35,7 +35,6 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import type { HistoryOptions } from "../../config/history.js";
 import type { CheckedConfig, CheckedEntry } from "../../config/validate.js";
 import type { BlockWriteHandle, Database, SchemaWriteHandle } from "../../db/api.js";
@@ -365,7 +364,7 @@ export async function coreChainDbWrite(p: ProcessContext, b: BlockContext, w: Bl
  */
 export const CORE_CHAIN = defineModule({
   id: CORE_CHAIN_ID,
-  version: UMBRADB_VERSION,
+  version: "0.10.0",
   requires: [],
   provides: [
     { name: "config", lifetimes: ["process"] },

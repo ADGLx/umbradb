@@ -2,11 +2,13 @@ import { createHash } from "node:crypto";
 import fc from "fast-check";
 import { z } from "zod";
 import { cursorHeight } from "../../src/backbone/core-block-commit/sql.js";
-import { LEDGER_NODE_TABLES } from "../../src/backbone/core-ledger-state/node-set.js";
+import { nodeTablesContent } from "../../src/backbone/core-ledger-state/node-set.js";
+import { BACKBONE } from "../../src/cli/build-modules.js";
 import type { ReadHandle } from "../../src/db/api.js";
 import { openPglite } from "../../src/db/pglite.js";
 import { openPostgres } from "../../src/db/postgres.js";
 import { startLedgerWorker } from "../../src/ledger/worker/host.js";
+import { resetHeightOf } from "../../src/ledger/worker/reset-heights.js";
 import type { NodeBatch } from "../../src/ledger/types.js";
 import { contentsHash, contentsHashOf } from "../../src/library/contents-hash.js";
 import type { ModuleDeclaration } from "../../src/modules/declaration.js";
@@ -16,7 +18,7 @@ import { COUNTERS, countersMemory, type Keeping } from "../ledger/fixtures/sweep
 import type { ProcessDatabase } from "../runner/process-backends.js";
 import { contentDefinedLedgerState } from "./content-defined-build.js";
 import { bigintText, committed, ingest, PATIENCE_MS, until } from "./ingest-harness.js";
-import type { TableSnapshot } from "./ledger-graph-tapes.js";
+import { sweepCore, type TableSnapshot } from "./ledger-graph-tapes.js";
 import { cappedAt, LEDGER_CORE, recordingLoads, restartAt, type SeenLoad } from "./ledger-restart.js";
 import { nodeSet } from "./refcount-model.js";
 import { type DagRun, runDag } from "./refcount-process.js";
@@ -52,14 +54,21 @@ export const RAW_HASH = "contents hash, nodes by their raw rows";
 export const NODE_ROWS = "nodes";
 
 /** The contents hash with `nodes` taken by its raw rows, `ref_counts` and `unreferenced` still checked, as before. */
-const rawHash = contentsHashOf([
-  contentDefinedLedgerState({ contentDefined: { tables: ["ref_counts", "unreferenced"], content: LEDGER_NODE_TABLES.content } }),
-]);
+const rawHashOf = (forms: boolean) =>
+  contentsHashOf([contentDefinedLedgerState({ contentDefined: { tables: ["ref_counts", "unreferenced"], content: nodeTablesContent({ forms }) } })]);
+
+/** The two contents hashes, with the nodes' stored forms checked or not ({@link FacetOptions.forms}). */
+const HASHES = {
+  checked: { build: contentsHash, raw: rawHashOf(true) },
+  unchecked: { build: contentsHashOf([...BACKBONE, ...sweepCore()]), raw: rawHashOf(false) },
+} as const;
 
 /** What {@link historyFacets} takes beyond what it always takes. */
 export interface FacetOptions {
   /** The contents hash, as UmbraDB computes it (`contentsHash`). */
   readonly hash?: boolean;
+  /** Whether the contents hashes check the nodes' stored forms: true unless given; false for the test package's nodes. */
+  readonly forms?: boolean;
   /** Also the contents hash with `nodes` taken by its raw rows ({@link RAW_HASH}). */
   readonly raw?: boolean;
   /** Also every row of the tables keyed by height first ({@link HEIGHT_TABLES}), not only those of the height. */
@@ -149,8 +158,9 @@ export async function historyFacets(
     const [whole] = await read.query(WHOLE_SQL);
     for (const table of HEIGHT_TABLES) facets.set(`${table}, every row`, whole?.[table] as string);
   }
-  if (options.hash === true) facets.set("contents hash", hex(await contentsHash(read)));
-  if (options.raw === true) facets.set(RAW_HASH, hex(await rawHash(read)));
+  const hashes = options.forms === false ? HASHES.unchecked : HASHES.checked;
+  if (options.hash === true) facets.set("contents hash", hex(await hashes.build(read)));
+  if (options.raw === true) facets.set(RAW_HASH, hex(await hashes.raw(read)));
   return facets;
 }
 
@@ -246,7 +256,7 @@ export interface DagHistory {
 }
 
 /** What the DAG fixture's runs record after every height: everything, both contents hashes included. */
-const DAG_FACETS: FacetOptions = { hash: true, raw: true, whole: true };
+const DAG_FACETS: FacetOptions = { hash: true, raw: true, whole: true, forms: false };
 
 /**
  * Runs the extended DAG fixture on `db` with its test package keeping nodes as `keeping` says, from genesis to its
@@ -264,7 +274,8 @@ export async function dagHistory(db: ProcessDatabase, keeping: Keeping, restarts
   for (const last of [...restarts, LAST]) {
     const run = await runDag(db, {
       dag: "extended",
-      data: { keeping, counters: memory },
+      // A thread's old copies outlive the engine's resets: the case the determinism tests are about.
+      data: { keeping, counters: memory, ...(keeping === "keeps-old-copy" ? { keepsThroughReset: true } : {}) },
       last,
       user: [historyWatcher(facets, () => DAG_FACETS, cache)],
       ...(resume === undefined ? {} : { resume }),
@@ -398,7 +409,7 @@ export async function tapeDeterminism(
 
 /**
  * What is wrong with one run of a recorded tape, none when it ran as asked: a segment that did not stop at its cursor
- * or halted; a load from the database other than one at each restart's cursor; a height from 0 to `options.to` with
+ * or halted; a load from the database other than one at each restart, of the state of the last reset height; a height from 0 to `options.to` with
  * nothing recorded; the contents hash taken at another height than those `options.whole` names.
  */
 export function tapeRunProblems(run: TapeHistory, options: Pick<TapeHistoryOptions, "to" | "restarts" | "whole">): string[] {
@@ -411,7 +422,8 @@ export function tapeRunProblems(run: TapeHistory, options: Pick<TapeHistoryOptio
   });
   if (run.stops.length !== stops.length) problems.push(`${run.stops.length} segments ran, not ${stops.length}`);
   const read = run.loads.filter((load) => load.loaded).map((load) => load.height);
-  if (read.join(",") !== options.restarts.join(",")) problems.push(`states loaded from the database at ${read.join(",") || "no height"}, not at ${options.restarts.join(",") || "no height"}`);
+  const loads = options.restarts.map((cursor) => resetHeightOf(cursor));
+  if (read.join(",") !== loads.join(",")) problems.push(`states loaded from the database at ${read.join(",") || "no height"}, not at ${loads.join(",") || "no height"}`);
   for (let height = 0n; height <= options.to; height++) {
     const facets = run.facets.get(height);
     if (facets === undefined) problems.push(`after ${height}: nothing recorded`);

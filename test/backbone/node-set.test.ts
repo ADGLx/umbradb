@@ -20,15 +20,16 @@ import { contentDefinedLedgerState, countsAndQueue, type StoredRow } from "./con
  * databases built for it: the part's own migration, rows of real node format (`../ledger/node-format.ts`, independent
  * of `src/`), and the counts and queue its rows give.
  *
- * - Two databases holding the same nodes, one with a small node embedded in its parent and the other with it
- *   referenced and stored as its own row, hash equal; one more queued node (its row and its `unreferenced` entry) makes
- *   the hash differ; one byte of a row's payload or child list changed fails the computation with
+ * - A node has one form, by its size: of two databases holding the same nodes, one with a small node embedded in its
+ *   parent and the other with it referenced and stored as its own row, the second is refused (`details.check` `form`),
+ *   as is a row embedding a node above the ledger's limit. By the nodes they hold, the check left out, the two hash
+ *   equal. One more queued node (its row and its `unreferenced` entry) makes the hash differ; one byte of a row's payload or child list changed fails the computation with
  *   `ledger-refcount-invalid` (`details.check` `node-key`), as does a child list with a length in more bytes than it
  *   needs (the ledger refuses it), and counts or a queue its rows do not give fail it with
  *   reason `tables-inconsistent` (`closure`, `roots`, `counts`, `queue`) — here through the exported `contentsHash`
- *   itself. Its three negative controls,
+ *   itself. Its four negative controls,
  *   each a test build (`./content-defined-build.ts`) declaring the tables otherwise: `nodes` hashed by its raw rows, a
- *   constant in place of the node set, the key check skipped. The clause of `src/ledger/node-key.ts` on the tapes is
+ *   constant in place of the node set, the key check skipped, the form check left out. The clause of `src/ledger/node-key.ts` on the tapes is
  *   `../ledger/node-key-tape-*.test.ts`.
  * - The same rows give the same hash on both backends; one byte of a table that is not content-defined changes
  *   it; one byte of a `nodes` row fails the computation.
@@ -40,6 +41,11 @@ const BUILD: readonly ModuleDeclaration[] = [CORE_LEDGER_STATE];
 /** The contents hash: the exported function, which takes the build's own declarations. */
 const buildHash = umbra.contentsHash;
 
+/** The contents hash of the build with the form check left out. */
+const formsUnchecked = contentsHashOf([
+  contentDefinedLedgerState({ contentDefined: { ...LEDGER_NODE_TABLES, content: nodeTablesContent({ forms: false }) } }),
+]);
+
 /** A node: its payload and its children. */
 interface Node {
   readonly data: Uint8Array;
@@ -50,11 +56,14 @@ const text = (value: string): Uint8Array => new TextEncoder().encode(value);
 const keyOf = (node: Node): Uint8Array => nodeKey(node.data, node.children.map(childKey));
 const rowOf = (node: Node): StoredRow => ({ key: keyOf(node), data: node.data, children: encodeChildren(node.children) });
 
-const LEAF_ONE: Node = { data: text("leaf one"), children: [] };
-const LEAF_TWO: Node = { data: text("leaf two"), children: [] };
+/** A payload above the ledger's 1,024 bytes, so that its node is a row of its own. */
+const large = (value: string): Uint8Array => text(value.padEnd(1_100, "."));
+
+const LEAF_ONE: Node = { data: large("leaf one"), children: [] };
+const LEAF_TWO: Node = { data: large("leaf two"), children: [] };
 /** Embedded in {@link SMALL} in both spellings. */
 const TINY: Node = { data: text("tiny"), children: [] };
-/** The small node one spelling embeds in the parent and the other stores as its own row. */
+/** The small node one spelling embeds in the parent, as the ledger does, and the other stores as its own row. */
 const SMALL: Node = { data: text("small"), children: [{ direct: TINY }, { ref: keyOf(LEAF_ONE) }] };
 /** The parent, persisted, with the small node embedded; `LEAF_ONE` is referenced twice through it. */
 const EMBEDDING: Node = {
@@ -67,7 +76,7 @@ const REFERENCING: Node = {
   children: [{ ref: keyOf(SMALL) }, { ref: keyOf(LEAF_ONE) }, { ref: keyOf(LEAF_TWO) }],
 };
 /** A node nothing references or persists: queued. */
-const QUEUED: Node = { data: text("queued"), children: [] };
+const QUEUED: Node = { data: large("queued"), children: [] };
 
 const PARENT = hex(keyOf(EMBEDDING));
 const ROOTS: readonly (readonly [string, number])[] = [[PARENT, 1]];
@@ -190,7 +199,7 @@ describe.each(DETERMINISM_BACKENDS)("core-ledger-state's node tables in the cont
     for (const rows of [EMBEDDED_ROWS, REFERENCED_ROWS]) {
       const db = await database({ rows });
       for (const pageSize of [1, 2, undefined]) {
-        const content = await db.read((read) => nodeTablesContent()(read, pageSize === undefined ? {} : { pageSize }));
+        const content = await db.read((read) => nodeTablesContent({ forms: false })(read, pageSize === undefined ? {} : { pageSize }));
         expect([...content.keys()].sort()).toEqual(["nodes", "ref_counts", "unreferenced"]);
         const nodes = content.get("nodes");
         expect(nodes?.columns).toEqual([{ name: "node_key", type: "bytea" }]);
@@ -207,18 +216,33 @@ describe.each(DETERMINISM_BACKENDS)("core-ledger-state's node tables in the cont
   }, 120_000);
 
   it(
-    "two databases holding the same ledger nodes, one with a small node embedded in its parent and the other with " +
-      "it referenced and stored as its own row, each with the counts and queue its rows give, have equal contents hashes",
+    "of two databases holding the same ledger nodes, each with the counts and queue its rows give, the one with a small " +
+      "node referenced and stored as its own row is refused with ledger-refcount-invalid (details.check form), naming " +
+      "the node; by the nodes they hold alone the two hash equal",
     async () => {
       const embedded = await database({ rows: EMBEDDED_ROWS });
       const referenced = await database({ rows: REFERENCED_ROWS });
-      expect(await hashOf(referenced)).toBe(await hashOf(embedded));
+      expect(await outcome(embedded)).toBe("hashed");
+      expect(await outcome(referenced)).toEqual(inconsistent("form", hex(keyOf(SMALL))));
+      expect(await hashOf(referenced, formsUnchecked)).toBe(await hashOf(embedded, formsUnchecked));
+      expect(await hashOf(embedded, formsUnchecked)).toBe(await hashOf(embedded));
       // Not vacuous: by their bytes (today's rule) the two differ.
       const bytes = (db: TestDatabase) => db.read(async (read) => hexOf(await contentsHash(read)));
       expect(await bytes(referenced)).not.toBe(await bytes(embedded));
     },
     120_000,
   );
+
+  it("a row embedding a node of 1,024 bytes is hashed, one embedding a node of 1,025 is refused, and a small row nothing references is hashed", async () => {
+    const holding = (size: number): Node => ({ data: text("holder"), children: [{ direct: { data: new Uint8Array(size - 2), children: [] } }] });
+    for (const [size, refused] of [[1_024, false], [1_025, true]] as const) {
+      const key = hex(keyOf(holding(size)));
+      const db = await database({ rows: [rowOf(holding(size))], roots: [[key, 1]] });
+      expect(await outcome(db), `${size}`).toEqual(refused ? inconsistent("form", key) : "hashed");
+      expect(await outcome(db, formsUnchecked), `${size}`).toBe("hashed");
+    }
+    expect(await outcome(await database({ rows: [rowOf(TINY)], roots: [[hex(keyOf(TINY)), 1]] }))).toBe("hashed");
+  }, 120_000);
 
   it(
     "with every other table held fixed, one that also holds one more queued node (its row and its unreferenced " +
@@ -336,7 +360,7 @@ describe.each(DETERMINISM_BACKENDS)("core-ledger-state's node tables in the cont
   describe("negative controls", () => {
     it("nodes hashed by its raw rows (today's rule; ref_counts and unreferenced still checked) makes the two spellings' hashes differ", async () => {
       const raw = contentsHashOf([
-        contentDefinedLedgerState({ contentDefined: { tables: ["ref_counts", "unreferenced"], content: LEDGER_NODE_TABLES.content } }),
+        contentDefinedLedgerState({ contentDefined: { tables: ["ref_counts", "unreferenced"], content: nodeTablesContent({ forms: false }) } }),
       ]);
       const embedded = await database({ rows: EMBEDDED_ROWS });
       const referenced = await database({ rows: REFERENCED_ROWS });
@@ -411,7 +435,10 @@ describe("the node tables' rows give the same contents hash on PostgreSQL 18 and
       expect(onPglite, what).toEqual(onPostgres);
       hashes.set(what, onPostgres);
     }
-    expect(hashes.get("referenced")).toBe(hashes.get("embedded"));
+    expect(hashes.get("referenced")).toEqual({
+      code: "ledger-refcount-invalid",
+      details: { reason: "tables-inconsistent", check: "form", key: `0x${hex(keyOf(SMALL))}` },
+    });
     expect(new Set([hashes.get("embedded"), hashes.get("one more queued node"), hashes.get("another state")]).size).toBe(3);
     expect(hashes.get("a payload byte changed")).toEqual({
       code: "ledger-refcount-invalid",

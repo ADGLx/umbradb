@@ -17,6 +17,8 @@ pub enum Work {
     Builds = 2,
     /// The probe of the answer backends.
     Probe = 3,
+    /// The making of an earlier height's state.
+    PastStates = 4,
 }
 
 /// What a kind of work does at its hold point.
@@ -50,12 +52,12 @@ const RUN: Kind = Kind {
     done: 0,
 };
 
-static KINDS: Mutex<[Kind; 4]> = Mutex::new([RUN, RUN, RUN, RUN]);
+static KINDS: Mutex<[Kind; 5]> = Mutex::new([RUN, RUN, RUN, RUN, RUN]);
 static CHANGED: Condvar = Condvar::new();
 /// Whether any kind is not `run`: the hold point's fast path.
 static SET: AtomicBool = AtomicBool::new(false);
 
-fn kinds() -> MutexGuard<'static, [Kind; 4]> {
+fn kinds() -> MutexGuard<'static, [Kind; 5]> {
     KINDS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

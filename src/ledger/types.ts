@@ -398,17 +398,21 @@ export interface UnreadParameterValues {
   readonly unread: string;
 }
 
-/** What applying a block produced, as plain data. */
-export interface ApplyOutput {
+/** The ledger parameters a state holds, as plain data. */
+export interface StateParameters {
+  /** The parameters, in the ledger's tagged serialization. */
+  parameters: Uint8Array;
+  /** What the adapter read of {@link parameters}, or why it did not. */
+  parameterValues: LedgerParameterValues | UnreadParameterValues;
+}
+
+/** What applying a block produced, as plain data; its parameters are those after the block. */
+export interface ApplyOutput extends StateParameters {
   /** One per transaction, in {@link ApplyInput.transactions}' order. */
   results: TransactionResult[];
   events: LedgerEvent[];
   /** Ledger v8 never has any. */
   logs: VmLog[];
-  /** The ledger parameters after the block, in the ledger's tagged serialization. */
-  parameters: Uint8Array;
-  /** What the adapter read of {@link parameters}, or why it did not. */
-  parameterValues: LedgerParameterValues | UnreadParameterValues;
 }
 
 /**
@@ -605,6 +609,8 @@ export interface LedgerPackage {
   stateRoot(state: StateHandle): Uint8Array;
   /** What `core-ledger-state` stores of the state besides its key and root (its tree tables). */
   stateSummary(state: StateHandle): StateSummary;
+  /** The ledger parameters the state holds. */
+  stateParameters(state: StateHandle): StateParameters;
   /**
    * Frees now the WebAssembly memory of a state the worker no longer holds (wasm-bindgen's `free`). The handle must
    * not be used afterwards. Nodes it shares with another state stay.

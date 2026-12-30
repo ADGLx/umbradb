@@ -1,3 +1,4 @@
+import { resetHeightOf } from "../../src/ledger/worker/reset-heights.js";
 import { z } from "zod";
 import { type RetainedState, retainedStatesOf } from "../../src/backbone/core-ledger-state/core-ledger-state.js";
 import { childRefKeys } from "../../src/ledger/node-refs.js";
@@ -54,9 +55,9 @@ export async function a100Problems(db: ProcessDatabase, status: ProcessStatus, s
 const WHOLE_STATE = Buffer.from("midnight:ledger-state", "latin1").toString("hex");
 
 /**
- * A process restarted at `cursor` loaded the state there from the database, and then reached the head with every root
- * the node's. Its first load is the state at `cursor`, read from the store (`loaded`), with the stored root, which is
- * the node's. No stored value of `core_ledger_state` is a whole serialized state.
+ * A process restarted at `cursor` loaded a state from the database once, and then reached the head with every root the
+ * node's. That load is the state at the last reset height at or below `cursor`, read from the store (`loaded`), with
+ * the stored root, which is the node's; the blocks after it are applied again. No stored value of `core_ledger_state` is a whole serialized state.
  */
 export async function a102Problems(
   db: ProcessDatabase,
@@ -67,13 +68,14 @@ export async function a102Problems(
 ): Promise<string[]> {
   const problems = await rootProblems(db, status, scenario);
   const first = loads[0];
-  const at = scenario.heights[Number(cursor)];
+  const from = resetHeightOf(cursor);
+  const at = scenario.heights[Number(from)];
   if (first === undefined) problems.push("the restarted process loaded no state");
   else {
-    if (first.height !== cursor) problems.push(`the first load is of ${first.height}, not of the cursor ${cursor}`);
+    if (first.height !== from) problems.push(`the first load is of ${first.height}, not of ${from}, the last reset height at or below ${cursor}`);
     if (!first.loaded) problems.push("the first load read nothing from the database");
-    if (at !== undefined && plain(first.stateRoot) !== plain(at.root)) problems.push(`the loaded state's root is not the node's at ${cursor}`);
-    if (at !== undefined && plain(first.stateKey) !== plain(at.stateKey)) problems.push(`the loaded state's key is not the one stored at ${cursor}`);
+    if (at !== undefined && plain(first.stateRoot) !== plain(at.root)) problems.push(`the loaded state's root is not the node's at ${from}`);
+    if (at !== undefined && plain(first.stateKey) !== plain(at.stateKey)) problems.push(`the loaded state's key is not the one stored at ${from}`);
   }
   const later = loads.slice(1).filter((load) => load.loaded);
   if (later.length > 0) problems.push(`the state was read from the database again at ${later.map((l) => l.height).join(", ")}`);

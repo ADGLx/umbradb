@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { contractStatesOf } from "../../src/backbone/core-contract-states/core-contract-states.js";
 import { loadLedgerPackage } from "../../src/ledger/load.js";
+import { FEE_PRICE_NAMES, fixedPointNumber } from "../../src/ledger/types.js";
 import type { ApplyInput, ChainOutcome, LedgerName, LedgerPackage, LedgerPackageOptions, StateSummary, StoredNode } from "../../src/ledger/types.js";
 import { type AppliedState, type ApplyBlock, type BlockId, LedgerEngine, type LedgerLoader, ZSWAP_KEYS_KEPT } from "../../src/ledger/worker/engine.js";
 import type { BlockContext } from "../../src/modules/declaration.js";
@@ -269,6 +270,28 @@ describe("the ledger worker's engine", () => {
     const previewZero = await preview.genesis({ ledger: "v9", ...at(0n), parentHash: new Uint8Array(32), timestampMs: BigInt(T0), transactions: 1, genesisState: other, includesBlockZero: true });
     expect(hex(previewZero.stateRoot)).toBe(hex(RAW.v9.stateRoot(RAW.v9.LedgerState.blank("preview"))));
     expect(previewZero.output.results.map((r) => r.outcome)).toEqual(["success"]);
+  });
+
+  it("gives block 0 the parameters of the genesis state that includes its transactions, not the empty state's", { timeout: LONG }, async () => {
+    // A chain's genesis state may hold parameters that applying block 0 to an empty state does not give (Mainnet's,
+    // whose block 0 has no transaction). Here it is the state after two blocks, whose fee prices moved twice.
+    const transactions = [systemTransaction("v9"), zswapOutputTransaction(RAW.v9)];
+    const block0 = { ...fixtureBlock(transactions), height: 0n, hash: at(0n).hash, parentHash: new Uint8Array(32), parentTimestampMs: BigInt(T0) };
+    const once = referenceReplay(RAW.v9, RAW.v9.LedgerState.blank(NETWORK_ID), block0).state;
+    const genesis = referenceReplay(RAW.v9, once, { ...fixtureBlock([zswapOutputTransaction(RAW.v9)]), height: 1n }).state;
+    const parameters = hex(genesis.parameters.serialize());
+    expect(parameters).not.toBe(hex(once.parameters.serialize()));
+
+    const engine = new LedgerEngine({ load: loadLedgerPackage });
+    await engine.parse("v9", at(0n), transactions);
+    const zero = await engine.genesis({ ledger: "v9", ...at(0n), parentHash: new Uint8Array(32), timestampMs: BigInt(T0), transactions: 2, genesisState: genesis.serialize(), includesBlockZero: true });
+    expect(hex(zero.stateRoot)).toBe(hex(RAW.v9.stateRoot(genesis)));
+    expect(hex(zero.output.parameters)).toBe(parameters);
+    const values = zero.output.parameterValues;
+    if ("unread" in values) throw new Error(values.unread);
+    for (const name of FEE_PRICE_NAMES) expect(fixedPointNumber(values.feePrices[name])).toBe(genesis.parameters.feePrices[name]);
+    // The block's results are still its own.
+    expect(zero.output.results.map((r) => r.outcome)).toEqual(["success", "success"]);
   });
 
   it("leaves no state when block 0 cannot be applied (a system transaction that fails cannot be replayed)", { timeout: LONG }, async () => {
@@ -731,7 +754,8 @@ describe("the ledger worker's engine", () => {
 
   it("installs its node store in the package at the first block, once, by loading the state it just made", { timeout: LONG }, async () => {
     const loads: string[] = [];
-    const store = { get: () => null };
+    const asked: Uint8Array[] = [];
+    const store = { get: (key: Uint8Array) => (asked.push(key), null) };
     const engine = new LedgerEngine({
       store,
       load: async (ledger, options) => {
@@ -739,7 +763,10 @@ describe("the ledger worker's engine", () => {
         return {
           ...adapter,
           load: (key, given) => {
-            loads.push(`${hex(key)} ${given === store}`);
+            // The store given is the engine's, which asks the one above for a node it does not hold.
+            const before = asked.length;
+            given.get(hash(0xee));
+            loads.push(`${hex(key)} ${asked.length === before + 1}`);
             return adapter.load(key, given);
           },
         };
@@ -789,14 +816,10 @@ describe("the ledger worker's engine", () => {
     });
     const loaded = await reading.load({ ledger: "v9", ...at(0n), stateKey: zero.stateKey });
     expect(hex(loaded.stateRoot)).toBe(hex(zero.stateRoot));
-    // The pending block's nodes are the engine's to serve until it commits (the database holds them from then on).
     await engine.parse("v9", at(1n), [zswapOutputTransaction(RAW.v9)]);
     const one = await engine.apply(applyBlock(1n, 1));
-    const inserted = one.batch.inserts[0] as StoredNode;
-    expect(engine.pendingNode(inserted.key)).toEqual(inserted);
-    expect(engine.pendingNode(new Uint8Array(32))).toBeUndefined();
+    expect(one.batch.inserts.length).toBeGreaterThan(0);
     engine.commit(at(1n));
-    expect(engine.pendingNode(inserted.key)).toBeUndefined();
     // Loading again replaces the state it held.
     expect(hex((await reading.load({ ledger: "v9", ...at(0n), stateKey: zero.stateKey })).stateRoot)).toBe(hex(zero.stateRoot));
     expect(reading.holds()).toMatchObject({ committed: at(0n), pending: null });
@@ -808,9 +831,8 @@ describe("the ledger worker's engine", () => {
     void engine;
   });
 
-  it("reloads its committed state from its key every reloadEvery blocks, freed first, never with a block pending or without a store", { timeout: LONG }, async () => {
-    expect(() => new LedgerEngine({ load: loadLedgerPackage, reloadEvery: -1 })).toThrow(RangeError);
-    expect(() => new LedgerEngine({ load: loadLedgerPackage, reloadEvery: 1.5 })).toThrow(RangeError);
+  it("resets at each multiple of the interval: the state freed, every package emptied, the state loaded again from its key", { timeout: LONG }, async () => {
+    expect(() => new LedgerEngine({ load: loadLedgerPackage, resetInterval: -1n })).toThrow(RangeError);
     const events: string[] = [];
     const load: LedgerLoader = async (ledger, options) => {
       const adapter = await loadLedgerPackage(ledger, options);
@@ -824,13 +846,17 @@ describe("the ledger worker's engine", () => {
           events.push("dispose");
           adapter.dispose(state);
         },
+        evict: (keys) => {
+          if (events.at(-1) !== "forget") events.push("forget");
+          adapter.evict(keys);
+        },
       };
     };
     const stored = new Map<string, StoredNode>();
     const store = { get: (key: Uint8Array) => stored.get(hex(key)) ?? null };
-    // Every 2 committed blocks (block 0's counts); the oracle never reloads.
-    const { engine, zero } = await atGenesis(new LedgerEngine({ load, store, reloadEvery: 2 }));
-    const { engine: oracle } = await atGenesis(new LedgerEngine({ load: loadLedgerPackage, store, reloadEvery: 0 }));
+    // Every 2 blocks; the oracle never resets.
+    const { engine, zero } = await atGenesis(new LedgerEngine({ load, store, resetInterval: 2n }));
+    const { engine: oracle } = await atGenesis(new LedgerEngine({ load: loadLedgerPackage, store, resetInterval: 0n }));
     for (const node of zero.batch.inserts) stored.set(hex(node.key), node);
     const step = async (height: bigint, transactions: Uint8Array[] = [], commit = true): Promise<AppliedState> => {
       if (transactions.length > 0) await Promise.all([engine.parse("v9", at(height), transactions), oracle.parse("v9", at(height), transactions)]);
@@ -840,29 +866,227 @@ describe("the ledger worker's engine", () => {
       if (commit) expect([engine.commit(at(height)), oracle.commit(at(height))]).toEqual([true, true]);
       return applied;
     };
+    const holds = (of: LedgerEngine, height: bigint, applied: AppliedState) => of.hold({ ledger: "v9", ...at(height), stateKey: applied.stateKey });
     const one = await step(1n);
+    // 1 is no multiple of the interval, however many blocks were applied since the last reset.
     events.length = 0;
-    const reloaded = await engine.load({ ledger: "v9", ...at(1n), stateKey: one.stateKey });
-    expect(reloaded.loaded).toBe(true);
-    expect(hex(reloaded.stateRoot)).toBe(hex(one.stateRoot));
-    // Freed before it is loaded again, so the new state cannot reach the old one's loaded nodes.
-    expect(events).toEqual(["dispose", `load ${hex(one.stateKey)}`]);
-    // The count starts again.
-    expect((await engine.load({ ledger: "v9", ...at(1n), stateKey: one.stateKey })).loaded).toBe(false);
-    // Blocks on the reloaded state are the oracle's, a transaction's included.
-    await step(2n, [zswapOutputTransaction(RAW.v9)]);
-    const three = await step(3n);
-    // Due, but block 4 is pending: kept as it is.
-    const four = await step(4n, [], false);
-    events.length = 0;
-    expect((await engine.load({ ledger: "v9", ...at(3n), stateKey: three.stateKey })).loaded).toBe(false);
+    expect((await holds(engine, 1n, one))?.loaded).toBe(false);
     expect(events).toEqual([]);
-    expect([engine.commit(at(4n)), oracle.commit(at(4n))]).toEqual([true, true]);
-    expect((await engine.load({ ledger: "v9", ...at(4n), stateKey: four.stateKey })).loaded).toBe(true);
-    const five = await step(5n);
-    expect((await oracle.load({ ledger: "v9", ...at(5n), stateKey: five.stateKey })).loaded).toBe(false);
+    const two = await step(2n, [zswapOutputTransaction(RAW.v9)]);
+    events.length = 0;
+    const reset = await holds(engine, 2n, two);
+    expect(reset?.loaded).toBe(true);
+    expect(hex(reset?.stateRoot as Uint8Array)).toBe(hex(two.stateRoot));
+    // Freed first, so that the package can forget its nodes and the new state cannot reach the old one's loaded ones.
+    expect(events).toEqual(["dispose", "forget", `load ${hex(two.stateKey)}`]);
+    // Once at a height, whether hold or load asks again.
+    events.length = 0;
+    expect((await holds(engine, 2n, two))?.loaded).toBe(false);
+    expect((await engine.load({ ledger: "v9", ...at(2n), stateKey: two.stateKey })).loaded).toBe(false);
+    expect(events).toEqual([]);
+    // Blocks on the state loaded again are the oracle's, a transaction's included.
+    await step(3n, [zswapOutputTransaction(RAW.v9)]);
+    const four = await step(4n);
+    // Due, but block 5 is pending: kept as it is.
+    await step(5n, [], false);
+    events.length = 0;
+    expect((await holds(engine, 4n, four))?.loaded).toBe(false);
+    expect(events).toEqual([]);
+    expect([engine.commit(at(5n)), oracle.commit(at(5n))]).toEqual([true, true]);
+    const six = await step(6n);
+    expect((await holds(engine, 6n, six))?.loaded).toBe(true);
+    expect((await holds(oracle, 6n, six))?.loaded).toBe(false);
+    // Another state than the one held, and an engine holding none: null, and nothing changes.
+    expect(await holds(engine, 5n, six)).toBeNull();
+    expect(await engine.hold({ ledger: "v9", ...at(6n), stateKey: two.stateKey })).toBeNull();
+    expect((await holds(engine, 6n, six))?.loaded).toBe(false);
+    expect(await holds(new LedgerEngine({ load: loadLedgerPackage, store }), 6n, six)).toBeNull();
     // Without a store (the main thread's engine), never.
-    const { engine: plain } = await atGenesis(new LedgerEngine({ load: loadLedgerPackage, reloadEvery: 1 }));
-    expect((await plain.load({ ledger: "v9", ...at(0n), stateKey: zero.stateKey })).loaded).toBe(false);
+    const { engine: plain } = await atGenesis(new LedgerEngine({ load: loadLedgerPackage, resetInterval: 1n }));
+    expect((await holds(plain, 0n, zero))?.loaded).toBe(false);
+  });
+
+  describe("the node cache, over a package that only reads and flushes what the test says", () => {
+    const node = (key: number, data: number, children: readonly number[] = []): StoredNode => ({
+      key: hash(key),
+      data: Uint8Array.of(data),
+      children: Uint8Array.from(children),
+    });
+
+    /**
+     * An engine whose package is a fake: a state's key is `0xf0 + height`, each apply first reads the keys of `reads`
+     * and then flushes `flushes`. `ask(key)` is the package asking for a node now; `asked` the keys the database was
+     * asked for; `database` its nodes; `forgets` the keys each eviction named, refusing those of `refuses`.
+     */
+    async function fake(nodeCacheBytes?: number, resetInterval = 0n) {
+      const database = new Map<string, StoredNode>();
+      const asked: number[] = [];
+      const forgets: number[][] = [];
+      const refuses = new Set<number>();
+      let flushes: StoredNode[] = [];
+      let given: { get(key: Uint8Array): Pick<StoredNode, "data" | "children"> | null } | undefined;
+      const SUMMARY = {} as StateSummary;
+      const pack = {
+        ledger: "v9",
+        genesisState: () => ({ height: 0 }),
+        load: (key: Uint8Array, store: typeof given) => ((given = store), { height: (key[0] as number) - 0xf0 }),
+        apply: (state: { height: number }) => ({ state: { height: state.height + 1 }, output: { results: [], events: [], logs: [] }, transactionKeys: [] }),
+        networkIdOf: () => NETWORK_ID,
+        stateKey: (state: { height: number }) => hash(0xf0 + state.height),
+        stateRoot: (state: { height: number }) => hash(0xf0 + state.height),
+        stateSummary: () => SUMMARY,
+        persist() {},
+        release() {},
+        dispose() {},
+        forgetTransactions() {},
+        flush: () => ({ inserts: flushes, rootCounts: [] }),
+        evict(keys: Uint8Array[]) {
+          forgets.push(keys.map((key) => key[0] as number));
+          const held = keys.find((key) => refuses.has(key[0] as number));
+          if (held !== undefined) throw new Error(`evictKeys: node ${hex(held)} is still held by a live object`);
+        },
+      } as unknown as LedgerPackage;
+      const engine = new LedgerEngine({
+        load: async () => pack,
+        checkPlainData: false,
+        resetInterval,
+        ...(nodeCacheBytes === undefined ? {} : { nodeCacheBytes }),
+        store: {
+          get(key) {
+            asked.push(key[0] as number);
+            return database.get(hex(key)) ?? null;
+          },
+        },
+      });
+      await engine.load({ ledger: "v9", ...at(0n), stateKey: hash(0xf0) });
+      forgets.length = 0;
+      return {
+        engine,
+        database,
+        asked,
+        forgets,
+        refuses,
+        put: (...nodes: StoredNode[]) => nodes.forEach((stored) => database.set(hex(stored.key), stored)),
+        ask: (key: number) => given?.get(hash(key)) ?? null,
+        /** Block `height` applied, flushing `nodes`; pending until {@link LedgerEngine.commit}. */
+        apply: (height: number, ...nodes: StoredNode[]) => ((flushes = nodes), engine.apply(applyBlock(BigInt(height), 0))),
+        reset: (height: number) => engine.hold({ ledger: "v9", ...at(BigInt(height)), stateKey: hash(0xf0 + height) }),
+      };
+    }
+
+    it("gives a node read before without asking the database again, up to its limit, the least recently used dropped first", async () => {
+      const t = await fake(3);
+      t.put(node(1, 1), node(2, 2), node(3, 3), node(4, 4));
+      for (const key of [1, 2, 3, 1]) expect(t.ask(key)?.data).toEqual(Uint8Array.of(key));
+      expect(t.asked).toEqual([1, 2, 3]);
+      t.ask(4);
+      // 2 was the least recently used.
+      expect([t.ask(1), t.ask(3), t.ask(4)].map((held) => held?.data[0])).toEqual([1, 3, 4]);
+      expect(t.asked).toEqual([1, 2, 3, 4]);
+      t.ask(2);
+      expect(t.asked).toEqual([1, 2, 3, 4, 2]);
+      // A missing node is asked for each time; a limit of 0 keeps nothing.
+      expect([t.ask(9), t.ask(9)]).toEqual([null, null]);
+      expect(t.asked.slice(-2)).toEqual([9, 9]);
+      const none = await fake(0);
+      none.put(node(1, 1));
+      none.ask(1);
+      none.ask(1);
+      expect(none.asked).toEqual([1, 1]);
+    });
+
+    it("keeps a block's nodes only once it is committed", async () => {
+      const t = await fake();
+      await t.apply(1, node(1, 1));
+      // While it is pending, its own nodes are served, since the database does not hold them yet.
+      expect(t.ask(1)?.data).toEqual(Uint8Array.of(1));
+      expect(t.asked).toEqual([]);
+      // Another block 1 takes its place: the first one was rolled back, and left nothing.
+      await t.engine.apply({ ...applyBlock(1n, 0), hash: hash(0x77) }).catch(() => undefined);
+      await t.engine.load({ ledger: "v9", ...at(2n), stateKey: hash(0xf2) });
+      expect(t.ask(1)).toBeNull();
+      expect(t.asked).toEqual([1]);
+      // Committed, it is served without the database.
+      const kept = await fake();
+      await kept.apply(1, node(1, 1));
+      expect(kept.engine.commit(at(1n))).toBe(true);
+      expect(kept.ask(1)?.data).toEqual(Uint8Array.of(1));
+      expect(kept.asked).toEqual([]);
+    });
+
+    it("serves the pending block's own node before the one it holds, and holds that one from the commit on", async () => {
+      const t = await fake();
+      t.put(node(1, 1, [5]));
+      expect(t.ask(1)?.children).toEqual(Uint8Array.of(5));
+      await t.apply(1, node(1, 1, [6]));
+      expect(t.ask(1)?.children).toEqual(Uint8Array.of(6));
+      t.engine.commit(at(1n));
+      expect(t.ask(1)?.children).toEqual(Uint8Array.of(6));
+      expect(t.asked).toEqual([1]);
+    });
+
+    it("drops a node that is deleted, also one of the block pending", async () => {
+      const t = await fake();
+      t.put(node(1, 1));
+      t.ask(1);
+      await t.apply(1, node(2, 2), node(3, 3));
+      // The settle's eviction comes before the block's COMMIT.
+      await t.engine.evict([hash(1), hash(2)]);
+      t.engine.commit(at(1n));
+      t.database.clear();
+      expect([t.ask(1), t.ask(2), t.ask(3)?.data[0]]).toEqual([null, null, 3]);
+      expect(t.asked).toEqual([1, 1, 2]);
+    });
+
+    it("does not keep what it reads while a block is pending", async () => {
+      const t = await fake();
+      t.put(node(1, 1));
+      await t.apply(1);
+      t.ask(1);
+      t.engine.commit(at(1n));
+      t.ask(1);
+      t.ask(1);
+      expect(t.asked).toEqual([1, 1]);
+    });
+
+    it("survives a reset, which has the package forget each node it read or flushed, once, but for those still held", async () => {
+      const t = await fake(undefined, 2n);
+      t.put(node(1, 1), node(2, 2));
+      t.ask(1);
+      t.ask(1);
+      await t.apply(1, node(3, 3));
+      t.engine.commit(at(1n));
+      await t.reset(1);
+      expect(t.forgets).toEqual([]);
+      t.ask(2);
+      await t.apply(2, node(4, 4));
+      t.engine.commit(at(2n));
+      t.refuses.add(3);
+      expect((await t.reset(2))?.loaded).toBe(true);
+      // Refused for 3: the others are asked again without it.
+      expect(t.forgets).toEqual([[1, 3, 2, 4], [1, 2, 4]]);
+      expect([t.ask(1), t.ask(2), t.ask(4)].map((held) => held?.data[0])).toEqual([1, 2, 4]);
+      expect(t.asked).toEqual([1, 2]);
+      // At the next reset, only what was used since, and what was left.
+      await t.apply(3);
+      t.engine.commit(at(3n));
+      await t.apply(4);
+      t.engine.commit(at(4n));
+      t.refuses.clear();
+      t.forgets.length = 0;
+      await t.reset(4);
+      expect(t.forgets.map((keys) => [...keys].sort())).toEqual([[1, 2, 3, 4]]);
+    });
+
+    it("fails a reset on any other error of the package", async () => {
+      const t = await fake(undefined, 1n);
+      await t.apply(1, node(3, 3));
+      t.engine.commit(at(1n));
+      // The fake's own record of the call fails.
+      t.forgets.push = () => {
+        throw new Error("the package broke");
+      };
+      await expect(t.reset(1)).rejects.toThrow("the package broke");
+    });
   });
 });

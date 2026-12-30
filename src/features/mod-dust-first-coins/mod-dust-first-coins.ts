@@ -22,7 +22,6 @@
 import { z } from "zod";
 import { DUST_GENERATIONS_ITEM } from "../../backbone/core-dust-generations/core-dust-generations.js";
 import { LEDGER_STATE_ITEM } from "../../backbone/core-ledger-state/core-ledger-state.js";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { type DefinedModule, defineModule, type ModuleDeclaration } from "../../modules/declaration.js";
 import { dustRegistryOf, MOD_DUST_REGISTRY_ITEM } from "../mod-dust/mod-dust.js";
 import { FIRST_COIN_CHANGES_NAME, FIRST_COINS_NAME, FirstCoinsBuilder, type FirstCoinsBuilderOptions } from "./builder.js";
@@ -34,7 +33,7 @@ export const MOD_DUST_FIRST_COINS_ID = "mod-dust-first-coins";
 export function modDustFirstCoins(options: FirstCoinsBuilderOptions = {}): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: MOD_DUST_FIRST_COINS_ID,
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: [MOD_DUST_REGISTRY_ITEM, DUST_GENERATIONS_ITEM, LEDGER_STATE_ITEM],
     provides: [],
     startsMidChain: true,

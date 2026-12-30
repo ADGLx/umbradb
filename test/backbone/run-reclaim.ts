@@ -97,7 +97,7 @@ export function runTables(nodes: NodeTables, roots: ReadonlyMap<string, number>,
     },
     async missing(keys) {
       asked("missing", keys.length);
-      return keys.map(hex).filter((key) => !nodes.rows.has(key)).map(back);
+      return keys.map(hex).filter((key) => !nodes.rows.has(key)).map((key) => ({ key: back(key), small: false }));
     },
     async queue() {
       asked("queue", 0);
@@ -420,6 +420,7 @@ export async function inRuns(blocks: readonly ModelBlock[], cut: InRuns, seen: S
     const last = run.at(-1) as ModelBlock;
     const where = `after ${last.height}, runs of ${cut.size}, ${cut.feed}`;
     const reclaim = new RunReclaim({
+      forms: false,
       first: BigInt(first.height),
       on: first.on,
       ...(cut.fault === undefined ? {} : { fault: cut.fault }),
@@ -495,7 +496,7 @@ export async function remadeAgainstModel(blocks: readonly ModelBlock[], size: nu
     for (;;) {
       const last = blocks[end] as ModelBlock;
       const where = `after ${last.height}, runs of ${size}`;
-      const reclaim = new RunReclaim({ first: BigInt(start), on });
+      const reclaim = new RunReclaim({ forms: false, first: BigInt(start), on });
       let outcome: RunOutcome;
       try {
         for (const block of blocks.slice(start, end + 1)) reclaim.collect(BigInt(block.height), flushOf(block.flushed), on);
@@ -592,6 +593,7 @@ export async function onItsOwn(script: HistoryScript, cut: Omit<InRuns, "feed">,
     const last = height + run.length;
     const where = `after ${last}, runs of ${cut.size}`;
     const reclaim = new RunReclaim({
+      forms: false,
       first: BigInt(first),
       on,
       ...(cut.fault === undefined ? {} : { fault: cut.fault }),

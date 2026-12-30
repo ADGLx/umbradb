@@ -7,6 +7,8 @@ import {
   DEFAULT_RETRY_AFTER,
   eraChanged,
   heightAhead,
+  heightBusy,
+  serverBusy,
   heightGone,
   type Manifest,
   MAX_CALL_TABLES,
@@ -54,9 +56,11 @@ describe("the refusals as data", () => {
       ["height-ahead", 409, "unavailable", "retry-after", true],
       ["not-found", 404, "not-found", null, false],
       ["bad-call", 400, "invalid-argument", null, true],
+      ["server-busy", 503, "unavailable", "retry-after", true],
+      ["height-busy", 503, "unavailable", "retry-after", true],
     ]);
     expect(Object.isFrozen(ROUTE_REFUSALS)).toBe(true);
-    expect(DEFAULT_RETRY_AFTER).toEqual({ heightAhead: 2, notReady: 5 });
+    expect(DEFAULT_RETRY_AFTER).toEqual({ heightAhead: 2, notReady: 5, serverBusy: 2, heightBusy: 2 });
   });
 });
 
@@ -87,6 +91,18 @@ describe("one constructor per code", () => {
     expect(heightAhead(state, { heightAhead: 0 }).headers).toEqual({ "retry-after": "0" });
     const chain = "this server serves another chain: drop every file and sync again from the manifest of height 3605000";
     expect(chainChanged(state)).toEqual({ status: 410, code: "chain-changed", kind: "failed-precondition", message: chain, headers: {}, body: body("chain-changed", chain) });
+  });
+
+  it("server-busy: 503 with Retry-After, saying to send the same call again later", () => {
+    const busy = "this server is answering as many calls as it takes at a time: send the same call again later";
+    expect(serverBusy(state)).toEqual({ status: 503, code: "server-busy", kind: "unavailable", message: busy, headers: { "retry-after": "2" }, body: body("server-busy", busy) });
+    expect(serverBusy(state, { serverBusy: 9 }).headers).toEqual({ "retry-after": "9" });
+  });
+
+  it("height-busy: 503 with Retry-After, saying to ask at the latest height or again later", () => {
+    const busy = "this server is preparing as many older heights as it can: ask at the latest height, 3605000, or ask again later";
+    expect(heightBusy(state)).toEqual({ status: 503, code: "height-busy", kind: "unavailable", message: busy, headers: { "retry-after": "2" }, body: body("height-busy", busy) });
+    expect(heightBusy(state, { heightBusy: 9 }).headers).toEqual({ "retry-after": "9" });
   });
 
   it("era-changed names the era's first height", () => {
@@ -126,7 +142,9 @@ describe("one constructor per code", () => {
   it("refuses a Retry-After that is not whole seconds, and a refusal that needs a height before the first", () => {
     expect(() => notReady(startingState(), { notReady: 1.5 })).toThrow(RangeError);
     expect(() => heightAhead(state, { heightAhead: -1 })).toThrow(RangeError);
-    for (const make of [heightGone, chainChanged, eraChanged, (s: ServedState) => badCall(s), (s: ServedState) => heightAhead(s)]) {
+    expect(() => serverBusy(state, { serverBusy: 0.5 })).toThrow(RangeError);
+    expect(() => heightBusy(state, { heightBusy: 0.5 })).toThrow(RangeError);
+    for (const make of [heightGone, chainChanged, eraChanged, (s: ServedState) => badCall(s), (s: ServedState) => heightAhead(s), (s: ServedState) => serverBusy(s), (s: ServedState) => heightBusy(s)]) {
       expect(() => make(startingState())).toThrow("mod-shielded has no height published: only not-ready can be answered");
     }
   });

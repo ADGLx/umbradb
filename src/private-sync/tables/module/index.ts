@@ -11,6 +11,7 @@ export * from "./registry.js";
 export * from "./names.js";
 export * from "./window.js";
 export * from "./record.js";
+export * from "./default-folder.js";
 export * from "./date-map.js";
 export * from "./topic.js";
 export * from "./sync-module.js";

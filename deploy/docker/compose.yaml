@@ -1,0 +1,55 @@
+# UmbraDB with its own PostgreSQL (deploy/docker/README.md):
+#
+#   UMBRADB_NETWORK=… UMBRADB_NODE_URL=wss://… docker compose -f deploy/docker/compose.yaml up -d
+#
+# Restores the network's newest snapshot into the new database first, and does not start UmbraDB without it. Set
+# UMBRADB_RESTORE_SNAPSHOT=false to sync from 0, as stagenet and undeployed need: they have no snapshot.
+# For private shielded and Dust sync, set UMBRADB_IMAGE=ghcr.io/midnightntwrk/umbradb-pir:latest.
+# POSTGRES_PASSWORD (default change-me) is the database's password. PostgreSQL keeps the one its volume was created with:
+# up to 0.20.0 the default was umbradb (deploy/docker/README.md, "The database's password").
+name: umbradb
+
+services:
+  postgres:
+    image: postgres:18-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: umbradb
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      POSTGRES_DB: umbradb_${UMBRADB_NETWORK:?set UMBRADB_NETWORK}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "umbradb"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+    stop_grace_period: 60s
+    volumes:
+      - postgres:/var/lib/postgresql
+
+  umbradb:
+    image: ${UMBRADB_IMAGE:-ghcr.io/midnightntwrk/umbradb:latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      UMBRADB_NETWORK: ${UMBRADB_NETWORK:?set UMBRADB_NETWORK}
+      UMBRADB_NODE_URL: ${UMBRADB_NODE_URL:?set UMBRADB_NODE_URL to the node's wss:// URL}
+      UMBRADB_DB_HOST: postgres
+      UMBRADB_DB_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      UMBRADB_DB_SSL: disable
+      UMBRADB_API_DOCS: ui
+      UMBRADB_RESTORE_SNAPSHOT: ${UMBRADB_RESTORE_SNAPSHOT:-true}
+    ports:
+      - "127.0.0.1:8091:8091"
+      - "127.0.0.1:8081:8081"
+    stop_grace_period: 60s
+    volumes:
+      - snapshot:/snapshot
+      # umbradb-pir's private-sync files.
+      - data:/data
+
+volumes:
+  postgres:
+  snapshot:
+  data:

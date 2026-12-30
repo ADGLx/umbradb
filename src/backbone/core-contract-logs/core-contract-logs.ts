@@ -47,7 +47,6 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import type { ChainOutcome, VmLog } from "../../ledger/types.js";
 import { type BlockContext, type DefinedModule, defineModule, type ModuleDeclaration } from "../../modules/declaration.js";
 import {
@@ -199,7 +198,7 @@ export async function contractLogsOf(b: BlockContext, options: CoreContractLogsO
 export function coreContractLogs(options: CoreContractLogsOptions = {}): DefinedModule<ModuleDeclaration> {
   return defineModule({
     id: CORE_CONTRACT_LOGS_ID,
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: ["block-parsed"],
     mayUse: [VM_LOGS_ITEM],
     provides: [contractLogsItem(), { name: CONTRACT_LOG_SITES_ITEM, lifetimes: ["block"] }],

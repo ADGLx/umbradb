@@ -269,6 +269,8 @@ async function chainOn(backend: TestBackend, options: ChainOptions = {}) {
   let failNetWrite = false;
   let failQueueRead = false;
   const module = coreLedgerState({
+    nodeForms: false,
+    resumeFrom: (height) => height,
     ...(options.noRestart === true ? { restartOnRefusedEviction: false } : {}),
     ...(options.copyFault === undefined ? {} : { copyFault: options.copyFault }),
     refcountWriter: (w) =>
@@ -309,7 +311,7 @@ async function chainOn(backend: TestBackend, options: ChainOptions = {}) {
   /** The height the fake worker applied last: the one whose settle evicts. */
   let applying: bigint | null = null;
   const host = {
-    async load() {
+    async hold() {
       return { stateRoot: ROOT, loaded: false };
     },
     async apply(input: { readonly height: bigint }) {
@@ -340,7 +342,7 @@ async function chainOn(backend: TestBackend, options: ChainOptions = {}) {
       return true;
     },
   } as unknown as LedgerHost;
-  bindCoreLedgerState(p, { ledger: host, source: { ledgerStateRoot: async () => ROOT, genesisState: async () => ROOT } });
+  bindCoreLedgerState(p, { ledger: host, source: { ledgerStateRoot: async () => ROOT, genesisState: async () => ROOT }, blockAgain: () => Promise.reject(new Error("no block is applied again here")) });
   const point = <K extends "on-compute" | "on-db-write" | "on-settle">(name: K) => {
     const callback = module.points[name];
     if (callback === undefined) throw new Error(`core-ledger-state has no ${name}`);
@@ -365,7 +367,7 @@ async function chainOn(backend: TestBackend, options: ChainOptions = {}) {
             height: height - 1n,
             async query(statement, params = []) {
               const sql = statementText(statement);
-              if (sql.includes("WHERE NOT EXISTS")) asked.push(...(params[0] as Uint8Array[]).map(hex));
+              if (sql.includes("WHERE n.node_key IS NULL")) asked.push(...(params[0] as Uint8Array[]).map(hex));
               if (failQueueRead && sql.startsWith(`SELECT node_key FROM ${UNREFERENCED_TABLE}`)) throw new Error("the queue's read failed (the test's fault)");
               return tx.query(statement, params);
             },
@@ -1041,7 +1043,8 @@ describe("the keys found stored through a lost COMMIT answer and another writer,
   /**
    * Process A, `sweep` off, its `COMMIT` of 84 not reaching the server; while A is away, process B on the same
    * database, with a revision turning `sweep` on at 84, commits 84 and stops. A then reads the cursor at 84 and goes on
-   * from 85, up to it or a halt. `continuing`: the loop tells every block of A it continues (the negative control).
+   * from 85, up to it or a halt. `continuing`: the loop tells every block of A it continues (the negative control). A's
+   * package keeps its nodes through the reset at 80: one that forgets them writes the deleted node again at 85.
    */
   async function takenOver(continuing: boolean) {
     const db = await backend.database();
@@ -1065,6 +1068,7 @@ describe("the keys found stored through a lost COMMIT answer and another writer,
           dag: "extended",
           last: REVERT,
           halts: true,
+          data: { keepsThroughReset: true },
           settings: { sweep: "off", backoffCeilingMs: 20 },
           loop: armingLoop(proxy, db, BigInt(REVERT - 1), "before", uncertain, then, continuing),
         },

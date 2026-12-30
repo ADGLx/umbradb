@@ -1,6 +1,4 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
 
 import type {
   EngineAnswers,
@@ -34,12 +32,13 @@ import { filler, isStandInRequest, requestRow } from "../stand-in.js";
  * slow a compile, a build or an answer down, or fail them.
  *
  * For the window it keeps the add-on's rules too: a preparation gives the cells each run replaced, a serve hands back
- * the blocks it replaced (their cells, standing for their compiled state, written to a file of the label's SHA-256 and
- * the cells by `store`), and `answerPast` answers as a table built whole at the earlier height would: the current
- * cells of the blocks served then, the cells named taken back, each block given a state "packed" with it. A block
- * whose state's cells are not its cells then gives other bytes, as the scheme's packing would; a block that changed but
- * is given no state is refused, as the add-on refuses it. Its states are taken, and its files read, when it is called;
- * a state read from its file stays loaded, as the add-on keeps it, until it is unloaded again.
+ * the blocks it replaced (their cells, standing for their compiled state), and `answerPast` answers as a table built
+ * whole at the earlier height would: the current cells of the blocks served then, the cells named taken back, each block
+ * given a state "packed" with it. A block whose state's cells are not its cells then gives other bytes, as the scheme's
+ * packing would; a block that changed but is given no state is refused, as the add-on refuses it. Its states are taken
+ * when it is called. A state let go is made again from the cells taken back, once for the calls that need it meanwhile,
+ * and stays; it fails if its masks are not the block's; a call that must start one while `pastPlaces` calls make
+ * states is refused as `past-busy`.
  *
  * With `cellsInAnswers`, an answer carries the cells of the row it answers in the clear instead (`answerCells` reads
  * them back), so a test can cut records from the answer of each height as a wallet does from a decoded one.
@@ -66,8 +65,10 @@ export interface StandInOptions {
   readonly buildHook?: (at: { readonly table: number; readonly pool: EnginePool }) => Promise<void> | void;
   /** Awaited inside every answer, after the served blocks are taken. */
   readonly answerHook?: () => Promise<void> | void;
-  /** Awaited inside every store of a replaced block's state, before its file is written. */
-  readonly storeHook?: (block: StandInPastBlock) => Promise<void> | void;
+  /** Awaited inside every making again of a replaced block's state; a throw or a rejection fails it. */
+  readonly makeHook?: (block: StandInPastBlock) => Promise<void> | void;
+  /** The most calls that make such states at a time: any number by default. */
+  readonly pastPlaces?: number;
   /**
    * An answer is the row's cells answered, 2 bytes a cell little-endian, then zeros to the answer's length (a
    * mispacked one stays drawn bytes); by default it is bytes drawn from those cells.
@@ -105,10 +106,13 @@ export class StandInEngine implements TableEngine {
   readonly live = new Set<StandInTable>();
   /** Replaced blocks handed back and not released. */
   readonly past = new Set<StandInPastBlock>();
+  /** Answers with the blocks served when they were called, in order. */
+  readonly answers: { readonly table: number; readonly generation: number }[] = [];
   /** Answers at earlier heights, in order: the blocks answered and the states and cells given. */
   readonly pastAnswers: { readonly table: number; readonly blocks: number; readonly states: number; readonly cells: number }[] = [];
-  /** Replaced blocks' files read by answers. */
-  pastReads = 0;
+  /** Replaced blocks' states made again, and the calls that make some now. */
+  pastMade = 0;
+  pastMaking = 0;
   #tables = 0;
   #prepared = 0;
 
@@ -281,6 +285,7 @@ export class StandInTable implements EngineTable {
     if (!requests.every(isStandInRequest)) throw new StandInError("refused", "a request of another setup");
     const blocks = this.#cells.slice(0, this.#served);
     const generation = this.#generation;
+    this.#engine.answers.push({ table: this.number, generation });
     await this.#engine.options.answerHook?.();
     const size = answerBytes(profile, blocks.length * profile.ring);
     const out = new Uint8Array(requests.length * size);
@@ -308,13 +313,13 @@ export class StandInTable implements EngineTable {
     if (!requests.every(isStandInRequest)) throw new StandInError("refused", "a request of another setup");
     const blocks = past.blocks;
     if (!Number.isSafeInteger(blocks) || blocks < 1 || blocks > this.#served) throw new StandInError("invalid", `${blocks} blocks answered of ${this.#served} served`);
-    // Everything is taken now, files read now: an answer finishes whatever is released or removed after.
-    const states = new Map<number, Uint16Array>();
+    // Everything is taken now: an answer finishes whatever is let go or released after.
+    const given = new Map<number, StandInPastBlock>();
     for (const state of past.states) {
       if (!(state instanceof StandInPastBlock) || state.table !== this) throw new StandInError("invalid", "a state of another table");
       if (state.block >= blocks) throw new StandInError("invalid", `a state for block ${state.block}, not answered`);
-      if (states.has(state.block)) throw new StandInError("invalid", `two states for block ${state.block}`);
-      states.set(state.block, state.take());
+      if (given.has(state.block)) throw new StandInError("invalid", `two states for block ${state.block}`);
+      given.set(state.block, state);
     }
     const then = Array.from({ length: blocks }, (_, b) => this.cellsOf(b).slice());
     const seen = new Set<number>();
@@ -326,15 +331,18 @@ export class StandInTable implements EngineTable {
       const block = Math.floor(col / ring);
       if (block >= blocks) continue;
       const at = (col - block * ring) * this.rows + row;
-      if (!states.has(block) && then[block]![at] !== before) throw new StandInError("invalid", `column block ${block} changed since the height answered for`);
+      if (!given.has(block) && then[block]![at] !== before) throw new StandInError("invalid", `column block ${block} changed since the height answered for`);
       then[block]![at] = before;
     }
+    const generation = this.#generation;
+    const taken = StandInPastBlock.take(this.#engine, [...given.values()], then);
+    const states = new Map([...given.keys()].map((block, i) => [block, taken instanceof Promise ? undefined : taken[i]!]));
+    if (taken instanceof Promise) (await taken).forEach((cells, i) => states.set([...given.keys()][i]!, cells));
     // A block "packed" with a state of other cells gives other bytes.
     const packed = then.every((cells, b) => {
       const state = states.get(b) ?? this.cellsOf(b);
       return Buffer.from(state.buffer, state.byteOffset, state.byteLength).equals(Buffer.from(cells.buffer));
     });
-    const generation = this.#generation;
     this.#engine.pastAnswers.push({ table: this.number, blocks, states: states.size, cells: past.cols.length });
     await this.#engine.options.answerHook?.();
     const size = answerBytes(profile, blocks * ring);
@@ -376,9 +384,8 @@ export class StandInTable implements EngineTable {
 }
 
 /**
- * A block a stand-in serve replaced: its cells stand for its compiled state. `store` writes the label's SHA-256 and the
- * cells to a file; `unload` lets the cells go (the next answer reads the file and keeps the cells read); `load` reads
- * them back, refused under another label or cut short.
+ * A block a stand-in serve replaced: its cells stand for its compiled state. `letGo` lets them go; the next answer makes
+ * them again from the cells it takes back ({@link StandInPastBlock.take}), and they stay.
  */
 export class StandInPastBlock implements EnginePastBlock {
   readonly block: number;
@@ -386,11 +393,10 @@ export class StandInPastBlock implements EnginePastBlock {
   readonly table: StandInTable;
   readonly #engine: StandInEngine;
   #cells: Uint16Array | undefined;
-  #whole = true;
-  #file: { readonly path: string; readonly label: string } | undefined;
+  #making: Promise<Uint16Array> | undefined;
   #released = false;
-  /** Times an answer read its file. */
-  reads = 0;
+  #made = 0;
+  #failed = 0;
 
   constructor(engine: StandInEngine, table: StandInTable, block: number, cells: Uint16Array, masks: Uint8Array) {
     this.#engine = engine;
@@ -405,75 +411,60 @@ export class StandInPastBlock implements EnginePastBlock {
     return this.#released;
   }
 
-  /** The file it was stored to, if any. */
-  get file(): string | undefined {
-    return this.#file?.path;
-  }
-
   #live(): void {
     if (this.#released) throw new StandInError("released", `the past block of block ${this.block} was released`);
   }
 
-  async store(path: string, label: string): Promise<{ bytes: number }> {
+  letGo(): boolean {
     this.#live();
-    const cells = this.#cells;
-    if (cells === undefined) throw new StandInError("invalid", "its state is not in memory");
-    await this.#engine.options.storeHook?.(this);
-    const bytes = Buffer.concat([createHash("sha256").update(label).digest(), Buffer.from(bytesOf(cells))]);
-    await writeFile(path, bytes);
-    this.#whole = false;
-    this.#file = { path, label };
-    return { bytes: bytes.length };
-  }
-
-  async load(path: string, label: string): Promise<{ bytes: number }> {
-    this.#live();
-    const bytes = await readFile(path);
-    this.#cells = this.#parse(bytes, label, "invalid");
-    this.#whole = false;
-    this.#file = { path, label };
-    return { bytes: bytes.length };
-  }
-
-  #parse(bytes: Buffer, label: string, kind: string): Uint16Array {
-    const length = this.table.rows * this.#engine.profile.ring * 2;
-    if (bytes.length !== 32 + length) throw new StandInError(kind, `a stored state of ${bytes.length} bytes, not ${32 + length}`);
-    if (!bytes.subarray(0, 32).equals(createHash("sha256").update(label).digest())) throw new StandInError(kind, "a stored state of another label");
-    const cells = new Uint16Array(length / 2);
-    Buffer.from(cells.buffer).set(bytes.subarray(32));
-    return cells;
-  }
-
-  unload(): boolean {
-    this.#live();
-    if (this.#file === undefined) throw new StandInError("invalid", "never stored: unloading it would lose its state");
     const held = this.#cells !== undefined;
     this.#cells = undefined;
     return held;
   }
 
-  /** Its cells for an answer, now: in memory, or read from its file and kept in memory, as the add-on keeps them. */
-  take(): Uint16Array {
-    this.#live();
-    if (this.#cells !== undefined) return this.#cells;
-    const file = this.#file!;
-    let bytes: Buffer;
-    this.reads++;
-    this.#engine.pastReads++;
-    try {
-      bytes = readFileSync(file.path);
-    } catch (error) {
-      throw new StandInError("failed", `its file cannot be read: ${error instanceof Error ? error.message : String(error)}`);
+  /**
+   * The states of `blocks` for one answer, taken now: at once when all are in memory; else a promise of them, those
+   * missing made one after the other from `then` (every answered block's cells at the height answered), those another
+   * answer makes joined.
+   */
+  static take(engine: StandInEngine, blocks: readonly StandInPastBlock[], then: readonly Uint16Array[]): Uint16Array[] | Promise<Uint16Array[]> {
+    for (const b of blocks) b.#live();
+    const held = blocks.map((b) => b.#cells);
+    if (held.every((cells) => cells !== undefined)) return held;
+    const start = blocks.filter((b) => b.#cells === undefined && b.#making === undefined);
+    if (start.length > 0) {
+      if (engine.pastMaking >= (engine.options.pastPlaces ?? Infinity)) throw new StandInError("past-busy", `${engine.pastMaking} calls make states of earlier heights again`);
+      engine.pastMaking++;
+      let before: Promise<unknown> = Promise.resolve();
+      for (const b of start) {
+        b.#making = before.then(() => b.#make(then[b.block]!.slice()));
+        before = b.#making.catch(() => undefined);
+      }
+      void before.then(() => engine.pastMaking--);
     }
-    this.#cells = this.#parse(bytes, file.label, "failed");
-    return this.#cells;
+    return Promise.all(blocks.map((b, i) => held[i] ?? b.#making!));
   }
 
-  info(): { readonly loaded: boolean; readonly stored: boolean; readonly whole: boolean; readonly bytes: number } {
+  async #make(cells: Uint16Array): Promise<Uint16Array> {
+    try {
+      await this.#engine.options.makeHook?.(this);
+      if (!Buffer.from(this.#engine.masksOf(cells)).equals(Buffer.from(this.masks))) throw new StandInError("failed", `the state of block ${this.block} made again has other masks`);
+    } catch (error) {
+      this.#failed++;
+      throw error instanceof StandInError ? error : new StandInError("failed", error instanceof Error ? error.message : String(error));
+    } finally {
+      this.#making = undefined;
+    }
+    this.#made++;
+    this.#engine.pastMade++;
+    if (!this.#released) this.#cells = cells;
+    return cells;
+  }
+
+  info(): { readonly loaded: boolean; readonly bytes: number; readonly made: number; readonly madeMs: number; readonly failed: number } {
     this.#live();
     const loaded = this.#cells !== undefined;
-    const state = this.#engine.profile.packingBytes;
-    return { loaded, stored: this.#file !== undefined, whole: this.#whole, bytes: !loaded ? 0 : this.#whole ? state + this.#cells!.byteLength : state };
+    return { loaded, bytes: loaded ? this.#engine.profile.packingBytes : 0, made: this.#made, madeMs: 2 * this.#made, failed: this.#failed };
   }
 
   release(): void {

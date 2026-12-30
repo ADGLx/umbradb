@@ -8,6 +8,7 @@ import {
   HEX_BYTES,
   hashHex,
   hexBytes,
+  MAX_NEXT_HEIGHT_WAIT_MS,
 } from "../../src/config/core-settings.js";
 import { nodeBatchSizeOf } from "../../src/backbone/core-chain/core-chain.js";
 import { buildCoreVersion } from "../../src/config/build.js";
@@ -53,6 +54,9 @@ const TABLE: Readonly<Record<string, readonly [string, Absent]>> = {
   backupOnSignal: ["operational", "absent"],
   livenessTimeoutMs: ["operational", { default: 30_000 }],
   apiReadTimeoutMs: ["operational", { default: 30_000 }],
+  apiFinishTimeoutMs: ["operational", { default: 20_000 }],
+  // How long a request for the next height is held; 0 holds none.
+  apiNextHeightWaitMs: ["operational", { default: 10_000 }],
   // The bounds of one answer of a route that serves a range of heights.
   apiRangeHeights: ["operational", { default: 1_000 }],
   apiRangeBytes: ["operational", { default: 16_777_216 }],
@@ -67,6 +71,7 @@ const TABLE: Readonly<Record<string, readonly [string, Absent]>> = {
   // core-ledger-state's copy of the counts and child lists its reclamation reads: at most how many keys, and whether
   // every read is also made on the database.
   reclamationCache: ["operational", { default: { keys: 100_000, verify: false } }],
+  ledgerNodeCacheBytes: ["operational", { default: 201_326_592 }],
   node: ["secret", "required"],
 };
 
@@ -107,6 +112,19 @@ describe("the core entry's fields, kinds and defaults", () => {
     const read = (value: unknown) => CORE_SCHEMA.safeParse({ ...REQUIRED, apiReadTimeoutMs: value }).success;
     expect([1, 30_000, MAX_READ_TIMEOUT_MS].map(read)).toEqual([true, true, true]);
     expect([0, MAX_READ_TIMEOUT_MS + 1, 1.5, "1000"].map(read)).toEqual([false, false, false, false]);
+  });
+
+  it("apiFinishTimeoutMs is a whole number from 1 to 2,147,483,647, the longest a Node.js timer waits", () => {
+    const finish = (value: unknown) => CORE_SCHEMA.safeParse({ ...REQUIRED, apiFinishTimeoutMs: value }).success;
+    expect([1, 20_000, MAX_READ_TIMEOUT_MS].map(finish)).toEqual([true, true, true]);
+    expect([0, MAX_READ_TIMEOUT_MS + 1, 1.5, "1000"].map(finish)).toEqual([false, false, false, false]);
+  });
+
+  it("apiNextHeightWaitMs is a whole number from 0, which holds no request, to 20,000", () => {
+    expect(MAX_NEXT_HEIGHT_WAIT_MS).toBe(20_000);
+    const read = (value: unknown) => CORE_SCHEMA.safeParse({ ...REQUIRED, apiNextHeightWaitMs: value }).success;
+    expect([0, 1, 10_000, MAX_NEXT_HEIGHT_WAIT_MS].map(read)).toEqual([true, true, true, true]);
+    expect([-1, MAX_NEXT_HEIGHT_WAIT_MS + 1, 1.5, "1000", null].map(read)).toEqual([false, false, false, false, false]);
   });
 
   it("FR-001: apiRangeHeights is a whole number of at least 1 (1,000), apiRangeBytes one of at least 65,536 (16,777,216)", () => {
@@ -208,6 +226,12 @@ describe("the core entry's fields, kinds and defaults", () => {
     ]);
   });
 
+  it("ledgerNodeCacheBytes: a whole number from 0 (0: no node kept)", () => {
+    const cache = (value: unknown) => CORE_SCHEMA.safeParse({ ...REQUIRED, ledgerNodeCacheBytes: value }).success;
+    expect([0, 1, 64 * 1024 * 1024, 2 ** 53 - 1].map(cache)).toEqual([true, true, true, true]);
+    expect([-1, 1.5, "0", null].map(cache)).toEqual([false, false, false, false]);
+  });
+
   it("accepts every field of the table, given", () => {
     expect(
       CORE_SCHEMA.safeParse({
@@ -230,6 +254,7 @@ describe("the core entry's fields, kinds and defaults", () => {
         backupOnSignal: "/backups/on-signal.dump",
         livenessTimeoutMs: 1,
         apiReadTimeoutMs: 1,
+        apiNextHeightWaitMs: 0,
         apiCorsOrigins: ["https://wallet.example"],
         slowBlockMs: 1,
         followingThreshold: 0,
@@ -237,6 +262,7 @@ describe("the core entry's fields, kinds and defaults", () => {
         fullPageWritesOffAllowed: true,
         developmentOptIn: true,
         reclamationCache: { keys: 0, verify: true },
+        ledgerNodeCacheBytes: 0,
       }).error,
     ).toBeUndefined();
   });

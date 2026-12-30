@@ -57,6 +57,14 @@ export function withSwitches(
   return Object.keys(testing).length === 0 ? options : { ...options, testing };
 }
 
+/**
+ * The bytes of a copy (a past block's compiled state) on `ipir-sp-1`: the most, its matrix in 32-bit words, and the least,
+ * packed to 27 bits. A processor with AVX-512 VBMI packs a block's words to 27 or 28 bits, as its largest one needs, so
+ * a copy's size depends on the processor, and there two blocks' copies may differ.
+ */
+export const MOST_COPY_BYTES = 33_587_200;
+export const LEAST_COPY_BYTES = 28_344_328;
+
 /** Warnings the add-on reported to the tests' load, in order. */
 export const warnings: string[] = [];
 

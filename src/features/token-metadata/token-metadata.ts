@@ -34,7 +34,6 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { CONTRACT_LOGS_ITEM, contractLogsItemOf, unresolvedLogSitesOf } from "../../backbone/contract-logs/contract-logs.js";
 import { cursorHeight } from "../../backbone/core-block-commit/sql.js";
 import type { SchemaWriteHandle } from "../../db/api.js";
@@ -171,7 +170,7 @@ export const FIRST_CONTRACT_LOG_HEIGHTS: Readonly<Record<string, number>> = Obje
 export function tokenMetadataWith(reader: LogReader, latestStarts: Readonly<Record<string, number>> = FIRST_CONTRACT_LOG_HEIGHTS) {
   return defineModule({
     id: TOKEN_METADATA_ID,
-    version: UMBRADB_VERSION,
+    version: "0.10.0",
     requires: [CONTRACT_LOGS_ITEM],
     provides: [
       {

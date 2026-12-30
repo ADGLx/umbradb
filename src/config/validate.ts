@@ -21,6 +21,10 @@
  * rules' order. A path is written as the plain-data check writes it (`entries[1].config.pollMs`), and an entry is named
  * by its position, id and start, which together identify it.
  *
+ * **A skipped module's revisions** (`skipped`): those the recorded history names for a module the configuration has no
+ * entry for. They stay in the configuration as recorded, so that the history finds them unchanged, and no rule asks for
+ * the module or its schema.
+ *
  * The shape:
  * - the default export is `{ entries, history? }` and nothing else; `history` names a recorded history file
  *   (`./recorded-history.ts`);
@@ -68,6 +72,16 @@ export interface ConfigInput {
   readonly config: { readonly file?: string | undefined; readonly data: PlainData };
   /** The build's declarations, validated (`validateDeclarations`): entries name its core and user modules. */
   readonly declarations: DeclarationSet<ModuleDeclaration>;
+  /**
+   * The recorded history's height, when the data was merged with one (`withRecordedHistory`). A module's entry that
+   * stops at or below it never runs again, so the settings the history does not record may be missing from it.
+   */
+  readonly settledThrough?: bigint;
+  /**
+   * The modules the recorded history names and the configuration does not enable (`skippedModuleIds`): their entries,
+   * which the history supplied, need no module in the build, and are checked against no schema.
+   */
+  readonly skipped?: ReadonlySet<string>;
 }
 
 /** An entry, as a finding names it: its position in `entries`, and its id and start when they are valid. */
@@ -130,6 +144,10 @@ export interface EntryView {
   readonly schema: SettingsSchema | null;
   /** How a message names that schema's owner: "the core entry", "module stats 1.2.0". */
   readonly owner: string;
+  /** A module's entry that stops at or below {@link ConfigInput.settledThrough}: its unrecorded settings may be missing. */
+  readonly settled: boolean;
+  /** A recorded revision of a module the configuration does not enable ({@link ConfigInput.skipped}). */
+  readonly skipped: boolean;
 }
 
 /** What the rules check. */
@@ -177,6 +195,11 @@ export interface CheckedEntry {
    * For the build's version: the settings of kind `data` only, which the history records. Otherwise null.
    */
   readonly data: PlainObject | null;
+  /**
+   * True for a recorded revision of a module the configuration does not enable: it stays in the history, and the module
+   * is not run, whether or not the build has it. Its `buildVersion` is false. Absent otherwise.
+   */
+  readonly skipped?: true;
 }
 
 /** A validated configuration. */
@@ -267,10 +290,10 @@ function finding(rule: string, path: string, view: EntryView | null, field: stri
   return Object.freeze({ rule, path, entry: view?.ref ?? null, field, message });
 }
 
-/** A revision's version, for a message: `stats 1.3.0`, or `core with UmbraDB 0.9.4`. */
+/** A revision's version, for a message: `stats 1.3.0`, or `core 0.9.4`. */
 const revisionText = (entry: CheckedEntry): string =>
   entry.id === CORE_ENTRY_ID
-    ? `core with UmbraDB ${(entry.version as CoreVersion).umbradb}`
+    ? `core ${(entry.version as CoreVersion).umbradb}`
     : `${entry.id} ${String(entry.version)}`;
 
 /** One entry, read as the rules need it (nothing refused here: the rules do it). */
@@ -278,12 +301,15 @@ function viewOf(
   value: PlainData,
   index: number,
   modules: ReadonlyMap<string, ModuleDeclaration>,
+  settledThrough: bigint | undefined,
+  skippedIds: ReadonlySet<string> | undefined,
 ): EntryView {
   const object = isObject(value) ? value : null;
   const id = typeof object?.id === "string" ? object.id : null;
   const start = isHeight(object?.start) ? object.start : null;
   const core = id === CORE_ENTRY_ID;
-  const declaration = id === null || core ? null : (modules.get(id) ?? null);
+  const skipped = id !== null && !core && skippedIds?.has(id) === true;
+  const declaration = id === null || core || skipped ? null : (modules.get(id) ?? null);
   const version = object?.version;
   const buildVersion = core
     ? version !== undefined && samePlainData(version, buildCoreVersion())
@@ -295,7 +321,9 @@ function viewOf(
       : (declaration?.configSchema as unknown as SettingsSchema);
   const owner = core ? "the core entry" : `module ${id} ${String(version)}`;
   const ref = Object.freeze({ index, id, start });
-  return { index, path: `entries[${index}]`, value, object, ref, core, buildVersion, schema, owner };
+  // The core's stop is operational: it bounds no revision.
+  const settled = !core && settledThrough !== undefined && isHeight(object?.stop) && BigInt(object.stop) <= settledThrough;
+  return { index, path: `entries[${index}]`, value, object, ref, core, buildVersion, schema, owner, settled, skipped };
 }
 
 /** The secret strings of every entry's `config`, to redact from messages built from a schema's issue or error. */
@@ -322,7 +350,9 @@ function viewsOf(input: ConfigInput): {
   const modules = new Map<string, ModuleDeclaration>();
   for (const declaration of [...input.declarations.core, ...input.declarations.user]) modules.set(declaration.id, declaration);
   const list = isObject(data) && Array.isArray(data.entries) ? (data.entries as readonly PlainData[]) : null;
-  return { modules, entries: list === null ? null : list.map((value, index) => viewOf(value, index, modules)) };
+  const entries =
+    list === null ? null : list.map((value, index) => viewOf(value, index, modules, input.settledThrough, input.skipped));
+  return { modules, entries };
 }
 
 /**
@@ -364,6 +394,13 @@ const validated = (context: ConfigContext) =>
 /** The entry's settings that its schema declares (the others are `settings-unknown`'s). */
 const declared = (schema: SettingsSchema, config: Plain): Plain =>
   Object.fromEntries(Object.entries(config).filter(([key]) => Object.hasOwn(schema.shape, key)));
+
+/** Whether `issue` only says that a setting the history does not record is missing from a settled entry. */
+function unrecordedMissing(view: EntryView, schema: SettingsSchema, config: Plain, issue: Issue): boolean {
+  if (!view.settled || issue.path.length !== 1) return false;
+  const field = String(issue.path[0]);
+  return config[field] === undefined && declaredKind(schema, field) !== "data";
+}
 
 /** The findings of a schema's issues, each at its path inside the entry's `config`. */
 function issueFindings(
@@ -516,6 +553,7 @@ export const CONFIG_RULES: readonly ConfigRule[] = Object.freeze([
               "remove this entry",
           );
         }
+        if (view.skipped) return [];
         const ids = [...context.modules.keys()];
         return at(
           `this build has no module ${id}: an entry's id is core or the id of one of the build's modules ` +
@@ -732,7 +770,7 @@ export const CONFIG_RULES: readonly ConfigRule[] = Object.freeze([
             ),
           ];
         }
-        const issues = result.success ? [] : result.error.issues;
+        const issues = result.success ? [] : result.error.issues.filter((issue) => !unrecordedMissing(view, schema, config, issue));
         return issueFindings("settings-schema", view, base, issues, context.redact, (path) =>
           path.length === 0 ? null : String(path[0]),
         );
@@ -799,14 +837,17 @@ function checkedEntry(view: EntryView): CheckedEntry {
     stop: isHeight(object.stop) ? object.stop : null,
     version: plainData(object.version) as string | CoreVersion,
     buildVersion: view.buildVersion,
+    ...(view.skipped ? { skipped: true as const } : {}),
   };
   if (schema === null) {
     const settings = object.config === undefined ? null : (plainData(object.config) as PlainObject);
     return Object.freeze({ ...base, settings, kinds: null, data: null });
   }
-  // Every rule accepted the configuration, so its schema parses it.
-  const parsed = schema.safeParse(declared(schema, object.config as Plain)) as { readonly data: unknown };
-  const settings = plainData(parsed.data) as PlainObject;
+  // Every rule accepted the configuration, so its schema parses it, unless a settled entry lacks unrecorded settings:
+  // then its settings are the recorded ones, as written.
+  const written = declared(schema, object.config as Plain);
+  const parsed = schema.safeParse(written);
+  const settings = plainData(parsed.success ? parsed.data : written) as PlainObject;
   const kinds = fieldKinds(schema);
   const data = Object.freeze(Object.fromEntries(Object.entries(settings).filter(([field]) => kinds[field] === "data")));
   return Object.freeze({ ...base, settings, kinds, data });
@@ -838,6 +879,8 @@ const viewOfChecked = (entry: CheckedEntry): EntryView => ({
   buildVersion: entry.buildVersion,
   schema: null,
   owner: "",
+  settled: false,
+  skipped: entry.skipped === true,
 });
 
 /** True when `entry` starts at or below `cursor`. */
@@ -847,8 +890,37 @@ const startedAt = (entry: CheckedEntry, cursor: bigint | null): boolean => curso
 const cursorText = (cursor: bigint | null): string =>
   cursor === null ? "the cursor (a new database, which has committed nothing)" : `the cursor ${cursor}`;
 
+/** The skipped modules whose recorded revisions run past `cursor`: the last revision of each, by start. */
+function skippedPast(config: CheckedConfig, cursor: bigint | null): readonly CheckedEntry[] {
+  const last = new Map<string, CheckedEntry>();
+  for (const entry of config.entries) {
+    if (entry.skipped === true && entry.start >= (last.get(entry.id)?.start ?? 0)) last.set(entry.id, entry);
+  }
+  return [...last.values()].filter(
+    (entry) => !startedAt(entry, cursor) || entry.stop === null || BigInt(entry.stop) > (cursor as bigint),
+  );
+}
+
 /** The checks of the revisions whose version is not the build's, once the cursor is known. */
 export const CURSOR_RULES: readonly CursorRule[] = Object.freeze([
+  {
+    name: "history-above-cursor",
+    check: (config, cursor) => {
+      const past = skippedPast(config, cursor);
+      if (past.length === 0) return [];
+      return [
+        finding(
+          "history-above-cursor",
+          "history",
+          null,
+          null,
+          `the history file records ${past.map((entry) => entry.id).join(", ")} at heights above ${cursorText(cursor)}, and ` +
+            "the configuration does not enable them: the file is another database's, or newer than this one; write it again " +
+            "with umbradb history export, or remove it for a new database",
+        ),
+      ];
+    },
+  },
   {
     name: "scheduled-config",
     check: (config, cursor) =>

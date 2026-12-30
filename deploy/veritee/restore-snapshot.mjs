@@ -10,7 +10,7 @@
 // one transaction, so a stop part-way (a reboot) leaves the database empty and no done file: the next run starts over.
 //
 //   UMBRADB_NETWORK         required: the network whose snapshot to restore
-//   UMBRADB_SNAPSHOT_INDEX  the index (default https://snapshots.umbradb.zkdojo.com/snapshots.json); off: no restore
+//   UMBRADB_SNAPSHOT_INDEX  the index (default https://snapshots.umbradb.com/snapshots.json); off: no restore
 //   UMBRADB_SNAPSHOT_DIR    a directory on the database's disk for the decompressed backup and the done file
 //                           (default /snapshot); the backup is deleted after the restore
 //   UMBRADB_DB_HOST, UMBRADB_DB_USER, UMBRADB_DB_NAME, UMBRADB_DB_PASSWORD, UMBRADB_DB_PORT: as umbradb.config.ts
@@ -45,7 +45,7 @@ if (network === undefined) {
   log("UMBRADB_NETWORK is not set");
   process.exit(2);
 }
-const indexUrl = env("UMBRADB_SNAPSHOT_INDEX", "https://snapshots.umbradb.zkdojo.com/snapshots.json");
+const indexUrl = env("UMBRADB_SNAPSHOT_INDEX", "https://snapshots.umbradb.com/snapshots.json");
 const dir = env("UMBRADB_SNAPSHOT_DIR", "/snapshot");
 const historyFile = env("UMBRADB_HISTORY_FILE", "/tmp/umbradb.history.json");
 const database = {

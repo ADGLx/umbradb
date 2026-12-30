@@ -22,14 +22,14 @@ const backends = await backendsOf(addon);
 const picked = addon === undefined ? null : (await addon.backends()).picked;
 
 /**
- * 650 records short of a block at 2,048 rows, a chunk of 600 and a margin of 590: the first chain block leaves less room
- * than the margin and than a chunk, so a larger layout starts building after it.
+ * 412 records short of a block at 2,048 rows and 140 short of the end of a step of 600, whose next one takes a block
+ * more: the larger layout starts building after the first chain block, and the second reaches the step.
  */
 const FIRST_COINS: NameSpec = {
   name: "first-coins",
   layout: "records",
   recordBytes: 64,
-  initial: 131_072 - 650,
+  initial: 131_072 - 412,
   appended: [80, 120],
   rewrites: { count: [1, 3], offset: 60, length: 4 },
 };

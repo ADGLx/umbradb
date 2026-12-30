@@ -16,6 +16,7 @@
  *    - the versions of the revisions covering height + 1 (`upgrade-required` of the same check);
  *    - a version that requires a resync on heights another version covers;
  *    - every recorded migration, with the same ids, positions and checksums (`checkRecordedMigrations`).
+ *    A module the history names and the configuration does not enable is skipped: none of this is asked of it.
  * 5. `backup-genesis-mismatch`: the chain's block 0 (from the block source, the node's) has another hash than the
  *    manifest's genesis hash.
  * 6. `backup-block-not-finalized`: the chain's finalized head is below the manifest's height, or its block there has
@@ -27,9 +28,10 @@
  * - the file's statements run one by one, a `COPY … FROM stdin` with its data (`src/db/copy-in.ts`);
  * - every setting the file set is reset (`RESET ALL`);
  * - the owners and grants of a database built by migrations are given (`restoreOwnership`, `src/db/roles.ts`, and
- *   `restoreGrants`, `src/db/migrate.ts`), and the module roles are created where the server lacks them;
- * - when `core-ledger-state` is in the history, the stored state root at the manifest's height is compared with the
- *   chain's (`backup-root-mismatch`; the node's root is read before the transaction).
+ *   `restoreGrants`, `src/db/migrate.ts`), a skipped module's among them, and the module roles are created where the
+ *   server lacks them;
+ * - when `core-ledger-state` ran at the manifest's height, the state root stored there is compared with the chain's
+ *   (`backup-root-mismatch`; the node's root is read before the transaction).
  *
  * Any failure rolls all of it back, so the target is as it was (empty). Only then does it commit.
  *
@@ -52,9 +54,9 @@ import type { Database, Transaction } from "../db/api.js";
 import { copyIn } from "../db/copy-in.js";
 import { UmbraError } from "../db/errors.js";
 import { checkRecordedMigrations, restoreGrants } from "../db/migrate.js";
-import { restoreOwnership, type SchemaPlan } from "../db/roles.js";
+import { restoreOwnership, type SchemaPlan, type SkippedModule, skippedSchemas } from "../db/roles.js";
 import { startWriter } from "../db/writer-lock.js";
-import { schemaPlan } from "../modules/adapters.js";
+import { schemaPlan, skippedModules } from "../modules/adapters.js";
 import type { ModuleDeclaration } from "../modules/declaration.js";
 import { resolveGraph } from "../modules/graph.js";
 import type { DeclarationSet } from "../modules/validation.js";
@@ -207,7 +209,9 @@ function historyRefusal(error: unknown, manifest: Manifest): unknown {
 interface Checked {
   readonly manifest: Manifest;
   readonly plan: SchemaPlan;
-  /** The chain's ledger state root at the backup's height, when `core-ledger-state` is in the history. */
+  /** The modules the history names and the configuration does not enable. */
+  readonly skipped: readonly SkippedModule[];
+  /** The chain's ledger state root at the backup's height, when `core-ledger-state` ran there. */
   readonly nodeRoot: Uint8Array | null;
 }
 
@@ -226,6 +230,7 @@ async function checkBeforeLoading(input: RestoreInput): Promise<Checked> {
     );
   }
   let plan: SchemaPlan;
+  let skipped: readonly SkippedModule[];
   try {
     const check = checkHistory({
       config: input.config,
@@ -236,6 +241,7 @@ async function checkBeforeLoading(input: RestoreInput): Promise<Checked> {
     });
     const graph = resolveGraph(graphInputOf(check, input.declarations));
     plan = schemaPlan(graph.modules);
+    skipped = skippedModules(check.entries, manifest.history);
     checkRecordedMigrations(
       plan,
       graph.modules.map((part) => ({
@@ -251,6 +257,7 @@ async function checkBeforeLoading(input: RestoreInput): Promise<Checked> {
         position: row.position,
       })),
       check.committedVersions,
+      skipped,
     );
   } catch (error) {
     if (error instanceof UmbraError && (error.code === "migration-missing" || error.code === "migration-checksum-changed")) {
@@ -291,15 +298,19 @@ async function checkBeforeLoading(input: RestoreInput): Promise<Checked> {
       { height: manifest.height, node: hex(block.hash), backup: manifest.blockHash },
     );
   }
-  const ledger = manifest.history.some((row) => row.id === CORE_LEDGER_STATE_ID && BigInt(row.start) <= height);
+  // A database whose core-ledger-state stopped below the height stores no root there.
+  const ledger = manifest.history.some(
+    (row) =>
+      row.id === CORE_LEDGER_STATE_ID && BigInt(row.start) <= height && (row.stop === null || BigInt(row.stop) >= height),
+  );
   let nodeRoot: Uint8Array | null = null;
   if (ledger) {
     if (!isBlockLedgerSource(source)) {
-      throw new Error("restoreBackup: core-ledger-state is in the backup's history, and the block source gives no root");
+      throw new Error("restoreBackup: core-ledger-state ran at the backup's height, and the block source gives no root");
     }
     nodeRoot = await source.ledgerStateRoot(block);
   }
-  return { manifest, plan, nodeRoot };
+  return { manifest, plan, skipped, nodeRoot };
 }
 
 /**
@@ -334,8 +345,9 @@ async function load(tx: Transaction, input: RestoreInput, checked: Checked, seam
     await seams.statementRan?.(count);
   }
   await tx.execute("RESET ALL");
-  await restoreOwnership(tx, checked.plan);
-  await restoreGrants(tx, checked.plan);
+  const kept = await skippedSchemas(tx, checked.plan, checked.skipped);
+  await restoreOwnership(tx, [...checked.plan.schemas, ...kept]);
+  await restoreGrants(tx, checked.plan, kept);
   const { manifest } = checked;
   if (checked.nodeRoot !== null && seams.skip?.stateRoot !== true) {
     const root = await storedStateRoot(tx, BigInt(manifest.height));

@@ -139,13 +139,13 @@
           },
           "table": {
             "tables": 1,
-            "rows": 12288,
+            "rows": 10240,
             "cols": 4096,
             "records": 3647,
             "cellsPerRecord": 4096,
             "blocksPerRecord": 2,
             "recordsPerRow": 1,
-            "recordsPerBlock": 12288,
+            "recordsPerBlock": 10240,
             "recordsPerTable": [3647],
             "blocksHoldingRecords": [2],
             "call": {
@@ -155,7 +155,7 @@
             },
             "setup": {
               "profile": "ipir-sp-1",
-              "rows": 12288,
+              "rows": 10240,
               "seedHex": "0000000000000000000000000000000000000000000000000000000000000000",
               "snapshotHex": "0000000000000000000000000000000000000000000000000000000000000000"
             }

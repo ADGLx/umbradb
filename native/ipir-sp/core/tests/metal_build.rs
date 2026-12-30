@@ -4,7 +4,7 @@
 //!   (`tests/data/benchmark-block-build.json`: the hint masks, both public masks, the compiled matrix), and both masks
 //!   and the matrix's words equal the CPU's compile of the same cells;
 //! - a table on `metal` follows a run of changes beside a table on the CPU (`followed/`): blocks compiled alone,
-//!   prepared and served together, past the served ones; after each, the same masks file, blocks, stored states,
+//!   prepared and served together, past the served ones; after each, the same masks file, blocks, past states,
 //!   answers and answers at earlier heights, every block compiled on the GPU and installed there;
 //! - calls made while blocks compile on the GPU are answered, with the CPU's bytes; tables of several shapes compiled
 //!   at once each equal the CPU's;
@@ -203,7 +203,7 @@ fn a_table_whose_blocks_are_compiled_on_the_gpu_equals_one_compiled_on_the_cpu()
         "no block compiled on the GPU was copied from the host"
     );
     assert_eq!(metal.building_bytes(), 0, "every copy installed is freed");
-    t.check_stored(514);
+    t.check_kept(514);
 }
 
 #[test]
@@ -255,7 +255,10 @@ fn calls_made_while_a_block_compiles_on_the_gpu_are_answered_with_the_cpus_bytes
             .unwrap();
         assert_eq!(answers.backend, METAL, "{:?}", answers.warnings);
         assert_eq!(answers.generation, before.generation);
-        assert!(answers.bytes == before.bytes, "an answer during the held compile");
+        assert!(
+            answers.bytes == before.bytes,
+            "an answer during the held compile"
+        );
     }
     let done = compiling.join().unwrap().unwrap();
     assert!(done.warnings.is_empty(), "{:?}", done.warnings);

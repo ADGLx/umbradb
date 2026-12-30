@@ -141,6 +141,25 @@ describe("GET /openapi.json", () => {
     expect([Object.keys(png.responses["200"].content), Object.keys(png.responses["206"].content)]).toEqual([["image/png"], ["image/png"]]);
   });
 
+  it("gives the JSON a binary route may answer beside its bytes, on its 200 alone", async () => {
+    const api = apiOf((registry) =>
+      registry.binaryRoute(
+        defineBinaryRoute({
+          area: AREA,
+          name: "both",
+          http: { method: "GET", path: "/both" },
+          input: z.object({}),
+          contentType: "image/png",
+          json: z.strictObject({ size: z.int() }),
+          handle: async () => ({ json: { size: 1 } }),
+        }),
+      ),
+    );
+    const both = (await documentOf(api)).paths["/m/both"].get;
+    expect([Object.keys(both.responses["200"].content), Object.keys(both.responses["206"].content)]).toEqual([["image/png", "application/json"], ["image/png"]]);
+    expect(both.responses["200"].content["application/json"].schema).toMatchObject({ type: "object", required: ["size"] });
+  });
+
   it("gives a binary query route its parameters, a body of bytes with its limit, and an answer of any type", async () => {
     const api = apiOf((registry) =>
       registry.binaryQueryRoute(

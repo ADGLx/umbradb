@@ -1,7 +1,8 @@
 import type { ReadHandle } from "../../src/db/api.js";
 import { SHADOW_SCHEMA } from "../../src/db/change-capture.js";
 import { contentsHash as hashByBytes } from "../../src/determinism/contents-hash.js";
-import { contentsHash } from "../../src/index.js";
+import { BACKBONE } from "../../src/cli/build-modules.js";
+import { contentsHashOf } from "../../src/library/contents-hash.js";
 import type { ModuleDeclaration } from "../../src/modules/declaration.js";
 import { type DeclarationSet, validateDeclarations } from "../../src/modules/validation.js";
 import { chainDeclarations } from "./chain-build.js";
@@ -11,7 +12,7 @@ import { nodeSet } from "./refcount-model.js";
 
 /**
  * What the reclamation tests compare between databases the DAG fixture's process wrote (`./refcount-process.ts`): the
- * contents hash as the build computes it (the exported `contentsHash`, which takes `core-ledger-state`'s node tables
+ * contents hash as the build computes it (as the exported `contentsHash`, which takes `core-ledger-state`'s node tables
  * by their content), the tables it takes by their bytes, each read whole through this file's own queries, and a
  * table snapshot's node set. Imports nothing of Vitest.
  */
@@ -47,7 +48,10 @@ function declaredOptOuts(declarations: DeclarationSet<ModuleDeclaration>): { sch
 
 const hexOf = (bytes: Uint8Array): string => `0x${Buffer.from(bytes).toString("hex")}`;
 
-/** The contents hash of `db` as the build computes it (the package's export), `0x` hex. */
+/** The build's contents hash with {@link sweepCore}'s declaration, which does not check the test package's nodes' forms. */
+const contentsHash = contentsHashOf([...BACKBONE, ...sweepCore()]);
+
+/** The contents hash of `db` as the build computes it, `0x` hex. */
 export function buildContentsHash(db: ReadableDatabase, optedOut: readonly { schema: string; table: string }[]): Promise<string> {
   return db.read(async (read) => hexOf(await contentsHash(read, { optedOut })));
 }

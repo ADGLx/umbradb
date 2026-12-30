@@ -132,9 +132,14 @@ function operationOf(entry: RouteEntry, schemas: Json): Json {
 
   if (entry.kind === "binary") {
     const content = { [entry.contentType ?? "*/*"]: {} };
+    const json = entry.json === undefined ? {} : { "application/json": { schema: embed(entry.json, `${entry.id}.json`, schemas) } };
     operation.parameters = [...(operation.parameters as Json[]), ...PRECONDITION_HEADERS];
     operation.responses = {
-      "200": { description: "The whole file.", headers: { ...CHAIN_HEADERS, ETag: { schema: { type: "string" } } }, content },
+      "200": {
+        description: entry.json === undefined ? "The whole file." : "The whole file, or JSON where the input asks for it.",
+        headers: { ...CHAIN_HEADERS, ETag: { schema: { type: "string" } } },
+        content: { ...content, ...json },
+      },
       "206": {
         description: "The byte range asked for, or its first bytes up to the route's answer limit: Content-Range names the bytes sent.",
         headers: { ...CHAIN_HEADERS, ETag: { schema: { type: "string" } }, "Content-Range": { schema: { type: "string" } } },

@@ -1,7 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { LOG_EVENT_TYPES } from "../../../src/backbone/contract-logs/sql.js";
-import { UMBRADB_VERSION } from "../../../src/config/build.js";
 import { UmbraError } from "../../../src/db/errors.js";
 import { z } from "zod";
 import { decodeEventFields } from "../../../src/features/mod-contracts/decode.js";
@@ -22,10 +21,12 @@ import { DECODER_CASES, dataOf } from "./decoder-cases.js";
 import { planTopicFilter } from "../../../src/modules/topic-filter.js";
 import { blockHashAt, blockOf, eventItems, hash, hex, logOf, NO_LOGS, stateRow, TRANSFER, txHashAt, unusableWrite } from "./block-fixtures.js";
 import type { ProcessContext } from "../../../src/modules/declaration.js";
-import type { AnyRoute } from "../../../src/modules/route.js";
+import type { AnyBinaryRoute, AnyRoute } from "../../../src/modules/route.js";
+import { bindBinaryRoute } from "../../../src/runner/route-binary.js";
 import { bindInput, bindRoute } from "../../../src/runner/route-http.js";
 import { resolveGraph } from "../../../src/modules/graph.js";
 import { resolveDeclarations } from "../../../src/runner/resolve.js";
+import { DEFAULT_CACHE_BYTES } from "../../../src/backbone/core-contract-states/read.js";
 
 /**
  * `mod-contracts` as a module: its declaration (what it requires, its setting, no table), the routes it registers, the
@@ -36,7 +37,7 @@ import { resolveDeclarations } from "../../../src/runner/resolve.js";
 /** A process context of the module with its own `settings`. */
 const context = (settings: Record<string, unknown> = {}): ProcessContext => ({
   items: new Map<string, unknown>(),
-  revisions: [{ start: 0n, stop: null, version: UMBRADB_VERSION, settings }],
+  revisions: [{ start: 0n, stop: null, version: "0.10.0", settings }],
   publish: () => undefined,
   provided: () => false,
 });
@@ -58,7 +59,7 @@ describe("mod-contracts' declaration", () => {
   it("is a feature module without state that requires the contract core items, and may start at any height", () => {
     expect(MOD_CONTRACTS).toMatchObject({
       id: "mod-contracts",
-      requires: ["contract-states", "ledger-state", "ledger-parameters", "ledger-events", "contract-logs", "block-parsed", "block-header", "blocks"],
+      requires: ["contract-states", "ledger-state", "ledger-parameters", "ledger-events", "contract-logs", "block-parsed", "block-header", "blocks", "db"],
       provides: [],
       migrations: [],
       startsMidChain: true,
@@ -69,24 +70,31 @@ describe("mod-contracts' declaration", () => {
     expect(build.user.map((module) => module.id)).toEqual(["mod-contracts"]);
   });
 
-  it("has one setting, maxStateBytes: 16 MiB by default, at least 1", () => {
-    expect(MOD_CONTRACTS.configSchema.parse({})).toEqual({ maxStateBytes: DEFAULT_MAX_STATE_BYTES });
-    expect(DEFAULT_MAX_STATE_BYTES).toBe(16_777_216);
-    expect(MOD_CONTRACTS.configSchema.parse({ maxStateBytes: 1 })).toEqual({ maxStateBytes: 1 });
+  it("has two settings: maxStateBytes, 16 MiB by default and at least 1, and stateCacheBytes, 64 MiB by default and 0 for none", () => {
+    expect(MOD_CONTRACTS.configSchema.parse({})).toEqual({ maxStateBytes: DEFAULT_MAX_STATE_BYTES, stateCacheBytes: DEFAULT_CACHE_BYTES });
+    expect([DEFAULT_MAX_STATE_BYTES, DEFAULT_CACHE_BYTES]).toEqual([16_777_216, 67_108_864]);
+    expect(MOD_CONTRACTS.configSchema.parse({ maxStateBytes: 1, stateCacheBytes: 0 })).toEqual({ maxStateBytes: 1, stateCacheBytes: 0 });
     for (const maxStateBytes of [0, -1, 1.5, "16"]) expect(MOD_CONTRACTS.configSchema.safeParse({ maxStateBytes }).success, String(maxStateBytes)).toBe(false);
+    for (const stateCacheBytes of [-1, 1.5, "64"]) expect(MOD_CONTRACTS.configSchema.safeParse({ stateCacheBytes }).success, String(stateCacheBytes)).toBe(false);
   });
 
-  it("registers getState, getDeploy, getStates and getEvents from on-start-api, each a route the core binds", async () => {
+  it("registers getState, a binary route, and getStateFields, getDeploy, getStates and getEvents from on-start-api, each a route the core binds", async () => {
     const routes: AnyRoute[] = [];
-    await MOD_CONTRACTS.points["on-start-api"]?.(context({ maxStateBytes: 1024 }), { route: (route: AnyRoute) => routes.push(route) } as never);
+    const binaryRoutes: AnyBinaryRoute[] = [];
+    await MOD_CONTRACTS.points["on-start-api"]?.(context({ maxStateBytes: 1024 }), {
+      route: (route: AnyRoute) => routes.push(route),
+      binaryRoute: (route: AnyBinaryRoute) => binaryRoutes.push(route),
+    } as never);
+    expect(binaryRoutes.map((route) => [route.name, route.http])).toEqual([["getState", { method: "GET", path: "/state" }]]);
     expect(routes.map((route) => [route.name, route.http])).toEqual([
-      ["getState", { method: "GET", path: "/state" }],
+      ["getStateFields", { method: "POST", path: "/state" }],
       ["getDeploy", { method: "GET", path: "/deploy" }],
       ["getStates", { method: "GET", path: "/states" }],
       ["getEvents", { method: "GET", path: "/events" }],
     ]);
     // Their schemas are JSON the core can describe, and a GET's text parameters read as the schema asks.
     for (const route of routes) expect(() => bindRoute("mod-contracts", route)).not.toThrow();
+    expect(bindBinaryRoute("mod-contracts", binaryRoutes[0] as AnyBinaryRoute).entry).toMatchObject({ contentType: "application/octet-stream", json: { type: "object" } });
     const events = bindInput("mod-contracts", routes[3] as AnyRoute);
     expect(events.inputOf({ params: { address: `0x${"ab".repeat(32)}`, types: "Misc", limit: "5", toHeight: "9" }, body: undefined })).toEqual({
       address: `0x${"ab".repeat(32)}`,

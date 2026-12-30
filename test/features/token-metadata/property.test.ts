@@ -14,7 +14,8 @@ import { stateResponse } from "./vector-adapter.js";
  * For generated chains — valid, invalid and foreign-named candidates, several per block and per
  * field, tombstones and withdrawals — the module's served state after every block equals the pure
  * the reference model (`./model.ts`) applied to the same events as a reference model. A probe module reads the served state inside each
- * block's transaction, after `token-metadata` wrote it. **Negative control:** the model applying each block's events
+ * block's transaction, after `token-metadata` wrote it, and checks that each token's row says it was last updated where
+ * its newest field was set. **Negative control:** the model applying each block's events
  * in reverse log order differs from the module on the generated chains. Unresolved sites are
  * `events.test.ts`'s.
  */
@@ -43,6 +44,13 @@ function probe(seen: Map<bigint, string>): ModuleDeclaration {
     points: {
       async "on-db-write"(_p, b, w) {
         seen.set(b.height, ordered(await servedIdentities(w, NETWORK)));
+        const [stale] = await w.query(
+          `SELECT count(*)::int AS n FROM token_metadata.tokens t
+           WHERE (t.updated_height, t.updated_tx, t.updated_event) IS DISTINCT FROM
+             (SELECT ROW(f.set_height, f.set_tx, f.set_event) FROM token_metadata.fields f WHERE f.token_id = t.id AND f.kind = t.kind
+              ORDER BY f.set_height DESC, f.set_tx DESC, f.set_event DESC LIMIT 1)`,
+        );
+        if (stale!.n !== 0) throw new Error(`${stale!.n as number} tokens at height ${b.height} are not last updated where their newest field was set`);
       },
     },
   }) as ModuleDeclaration;

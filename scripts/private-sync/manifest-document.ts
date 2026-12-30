@@ -13,6 +13,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
+  allocationFor,
   blockMasksBytes,
   blocksHolding,
   blocksOfLeaves,
@@ -42,8 +43,8 @@ import {
   parseManifest,
   pathOf,
   placeKey,
-  planBuild,
   recordsIn,
+  servedCols,
   setupInputs,
   spendChunks,
   SPEND_PREFIX_BYTES,
@@ -67,6 +68,8 @@ const vector = (file: string): any => JSON.parse(read(VECTORS + file));
 const manifest = (module: SyncModule, file: string): Manifest => parseManifest(module, read(VECTORS + file));
 /** The shielded vector whose table 0 of `commitments` holds a block of records more than tables 1 and 2. */
 const tableZeroAhead = (): Manifest => manifest("mod-shielded", "shielded-table-0-ahead.json");
+/** The chunk of `commitments` that gives it its shape: at the default one the rule gives another. */
+const AHEAD_CHUNK = 2_500_000;
 
 /** 38053 → "38,053". */
 const n = (x: number): string => String(x).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -104,7 +107,7 @@ const FIELDS: readonly (readonly [string, string])[] = [
   ["`<name>.entries`", "The entry count, which the file and the table share; absent for the group roots, which follow from their tree's size"],
   ["`<name>.leaves`", "Only for the Dust `paths`: the Dust commitment tree's size"],
   ["`<name>.tables`", "N: how many balanced tables the name is split into; at most `callRequests`, so that a call has a request for each"],
-  ["`<name>.rows`, `<name>.cols`", `The shape every table of the name serves at the height: the rows of its build, and the columns of the blocks holding records in its fullest table, table 0, which every table serves (a block another table's records have not reached holds zeros). Each server's own: its shapes follow its build history. A group table is at most ${GROUP_TABLE_MAX_BLOCKS} column blocks wide (${n(GROUP_TABLE_MAX_BLOCKS * IPIR_SP_1.ring)} columns, 4 groups a row)`],
+  ["`<name>.rows`, `<name>.cols`", `The shape every table of the name serves at the height: the rows of its allocation, and the columns of the blocks holding records in its fullest table, table 0, which every table serves (a block another table's records have not reached holds zeros). The same on every server with the same chunk for the name (\`table-layout.md\`, "Capacity, chunks and what changes at a rebuild"). A group table is at most ${GROUP_TABLE_MAX_BLOCKS} column blocks wide (${n(GROUP_TABLE_MAX_BLOCKS * IPIR_SP_1.ring)} columns, 4 groups a row)`],
   ["`<name>.root`, `<name>.openRoot`", "For a group table: the tree's root, and the root of the group still filling"],
   ["`<name>.changed`", "For a table whose records change in place: per table, per served column block, the last height at which any cell of the block changed, a record appended to it or one changed in place; a block no record has written yet carries the height its unit was first served"],
   ["`<name>.etag`", "The file's `etag` at the height, in hex: the SHA-256 of the chain's genesis, the ledger era (`eraFirstHeight`, 0 when absent), the module, the name and the SHA-256 of the file's bytes (`public-files.md`). The file route sends it as `ETag`"],
@@ -169,7 +172,7 @@ function candidatesSection(): string {
 function canonicalSection(): string {
   const top = ["format", "genesis", "height", "blockHash", "blockTime", "oldestHeight", "globalTtl", "eraFirstHeight", "parameters", "profile"];
   return [
-    "The writer is canonical for given values: one set of values has one writing, in whatever order they come. Two servers at one height serve the same files, but they write the same manifest only when they hold the same values: the shapes follow each server's build history (`table-layout.md`, \"Capacity, chunks and what changes at a rebuild\"), so two servers that built their tables at the same record counts with the same chunk, and whose windows start at the same height (`oldestHeight`), write the same bytes, and others may not. A wallet that changes servers keeps its files, reads the new server's manifest, and downloads that server's masks again for every name whose `rows` or `tables` differ from its copy's; a call built for the other server's shape is refused with `400`.",
+    "The writer is canonical for given values: one set of values has one writing, in whatever order they come. Two servers at one height with the same names and chunks serve the same files and the same shapes, whenever each was started (`table-layout.md`, \"Capacity, chunks and what changes at a rebuild\"), and their manifests differ in two fields at most: `oldestHeight`, since each window starts where its server did, and `changed`, where a server gives the height it started at for a block no chain block has changed since. A wallet may read the manifest of one and send its calls to the other. Servers with other chunks have other shapes: a wallet that changes between them keeps its files, reads the new server's manifest, and downloads that server's masks again for every name whose `rows` or `tables` differ from its copy's; a call built for the other server's shape is refused with `400`.",
     "",
     "The writer:",
     "",
@@ -369,12 +372,19 @@ function changesSection(): string {
 
 function vectorsSection(): string {
   const ahead = tableZeroAhead();
+  const outputs = tablesOf(ahead, "commitments");
+  /** Whether a server with `chunk` serves the vector's `commitments` in that shape. */
+  const gives = (chunk: number): boolean => {
+    const a = allocationFor(ahead.profile, outputs.recordBytes, { entries: outputs.records, chunk });
+    return a.tables === outputs.tables && a.rows === outputs.rows && servedCols(ahead.profile, outputs.recordBytes, a, outputs.records) === outputs.cols;
+  };
+  if (!gives(AHEAD_CHUNK) || gives(namedTable("mod-shielded", "commitments").defaultChunk)) throw new Error("shielded-table-0-ahead.json: another chunk gives its shape");
   return table(
     ["File", "Holds"],
     [
       ["`shielded-mainnet.json`, `dust-mainnet.json`", "The two Mainnet manifests above, in the canonical form"],
       ["`shielded-50-million.json`", "A shielded manifest at 50 million outputs: `commitments` in 3 tables, `paths` in 2, `nullifiers` in 1"],
-      ["`shielded-table-0-ahead.json`", `The same shapes at ${n(ahead.names.commitments!.entries!)} outputs, an earlier height: table 0 of \`commitments\` holds records in ${blocksHolding(ahead, "commitments", 0)} blocks, tables 1 and 2 in ${blocksHolding(ahead, "commitments", 1)}, and a wallet downloads the masks of all ${blocksToDownload(ahead, "commitments")} of each`],
+      ["`shielded-table-0-ahead.json`", `The same shapes at ${n(ahead.names.commitments!.entries!)} outputs, an earlier height: table 0 of \`commitments\` holds records in ${blocksHolding(ahead, "commitments", 0)} blocks, tables 1 and 2 in ${blocksHolding(ahead, "commitments", 1)}, and a wallet downloads the masks of all ${blocksToDownload(ahead, "commitments")} of each. A server with \`chunks.commitments\` at ${n(AHEAD_CHUNK)} publishes it; with the default chunk the rule gives other shapes there`],
       ["`examples.json`", "The four worked examples: inputs and expected values"],
       ["`derived.json`", "Per manifest and name: file entries and bytes, tables, records and blocks per table, the call, the setup inputs, groups, the masks to download at a sync and for a nullifier read; single entries' bytes, spend-file entries, date-map pointers, nullifier entries and records and what a record read at a position says, the block of a leaf and the blocks new leaves change. Recorded from the library, but the date pointers and the nullifier entries' and records' bytes, written by hand"],
       ["`changes.json`", "What changed since a copy: pairs of manifests and what a wallet reads again. Recorded from the library; each case is also checked against a fresh wallet's masks at the new height"],
@@ -391,7 +401,7 @@ export function manifestDocument(): string {
   const f = manifest("mod-shielded", "shielded-50-million.json");
   const dustPaths = tablesOf(d, "paths");
   const dustChunk = namedTable("mod-dust", "paths").defaultChunk;
-  const dustBuild = planBuild(d.profile, dustPaths.recordBytes, { entries: dustPaths.records!, chunk: dustChunk });
+  const dustBuild = allocationFor(d.profile, dustPaths.recordBytes, { entries: dustPaths.records!, chunk: dustChunk });
   return `${[
     "# The manifest",
     "",
@@ -407,7 +417,7 @@ export function manifestDocument(): string {
     "",
     pretty(d),
     "",
-    `- \`cols\` is the columns served. The Dust \`paths\` table is allocated ${n(dustBuild.rows)} × ${n(dustBuild.cols)} at a start (its ${n(dustPaths.records!)} groups plus a chunk of ${n(dustChunk)}, at most ${GROUP_TABLE_MAX_BLOCKS} column blocks wide), and ${n(dustPaths.cols)} columns hold its groups: the server answers only those, and a wallet decodes an answer by \`cols\`, so the manifest gives ${n(dustPaths.cols)}. A reader accepts a \`cols\` larger than the records need, never a smaller one, nor a group table wider than ${n(GROUP_TABLE_MAX_BLOCKS * IPIR_SP_1.ring)} columns.`,
+    `- \`cols\` is the columns served. The Dust \`paths\` table is allocated ${n(dustBuild.rows)} × ${n(dustBuild.cols)} (its ${n(dustPaths.records!)} groups are below the first multiple of its chunk, ${n(dustBuild.capacity)}; at most ${GROUP_TABLE_MAX_BLOCKS} column blocks wide), and ${n(dustPaths.cols)} columns hold its groups: the server answers only those, and a wallet decodes an answer by \`cols\`, so the manifest gives ${n(dustPaths.cols)}. A reader accepts a \`cols\` larger than the records need, never a smaller one, nor a group table wider than ${n(GROUP_TABLE_MAX_BLOCKS * IPIR_SP_1.ring)} columns.`,
     `- On Mainnet a manifest is about 1.5 KB (these: ${n(read(`${VECTORS}shielded-mainnet.json`).length)} and ${n(read(`${VECTORS}dust-mainnet.json`).length)} bytes); as the chain grows only \`changed\` grows, by one height a served block.`,
     "",
     "## Fields",

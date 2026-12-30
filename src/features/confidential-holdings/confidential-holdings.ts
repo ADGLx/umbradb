@@ -14,7 +14,6 @@
  */
 
 import { z } from "zod";
-import { UMBRADB_VERSION } from "../../config/build.js";
 import { defineModule, type ProcessContext } from "../../modules/declaration.js";
 import { TOKEN_METADATA_LOOKUP_ITEM, type TokenMetadataLookup } from "../token-metadata-lookup/lookup.js";
 import { HoldingsHub } from "./hub.js";
@@ -52,7 +51,7 @@ export function holdingsHubOf(p: ProcessContext): HoldingsHub {
 
 export const CONFIDENTIAL_HOLDINGS = defineModule({
   id: CONFIDENTIAL_HOLDINGS_ID,
-  version: UMBRADB_VERSION,
+  version: "0.10.0",
   // Sessions are read at committed blocks; a module must require an item.
   requires: ["blocks"],
   // Fills ledger tokens' metadata where token-metadata runs.

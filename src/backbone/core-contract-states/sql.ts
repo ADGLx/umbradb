@@ -54,11 +54,18 @@ export async function insertStateRows(
 /**
  * The contract's last state at or below `$2`, with the ledger version in force at its height (the runtimes row at or
  * below it).
+ *
+ * It is written as a range of the primary key `(contract_address, height)`, ordered by both of its columns, so that
+ * only that key gives the order and one row of it is read. With `contract_address = $1 AND height <= $2 ORDER BY height`
+ * PostgreSQL may instead walk an index that starts with the height (`mod-chain` declares one) back to the contract's
+ * last row: thousands of pages for a contract with many rows that no recent block touched.
  */
 const LAST_STATE_SQL = `SELECT s.height, s.state_key,
     (SELECT r.ledger_version FROM core_block_commit.runtimes r WHERE r.height <= s.height ORDER BY r.height DESC LIMIT 1)
       AS ledger_version
-  FROM ${STATES_TABLE} s WHERE s.contract_address = $1 AND s.height <= $2 ORDER BY s.height DESC LIMIT 1`;
+  FROM ${STATES_TABLE} s
+  WHERE (s.contract_address, s.height) <= ($1, $2) AND s.contract_address >= $1
+  ORDER BY s.contract_address DESC, s.height DESC LIMIT 1`;
 
 /**
  * The row of the contract at `address`'s last state at or below `height` (`height`, `state_key`, `ledger_version`), or

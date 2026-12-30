@@ -15,6 +15,7 @@
  */
 
 import type { ReadHandle } from "../../db/api.js";
+import { rootFromStored } from "../../private-sync/merkle/index.js";
 
 type Read = Pick<ReadHandle, "query">;
 
@@ -322,6 +323,7 @@ export async function zswapOutputsIn(read: Read, from: bigint, to: bigint): Prom
 export interface ZswapTreeRow {
   readonly height: bigint;
   readonly firstFree: bigint;
+  /** The root's 32 little-endian bytes, decoded from the stored form, whose length varies ({@link rootFromStored}). */
   readonly root: Uint8Array;
 }
 
@@ -339,7 +341,7 @@ export async function zswapTreeIn(read: Read, from: bigint, to: bigint): Promise
   return (await read.query(ZSWAP_TREE_IN_SQL, [from, to])).map((row) => ({
     height: BigInt(row.height as string),
     firstFree: BigInt(row.first_free as string),
-    root: row.root as Uint8Array,
+    root: rootFromStored(row.root as Uint8Array),
   }));
 }
 
